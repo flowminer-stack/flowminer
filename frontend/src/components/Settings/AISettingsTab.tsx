@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { systemSettings } from '@/api/client';
-import type { LLMConfigResponse } from '@/api/client';
+import type { LLMConfigResponse, LLMTestResult } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 
@@ -29,6 +29,34 @@ export default function AISettingsTab() {
   const [llmApiKey, setLLMApiKey] = useState<string>('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<LLMTestResult | null>(null);
+
+  // Runs one minimal call against whatever provider is STORED. It
+  // deliberately does not save first: the operator needs to know whether
+  // the live configuration works, which is exactly what the chat path
+  // hides by falling back to templated text on any provider error.
+  const handleTestLLM = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      setTestResult(await systemSettings.testLLM());
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? (err.response?.data?.detail ?? err.message)
+        : 'Test failed';
+      setTestResult({
+        ok: false,
+        provider: '',
+        model: '',
+        latency_ms: 0,
+        error: String(msg),
+        sample: null,
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   // Fetch the current LLM config when the AI tab opens — admins only.
   useEffect(() => {
@@ -303,7 +331,53 @@ export default function AISettingsTab() {
               </div>
             )}
 
-            <div className="flex justify-end pt-2">
+            {testResult && (
+              <div
+                className={clsx(
+                  'flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px]',
+                  testResult.ok
+                    ? 'border-success/30 bg-success/10 text-fg'
+                    : 'border-danger/30 bg-danger/10 text-fg',
+                )}
+              >
+                {testResult.ok ? (
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" />
+                ) : (
+                  <XCircle size={14} className="mt-0.5 shrink-0 text-danger" />
+                )}
+                <span>
+                  {testResult.ok ? (
+                    <>
+                      <strong>Model is online.</strong> {testResult.provider} /{' '}
+                      {testResult.model} answered in {testResult.latency_ms} ms.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Model is offline.</strong> {testResult.error}
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={handleTestLLM}
+                disabled={testing}
+                className="btn-secondary"
+              >
+                {testing ? (
+                  <div className="flex items-center gap-2">
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-current/30 border-t-current" />
+                    Testing...
+                  </div>
+                ) : (
+                  <>
+                    <Sparkles size={16} />
+                    Test model
+                  </>
+                )}
+              </button>
               <button
                 onClick={handleSaveLLMConfig}
                 disabled={saving}
