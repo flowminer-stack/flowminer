@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_admin
 from app.config import settings
@@ -200,6 +201,36 @@ async def update_llm_config(
 
     # Fall through to return the now-updated effective config.
     return _current_llm_response()
+
+
+class LLMTestResponse(BaseModel):
+    """Outcome of a live probe against the configured provider.
+
+    Never contains the API key. ``error`` carries the provider's own
+    message, truncated, because the operator needs the real reason a key
+    was rejected.
+    """
+
+    ok: bool
+    provider: str
+    model: str
+    latency_ms: int
+    error: str | None = None
+    sample: str | None = None
+
+
+@router.post("/llm/test", response_model=LLMTestResponse)
+async def test_llm_config(
+    _admin: User = Depends(require_admin),
+):
+    """Run one minimal call against the configured provider.
+
+    Unlike the chat path this does not degrade silently, so the UI can
+    show a red state when the key is wrong instead of showing templated
+    text as if the model had answered.
+    """
+    result = await run_in_threadpool(llm.probe)
+    return LLMTestResponse(**result)
 
 
 # ── System health (admin-only diagnostics) ───────────────────────────
