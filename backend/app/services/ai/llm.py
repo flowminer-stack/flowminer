@@ -368,6 +368,82 @@ def complete(
     return _null_complete(system, user)
 
 
+def probe(provider: str | None = None, model: str | None = None) -> dict:
+    """Test the configured provider with a minimal real call.
+
+    Unlike :func:`complete`, this never falls back to the null provider and
+    never hides an exception. The Settings UI needs the truth: a wrong key
+    must read as a failure, not as templated text.
+
+    Returns a plain dict so the route can pass it through without a second
+    schema: ``ok``, ``provider``, ``model``, ``latency_ms``, ``error``.
+    """
+    import time as _time
+
+    p = provider or _provider()
+    resolved_model = model or _model(p)
+    started = _time.monotonic()
+
+    if p == "null":
+        return {
+            "ok": False,
+            "provider": p,
+            "model": resolved_model,
+            "latency_ms": 0,
+            "error": "No provider configured (null provider).",
+        }
+
+    if p != "ollama" and not _api_key(p):
+        return {
+            "ok": False,
+            "provider": p,
+            "model": resolved_model,
+            "latency_ms": 0,
+            "error": f"No API key stored for provider '{p}'.",
+        }
+
+    callers = {
+        "anthropic": _anthropic_complete,
+        "openai": _openai_complete,
+        "openrouter": _openrouter_complete,
+        "ollama": _ollama_complete,
+    }
+    caller = callers.get(p)
+    if caller is None:
+        return {
+            "ok": False,
+            "provider": p,
+            "model": resolved_model,
+            "latency_ms": 0,
+            "error": f"Unknown provider '{p}'.",
+        }
+
+    try:
+        text = caller(
+            "Reply with the single word pong.",
+            "ping",
+            temperature=0.0,
+            model=resolved_model,
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "provider": p,
+            "model": resolved_model,
+            "latency_ms": int((_time.monotonic() - started) * 1000),
+            "error": f"{type(exc).__name__}: {str(exc)[:400]}",
+        }
+
+    return {
+        "ok": True,
+        "provider": p,
+        "model": resolved_model,
+        "latency_ms": int((_time.monotonic() - started) * 1000),
+        "error": None,
+        "sample": (text or "").strip()[:80],
+    }
+
+
 def _anthropic_complete(
     system: str, user: str, temperature: float, model: str | None = None
 ) -> str:
