@@ -34,7 +34,7 @@ from sqlalchemy.pool import StaticPool
 import app.database
 import app.models  # noqa: F401  # populate Base.metadata for create_all
 from app.database import Base
-from app.models import Project, User, UserRole
+from app.models import AuditLog, Project, User, UserRole
 from app.mcp import server as mcp_server
 
 
@@ -116,3 +116,26 @@ async def test_staticpool_shares_data_with_new_session(mcp_db, mcp_ctx):
 
     assert project is not None
     assert project.id == mcp_ctx.id
+
+
+def test_confirm_required_payload():
+    """A confirm-required write without confirm gets a rejection payload."""
+    result = mcp_server._confirm_required("delete_project")
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+    assert '"tool": "delete_project"' in payload
+
+
+async def test_audit_writes_row(mcp_ctx):
+    """_audit persists exactly one MCP audit row via the shared session."""
+    await mcp_server._audit(
+        "test_alert", "alert", "abc-123", {"key": "x"}
+    )
+
+    async with app.database.async_session() as db:
+        result = await db.execute(select(AuditLog).where(AuditLog.method == "MCP"))
+        rows = result.scalars().all()
+
+    assert len(rows) == 1
+    assert rows[0].path == "mcp/test_alert"
+    assert rows[0].user_email == "mcp@test.local"

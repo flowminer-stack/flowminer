@@ -263,6 +263,43 @@ def _parse_uuid(raw: Any) -> UUID:
         raise ValueError(f"event_log_id must be a UUID, got {raw!r}") from e
 
 
+def _confirm_required(tool_name: str) -> list[TextContent]:
+    """Rejection payload for a confirm-required write that got no confirm."""
+    return _text(
+        {
+            "error": (
+                "This action is irreversible or sends external traffic. "
+                "Pass confirm=true to proceed."
+            ),
+            "requires_confirm": True,
+            "tool": tool_name,
+        }
+    )
+
+
+async def _audit(
+    tool_name: str,
+    resource_type: str | None,
+    resource_id: str | None,
+    payload_snapshot: Any,
+    status_code: int = 200,
+) -> None:
+    """Persist one audit entry for an MCP write. Never raises."""
+    from app.services.infra.audit import _persist_audit_entry
+
+    await _persist_audit_entry(
+        user_id=_ctx.user.id if _ctx.user else None,
+        ip=None,
+        user_agent="flowminer-mcp",
+        method="MCP",
+        path=f"mcp/{tool_name}",
+        status_code=status_code,
+        resource_type=resource_type,
+        resource_id=str(resource_id) if resource_id else None,
+        payload_snapshot=payload_snapshot,
+    )
+
+
 async def _load_df(event_log_id: UUID):
     """Load the (event_log, df) pair using the same guarded path the
     REST API uses. Raises if the user can't access the log."""
