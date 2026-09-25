@@ -729,3 +729,425 @@ async def test_sync_connector_ok(mcp_ctx, tmp_path, monkeypatch):
     assert len(rows) == 1
     assert rows[0].case_id_column == "case"
     assert str(rows[0].id) in payload
+
+
+# ── Alerts / Tasks tools ─────────────────────────────────────────────
+
+
+async def _make_event_log(mcp_ctx):
+    from app.models import EventLog
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Alert Log", project_id=mcp_ctx.id,
+            case_id_column="c", activity_column="a", timestamp_column="t",
+        )
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        return el.id
+
+
+async def _make_alert(mcp_ctx, event_log_id=None):
+    from app.models import Alert, AlertCondition, NotificationChannel
+
+    if event_log_id is None:
+        event_log_id = await _make_event_log(mcp_ctx)
+    async with app.database.async_session() as db:
+        alert = Alert(
+            project_id=mcp_ctx.id,
+            event_log_id=event_log_id,
+            name="High Duration",
+            metric="avg_case_duration",
+            condition=AlertCondition.gt,
+            threshold=100.0,
+            notification_channel=NotificationChannel.email,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(alert)
+        await db.commit()
+        await db.refresh(alert)
+        return alert.id
+
+
+async def test_create_alert_ok(mcp_ctx):
+    """create_alert persists a new alert on the user's event log."""
+    from app.models import Alert
+
+    el_id = await _make_event_log(mcp_ctx)
+    result = await mcp_server._tool_create_alert(
+        {"project_id": str(mcp_ctx.id), "event_log_id": str(el_id),
+         "name": "CPU High", "metric": "bottleneck_count",
+         "condition": "gt", "threshold": 3}
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"name": "CPU High"' in payload
+
+    async with app.database.async_session() as db:
+        rows = (await db.execute(select(Alert))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].name == "CPU High"
+    assert rows[0].condition.value == "gt"
+    assert rows[0].threshold == 3.0
+    assert rows[0].is_active is True
+    assert str(rows[0].id) in payload
+
+
+async def test_create_alert_missing_event_log(mcp_ctx):
+    """create_alert fails when the event log does not exist."""
+    with pytest.raises(ValueError):
+        await mcp_server._tool_create_alert(
+            {"project_id": str(mcp_ctx.id), "event_log_id": str(uuid.uuid4()),
+             "name": "X", "metric": "m", "condition": "gt", "threshold": 1}
+        )
+
+
+async def test_update_alert(mcp_ctx):
+    """update_alert changes the fields the PATCH route accepts."""
+    from app.models import Alert
+
+    alert_id = await _make_alert(mcp_ctx)
+    result = await mcp_server._tool_update_alert(
+        {"alert_id": str(alert_id), "threshold": 250.0, "is_active": False}
+    )
+    payload = result[0].text
+    assert '"updated": true' in payload
+    assert '"is_active": false' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Alert, alert_id)
+    assert row.threshold == 250.0
+    assert row.is_active is False
+
+
+async def test_delete_alert_requires_confirm(mcp_ctx):
+    """delete_alert without confirm is rejected and the alert survives."""
+    from app.models import Alert
+
+    alert_id = await _make_alert(mcp_ctx)
+    result = await mcp_server._tool_delete_alert({"alert_id": str(alert_id)})
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Alert, alert_id)
+    assert row is not None
+
+
+async def test_delete_alert_with_confirm(mcp_ctx):
+    """delete_alert with confirm removes the alert."""
+    from app.models import Alert
+
+    alert_id = await _make_alert(mcp_ctx)
+    result = await mcp_server._tool_delete_alert(
+        {"alert_id": str(alert_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"deleted": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Alert, alert_id)
+    assert row is None
+
+
+async def test_delete_alert_foreign_denied(mcp_ctx):
+    """An analyst cannot delete an alert on a foreign user's project."""
+    from app.models import Alert, AlertCondition, NotificationChannel, Project, User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(), email="foreign-alert@test.local",
+            password_hash="$2b$12$xxxx", full_name="Foreign Alert",
+            role=UserRole.analyst, is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign Alert Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        alert = Alert(
+            project_id=foreign_project.id,
+            event_log_id=await _make_event_log(mcp_ctx),
+            name="Foreign Alert",
+            metric="m",
+            condition=AlertCondition.gt,
+            threshold=1.0,
+            notification_channel=NotificationChannel.email,
+            created_by=foreign.id,
+        )
+        db.add(alert)
+        await db.commit()
+        await db.refresh(alert)
+        alert_id = alert.id
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp_server._tool_delete_alert(
+            {"alert_id": str(alert_id), "confirm": True}
+        )
+    assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)
+
+
+async def test_test_alert_requires_confirm(mcp_ctx):
+    """test_alert without confirm sends nothing and is rejected."""
+    alert_id = await _make_alert(mcp_ctx)
+    result = await mcp_server._tool_test_alert({"alert_id": str(alert_id)})
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+
+
+async def test_test_alert_ok(mcp_ctx, tmp_path, monkeypatch):
+    """test_alert with confirm runs the (mocked) evaluation and delivery."""
+    import pandas as pd
+
+    from app.models import Alert, AlertCondition, EventLog, NotificationChannel
+
+    log_file = tmp_path / "alert.csv"
+    log_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Alert Log", project_id=mcp_ctx.id, file_path=str(log_file),
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.flush()
+        alert = Alert(
+            project_id=mcp_ctx.id, event_log_id=el.id, name="High Duration",
+            metric="avg_case_duration", condition=AlertCondition.gt,
+            threshold=100.0,
+            notification_channel=NotificationChannel.webhook,
+            webhook_url="https://example.invalid/hook",
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(alert)
+        await db.commit()
+        await db.refresh(alert)
+        alert_id = alert.id
+
+    sent = []
+
+    def _fake_load(**kwargs):
+        return pd.DataFrame({"case": [1], "activity": ["A"], "timestamp": ["2024-01-01"]})
+
+    def _fake_evaluate(self, alert, df):
+        return {"current_value": 200.0, "message": "avg duration above threshold"}
+
+    def _fake_send(self, alert, result):
+        sent.append(result)
+
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.load_event_log", _fake_load
+    )
+    monkeypatch.setattr(
+        "app.services.alert_evaluator.AlertEvaluator.evaluate", _fake_evaluate
+    )
+    monkeypatch.setattr(
+        "app.services.infra.notifier.Notifier.send", _fake_send
+    )
+
+    result = await mcp_server._tool_test_alert(
+        {"alert_id": str(alert_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"success": true' in payload
+    assert '"channel": "webhook"' in payload
+    assert len(sent) == 1
+    assert sent[0]["current_value"] == 200.0
+
+
+async def test_test_alert_not_ready(mcp_ctx, tmp_path, monkeypatch):
+    """test_alert reports an honest failure when the channel is misconfigured."""
+    import pandas as pd
+
+    from app.models import Alert, AlertCondition, EventLog, NotificationChannel
+
+    log_file = tmp_path / "alert2.csv"
+    log_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Alert Log", project_id=mcp_ctx.id, file_path=str(log_file),
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.flush()
+        alert = Alert(
+            project_id=mcp_ctx.id, event_log_id=el.id, name="No URL",
+            metric="m", condition=AlertCondition.gt, threshold=1.0,
+            notification_channel=NotificationChannel.webhook,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(alert)
+        await db.commit()
+        await db.refresh(alert)
+        alert_id = alert.id
+
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.load_event_log",
+        lambda **kwargs: pd.DataFrame(),
+    )
+    monkeypatch.setattr(
+        "app.services.alert_evaluator.AlertEvaluator.evaluate",
+        lambda self, alert, df: {"current_value": 1.0},
+    )
+
+    result = await mcp_server._tool_test_alert(
+        {"alert_id": str(alert_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"success": false' in payload
+
+
+async def test_create_task_ok(mcp_ctx):
+    """create_task persists a new task in the user's project."""
+    from app.models import Task
+
+    result = await mcp_server._tool_create_task(
+        {"project_id": str(mcp_ctx.id), "title": "Review SLA breach"}
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"Review SLA breach"' in payload
+
+    async with app.database.async_session() as db:
+        rows = (await db.execute(select(Task))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].title == "Review SLA breach"
+    assert rows[0].priority == "medium"
+    assert rows[0].status == "open"
+    assert str(rows[0].id) in payload
+
+
+async def test_create_task_missing_title(mcp_ctx):
+    """create_task without a title raises ValueError."""
+    with pytest.raises(ValueError):
+        await mcp_server._tool_create_task({"project_id": str(mcp_ctx.id)})
+
+
+async def test_update_task(mcp_ctx):
+    """update_task flips status and resolves the task."""
+    from app.models import Task
+
+    async with app.database.async_session() as db:
+        task = Task(
+            project_id=mcp_ctx.id, title="Follow up", priority="high",
+            status="open", created_by=mcp_ctx.created_by,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        task_id = task.id
+
+    result = await mcp_server._tool_update_task(
+        {"task_id": str(task_id), "status": "resolved"}
+    )
+    payload = result[0].text
+    assert '"updated": true' in payload
+    assert '"status": "resolved"' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Task, task_id)
+    assert row.status == "resolved"
+    assert row.resolved_at is not None
+
+
+async def test_update_task_invalid_status(mcp_ctx):
+    """update_task rejects an unknown status."""
+    from app.models import Task
+
+    async with app.database.async_session() as db:
+        task = Task(
+            project_id=mcp_ctx.id, title="T", priority="medium",
+            status="open", created_by=mcp_ctx.created_by,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        task_id = task.id
+
+    with pytest.raises(ValueError):
+        await mcp_server._tool_update_task(
+            {"task_id": str(task_id), "status": "nonsense"}
+        )
+
+
+async def test_delete_task_requires_confirm(mcp_ctx):
+    """delete_task without confirm is rejected and the task survives."""
+    from app.models import Task
+
+    async with app.database.async_session() as db:
+        task = Task(
+            project_id=mcp_ctx.id, title="T", priority="medium",
+            status="open", created_by=mcp_ctx.created_by,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        task_id = task.id
+
+    result = await mcp_server._tool_delete_task({"task_id": str(task_id)})
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Task, task_id)
+    assert row is not None
+
+
+async def test_delete_task_with_confirm(mcp_ctx):
+    """delete_task with confirm removes the task."""
+    from app.models import Task
+
+    async with app.database.async_session() as db:
+        task = Task(
+            project_id=mcp_ctx.id, title="T", priority="medium",
+            status="open", created_by=mcp_ctx.created_by,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        task_id = task.id
+
+    result = await mcp_server._tool_delete_task(
+        {"task_id": str(task_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"deleted": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Task, task_id)
+    assert row is None
+
+
+async def test_delete_task_foreign_denied(mcp_ctx):
+    """An analyst cannot delete a task on a foreign user's project."""
+    from app.models import Project, Task, User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(), email="foreign-task@test.local",
+            password_hash="$2b$12$xxxx", full_name="Foreign Task",
+            role=UserRole.analyst, is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign Task Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        task = Task(
+            project_id=foreign_project.id, title="Foreign Task",
+            priority="medium", status="open", created_by=foreign.id,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        task_id = task.id
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp_server._tool_delete_task(
+            {"task_id": str(task_id), "confirm": True}
+        )
+    assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)

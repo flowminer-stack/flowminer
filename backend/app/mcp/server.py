@@ -527,6 +527,158 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["connector_id"],
         },
     ),
+    Tool(
+        name="create_alert",
+        description=(
+            "Create a new alert on a project/event log. Reversible, no "
+            "confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "event_log_id": {"type": "string"},
+                "name": {"type": "string"},
+                "metric": {"type": "string"},
+                "condition": {
+                    "type": "string",
+                    "description": "One of: gt, lt, eq, gte, lte.",
+                },
+                "threshold": {"type": "number"},
+                "notification_channel": {
+                    "type": "string",
+                    "description": "One of: email, webhook, slack, teams, in_app. Default email.",
+                },
+                "webhook_url": {"type": "string"},
+                "email_recipients": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["project_id", "event_log_id", "name", "metric", "condition", "threshold"],
+        },
+    ),
+    Tool(
+        name="update_alert",
+        description=(
+            "Update an alert's configuration. Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "alert_id": {"type": "string"},
+                "name": {"type": "string"},
+                "metric": {"type": "string"},
+                "condition": {"type": "string"},
+                "threshold": {"type": "number"},
+                "is_active": {"type": "boolean"},
+                "notification_channel": {"type": "string"},
+                "webhook_url": {"type": "string"},
+                "email_recipients": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["alert_id"],
+        },
+    ),
+    Tool(
+        name="delete_alert",
+        description=(
+            "Permanently delete an alert. Irreversible, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "alert_id": {"type": "string"},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm deletion.",
+                },
+            },
+            "required": ["alert_id"],
+        },
+    ),
+    Tool(
+        name="test_alert",
+        description=(
+            "Send a test notification through the alert's configured channel. "
+            "Sends external traffic, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "alert_id": {"type": "string"},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm sending.",
+                },
+            },
+            "required": ["alert_id"],
+        },
+    ),
+    Tool(
+        name="create_task",
+        description=(
+            "Create a new task in the user's inbox. Reversible, no confirm "
+            "needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "event_log_id": {"type": "string"},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "priority": {
+                    "type": "string",
+                    "description": "One of: low, medium, high, urgent. Default medium.",
+                },
+                "assignee_id": {"type": "string"},
+            },
+            "required": ["project_id", "title"],
+        },
+    ),
+    Tool(
+        name="update_task",
+        description=(
+            "Update a task's title, status, priority, assignee, description "
+            "or snoozed_until. Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "priority": {"type": "string"},
+                "status": {
+                    "type": "string",
+                    "description": "One of: open, in_progress, snoozed, closed, resolved.",
+                },
+                "assignee_id": {"type": "string"},
+                "snoozed_until": {"type": "string"},
+            },
+            "required": ["task_id"],
+        },
+    ),
+    Tool(
+        name="delete_task",
+        description=(
+            "Permanently delete a task. Irreversible, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm deletion.",
+                },
+            },
+            "required": ["task_id"],
+        },
+    ),
 ]
 
 
@@ -1308,6 +1460,355 @@ async def _tool_sync_connector(args: dict) -> list[TextContent]:
         )
 
 
+async def _tool_create_alert(args: dict) -> list[TextContent]:
+    from sqlalchemy import select
+
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Alert, AlertCondition, EventLog, NotificationChannel
+
+    project_id = _parse_uuid(args["project_id"])
+    event_log_id = _parse_uuid(args["event_log_id"])
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ValueError("name must be a non-empty string")
+    metric = str(args.get("metric") or "").strip()
+    if not metric:
+        raise ValueError("metric must be a non-empty string")
+
+    try:
+        condition = AlertCondition(args["condition"])
+    except (KeyError, ValueError):
+        raise ValueError("condition must be one of: gt, lt, eq, gte, lte")
+    threshold = float(args["threshold"])
+    channel_raw = str(args.get("notification_channel") or "email")
+    try:
+        channel = NotificationChannel(channel_raw)
+    except ValueError:
+        raise ValueError(
+            "notification_channel must be one of: email, webhook, slack, teams, in_app"
+        )
+
+    async with async_session() as db:
+        await assert_project_access(project_id, db, _ctx.user)
+        el_result = await db.execute(select(EventLog).where(EventLog.id == event_log_id))
+        if el_result.scalar_one_or_none() is None:
+            raise ValueError("Event log not found")
+        alert = Alert(
+            project_id=project_id,
+            event_log_id=event_log_id,
+            name=name,
+            metric=metric,
+            condition=condition,
+            threshold=threshold,
+            notification_channel=channel,
+            webhook_url=args.get("webhook_url"),
+            email_recipients=args.get("email_recipients") or [],
+            created_by=_ctx.user.id,
+        )
+        db.add(alert)
+        await db.commit()
+        await db.refresh(alert)
+        await _audit(
+            "create_alert",
+            "alert",
+            alert.id,
+            {"name": alert.name, "project_id": str(project_id)},
+        )
+        return _text(
+            {
+                "created": True,
+                "alert_id": str(alert.id),
+                "name": alert.name,
+                "metric": alert.metric,
+                "condition": alert.condition.value,
+                "threshold": alert.threshold,
+                "notification_channel": alert.notification_channel.value,
+                "is_active": alert.is_active,
+            }
+        )
+
+
+async def _tool_update_alert(args: dict) -> list[TextContent]:
+    from sqlalchemy import select
+
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Alert, AlertCondition, NotificationChannel
+
+    alert_id = _parse_uuid(args["alert_id"])
+    async with async_session() as db:
+        result = await db.execute(select(Alert).where(Alert.id == alert_id))
+        alert = result.scalar_one_or_none()
+        if alert is None:
+            raise ValueError("Alert not found")
+        await assert_project_access(alert.project_id, db, _ctx.user)
+
+        changed: dict = {}
+        if args.get("name") is not None:
+            alert.name = str(args["name"]).strip()
+            changed["name"] = alert.name
+        if args.get("metric") is not None:
+            alert.metric = str(args["metric"]).strip()
+            changed["metric"] = alert.metric
+        if args.get("condition") is not None:
+            try:
+                alert.condition = AlertCondition(args["condition"])
+            except ValueError:
+                raise ValueError("Invalid condition, must be one of: gt, lt, eq, gte, lte")
+            changed["condition"] = alert.condition.value
+        if args.get("threshold") is not None:
+            alert.threshold = float(args["threshold"])
+            changed["threshold"] = alert.threshold
+        if args.get("is_active") is not None:
+            alert.is_active = bool(args["is_active"])
+            changed["is_active"] = alert.is_active
+        if args.get("notification_channel") is not None:
+            try:
+                alert.notification_channel = NotificationChannel(args["notification_channel"])
+            except ValueError:
+                raise ValueError(
+                    "notification_channel must be one of: email, webhook, slack, teams, in_app"
+                )
+            changed["notification_channel"] = alert.notification_channel.value
+        if args.get("webhook_url") is not None:
+            alert.webhook_url = args["webhook_url"]
+            changed["webhook_url"] = alert.webhook_url
+        if args.get("email_recipients") is not None:
+            alert.email_recipients = args["email_recipients"]
+            changed["email_recipients"] = alert.email_recipients
+
+        await db.commit()
+        await _audit("update_alert", "alert", alert.id, changed)
+        return _text(
+            {"updated": True, "alert_id": str(alert.id), "changed": changed}
+        )
+
+
+async def _tool_delete_alert(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("delete_alert")
+    from sqlalchemy import select
+
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Alert
+
+    alert_id = _parse_uuid(args["alert_id"])
+    async with async_session() as db:
+        result = await db.execute(select(Alert).where(Alert.id == alert_id))
+        alert = result.scalar_one_or_none()
+        if alert is None:
+            raise ValueError("Alert not found")
+        await assert_project_access(alert.project_id, db, _ctx.user)
+        await db.delete(alert)
+        await db.commit()
+        await _audit("delete_alert", "alert", alert_id, {"id": str(alert_id)})
+        return _text({"deleted": True, "alert_id": str(alert_id)})
+
+
+async def _tool_test_alert(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("test_alert")
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.api.alerts import (
+        _channel_value,
+        _check_channel_ready,
+        alert_evaluator,
+        notifier,
+    )
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Alert, EventLog
+    from app.services.mining_engine import mining_engine
+
+    alert_id = _parse_uuid(args["alert_id"])
+    async with async_session() as db:
+        result = await db.execute(select(Alert).where(Alert.id == alert_id))
+        alert = result.scalar_one_or_none()
+        if alert is None:
+            raise ValueError("Alert not found")
+        await assert_project_access(alert.project_id, db, _ctx.user)
+        el_result = await db.execute(
+            select(EventLog).where(EventLog.id == alert.event_log_id)
+        )
+        event_log = el_result.scalar_one_or_none()
+
+    if event_log is None:
+        raise ValueError("Associated event log not found")
+    if not event_log.case_id_column:
+        raise ValueError("Event log column mapping not set")
+    if not event_log.file_path:
+        raise ValueError("Event log file not found")
+
+    try:
+        df = mining_engine.load_event_log(
+            file_path=event_log.file_path,
+            case_id_col=event_log.case_id_column,
+            activity_col=event_log.activity_column,
+            timestamp_col=event_log.timestamp_column,
+            resource_col=event_log.resource_column,
+            cost_col=event_log.cost_column,
+        )
+        evaluation = alert_evaluator.evaluate(alert, df)
+    except ValueError as e:
+        raise ValueError(str(e))
+    except Exception as e:
+        raise ValueError(f"Alert evaluation failed: {e}")
+
+    channel = _channel_value(alert)
+    ready, reason = _check_channel_ready(alert)
+    if not ready:
+        await _audit("test_alert", "alert", alert.id, {"success": False})
+        return _text(
+            {"success": False, "message": reason or "Notification could not be delivered."}
+        )
+
+    test_result = {
+        "triggered": True,
+        "current_value": evaluation.get("current_value", 0.0),
+        "message": (
+            f'This is a TEST notification from FlowMiner for alert "{alert.name}". '
+            f"{evaluation.get('message', '')}"
+        ).strip(),
+    }
+
+    try:
+        await asyncio.to_thread(notifier.send, alert, test_result)
+    except Exception as e:
+        await _audit("test_alert", "alert", alert.id, {"success": False})
+        return _text(
+            {"success": False, "message": f"Test notification delivery failed: {e}"}
+        )
+
+    if channel == "in_app":
+        message = (
+            f'Test ready: the in-app alert "{alert.name}" will surface here '
+            "when its condition is met."
+        )
+    else:
+        message = f'Test notification sent via {channel} for "{alert.name}".'
+
+    await _audit("test_alert", "alert", alert.id, {"success": True, "channel": channel})
+    return _text({"success": True, "message": message, "channel": channel})
+
+
+async def _tool_create_task(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import TASK_PRIORITIES, Task
+
+    title = str(args.get("title") or "").strip()
+    if not title:
+        raise ValueError("title must be a non-empty string")
+    project_id = _parse_uuid(args["project_id"])
+    priority = str(args.get("priority") or "medium")
+    if priority not in TASK_PRIORITIES:
+        raise ValueError(f"priority must be one of: {', '.join(TASK_PRIORITIES)}")
+
+    async with async_session() as db:
+        await assert_project_access(project_id, db, _ctx.user)
+        task = Task(
+            project_id=project_id,
+            event_log_id=(
+                _parse_uuid(args["event_log_id"]) if args.get("event_log_id") else None
+            ),
+            title=title,
+            description=args.get("description"),
+            priority=priority,
+            assignee_id=(
+                _parse_uuid(args["assignee_id"]) if args.get("assignee_id") else None
+            ),
+            created_by=_ctx.user.id,
+        )
+        db.add(task)
+        await db.commit()
+        await db.refresh(task)
+        await _audit(
+            "create_task",
+            "task",
+            task.id,
+            {"title": task.title, "project_id": str(project_id)},
+        )
+        return _text(
+            {"created": True, "task_id": str(task.id), "title": task.title}
+        )
+
+
+async def _tool_update_task(args: dict) -> list[TextContent]:
+    from app.models import TASK_PRIORITIES, TASK_STATUSES
+    from datetime import datetime, timezone
+
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Task
+
+    task_id = _parse_uuid(args["task_id"])
+    async with async_session() as db:
+        task = await db.get(Task, task_id)
+        if task is None:
+            raise ValueError("Task not found")
+        await assert_project_access(task.project_id, db, _ctx.user)
+
+        changed: dict = {}
+        if args.get("title") is not None:
+            title = str(args["title"]).strip()
+            if not title:
+                raise ValueError("title must be a non-empty string")
+            task.title = title
+            changed["title"] = task.title
+        if args.get("description") is not None:
+            task.description = args["description"]
+            changed["description"] = task.description
+        if args.get("priority") is not None:
+            if args["priority"] not in TASK_PRIORITIES:
+                raise ValueError(f"priority must be one of: {', '.join(TASK_PRIORITIES)}")
+            task.priority = args["priority"]
+            changed["priority"] = task.priority
+        if args.get("status") is not None:
+            if args["status"] not in TASK_STATUSES:
+                raise ValueError(f"status must be one of: {', '.join(TASK_STATUSES)}")
+            old = task.status
+            task.status = args["status"]
+            if task.status in ("resolved", "closed") and old not in ("resolved", "closed"):
+                task.resolved_at = datetime.now(timezone.utc)
+            elif task.status not in ("resolved", "closed"):
+                task.resolved_at = None
+            changed["status"] = task.status
+        if args.get("assignee_id") is not None:
+            task.assignee_id = _parse_uuid(args["assignee_id"])
+            changed["assignee_id"] = str(task.assignee_id)
+        if args.get("snoozed_until") is not None:
+            task.snoozed_until = datetime.fromisoformat(args["snoozed_until"])
+            changed["snoozed_until"] = str(task.snoozed_until)
+
+        await db.commit()
+        await _audit("update_task", "task", task.id, changed)
+        return _text({"updated": True, "task_id": str(task.id), "changed": changed})
+
+
+async def _tool_delete_task(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("delete_task")
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Task
+
+    task_id = _parse_uuid(args["task_id"])
+    async with async_session() as db:
+        task = await db.get(Task, task_id)
+        if task is None:
+            raise ValueError("Task not found")
+        await assert_project_access(task.project_id, db, _ctx.user)
+        await db.delete(task)
+        await db.commit()
+        await _audit("delete_task", "task", task_id, {"id": str(task_id)})
+        return _text({"deleted": True, "task_id": str(task_id)})
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -1331,6 +1832,13 @@ _DISPATCH = {
     "send_scheduled_report": _tool_send_scheduled_report,
     "run_etl_pipeline": _tool_run_etl_pipeline,
     "sync_connector": _tool_sync_connector,
+    "create_alert": _tool_create_alert,
+    "update_alert": _tool_update_alert,
+    "delete_alert": _tool_delete_alert,
+    "test_alert": _tool_test_alert,
+    "create_task": _tool_create_task,
+    "update_task": _tool_update_task,
+    "delete_task": _tool_delete_task,
 }
 
 
