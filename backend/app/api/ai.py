@@ -663,7 +663,7 @@ async def ai_system_chat(
                 ):
                     k = ev.get("kind")
                     if k == "text":
-                        yield json.dumps({"type": "chunk", "text": ev["text"]}) + "\n"
+                        yield json.dumps({"type": "chunk", "text": ev.get("text", "")}) + "\n"
                     elif k == "tool_start":
                         yield json.dumps({"type": "tool_start", "id": ev.get("id"),
                                           "name": ev.get("name"), "args": ev.get("args") or {}}) + "\n"
@@ -671,7 +671,7 @@ async def ai_system_chat(
                         res = ev.get("result") or {}
                         if res.get("error"):
                             yield json.dumps({"type": "warning",
-                                              "message": res.get("summary", "Tool-Fehler")}) + "\n"
+                                              "message": res.get("summary") or "Tool-Fehler"}) + "\n"
                         yield json.dumps({"type": "tool_result", "id": ev.get("id"),
                                           "name": ev.get("name"), "result": res}, default=str) + "\n"
                     elif k == "tool_warning":
