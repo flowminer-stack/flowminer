@@ -215,6 +215,7 @@ async def test_create_project_ok(mcp_ctx):
     payload = result[0].text
     assert '"created": true' in payload
     assert '"name": "New"' in payload
+    assert '"project_id"' in payload
 
     async with app.database.async_session() as db:
         row = (

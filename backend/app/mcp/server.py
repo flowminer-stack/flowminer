@@ -1078,7 +1078,7 @@ async def _tool_create_project(args: dict) -> list[TextContent]:
         await db.commit()
         await db.refresh(project)
         await _audit("create_project", "project", project.id, {"name": project.name})
-        return _text({"created": True, "id": str(project.id), "name": project.name})
+        return _text({"created": True, "project_id": str(project.id), "name": project.name})
 
 
 async def _tool_rename_project(args: dict) -> list[TextContent]:
