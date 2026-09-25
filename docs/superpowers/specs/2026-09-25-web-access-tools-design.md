@@ -49,7 +49,9 @@ POST /ai/system-chat        # bestehend, bekommt Tool-Loop
 
 Kein neuer Endpoint. `web_search`/`fetch_web` laufen als Tools durch `stream_with_tools`.
 
-Aktueller Stand (zu ändern): `ai_system_chat` (ai.py:598) nutzt `llm.stream(_SYSTEM_CHAT_PROMPT, ...)` direkt, ohne Tool-Loop. `SystemChatRequest` hat kein `use_tools`-Feld. Die Änderung führt den Tool-Loop wie in `/ai/chat` ein: `SystemChatRequest` um `use_tools: bool = True` erweitern, und im Stream-Pfad `stream_with_tools` resp. `call_with_tools` mit `_TOOL_SYSTEM_PROMPT` (bzw. einem system-Chit-Chat-Pendant mit Web-Tools) verwenden. Envelope, Handling, vorhandene Handler bleiben.
+Aktueller Stand (zu ändern): `ai_system_chat` (ai.py:606) nutzt `llm.stream(_SYSTEM_CHAT_PROMPT, ...)` direkt, ohne Tool-Loop. `SystemChatRequest` hat kein `use_tools`-Feld. Die Änderung führt den Tool-Loop wie in `/ai/chat` ein: `SystemChatRequest` um `use_tools: bool = True` erweitern, und im Stream-Pfad `stream_with_tools` mit `_TOOL_SYSTEM_PROMPT` (bzw. einem system-Chat-Pendant mit Web-Tools) verwenden. Envelope und Handler bleiben. Eindeutig: Stream-Pfad nutzt NUR `stream_with_tools`; Non-Stream-Pfad nutzt `llm.complete`, nicht `call_with_tools` (Anthropic-Format-Bruch).
+
+**Tool-Integration (verbindlich, aus Code-Review):** Web-Tools NICHT über `_RUNNERS`/`run_tool` routen, weil `run_tool(name, args, df)` zwingend `runner(df, args)` aufruft und alle 7 bestehenden Runner an ein Event-Log-`df` gekoppelt sind; bei `df is None` (OCEL) greift `_tool_runner`-Closure mit "Tool unavailable", und system-chat hat nie ein `df`. Stattdessen: df-freie Runner-Funktionen `web_search(args) -> {data, render, summary}` und `fetch_web(args) -> {data, render, summary}` bauen (Signatur ohne `df`), `CHAT_TOOL_SCHEMAS` erweitern, und in `/ai/system-chat` eine Closure `tool_runner(name, args)` ohne df an `stream_with_tools` übergeben (Signatur akzeptiert `stream_with_tools(system, user, tools, tool_runner, ...)`, siehe llm.py:1041). Der `df`-gebundene `ai_chat`-Pfad bleibt unverändert.
 
 ### Chat-Endpoint (Frage/Antwort), Ablauf
 
@@ -76,9 +78,9 @@ Aktueller Stand (zu ändern): `ai_system_chat` (ai.py:598) nutzt `llm.stream(_SY
 
 ## SSRF-Schutz (fetch_web)
 
-- Nur http/https-Schema.
-- DNS-Auflösung prüfen: `ipaddress.is_private` für Ziel-IP (IPv4 + IPv6), Blockade privater/loopback/metadata-Adressen.
-- Redirects auf private IPs abbricht (prüft nach jeder Hop-Ebene).
+- **Wiederverwendung, kein Neubau:** `backend/app/services/infra/url_guard.py` bietet bereits `validate_public_url(url, *, allow_schemes=...)` (Zeile 83). Es deckt exakt die geforderte Abdeckung ab: `ipaddress.is_private` (IPv4+IPv6), IMDS 169.254.169.254, Loopback, integer-Hostnamen. `fetch_web` ruft `validate_public_url(url)` auf, bevor abgerufen wird.
+- HTTP-Aufruf mit `follow_redirects=False` (url_guard.py:16 weist das an): Ziel-URL validieren, dann holen; bei Redirect die neue URL erneut durch `validate_public_url` prüfen oder Redirect nicht folgen.
+- Nur http/https-Schema (`allow_schemes={"http", "https"}`).
 - Fehlertext "Zugriff verweigert" für blockierte Ziele, keine internen IPs/URLs im Fehlertext durchsickern.
 
 ## Tool-Details
@@ -109,7 +111,7 @@ Aktueller Stand (zu ändern): `ai_system_chat` (ai.py:598) nutzt `llm.stream(_SY
 - pytest, respx mocks Tavily + httpx-Aufrufe, mock auf llm.stream/call.
 - `test_web_search.py`: Tavily-Response geparst, 429 gemappt, `include_answer` eingebunden.
 - `test_fetch_web.py`: SSRF-Blockade (127.0.0.1, 10.0.0.1, IPv6 ::1, metadata.localhost), Timeout, Größenlimit, HTML-Extraktion.
-- `test_system_chat_tools.py`: `/ai/system-chat` führt Tool-Loop, End-to-End-Render mit mock.
+- `test_system_chat_tools.py`: `/ai/system-chat` führt Tool-Loop, End-to-End mit mock. `stream_with_tools` nutzt `AsyncOpenAI` intern über Lazy-Import, kein einfacher Funktions-Mock: Stattdessen auf Modulebene `llm._provider`/`llm._api_key` mocken bzw. `AsyncOpenAI` stubben, respx für die httpx-Serpapi/tavily-Aufrufe.
 - Shared-Tools unverändert: keine Änderung an bestehenden Chat-Tools.
 
 ## Risiken
@@ -128,9 +130,10 @@ Aktueller Stand (zu ändern): `ai_system_chat` (ai.py:598) nutzt `llm.stream(_SY
 ## Aufgaben für Implementierung
 
 1. DB-Migration: keine benötigt (nur `system_settings`-Schlüssel).
-2. Tool `web_search` in `chat_tools.py` mit `_RUNNERS`-Eintrag, Tavily-Client.
-3. Tool `fetch_web` in `chat_tools.py` mit SSRF-Schutz.
-4. Tool-Loop im `/ai/system-chat` aktivieren (`use_tools=true` überall dort, wo Kontext erlaubt, bzw. per Config-Flag).
-5. Env-/DB-Setting `tavily.api_key`.
-6. Tests `test_web_search.py`, `test_fetch_web.py`, `test_system_chat_tools.py`.
-7. README/Env-Ergänzung: SerpAPI/Tavily-Key nicht, sondern `${TAVILY_API_KEY}`.
+2. Tool `web_search` als df-freier Runner (Signatur ohne df), Tavily-Client mit Authorization-Header.
+3. Tool `fetch_web` als df-freier Runner, SSRF via `validate_public_url` aus `infra/url_guard.py`, `follow_redirects=False`.
+4. `CHAT_TOOL_SCHEMAS` um `web_search` + `fetch_web` erweitern.
+5. `/ai/system-chat`: `use_tools`-Feld, Tool-Loop-Closure ohne df, nur `stream_with_tools` im Stream-Pfad, `complete` im Non-Stream-Pfad.
+6. Env-/DB-Setting `tavily.api_key`.
+7. Tests `test_web_search.py`, `test_fetch_web.py`, `test_system_chat_tools.py`.
+8. README/Env-Ergänzung: `${TAVILY_API_KEY}`, SerpAPI/Tavily-Notiz.
