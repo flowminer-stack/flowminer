@@ -33,9 +33,7 @@ from uuid import UUID
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
-    CallToolRequest,
     CallToolResult,
-    ListToolsRequest,
     ListToolsResult,
     TextContent,
     Tool,
@@ -2038,34 +2036,35 @@ _DISPATCH = {
 
 
 # ── Server wiring ────────────────────────────────────────────────────
+#
+# mcp 2.x constructor-based handler API: `tools/list` returns the
+# registered schemas, `tools/call` dispatches by name into _DISPATCH.
+
+
+async def _handle_list_tools(ctx, params) -> ListToolsResult:
+    return ListToolsResult(tools=_TOOL_SCHEMAS)
+
+
+async def _handle_call_tool(ctx, params) -> CallToolResult:
+    name = params.name
+    arguments = params.arguments or {}
+    handler = _DISPATCH.get(name)
+    if handler is None:
+        raise ValueError(f"Unknown tool: {name}")
+    try:
+        items = await handler(arguments)
+    except Exception as e:
+        logger.exception("tool %s failed", name)
+        items = _text({"error": f"{type(e).__name__}: {str(e)[:240]}"})
+    return CallToolResult(content=items)
 
 
 def _build_server() -> Server:
-    server: Server = Server("flowminer-mcp")
-
-    # mcp 2.x request-handler API. `tools/list` returns the registered
-    # schemas, `tools/call` dispatches by name into _DISPATCH.
-
-    async def _handle_list_tools(request: ListToolsRequest) -> ListToolsResult:
-        return ListToolsResult(tools=_TOOL_SCHEMAS)
-
-    async def _handle_call_tool(request: CallToolRequest) -> CallToolResult:
-        name = request.params.name
-        arguments = request.params.arguments or {}
-        handler = _DISPATCH.get(name)
-        if handler is None:
-            raise ValueError(f"Unknown tool: {name}")
-        try:
-            items = await handler(arguments)
-        except Exception as e:
-            logger.exception("tool %s failed", name)
-            items = _text({"error": f"{type(e).__name__}: {str(e)[:240]}"})
-        return CallToolResult(content=items)
-
-    server.add_request_handler("tools/list", ListToolsRequest, _handle_list_tools)
-    server.add_request_handler("tools/call", CallToolRequest, _handle_call_tool)
-
-    return server
+    return Server(
+        "flowminer-mcp",
+        on_list_tools=_handle_list_tools,
+        on_call_tool=_handle_call_tool,
+    )
 
 
 async def _async_main() -> None:
