@@ -98,6 +98,63 @@ export const ai = {
     }
   },
 
+  /**
+   * Stream a chat response about the whole installation.
+   *
+   * Used when no event log is in scope, so the panel can answer anywhere.
+   * Same wire format and same handler set as `chatStream`, different route
+   * and no `event_log_id` in the body.
+   */
+  systemChatStream: async (
+    question: string,
+    handlers: ChatStreamHandlers,
+  ): Promise<void> => {
+    const token = localStorage.getItem('flowminer_token');
+    const response = await fetch('/api/v1/ai/system-chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ question, stream: true }),
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`Chat request failed: ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let sawAnything = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let msg: ChatStreamMessage;
+        try {
+          msg = JSON.parse(line) as ChatStreamMessage;
+        } catch {
+          continue;
+        }
+        sawAnything = true;
+        if (msg.type === 'chunk' && typeof msg.text === 'string') {
+          handlers.onChunk(msg.text);
+        } else if (msg.type === 'warning') {
+          handlers.onWarning?.(msg.message ?? '');
+        } else if (msg.type === 'error') {
+          throw new Error(msg.message ?? 'Chat stream failed');
+        }
+      }
+    }
+    if (!sawAnything) {
+      throw new Error('Chat stream closed without any content');
+    }
+  },
+
   chat: async (
     eventLogId: string,
     question: string,

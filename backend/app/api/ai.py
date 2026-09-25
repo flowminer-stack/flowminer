@@ -44,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_active_user
 from app.api._mining_deps import _assert_event_log_access, _load_event_log_and_df
 from app.database import get_db
-from app.models import User
+from app.models import EventLog, Project, User, UserRole
 from app.services.ai import llm
 from app.services.mining_engine import mining_engine
 
@@ -274,6 +274,97 @@ async def _build_log_context(
     return "\n".join(lines)
 
 
+def _visible_projects_filter(user: User):
+    """Row level filter for projects, matching app/api/projects.py.
+
+    Admins see everything. Everyone else sees projects they created plus
+    projects owned by their team. Kept as a function so the event log
+    query below can reuse it instead of restating the rule.
+    """
+    from sqlalchemy import or_
+
+    if user.role == UserRole.admin:
+        return None
+    visibility = [Project.created_by == user.id]
+    if user.team_id is not None:
+        visibility.append(Project.team_id == user.team_id)
+    return or_(*visibility)
+
+
+async def _build_system_context(db: AsyncSession, user: User) -> str:
+    """Compact description of the installation for a log free chat turn.
+
+    Covers what a question like "which processes do I have" or "what did
+    the last import do" actually needs: the projects the user can see,
+    their event logs, and the provider state. Bounded to twenty rows per
+    section with the true total stated, so a large installation cannot
+    blow up the prompt.
+
+    Best effort, matching ``_build_log_context``: a failing fetch is
+    logged and dropped rather than raised, so a chat turn still answers
+    when one section is unavailable.
+    """
+    from sqlalchemy import func, select
+
+    lines: list[str] = ["# System context (the whole installation)"]
+    project_filter = _visible_projects_filter(user)
+
+    try:
+        project_query = select(Project)
+        if project_filter is not None:
+            project_query = project_query.where(project_filter)
+
+        total_projects = await db.scalar(
+            select(func.count()).select_from(project_query.subquery())
+        )
+        lines.append(f"Projects visible to this user: {total_projects or 0}")
+
+        projects = (
+            await db.execute(project_query.order_by(Project.name).limit(20))
+        ).scalars().all()
+        if projects:
+            lines.append("Projects:")
+            for p in projects:
+                lines.append(f"  - {p.name} (id {p.id})")
+    except Exception as exc:
+        logger.warning("system context projects failed: %s", exc)
+
+    try:
+        log_query = select(EventLog).join(
+            Project, EventLog.project_id == Project.id
+        )
+        if project_filter is not None:
+            log_query = log_query.where(project_filter)
+
+        total_logs = await db.scalar(
+            select(func.count()).select_from(log_query.subquery())
+        )
+        lines.append(f"Event logs visible to this user: {total_logs or 0}")
+
+        logs = (
+            await db.execute(log_query.order_by(EventLog.created_at.desc()).limit(20))
+        ).scalars().all()
+        if logs:
+            lines.append("Most recent event logs:")
+            for log in logs:
+                lines.append(
+                    f"  - {log.name} (id {log.id}, {log.total_cases or 0} cases, "
+                    f"{log.total_events or 0} events)"
+                )
+    except Exception as exc:
+        logger.warning("system context event logs failed: %s", exc)
+
+    lines.append(
+        f"LLM provider: {llm.current_provider()} (configured: {llm.is_llm_configured()})"
+    )
+    lines.append(
+        "If the user asks about a specific event log, name the log and say which "
+        "one you mean. If the answer needs numbers this context does not carry, "
+        "say what is missing instead of guessing."
+    )
+    return "\n".join(lines)
+
+
 # ─── 1. Chat ──────────────────────────────────────────────────────────────
 
 
@@ -480,6 +571,78 @@ async def ai_chat(
     # as they are generated instead of after the upstream closes.
     return StreamingResponse(
         _gen(),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
+
+
+_SYSTEM_CHAT_PROMPT = (
+    "You are FlowMiner's assistant for the whole installation. The user has "
+    "not opened a specific event log, so answer about the system: which "
+    "projects and event logs exist, what state they are in, and how to use "
+    "the product. Cite the names and ids from the context. If the question "
+    "needs numbers that the context does not carry, say so and name the page "
+    "where the user can find them. Offer one concrete next step.\n\n"
+    "Output format: GitHub-flavoured Markdown. Use **bold** for names and the "
+    "single most important number, `backticks` for identifiers, and bulleted "
+    "lists when listing more than two items. Do NOT use code fences, tables "
+    "or HTML. Skip headings for short answers. Keep answers under ~180 words "
+    "unless the user explicitly asks for a long write-up."
+)
+
+
+class SystemChatRequest(BaseModel):
+    """Chat turn without an event log.
+
+    ``event_log_id`` is deliberately absent: adding it later would let one
+    request mix two subjects, and the caller always knows which it wants.
+    """
+
+    question: str
+    stream: bool = True
+
+
+@router.post("/system-chat")
+async def ai_system_chat(
+    body: SystemChatRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Answer a question about the installation instead of one event log.
+
+    Emits the same newline delimited JSON envelope as ``/chat`` so the
+    panel parses both routes with one code path. No tool loop: the system
+    context is small and is loaded up front.
+    """
+    context = await _build_system_context(db, current_user)
+    user_prompt = (
+        f"Context for the installation the user is asking about:\n\n{context}\n\n"
+        f"User question: {body.question}"
+    )
+    chat_model = llm.model_for("chat")
+
+    if not body.stream:
+        with llm.usage_context(user=current_user, resource_type=None):
+            text = llm.complete(_SYSTEM_CHAT_PROMPT, user_prompt, model=chat_model)
+        return {"answer": text, "llm_configured": llm.is_llm_configured()}
+
+    async def _gen_system():
+        with llm.usage_context(user=current_user, resource_type=None):
+            try:
+                async for chunk in llm.stream(
+                    _SYSTEM_CHAT_PROMPT, user_prompt, model=chat_model
+                ):
+                    yield json.dumps({"type": "chunk", "text": chunk}) + "\n"
+                yield json.dumps({"type": "done"}) + "\n"
+            except Exception as e:
+                logger.exception("ai_system_chat stream failed")
+                yield json.dumps({
+                    "type": "error",
+                    "message": f"{type(e).__name__}: {str(e)[:300]}",
+                }) + "\n"
+
+    return StreamingResponse(
+        _gen_system(),
         media_type="application/x-ndjson",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
