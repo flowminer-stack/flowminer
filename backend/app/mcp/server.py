@@ -487,6 +487,46 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["report_id"],
         },
     ),
+    Tool(
+        name="run_etl_pipeline",
+        description=(
+            "Apply an ETL pipeline to an event log and save the result as "
+            "a new event log. Requires the pipeline_id and the event_log_id "
+            "of the log to transform."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "pipeline_id": {
+                    "type": "string",
+                    "description": "UUID of the ETL pipeline to run.",
+                },
+                "event_log_id": {
+                    "type": "string",
+                    "description": "UUID of the source event log.",
+                },
+            },
+            "required": ["pipeline_id", "event_log_id"],
+        },
+    ),
+    Tool(
+        name="sync_connector",
+        description=(
+            "Manually trigger a data sync for a connector: fetch data from "
+            "its source and create a fresh event log for it. Requires the "
+            "connector_id."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "connector_id": {
+                    "type": "string",
+                    "description": "UUID of the connector to sync.",
+                },
+            },
+            "required": ["connector_id"],
+        },
+    ),
 ]
 
 
@@ -1077,6 +1117,197 @@ async def _tool_send_scheduled_report(args: dict) -> list[TextContent]:
         return _text({"sent": True, "report_id": str(report.id)})
 
 
+async def _tool_run_etl_pipeline(args: dict) -> list[TextContent]:
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from app.api.deps import assert_event_log_access, assert_project_access
+    from app.config import settings
+    from app.database import async_session
+    from app.models import ETLPipeline, EventLog, EventLogStatus, SourceType
+    from app.services.etl_executor import execute_pipeline
+    from app.services.mining_engine import mining_engine
+
+    pipeline_id = _parse_uuid(args["pipeline_id"])
+    event_log_id = _parse_uuid(args["event_log_id"])
+    async with async_session() as db:
+        pipeline = await db.get(ETLPipeline, pipeline_id)
+        if pipeline is None:
+            raise ValueError("Pipeline not found")
+        await assert_project_access(pipeline.project_id, db, _ctx.user)
+        event_log = await assert_event_log_access(event_log_id, db, _ctx.user)
+        if not event_log.file_path:
+            raise ValueError("Event log not found")
+
+        df = mining_engine.load_event_log(
+            file_path=event_log.file_path,
+            case_id_col=event_log.case_id_column,
+            activity_col=event_log.activity_column,
+            timestamp_col=event_log.timestamp_column,
+            resource_col=event_log.resource_column,
+            cost_col=event_log.cost_column,
+        )
+
+        try:
+            transformed = execute_pipeline(df, pipeline.steps or [])
+        except ValueError as e:
+            pipeline.last_run_status = "error"
+            pipeline.last_run_error = str(e)
+            pipeline.last_run_at = datetime.now(timezone.utc)
+            await db.commit()
+            raise ValueError(str(e))
+
+        os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+        output_path = os.path.join(
+            settings.UPLOAD_DIR, f"etl_{uuid4().hex[:8]}.parquet"
+        )
+        transformed.to_parquet(output_path, index=False)
+
+        new_log = EventLog(
+            project_id=event_log.project_id,
+            name=f"{event_log.name} (transformed: {pipeline.name})",
+            file_path=output_path,
+            source_type=SourceType.upload,
+            status=EventLogStatus.ready,
+            case_id_column=event_log.case_id_column,
+            activity_column=event_log.activity_column,
+            timestamp_column=event_log.timestamp_column,
+            resource_column=event_log.resource_column,
+            cost_column=event_log.cost_column,
+            total_cases=(
+                int(transformed[event_log.case_id_column].nunique())
+                if event_log.case_id_column
+                and event_log.case_id_column in transformed.columns
+                else 0
+            ),
+            total_events=len(transformed),
+            total_activities=(
+                int(transformed[event_log.activity_column].nunique())
+                if event_log.activity_column
+                and event_log.activity_column in transformed.columns
+                else 0
+            ),
+        )
+        db.add(new_log)
+
+        pipeline.last_run_at = datetime.now(timezone.utc)
+        pipeline.last_run_rows = len(transformed)
+        pipeline.last_run_status = "success"
+        pipeline.last_run_error = None
+        await db.commit()
+        await db.refresh(new_log)
+        await _audit(
+            "run_etl_pipeline",
+            "pipeline",
+            pipeline.id,
+            {
+                "pipeline_id": str(pipeline.id),
+                "event_log_id": str(event_log_id),
+            },
+        )
+        return _text(
+            {
+                "ran": True,
+                "pipeline_id": str(pipeline.id),
+                "result_event_log_id": str(new_log.id),
+            }
+        )
+
+
+async def _tool_sync_connector(args: dict) -> list[TextContent]:
+    from datetime import datetime, timezone
+
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import (
+        Connector,
+        ConnectorStatus,
+        EventLog,
+        EventLogStatus,
+        SourceType,
+    )
+    from app.services.connectors import get_connector_class
+    from app.services.connectors.incremental import compute_since, next_sync_state
+    from app.services.infra.secret_box import decrypt_connector_config
+
+    connector_id = _parse_uuid(args["connector_id"])
+    async with async_session() as db:
+        connector = await db.get(Connector, connector_id)
+        if connector is None:
+            raise ValueError("Connector not found")
+        await assert_project_access(connector.project_id, db, _ctx.user)
+
+        cls = get_connector_class(connector.connector_type.value)
+        if cls is None:
+            raise ValueError(f"Unknown connector type: {connector.connector_type}")
+        service = cls()
+
+        decrypted_config = decrypt_connector_config(connector.config)
+        supports_incremental = bool(
+            getattr(service, "meta", None) and service.meta.supports_incremental
+        )
+        since = compute_since(
+            supports_incremental=supports_incremental,
+            sync_state=connector.sync_state,
+            last_sync=connector.last_sync,
+            config=decrypted_config,
+        )
+        fetch_kwargs = {"since": since} if supports_incremental else {}
+        try:
+            file_path = await service.fetch_data(
+                config=decrypted_config,
+                column_mapping=connector.column_mapping,
+                **fetch_kwargs,
+            )
+        except Exception as e:
+            connector.status = ConnectorStatus.error
+            connector.error_message = f"Sync failed: {str(e)}"
+            await db.commit()
+            raise ValueError(f"Data sync failed: {str(e)}")
+
+        event_log = EventLog(
+            project_id=connector.project_id,
+            name=f"Sync: {connector.name} ({datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')})",
+            file_path=file_path,
+            source_type=SourceType.connector,
+            status=EventLogStatus.ready,
+        )
+
+        col_map = connector.column_mapping
+        if not col_map:
+            col_map = service.get_default_column_mapping(connector.config) or {}
+            connector.column_mapping = col_map
+        if col_map:
+            event_log.case_id_column = col_map.get("case_id_column")
+            event_log.activity_column = col_map.get("activity_column")
+            event_log.timestamp_column = col_map.get("timestamp_column")
+            event_log.resource_column = col_map.get("resource_column")
+            event_log.cost_column = col_map.get("cost_column")
+
+        db.add(event_log)
+
+        now = datetime.now(timezone.utc)
+        connector.status = ConnectorStatus.active
+        connector.last_sync = now
+        connector.sync_state = next_sync_state(now)
+        connector.error_message = None
+        await db.commit()
+        await db.refresh(event_log)
+        await _audit(
+            "sync_connector",
+            "connector",
+            connector.id,
+            {"connector_id": str(connector.id)},
+        )
+        return _text(
+            {
+                "synced": True,
+                "connector_id": str(connector.id),
+                "event_log_id": str(event_log.id),
+            }
+        )
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -1098,6 +1329,8 @@ _DISPATCH = {
     "approve_change_request": _tool_approve_change_request,
     "reject_change_request": _tool_reject_change_request,
     "send_scheduled_report": _tool_send_scheduled_report,
+    "run_etl_pipeline": _tool_run_etl_pipeline,
+    "sync_connector": _tool_sync_connector,
 }
 
 

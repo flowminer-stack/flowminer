@@ -520,3 +520,212 @@ async def test_send_scheduled_report_with_confirm(mcp_ctx, monkeypatch):
     payload = result[0].text
     assert '"sent": true' in payload
     assert calls == [str(report_id)]
+
+
+# ── ETL + connector sync tools ───────────────────────────────────────
+
+
+async def test_run_etl_pipeline_missing(mcp_ctx):
+    """run_etl_pipeline with unknown ids raises (pipeline not found)."""
+    with pytest.raises(ValueError):
+        await mcp_server._tool_run_etl_pipeline(
+            {"pipeline_id": str(uuid.uuid4()), "event_log_id": str(uuid.uuid4())}
+        )
+
+
+async def test_run_etl_pipeline_ok(mcp_ctx, tmp_path, monkeypatch):
+    """run_etl_pipeline transforms and persists a new event log."""
+    import pandas as pd
+
+    from app.config import settings
+    from app.models import ETLPipeline, EventLog
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    in_file = tmp_path / "in.csv"
+    in_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Src", project_id=mcp_ctx.id, file_path=str(in_file),
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.flush()
+        pipeline = ETLPipeline(
+            project_id=mcp_ctx.id, name="P", steps=[], created_by=mcp_ctx.created_by
+        )
+        db.add(pipeline)
+        await db.commit()
+        await db.refresh(el)
+        await db.refresh(pipeline)
+        el_id, pipe_id = el.id, pipeline.id
+
+    source_df = pd.DataFrame(
+        {"case": [1, 2], "activity": ["A", "B"], "timestamp": ["2024-01-01", "2024-01-02"]}
+    )
+
+    def _fake_load(**kwargs):
+        return source_df
+
+    def _fake_exec(df, steps):
+        return df.copy()
+
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.load_event_log", _fake_load
+    )
+    monkeypatch.setattr("app.services.etl_executor.execute_pipeline", _fake_exec)
+
+    result = await mcp_server._tool_run_etl_pipeline(
+        {"pipeline_id": str(pipe_id), "event_log_id": str(el_id)}
+    )
+    payload = result[0].text
+    assert '"ran": true' in payload
+
+    async with app.database.async_session() as db:
+        rows = (
+            await db.execute(
+                select(EventLog).where(EventLog.name.like("Src (transformed%"))
+            )
+        ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].total_events == 2
+    assert str(rows[0].id) in payload
+
+
+async def test_run_etl_pipeline_error_marks_status(mcp_ctx, tmp_path, monkeypatch):
+    """A failing transform records last_run_status=error, no result log."""
+    import pandas as pd
+
+    from app.config import settings
+    from app.models import ETLPipeline, EventLog
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    in_file = tmp_path / "in.csv"
+    in_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Src2", project_id=mcp_ctx.id, file_path=str(in_file),
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.flush()
+        pipeline = ETLPipeline(
+            project_id=mcp_ctx.id, name="P2", steps=[], created_by=mcp_ctx.created_by
+        )
+        db.add(pipeline)
+        await db.commit()
+        await db.refresh(el)
+        await db.refresh(pipeline)
+        el_id, pipe_id = el.id, pipeline.id
+
+    def _fake_load(**kwargs):
+        return pd.DataFrame()
+
+    def _fake_exec(df, steps):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.load_event_log", _fake_load
+    )
+    monkeypatch.setattr("app.services.etl_executor.execute_pipeline", _fake_exec)
+
+    with pytest.raises(ValueError):
+        await mcp_server._tool_run_etl_pipeline(
+            {"pipeline_id": str(pipe_id), "event_log_id": str(el_id)}
+        )
+
+    async with app.database.async_session() as db:
+        pipe = await db.get(ETLPipeline, pipe_id)
+    assert pipe.last_run_status == "error"
+    assert pipe.last_run_error == "boom"
+
+
+async def test_sync_connector_not_found(mcp_ctx):
+    """sync_connector with an unknown id raises."""
+    with pytest.raises(ValueError):
+        await mcp_server._tool_sync_connector({"connector_id": str(uuid.uuid4())})
+
+
+async def test_sync_connector_access_denied(mcp_ctx):
+    """sync_connector on a foreign user's connector is denied."""
+    from app.models import Connector, ConnectorType, Project, User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(), email="foreign-sync@test.local",
+            password_hash="$2b$12$xxxx", full_name="Foreign Sync",
+            role=UserRole.analyst, is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign Sync Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        conn = Connector(
+            project_id=foreign_project.id, name="Foreign Connector",
+            connector_type=ConnectorType.postgresql, created_by=foreign.id,
+        )
+        db.add(conn)
+        await db.commit()
+        await db.refresh(conn)
+        conn_id = conn.id
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp_server._tool_sync_connector({"connector_id": str(conn_id)})
+    assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)
+
+
+async def test_sync_connector_ok(mcp_ctx, tmp_path, monkeypatch):
+    """sync_connector fetches data and persists a ready event log."""
+    from app.models import Connector, ConnectorType, EventLog
+
+    sync_csv = tmp_path / "synced.csv"
+    sync_csv.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    class _FakeService:
+        meta = None  # non-incremental
+
+        async def fetch_data(self, config, column_mapping, **kwargs):
+            return str(sync_csv)
+
+        def get_default_column_mapping(self, config):
+            return {
+                "case_id_column": "case",
+                "activity_column": "activity",
+                "timestamp_column": "timestamp",
+            }
+
+    monkeypatch.setattr(
+        "app.services.connectors.get_connector_class", lambda _type: _FakeService
+    )
+
+    async with app.database.async_session() as db:
+        conn = Connector(
+            project_id=mcp_ctx.id, name="PG", connector_type=ConnectorType.postgresql,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(conn)
+        await db.commit()
+        await db.refresh(conn)
+        conn_id = conn.id
+
+    result = await mcp_server._tool_sync_connector({"connector_id": str(conn_id)})
+    payload = result[0].text
+    assert '"synced": true' in payload
+
+    async with app.database.async_session() as db:
+        conn = await db.get(Connector, conn_id)
+        rows = (
+            await db.execute(
+                select(EventLog).where(EventLog.name.like("Sync: PG%"))
+            )
+        ).scalars().all()
+    assert conn is not None
+    assert conn.status.value == "active"
+    assert conn.last_sync is not None
+    assert len(rows) == 1
+    assert rows[0].case_id_column == "case"
+    assert str(rows[0].id) in payload
