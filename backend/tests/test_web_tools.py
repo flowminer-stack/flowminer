@@ -1,3 +1,6 @@
+import contextlib
+import json
+
 import httpx
 
 from app.services.ai import web_tools
@@ -227,3 +230,159 @@ def test_web_search_401_returns_http_error(monkeypatch):
     out = web_tools.web_search({"query": "bwi"}, client=UnauthClient())
     assert out["error"] == "tavily_http_error"
     assert "401" in out["summary"]
+
+
+class FakeStreamResponse:
+    """Minimal stand-in for httpx streaming responses."""
+
+    def __init__(self, status_code, body: bytes, url="https://example.org/page"):
+        self.status_code = status_code
+        self._body = body
+        self.url = url
+        self.headers = {}
+        self.consumed = 0
+
+    def iter_bytes(self):
+        # yield in small pieces so the cap logic is exercised
+        for i in range(0, len(self._body), 4096):
+            self.consumed += min(4096, len(self._body) - i)
+            yield self._body[i:i + 4096]
+
+
+class FakeFetchClient:
+    """Sync stand-in for httpx.Client whose stream returns one canned response."""
+
+    def __init__(self, response=None, exc=None):
+        self.response = response
+        self.exc = exc
+        self.calls = []
+
+    @contextlib.contextmanager
+    def stream(self, method, url, headers=None):
+        self.calls.append((method, url, headers))
+        if self.exc:
+            raise self.exc
+        yield self.response
+
+
+GOOD_HTML = (
+    b"<html><head><style>p{}</style><script>var x=1;</script></head>"
+    b"<body><h1>Titel</h1><p>Absatz mit <b>Inhalt</b>.</p></body></html>"
+)
+
+
+def test_extract_strips_html_and_scripts():
+    text = web_tools._extract(GOOD_HTML)
+    assert "Titel" in text
+    assert "Absatz mit Inhalt" in text
+    assert "var x" not in text
+    assert "p{}" not in text
+
+
+def test_text_preview_collapses_and_truncates():
+    assert web_tools._text_preview("a   b\n\nc", limit=3) == "a b"
+
+
+def test_fetch_web_returns_text_preview(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(200, GOOD_HTML))
+    out = web_tools.fetch_web({"url": "https://example.org/page"}, client=client)
+    assert out["data"]["url"] == "https://example.org/page"
+    assert out["data"]["status"] == 200
+    assert "Titel" in out["summary"]
+    assert "error" not in out
+    assert client.calls[0][0] == "GET"
+    assert "User-Agent" in client.calls[0][2]
+
+
+def test_fetch_web_caps_body_at_max_bytes(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    monkeypatch.setattr(web_tools, "MAX_BYTES", 10_000)
+    body = b"x" * (web_tools.MAX_BYTES + 5000)
+    resp = FakeStreamResponse(200, body)
+    client = FakeFetchClient(resp)
+    out = web_tools.fetch_web({"url": "https://example.org/big"}, client=client)
+    assert len(out["data"]["text_preview"]) <= web_tools.TEXT_PREVIEW_LIMIT
+    assert resp.consumed < len(body)
+
+
+def test_fetch_web_blocks_private_ip_without_network():
+    client = FakeFetchClient(FakeStreamResponse(200, b"secret"))
+    out = web_tools.fetch_web({"url": "http://127.0.0.1/secret"}, client=client)
+    assert out["error"] == "fetch_blocked"
+    assert out["summary"] == "Zugriff verweigert."
+    assert client.calls == []
+    assert "127.0.0.1" not in json.dumps(out)
+
+
+def test_fetch_web_blocks_imds_and_private_range():
+    client = FakeFetchClient(FakeStreamResponse(200, b"nope"))
+    for url in (
+        "http://169.254.169.254/latest/meta-data",
+        "http://10.0.0.1/",
+        "http://[::1]/",
+    ):
+        out = web_tools.fetch_web({"url": url}, client=client)
+        assert out["error"] == "fetch_blocked"
+        assert client.calls == []
+
+
+def test_fetch_web_rejects_non_http_scheme():
+    client = FakeFetchClient(FakeStreamResponse(200, b"nope"))
+    for url in ("file:///etc/passwd", "gopher://example.org"):
+        out = web_tools.fetch_web({"url": url}, client=client)
+        assert out["error"] == "fetch_blocked"
+        assert client.calls == []
+
+
+def test_fetch_web_empty_url():
+    client = FakeFetchClient(FakeStreamResponse(200, b"nope"))
+    out = web_tools.fetch_web({"url": ""}, client=client)
+    assert out["error"] == "empty_url"
+    assert client.calls == []
+
+
+def test_fetch_web_does_not_follow_redirects(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(302, b""))
+    out = web_tools.fetch_web({"url": "https://example.org/moved"}, client=client)
+    assert out["error"] == "fetch_redirect_blocked"
+    assert client.calls
+
+
+def test_fetch_web_http_error(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(404, b"not found"))
+    out = web_tools.fetch_web({"url": "https://example.org/missing"}, client=client)
+    assert out["error"] == "fetch_http_error"
+    assert "404" in out["summary"]
+
+
+def test_fetch_web_network_error(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(exc=httpx.ConnectTimeout("slow"))
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert out["error"] == "fetch_unavailable"
+
+
+def test_fetch_web_default_client_disables_redirects(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    captured = {}
+
+    class RecordingClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        @contextlib.contextmanager
+        def stream(self, method, url, headers=None):
+            yield FakeStreamResponse(200, b"<p>ok</p>")
+
+        def close(self):
+            captured["closed"] = True
+
+    monkeypatch.setattr(web_tools.httpx, "Client", RecordingClient)
+    out = web_tools.fetch_web({"url": "https://example.org/"})
+    assert "error" not in out
+    assert captured["follow_redirects"] is False
+    assert captured["timeout"] == web_tools.DEFAULT_TIMEOUT_S
+    assert captured.get("closed") is True

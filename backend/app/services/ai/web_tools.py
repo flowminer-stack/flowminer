@@ -13,6 +13,7 @@ import httpx
 from html.parser import HTMLParser
 
 from app.services.ai import llm
+from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
 
 TAVILY_ENDPOINT = "https://api.tavily.com/search"
 DEFAULT_TIMEOUT_S = 15
@@ -121,3 +122,87 @@ def web_search(args: dict, client: httpx.Client | None = None) -> dict:
     ) or "Keine Treffer."
     summary = str(body.get("answer") or render)[:TEXT_PREVIEW_LIMIT]
     return {"data": data, "render": render, "summary": summary}
+
+
+class _TextExtractor(HTMLParser):
+    """Visible text only: skips script/style/noscript bodies. stdlib only."""
+    _SKIP = {"script", "style", "noscript", "template"}
+
+    def __init__(self):
+        super().__init__()
+        self._parts: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag in self._SKIP and self._skip_depth:
+            self._skip_depth -= 1
+
+    def handle_data(self, data):
+        if not self._skip_depth:
+            self._parts.append(data)
+
+    def text(self) -> str:
+        return _text_preview(" ".join(self._parts))
+
+
+def _text_preview(text: str, limit: int = TEXT_PREVIEW_LIMIT) -> str:
+    """Collapse whitespace and truncate."""
+    return " ".join(text.split())[:limit]
+
+
+def _extract(raw: bytes) -> str:
+    parser = _TextExtractor()
+    parser.feed(raw.decode("utf-8", "replace"))
+    parser.close()
+    return parser.text()
+
+
+def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
+    """Fetch a single public web page, extract visible text, return a render envelope."""
+    url = str(args.get("url") or "").strip()
+    if not url:
+        return _error("empty_url", "Keine URL angegeben.")
+
+    try:
+        validate_public_url(url, allow_schemes={"http", "https"})
+    except UnsafeUrlError:
+        return _error("fetch_blocked", "Zugriff verweigert.")
+
+    _client = client or httpx.Client(timeout=DEFAULT_TIMEOUT_S, follow_redirects=False)
+    owner = client is None
+    try:
+        try:
+            with _client.stream("GET", url, headers={"User-Agent": "FlowMiner/1.0"}) as resp:
+                if 300 <= resp.status_code < 400:
+                    return _error(
+                        "fetch_redirect_blocked", "Weiterleitungen werden nicht gefolgt."
+                    )
+                if resp.status_code >= 400:
+                    return _error(
+                        "fetch_http_error",
+                        f"Seite nicht abrufbar (HTTP {resp.status_code}).",
+                    )
+                buf = bytearray()
+                for chunk in resp.iter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) >= MAX_BYTES:
+                        break
+                raw = bytes(buf[:MAX_BYTES])
+                final_url = str(resp.url)
+                status = resp.status_code
+        except httpx.HTTPError:
+            return _error("fetch_unavailable", "Seite derzeit nicht erreichbar.")
+    finally:
+        if owner:
+            _client.close()
+
+    text = _extract(raw)
+    return {
+        "data": {"url": final_url, "status": status, "text_preview": text},
+        "render": f"{status} - {final_url}",
+        "summary": text or "Seite enthielt keinen lesbaren Text.",
+    }
