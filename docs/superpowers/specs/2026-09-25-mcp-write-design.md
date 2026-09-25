@@ -43,8 +43,10 @@ Notwendig, weil ein KI-Client ohne `project_id`/`pipeline_id` keinen Write ausf�
 | Tool | Args | Confirm-Pflicht |
 |---|---|---|
 | `create_event_log` | `name`, `project_id`, `csv_content` (CSV als String) | nein, reversibel |
-| `rename_event_log` | `event_log_id`, `new_name` | nein, reversibel |
+| `update_event_log_columns` | `event_log_id`, case/activity/timestamp/resource/cost-Spalte | nein, reversibel (bestehende Route `POST /{id}/column-mapping`) |
 | `delete_event_log` | `event_log_id`, `confirm` | **ja**, unreversibel |
+
+Hinweis: Es gibt keine `rename_event_log`-Route im Backend. „Update" für ein Event-Log ist die Spaltenzuordnung (`column-mapping`), deshalb ist `update_event_log_columns` statt `rename` vorgesehen. Bei Bedarf später zusätzlich `EventLog.name` direkt schreibbar.
 
 ### Gruppe Projekte (3 Tools)
 
@@ -59,20 +61,23 @@ Notwendig, weil ein KI-Client ohne `project_id`/`pipeline_id` keinen Write ausf�
 | Tool | Args | Confirm-Pflicht |
 |---|---|---|
 | `run_etl_pipeline` | `pipeline_id`, `event_log_id` | nein, baut neu auf |
-| `sync_connector` | `connector_id`, `confirm` | **ja**, ausgehend extern |
+| `sync_connector` | `connector_id` | nein, nur DB-Write + Celery-Task, kein externer Versand |
 | `submit_change_request` | `cr_id` | nein |
 | `approve_change_request` | `cr_id`, `confirm` | **ja**, Governance |
 | `reject_change_request` | `cr_id`, `reason` optional, `confirm` | **ja**, Governance |
 | `send_scheduled_report` | `report_id`, `confirm` | **ja**, sendet ausgehende Mail |
+| `test_alert` | `alert_id`, `confirm` | **ja**, sendet SMTP/Webhook/Slack/Teams (nur `in_app` no-op) |
 
 ### Gruppe Alerts/Tasks/Regeln/Anmerkungen (4+ Tools)
 
 | Tool | Args | Confirm-Pflicht |
 |---|---|---|
 | `create_alert`, `update_alert`, `delete_alert` | Ids plus Felder laut Router | delete: **ja** |
+| `test_alert` | `alert_id`, `confirm` | **ja**, sendet aus (siehe Aktionen-Tabelle) |
 | `create_task`, `update_task`, `delete_task` | Ids plus Felder laut Router | delete: **ja** |
-| `create_compliance_rule` | `event_log_id`, `rule_definition` | nein |
-| `create_annotation` | `event_log_id`, Inhalt/Tag | nein |
+| `check_timed_declare` | `event_log_id`, `constraints` (Liste von TimedConstraint) | nein, reine Berechnung, persistiert nichts |
+| `create_annotation` | `project_id`, `event_log_id`, `content`, optional activity/edge | nein |
+| `create_case_tag` | `event_log_id`, `case_id`, `tag`, optional color/note | nein |
 
 ## Sicherheit und Zugriffskontrolle
 
@@ -83,10 +88,13 @@ Notwendig, weil ein KI-Client ohne `project_id`/`pipeline_id` keinen Write ausf�
 
 ## Klärungsbedarf im Implementierungsplan (Signaturen noch aufzulösen)
 
-- `sync_connector` exakter Payload aus `connectors.py` (ob neben `connector_id` weitere Felder nötig sind).
-- `create_scheduled_report`/`send_scheduled_report` Felder aus `scheduled_reports.py`.
-- `test_alert` vorerst nicht gebaut. Bei der Implementierung prüfen, ob es Mail sendet; falls ja, wird ein `confirm`-Pflicht-Tool daraus und in diese Spec aufgenommen.
-- Feldlisten für `create_alert`, `create_task`, `create_compliance_rule`, `create_annotation` exakt aus den zugehörigen Routern ziehen.
+Die Signatur-Recherche ist abgeschlossen (2026-09-25, Subagent-Bericht). Ergebnis:
+
+- `sync_connector` braucht **kein** confirm (nur DB-Write + Celery). Die Sync-Logik hat keinen gemeinsamen Helper; Bausteine `decrypt_connector_config`, `service.fetch_data`, `compute_since`, `next_sync_state` sind importierbar. Der Handler portiert die Synclogik (ca. 40 Zeilen) oder ruft die Celery-Task synchron auf.
+- `test_alert` und `send_scheduled_report` sind **confirm-pflichtig** (versenden extern).
+- `check_timed_declare` aus `compliance.py` berechnet nur, persistiert nichts. In dieser Spec als Analyse-Tool geführt (kein confirm).
+- Es gibt keine `rename_event_log`-Route, daher `update_event_log_columns` (bestehende Route `POST /{id}/column-mapping`).
+- Auth-Helfer aus `app/api/deps.py` sind mit `(db, _ctx.user)` direkt aufrufbar: `assert_project_access`, `assert_event_log_access`, `_user_can_access_project`. Enums aus `app/models/alert.py`, `app/models/task.py`.
 
 ## Out of Scope (YAGNI)
 
