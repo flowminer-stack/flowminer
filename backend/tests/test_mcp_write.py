@@ -304,3 +304,91 @@ async def test_delete_project_foreign_denied(mcp_db, mcp_ctx):
     async with app.database.async_session() as db:
         foreign_row = await db.get(Project, foreign_id)
     assert foreign_row is not None
+
+# Task 4: event log write tools
+
+
+async def test_create_event_log_ok(mcp_ctx, tmp_path, monkeypatch):
+    from app.config import settings
+    from app.models import EventLog
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    result = await mcp_server._tool_create_event_log(
+        {"name": "L", "project_id": str(mcp_ctx.id),
+         "csv_content": "case,activity,timestamp\n1,A,2024-01-01",
+         "case_id_column": "case", "activity_column": "activity",
+         "timestamp_column": "timestamp"}
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"name": "L"' in payload
+    async with app.database.async_session() as db:
+        row = (await db.execute(select(EventLog).where(EventLog.name == "L"))).scalar_one_or_none()
+    assert row is not None
+    assert str(row.status.value) in ("processing", "ready")
+    assert row.case_id_column == "case"
+    assert row.activity_column == "activity"
+    assert row.timestamp_column == "timestamp"
+    assert row.file_path
+    assert os.path.exists(row.file_path)
+
+
+async def test_update_event_log_columns(mcp_ctx):
+    from app.models import EventLog
+    async with app.database.async_session() as db:
+        el = EventLog(name="Orig", project_id=mcp_ctx.id,
+                      case_id_column="c", activity_column="a", timestamp_column="t")
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+    result = await mcp_server._tool_update_event_log_columns(
+        {"event_log_id": str(el_id), "case_id_column": "case",
+         "activity_column": "activity_new", "timestamp_column": "timestamp"}
+    )
+    payload = result[0].text
+    assert '"updated": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(EventLog, el_id)
+    assert row.activity_column == "activity_new"
+    assert row.case_id_column == "case"
+
+
+async def test_delete_event_log_requires_confirm(mcp_ctx):
+    from app.models import EventLog
+    async with app.database.async_session() as db:
+        el = EventLog(name="Del", project_id=mcp_ctx.id,
+                      case_id_column="c", activity_column="a", timestamp_column="t")
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+    result = await mcp_server._tool_delete_event_log({"event_log_id": str(el_id)})
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(EventLog, el_id)
+    assert row is not None
+
+
+async def test_delete_event_log_with_confirm(mcp_ctx, tmp_path, monkeypatch):
+    from app.config import settings
+    from app.models import EventLog
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    log_file = tmp_path / "del.csv"
+    log_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+    async with app.database.async_session() as db:
+        el = EventLog(name="DelFile", project_id=mcp_ctx.id, file_path=str(log_file),
+                      case_id_column="c", activity_column="a", timestamp_column="t")
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+    assert os.path.exists(str(log_file))
+    result = await mcp_server._tool_delete_event_log(
+        {"event_log_id": str(el_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"deleted": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(EventLog, el_id)
+    assert row is None

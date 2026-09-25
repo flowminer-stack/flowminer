@@ -287,6 +287,121 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["project_id"],
         },
     ),
+    Tool(
+        name="create_event_log",
+        description=(
+            "Create an event log in a project from inline CSV content. "
+            "Writes the CSV to the upload dir, stores the row, returns the "
+            "new event log id. Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Event log name."},
+                "project_id": {
+                    "type": "string",
+                    "description": "UUID of the project to own the log.",
+                },
+                "csv_content": {
+                    "type": "string",
+                    "description": "CSV text with header row, e.g. "
+                    "'case,activity,timestamp\\n1,A,2024-01-01'.",
+                },
+                "case_id_column": {
+                    "type": "string",
+                    "description": "Column holding the case id.",
+                },
+                "activity_column": {
+                    "type": "string",
+                    "description": "Column holding the activity.",
+                },
+                "timestamp_column": {
+                    "type": "string",
+                    "description": "Column holding the timestamp.",
+                },
+                "resource_column": {
+                    "type": "string",
+                    "description": "Optional column holding the resource.",
+                },
+                "cost_column": {
+                    "type": "string",
+                    "description": "Optional column holding the cost.",
+                },
+            },
+            "required": [
+                "name",
+                "project_id",
+                "csv_content",
+                "case_id_column",
+                "activity_column",
+                "timestamp_column",
+            ],
+        },
+    ),
+    Tool(
+        name="update_event_log_columns",
+        description=(
+            "Update the column mapping (case/activity/timestamp/resource/"
+            "cost) of an existing event log the current user can access. "
+            "Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_log_id": {
+                    "type": "string",
+                    "description": "UUID of the event log to update.",
+                },
+                "case_id_column": {
+                    "type": "string",
+                    "description": "Column holding the case id.",
+                },
+                "activity_column": {
+                    "type": "string",
+                    "description": "Column holding the activity.",
+                },
+                "timestamp_column": {
+                    "type": "string",
+                    "description": "Column holding the timestamp.",
+                },
+                "resource_column": {
+                    "type": "string",
+                    "description": "Optional column holding the resource.",
+                },
+                "cost_column": {
+                    "type": "string",
+                    "description": "Optional column holding the cost.",
+                },
+            },
+            "required": [
+                "event_log_id",
+                "case_id_column",
+                "activity_column",
+                "timestamp_column",
+            ],
+        },
+    ),
+    Tool(
+        name="delete_event_log",
+        description=(
+            "Delete an event log the current user can access, including "
+            "its file on disk. Irreversible, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_log_id": {
+                    "type": "string",
+                    "description": "UUID of the event log to delete.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm deletion.",
+                },
+            },
+            "required": ["event_log_id"],
+        },
+    ),
 ]
 
 
@@ -662,6 +777,120 @@ async def _tool_delete_project(args: dict) -> list[TextContent]:
         return _text({"deleted": True, "id": str(project_id)})
 
 
+async def _tool_create_event_log(args: dict) -> list[TextContent]:
+    from uuid import uuid4
+
+    from app.api.deps import assert_project_access
+    from app.config import settings
+    from app.database import async_session
+    from app.models import EventLog
+
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ValueError("name must be a non-empty string")
+    project_id = _parse_uuid(args["project_id"])
+    csv_content = str(args.get("csv_content") or "")
+    if not csv_content.strip():
+        raise ValueError("csv_content must not be empty")
+    case_id_column = str(args.get("case_id_column") or "").strip()
+    activity_column = str(args.get("activity_column") or "").strip()
+    timestamp_column = str(args.get("timestamp_column") or "").strip()
+    if not (case_id_column and activity_column and timestamp_column):
+        raise ValueError(
+            "case_id_column, activity_column and timestamp_column are required"
+        )
+
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    filename = f"{uuid4().hex}.csv"
+    file_path = os.path.join(settings.UPLOAD_DIR, filename)
+    with open(file_path, "w", encoding="utf-8") as fh:
+        fh.write(csv_content)
+
+    async with async_session() as db:
+        await assert_project_access(project_id, db, _ctx.user)
+        event_log = EventLog(
+            name=name,
+            project_id=project_id,
+            file_path=file_path,
+            case_id_column=case_id_column,
+            activity_column=activity_column,
+            timestamp_column=timestamp_column,
+            resource_column=args.get("resource_column"),
+            cost_column=args.get("cost_column"),
+            status="ready",
+        )
+        db.add(event_log)
+        await db.commit()
+        await db.refresh(event_log)
+        await _audit(
+            "create_event_log",
+            "event_log",
+            event_log.id,
+            {"name": event_log.name, "project_id": str(project_id)},
+        )
+        return _text({"created": True, "id": str(event_log.id), "name": event_log.name})
+
+
+async def _tool_update_event_log_columns(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_event_log_access
+    from app.database import async_session
+    from app.models import EventLog
+
+    event_log_id = _parse_uuid(args["event_log_id"])
+    case_id_column = str(args.get("case_id_column") or "").strip()
+    activity_column = str(args.get("activity_column") or "").strip()
+    timestamp_column = str(args.get("timestamp_column") or "").strip()
+    if not (case_id_column and activity_column and timestamp_column):
+        raise ValueError(
+            "case_id_column, activity_column and timestamp_column are required"
+        )
+    async with async_session() as db:
+        await assert_event_log_access(event_log_id, db, _ctx.user)
+        event_log = await db.get(EventLog, event_log_id)
+        if event_log is None:
+            raise ValueError("Event log not found")
+        event_log.case_id_column = case_id_column
+        event_log.activity_column = activity_column
+        event_log.timestamp_column = timestamp_column
+        event_log.resource_column = args.get("resource_column")
+        event_log.cost_column = args.get("cost_column")
+        await db.commit()
+        await _audit(
+            "update_event_log_columns",
+            "event_log",
+            event_log_id,
+            {
+                "case_id_column": case_id_column,
+                "activity_column": activity_column,
+                "timestamp_column": timestamp_column,
+            },
+        )
+        return _text({"updated": True, "id": str(event_log_id)})
+
+
+async def _tool_delete_event_log(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("delete_event_log")
+    from app.api.deps import assert_event_log_access
+    from app.database import async_session
+    from app.models import EventLog
+
+    event_log_id = _parse_uuid(args["event_log_id"])
+    async with async_session() as db:
+        event_log = await assert_event_log_access(event_log_id, db, _ctx.user)
+        if event_log is None:
+            event_log = await db.get(EventLog, event_log_id)
+        if event_log.file_path and os.path.exists(event_log.file_path):
+            try:
+                os.remove(event_log.file_path)
+            except OSError as e:
+                logger.warning("Non-critical error removing event log file: %s", e)
+        await db.delete(event_log)
+        await db.commit()
+        await _audit("delete_event_log", "event_log", event_log_id, {"id": str(event_log_id)})
+        return _text({"deleted": True, "id": str(event_log_id)})
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -676,6 +905,9 @@ _DISPATCH = {
     "create_project": _tool_create_project,
     "rename_project": _tool_rename_project,
     "delete_project": _tool_delete_project,
+    "create_event_log": _tool_create_event_log,
+    "update_event_log_columns": _tool_update_event_log_columns,
+    "delete_event_log": _tool_delete_event_log,
 }
 
 
