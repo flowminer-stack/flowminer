@@ -392,3 +392,131 @@ async def test_delete_event_log_with_confirm(mcp_ctx, tmp_path, monkeypatch):
     async with app.database.async_session() as db:
         row = await db.get(EventLog, el_id)
     assert row is None
+
+
+# ── Task 5: change request + scheduled report tools ──────────────────
+
+
+async def _make_cr(mcp_ctx, status="draft", reviewers=None):
+    from app.models import ChangeRequest
+    async with app.database.async_session() as db:
+        cr = ChangeRequest(
+            project_id=mcp_ctx.id,
+            entity_type="dashboard",
+            entity_id="builtin_1",
+            title="Test CR",
+            status=status,
+            reviewers=reviewers,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(cr)
+        await db.commit()
+        await db.refresh(cr)
+        return cr.id
+
+
+async def test_submit_change_request(mcp_ctx):
+    """submit_change_request flips a draft CR to submitted."""
+    from app.models import ChangeRequest
+    cr_id = await _make_cr(mcp_ctx, status="draft")
+    result = await mcp_server._tool_submit_change_request({"cr_id": str(cr_id)})
+    payload = result[0].text
+    assert '"submitted": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(ChangeRequest, cr_id)
+    assert row.status == "submitted"
+
+
+async def test_approve_change_request_requires_confirm(mcp_ctx):
+    """approve without confirm is rejected and the CR stays submitted."""
+    from app.models import ChangeRequest
+    cr_id = await _make_cr(mcp_ctx, status="submitted")
+    result = await mcp_server._tool_approve_change_request({"cr_id": str(cr_id)})
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(ChangeRequest, cr_id)
+    assert row.status == "submitted"
+
+
+async def test_approve_change_request_not_reviewer(mcp_ctx):
+    """approve with confirm fails when the bound user is not a reviewer."""
+    cr_id = await _make_cr(mcp_ctx, status="submitted", reviewers=["fremd-uuid"])
+    with pytest.raises(ValueError):
+        await mcp_server._tool_approve_change_request(
+            {"cr_id": str(cr_id), "confirm": True}
+        )
+
+
+async def test_reject_change_request_with_confirm(mcp_ctx):
+    """reject with confirm persists status and the rejection reason."""
+    from app.models import ChangeRequest
+    cr_id = await _make_cr(mcp_ctx, status="submitted")
+    result = await mcp_server._tool_reject_change_request(
+        {"cr_id": str(cr_id), "reason": "wrong target", "confirm": True}
+    )
+    payload = result[0].text
+    assert '"rejected": true' in payload
+    async with app.database.async_session() as db:
+        row = await db.get(ChangeRequest, cr_id)
+    assert row.status == "rejected"
+    assert row.rejection_reason == "wrong target"
+
+
+async def _make_report(mcp_ctx):
+    from app.models import EventLog, ScheduledReport
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="Report Log", project_id=mcp_ctx.id,
+            case_id_column="c", activity_column="a", timestamp_column="t",
+        )
+        db.add(el)
+        await db.flush()
+        report = ScheduledReport(
+            project_id=mcp_ctx.id,
+            event_log_id=el.id,
+            name="Weekly",
+            email_recipients=["x@y"],
+            report_format="html",
+            is_active=True,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(report)
+        await db.commit()
+        await db.refresh(report)
+        return report.id
+
+
+async def test_send_scheduled_report_requires_confirm(mcp_ctx):
+    """send without confirm is rejected (no mail is sent)."""
+    report_id = await _make_report(mcp_ctx)
+    result = await mcp_server._tool_send_scheduled_report(
+        {"report_id": str(report_id)}
+    )
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+
+
+async def test_send_scheduled_report_with_confirm(mcp_ctx, monkeypatch):
+    """send with confirm calls the (mocked) worker with the report id."""
+    import sys
+    import types
+
+    # app.workers.tasks builds a sync engine at import time that rejects the
+    # SQLite test URL, so inject a fake module instead of importing the real one.
+    fake_tasks = types.ModuleType("app.workers.tasks")
+    calls = []
+
+    def stub(_id):
+        calls.append(_id)
+
+    fake_tasks.send_scheduled_report = stub
+    monkeypatch.setitem(sys.modules, "app.workers.tasks", fake_tasks)
+
+    report_id = await _make_report(mcp_ctx)
+    result = await mcp_server._tool_send_scheduled_report(
+        {"report_id": str(report_id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"sent": true' in payload
+    assert calls == [str(report_id)]

@@ -402,6 +402,91 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["event_log_id"],
         },
     ),
+    Tool(
+        name="submit_change_request",
+        description=(
+            "Move a changerequest from draft to submitted for review. "
+            "Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "cr_id": {
+                    "type": "string",
+                    "description": "UUID of the change request to submit.",
+                },
+            },
+            "required": ["cr_id"],
+        },
+    ),
+    Tool(
+        name="approve_change_request",
+        description=(
+            "Approve a submitted changerequest. Only listed reviewers or "
+            "an admin may approve; sends no external traffic but is a "
+            "state change, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "cr_id": {
+                    "type": "string",
+                    "description": "UUID of the change request to approve.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm approval.",
+                },
+            },
+            "required": ["cr_id"],
+        },
+    ),
+    Tool(
+        name="reject_change_request",
+        description=(
+            "Reject a change request with an optional reason. Requires "
+            "confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "cr_id": {
+                    "type": "string",
+                    "description": "UUID of the change request to reject.",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "Optional reason for the rejection.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm rejection.",
+                },
+            },
+            "required": ["cr_id"],
+        },
+    ),
+    Tool(
+        name="send_scheduled_report",
+        description=(
+            "Send a scheduled report to its email recipients now. Sends "
+            "external traffic, requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "report_id": {
+                    "type": "string",
+                    "description": "UUID of the scheduled report to send.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm sending.",
+                },
+            },
+            "required": ["report_id"],
+        },
+    ),
 ]
 
 
@@ -891,6 +976,107 @@ async def _tool_delete_event_log(args: dict) -> list[TextContent]:
         return _text({"deleted": True, "id": str(event_log_id)})
 
 
+async def _tool_submit_change_request(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import ChangeRequest
+
+    cr_id = _parse_uuid(args["cr_id"])
+    async with async_session() as db:
+        cr = await db.get(ChangeRequest, cr_id)
+        if cr is None:
+            raise ValueError("Change request not found")
+        await assert_project_access(cr.project_id, db, _ctx.user)
+        if cr.status != "draft":
+            raise ValueError(f"Cannot submit from status '{cr.status}'")
+        cr.status = "submitted"
+        await db.commit()
+        await _audit(
+            "submit_change_request", "change_request", cr.id, {"id": str(cr.id)}
+        )
+        return _text({"submitted": True, "id": str(cr.id), "status": cr.status})
+
+
+async def _tool_approve_change_request(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("approve_change_request")
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import ChangeRequest, UserRole
+
+    cr_id = _parse_uuid(args["cr_id"])
+    async with async_session() as db:
+        cr = await db.get(ChangeRequest, cr_id)
+        if cr is None:
+            raise ValueError("Change request not found")
+        await assert_project_access(cr.project_id, db, _ctx.user)
+        if (
+            cr.reviewers
+            and str(_ctx.user.id) not in (cr.reviewers or [])
+            and _ctx.user.role != UserRole.admin
+        ):
+            raise ValueError("Not in the reviewers list for this change request")
+        if cr.status not in ("submitted", "in_review"):
+            raise ValueError(f"Cannot approve from status '{cr.status}'")
+        cr.status = "approved"
+        cr.approver_id = _ctx.user.id
+        await db.commit()
+        await _audit(
+            "approve_change_request", "change_request", cr.id, {"id": str(cr.id)}
+        )
+        return _text({"approved": True, "id": str(cr.id), "status": cr.status})
+
+
+async def _tool_reject_change_request(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("reject_change_request")
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import ChangeRequest
+
+    cr_id = _parse_uuid(args["cr_id"])
+    reason = args.get("reason")
+    async with async_session() as db:
+        cr = await db.get(ChangeRequest, cr_id)
+        if cr is None:
+            raise ValueError("Change request not found")
+        await assert_project_access(cr.project_id, db, _ctx.user)
+        cr.status = "rejected"
+        cr.rejection_reason = reason
+        await db.commit()
+        await _audit(
+            "reject_change_request",
+            "change_request",
+            cr.id,
+            {"id": str(cr.id), "reason": reason},
+        )
+        return _text({"rejected": True, "id": str(cr.id), "status": cr.status})
+
+
+async def _tool_send_scheduled_report(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("send_scheduled_report")
+    from app.workers.tasks import send_scheduled_report as _run_send
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import ScheduledReport
+
+    report_id = _parse_uuid(args["report_id"])
+    async with async_session() as db:
+        report = await db.get(ScheduledReport, report_id)
+        if report is None:
+            raise ValueError("Scheduled report not found")
+        await assert_project_access(report.project_id, db, _ctx.user)
+        _run_send(str(report.id))
+        await _audit(
+            "send_scheduled_report",
+            "scheduled_report",
+            report.id,
+            {"report_id": str(report.id)},
+        )
+        return _text({"sent": True, "report_id": str(report.id)})
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -908,6 +1094,10 @@ _DISPATCH = {
     "create_event_log": _tool_create_event_log,
     "update_event_log_columns": _tool_update_event_log_columns,
     "delete_event_log": _tool_delete_event_log,
+    "submit_change_request": _tool_submit_change_request,
+    "approve_change_request": _tool_approve_change_request,
+    "reject_change_request": _tool_reject_change_request,
+    "send_scheduled_report": _tool_send_scheduled_report,
 }
 
 
