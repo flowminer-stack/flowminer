@@ -591,6 +591,16 @@ _SYSTEM_CHAT_PROMPT = (
 )
 
 
+_WEB_SYSTEM_PROMPT = (
+    "You are FlowMiner's assistant for the whole installation. You have two "
+    "tools, web_search and fetch_web. Use them ONLY when the user asks about "
+    "external, current or web-published information that the installation "
+    "context does not contain. When you use a tool, ground the answer in its "
+    "result and cite the source url inline as a markdown link. Never invent a "
+    "url or a number. Answer in the user's language. Keep answers under ~150 words."
+)
+
+
 class SystemChatRequest(BaseModel):
     """Chat turn without an event log.
 
@@ -600,6 +610,7 @@ class SystemChatRequest(BaseModel):
 
     question: str
     stream: bool = True
+    use_tools: bool = True
 
 
 @router.post("/system-chat")
@@ -611,8 +622,9 @@ async def ai_system_chat(
     """Answer a question about the installation instead of one event log.
 
     Emits the same newline delimited JSON envelope as ``/chat`` so the
-    panel parses both routes with one code path. No tool loop: the system
-    context is small and is loaded up front.
+    panel parses both routes with one code path. When the configured provider
+    supports function calls the LLM can additionally use the web tools
+    (web_search, fetch_web); otherwise the answer streams in plain text.
     """
     context = await _build_system_context(db, current_user)
     user_prompt = (
@@ -621,10 +633,55 @@ async def ai_system_chat(
     )
     chat_model = llm.model_for("chat")
 
+    from app.services.ai import web_tools
+
+    def _sys_tool_runner(name: str, args: dict) -> dict:
+        if name == "web_search":
+            return web_tools.web_search(args)
+        if name == "fetch_web":
+            return web_tools.fetch_web(args)
+        return {"data": None, "render": None,
+                "summary": f"Unbekanntes Tool {name}", "error": "unknown_tool"}
+
+    tool_capable = (
+        body.use_tools
+        and llm.is_llm_configured()
+        and llm._provider() in ("openai", "openrouter")
+    )
+
     if not body.stream:
         with llm.usage_context(user=current_user, resource_type=None):
             text = llm.complete(_SYSTEM_CHAT_PROMPT, user_prompt, model=chat_model)
         return {"answer": text, "llm_configured": llm.is_llm_configured()}
+
+    async def _gen_system_tools():
+        with llm.usage_context(user=current_user, resource_type=None):
+            try:
+                async for ev in llm.stream_with_tools(
+                    _WEB_SYSTEM_PROMPT, user_prompt, web_tools.WEB_TOOL_SCHEMAS,
+                    _sys_tool_runner, temperature=0.2, max_turns=5, model=chat_model,
+                ):
+                    k = ev.get("kind")
+                    if k == "text":
+                        yield json.dumps({"type": "chunk", "text": ev["text"]}) + "\n"
+                    elif k == "tool_start":
+                        yield json.dumps({"type": "tool_start", "id": ev.get("id"),
+                                          "name": ev.get("name"), "args": ev.get("args") or {}}) + "\n"
+                    elif k == "tool_result":
+                        res = ev.get("result") or {}
+                        if res.get("error"):
+                            yield json.dumps({"type": "warning",
+                                              "message": res.get("summary", "Tool-Fehler")}) + "\n"
+                        yield json.dumps({"type": "tool_result", "id": ev.get("id"),
+                                          "name": ev.get("name"), "result": res}, default=str) + "\n"
+                    elif k == "tool_warning":
+                        yield json.dumps({"type": "warning", "message": ev.get("text", "")}) + "\n"
+                    elif k == "done":
+                        yield json.dumps({"type": "done"}) + "\n"
+            except Exception as e:
+                logger.exception("ai_system_chat tool stream failed")
+                yield json.dumps({"type": "error",
+                                  "message": f"{type(e).__name__}: {str(e)[:300]}"}) + "\n"
 
     async def _gen_system():
         with llm.usage_context(user=current_user, resource_type=None):
@@ -641,8 +698,10 @@ async def ai_system_chat(
                     "message": f"{type(e).__name__}: {str(e)[:300]}",
                 }) + "\n"
 
+    _gen = _gen_system_tools if tool_capable else _gen_system
+
     return StreamingResponse(
-        _gen_system(),
+        _gen(),
         media_type="application/x-ndjson",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
