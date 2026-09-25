@@ -1151,3 +1151,235 @@ async def test_delete_task_foreign_denied(mcp_ctx):
             {"task_id": str(task_id), "confirm": True}
         )
     assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)
+
+
+# ── check_timed_declare ────────────────────────────────────────────────
+
+
+async def test_check_timed_declare_ok_persists_nothing(mcp_ctx, tmp_path, monkeypatch):
+    """check_timed_declare computes a result and writes no rows to the DB."""
+    import pandas as pd
+
+    from app.models import AuditLog, EventLog
+
+    in_file = tmp_path / "td.csv"
+    in_file.write_text("case,activity,timestamp\n1,A,2024-01-01", encoding="utf-8")
+
+    async with app.database.async_session() as db:
+        el = EventLog(
+            name="TD Log", project_id=mcp_ctx.id, file_path=str(in_file),
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+
+    source_df = pd.DataFrame(
+        {"case": [1, 2], "activity": ["A", "B"], "timestamp": ["2024-01-01", "2024-01-02"]}
+    )
+
+    def _fake_load(**kwargs):
+        return source_df
+
+    def _fake_check(df, constraints):
+        return {
+            "total_cases": 2,
+            "results": [
+                {
+                    "type": constr["type"],
+                    "activity_a": constr["activity_a"],
+                    "activity_b": constr.get("activity_b"),
+                    "bound_value": constr["bound_value"],
+                    "bound_unit": constr["bound_unit"],
+                    "business_days": constr.get("business_days", False),
+                    "label": constr.get("label"),
+                    "narrative": "ok",
+                    "evaluated_cases": 2,
+                    "satisfied_cases": 2,
+                    "violating_cases": 0,
+                    "violation_rate": 0.0,
+                    "violating_case_ids": [],
+                    "time_to_violation": {"count": 0, "unit": "hours"},
+                }
+                for constr in constraints
+            ],
+        }
+
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.load_event_log", _fake_load
+    )
+    monkeypatch.setattr(
+        "app.services.mining_engine.mining_engine.check_timed_declare", _fake_check
+    )
+    # Make sure the threadpool dispatch doesn't actually spawn a thread for the mock.
+    async def _no_thread(func, *a, **k):
+        return func(*a, **k)
+
+    monkeypatch.setattr("app.api._mining_deps._run_in_thread", _no_thread)
+
+    result = await mcp_server._tool_check_timed_declare(
+        {
+            "event_log_id": str(el_id),
+            "constraints": [
+                {
+                    "type": "response",
+                    "activity_a": "A",
+                    "activity_b": "B",
+                    "bound_value": 4.0,
+                    "bound_unit": "hours",
+                }
+            ],
+        }
+    )
+    payload = result[0].text
+    assert '"total_cases": 2' in payload
+    assert '"violating_cases": 0' in payload
+
+    # Nothing persisted: still exactly one EventLog row, and no audit rows.
+    async with app.database.async_session() as db:
+        assert (
+            await db.execute(select(EventLog).where(EventLog.id == el_id))
+        ).scalars().all()
+        assert (await db.execute(select(AuditLog))).scalars().all() == []
+
+
+async def test_check_timed_declare_access_denied(mcp_ctx):
+    """check_timed_declare on a foreign user's log is denied."""
+    from app.models import EventLog, Project, User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(), email="foreign-td@test.local",
+            password_hash="$2b$12$xxxx", full_name="Foreign TD",
+            role=UserRole.analyst, is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign TD Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        el = EventLog(
+            name="Foreign TD Log", project_id=foreign_project.id,
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp_server._tool_check_timed_declare(
+            {"event_log_id": str(el_id), "constraints": []}
+        )
+    assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)
+
+
+# ── create_annotation ──────────────────────────────────────────────────
+
+
+async def test_create_annotation_ok(mcp_ctx):
+    """create_annotation persists a row and read-backs its id."""
+    from app.models import Annotation
+
+    el_id = await _make_event_log(mcp_ctx)
+    result = await mcp_server._tool_create_annotation(
+        {
+            "project_id": str(mcp_ctx.id),
+            "event_log_id": str(el_id),
+            "content": "Delivery step is slow",
+            "activity_name": "Ship",
+            "edge_source": "Pick",
+            "edge_target": "Ship",
+        }
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"content": "Delivery step is slow"' in payload
+    assert '"activity_name": "Ship"' in payload
+
+    async with app.database.async_session() as db:
+        rows = (await db.execute(select(Annotation))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].content == "Delivery step is slow"
+    assert rows[0].activity_name == "Ship"
+    assert str(rows[0].id) in payload
+
+
+async def test_create_annotation_missing_content(mcp_ctx):
+    """create_annotation rejects empty/missing content."""
+    el_id = await _make_event_log(mcp_ctx)
+    with pytest.raises(ValueError):
+        await mcp_server._tool_create_annotation(
+            {"project_id": str(mcp_ctx.id), "event_log_id": str(el_id), "content": ""}
+        )
+
+
+# ── create_case_tag ────────────────────────────────────────────────────
+
+
+async def test_create_case_tag_ok(mcp_ctx):
+    """create_case_tag persists a row and read-backs its id."""
+    from app.models import CaseTag
+
+    el_id = await _make_event_log(mcp_ctx)
+    result = await mcp_server._tool_create_case_tag(
+        {
+            "event_log_id": str(el_id),
+            "case_id": "C-42",
+            "tag": "VIP",
+            "color": "#ff0000",
+            "note": "priority customer",
+        }
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"case_id": "C-42"' in payload
+    assert '"tag": "VIP"' in payload
+
+    async with app.database.async_session() as db:
+        rows = (await db.execute(select(CaseTag))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].case_id == "C-42"
+    assert rows[0].tag == "VIP"
+    assert rows[0].color == "#ff0000"
+    assert rows[0].note == "priority customer"
+    assert str(rows[0].id) in payload
+
+
+async def test_create_case_tag_access_denied(mcp_ctx):
+    """create_case_tag on a foreign user's log is denied."""
+    from app.models import EventLog, Project, User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(), email="foreign-tag@test.local",
+            password_hash="$2b$12$xxxx", full_name="Foreign Tag",
+            role=UserRole.analyst, is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign Tag Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        el = EventLog(
+            name="Foreign Tag Log", project_id=foreign_project.id,
+            case_id_column="case", activity_column="activity",
+            timestamp_column="timestamp",
+        )
+        db.add(el)
+        await db.commit()
+        await db.refresh(el)
+        el_id = el.id
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp_server._tool_create_case_tag(
+            {
+                "event_log_id": str(el_id),
+                "case_id": "X",
+                "tag": "T",
+            }
+        )
+    assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)

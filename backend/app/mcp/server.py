@@ -679,6 +679,68 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["task_id"],
         },
     ),
+    Tool(
+        name="check_timed_declare",
+        description=(
+            "Run SLA-aware Timed-Declare conformance over an event log. Pure "
+            "analysis, persists nothing. Pass an event_log_id and a list of "
+            "time-bounded constraints. Each constraint has type (response, "
+            "precedence, existence, absence), activity_a, optional activity_b, "
+            "bound_value, optional bound_unit (minutes, hours, days), optional "
+            "business_days, optional label."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_log_id": {"type": "string"},
+                "constraints": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "List of TimedConstraint objects.",
+                },
+            },
+            "required": ["event_log_id", "constraints"],
+        },
+    ),
+    Tool(
+        name="create_annotation",
+        description=(
+            "Create an annotation on an event log. Reversible, no confirm "
+            "needed. Optionally pin it to an activity (activity_name) or an "
+            "edge (edge_source, edge_target)."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "event_log_id": {"type": "string"},
+                "content": {"type": "string"},
+                "activity_name": {"type": "string"},
+                "edge_source": {"type": "string"},
+                "edge_target": {"type": "string"},
+            },
+            "required": ["project_id", "event_log_id", "content"],
+        },
+    ),
+    Tool(
+        name="create_case_tag",
+        description=(
+            "Tag a single case on an event log. Reversible, no confirm needed. "
+            "Provide event_log_id, case_id and tag; optional color (default "
+            "#06b6d4) and note."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_log_id": {"type": "string"},
+                "case_id": {"type": "string"},
+                "tag": {"type": "string"},
+                "color": {"type": "string"},
+                "note": {"type": "string"},
+            },
+            "required": ["event_log_id", "case_id", "tag"],
+        },
+    ),
 ]
 
 
@@ -1809,6 +1871,129 @@ async def _tool_delete_task(args: dict) -> list[TextContent]:
         return _text({"deleted": True, "task_id": str(task_id)})
 
 
+async def _tool_check_timed_declare(args: dict) -> list[TextContent]:
+    """SLA-aware Timed-Declare conformance. Pure calculation, persists nothing."""
+    from app.api._mining_deps import _run_in_thread
+    from app.api.deps import assert_event_log_access
+    from app.database import async_session
+    from app.schemas.formal_methods import TimedConstraint
+    from app.services.mining_engine import mining_engine
+
+    event_log_id = _parse_uuid(args["event_log_id"])
+    async with async_session() as db:
+        await assert_event_log_access(event_log_id, db, _ctx.user)
+
+    raw_constraints = args.get("constraints") or []
+    constraints = [
+        c.model_dump()
+        for c in (TimedConstraint.model_validate(c) for c in raw_constraints)
+    ]
+
+    if not constraints:
+        return _text({"total_cases": 0, "results": []})
+
+    _event_log, df = await _load_df(event_log_id)
+    result = await _run_in_thread(mining_engine.check_timed_declare, df, constraints)
+    return _text(result)
+
+
+async def _tool_create_annotation(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_event_log_access
+    from app.database import async_session
+    from app.models import Annotation
+
+    event_log_id = _parse_uuid(args["event_log_id"])
+    content = str(args.get("content") or "").strip()
+    if not content:
+        raise ValueError("content must be a non-empty string")
+    project_id = _parse_uuid(args["project_id"])
+    activity_name = args.get("activity_name")
+    edge_source = args.get("edge_source")
+    edge_target = args.get("edge_target")
+
+    async with async_session() as db:
+        await assert_event_log_access(event_log_id, db, _ctx.user)
+        annotation = Annotation(
+            project_id=project_id,
+            event_log_id=event_log_id,
+            activity_name=activity_name,
+            edge_source=edge_source,
+            edge_target=edge_target,
+            content=content,
+            created_by=_ctx.user.id,
+        )
+        db.add(annotation)
+        await db.commit()
+        await db.refresh(annotation)
+        await _audit(
+            "create_annotation",
+            "annotation",
+            annotation.id,
+            {
+                "project_id": str(project_id),
+                "event_log_id": str(event_log_id),
+                "activity_name": activity_name,
+            },
+        )
+        return _text(
+            {
+                "created": True,
+                "annotation_id": str(annotation.id),
+                "content": annotation.content,
+                "activity_name": annotation.activity_name,
+                "edge_source": annotation.edge_source,
+                "edge_target": annotation.edge_target,
+            }
+        )
+
+
+async def _tool_create_case_tag(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_event_log_access
+    from app.database import async_session
+    from app.models import CaseTag
+
+    event_log_id = _parse_uuid(args["event_log_id"])
+    case_id = str(args.get("case_id") or "").strip()
+    tag = str(args.get("tag") or "").strip()
+    if not case_id:
+        raise ValueError("case_id must be a non-empty string")
+    if not tag:
+        raise ValueError("tag must be a non-empty string")
+    color = args.get("color") or "#06b6d4"
+    note = args.get("note")
+
+    async with async_session() as db:
+        await assert_event_log_access(event_log_id, db, _ctx.user)
+        case_tag = CaseTag(
+            event_log_id=event_log_id,
+            case_id=case_id,
+            tag=tag,
+            color=color,
+            note=note,
+            created_by=_ctx.user.id,
+        )
+        db.add(case_tag)
+        await db.commit()
+        await db.refresh(case_tag)
+        await _audit(
+            "create_case_tag",
+            "case_tag",
+            case_tag.id,
+            {"event_log_id": str(event_log_id), "case_id": case_id, "tag": tag},
+        )
+        return _text(
+            {
+                "created": True,
+                "case_tag_id": str(case_tag.id),
+                "event_log_id": str(event_log_id),
+                "case_id": case_tag.case_id,
+                "tag": case_tag.tag,
+                "color": case_tag.color,
+                "note": case_tag.note,
+            }
+        )
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -1839,6 +2024,9 @@ _DISPATCH = {
     "create_task": _tool_create_task,
     "update_task": _tool_update_task,
     "delete_task": _tool_delete_task,
+    "check_timed_declare": _tool_check_timed_declare,
+    "create_annotation": _tool_create_annotation,
+    "create_case_tag": _tool_create_case_tag,
 }
 
 
