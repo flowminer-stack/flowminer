@@ -84,6 +84,49 @@ function eventLogIdFromPath(pathname: string): string | null {
 
 let _msgCounter = 0;
 
+// Browser-local chat history (P4): one saved thread per scope so the
+// panel survives a reload per event-log page and for the whole system.
+const HISTORY_PREFIX = 'flowminer.ai.history.';
+
+interface SavedMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function historyKey(eventLogId: string | null): string {
+  return HISTORY_PREFIX + (eventLogId ? `log-${eventLogId}` : 'system');
+}
+
+function loadHistory(eventLogId: string | null): Message[] {
+  try {
+    const raw = sessionStorage.getItem(historyKey(eventLogId));
+    if (!raw) return [];
+    const saved: SavedMessage[] = JSON.parse(raw);
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
+      .map((m) => ({ id: ++_msgCounter, role: m.role, text: m.text }));
+  } catch {
+    // Corrupt or unreadable history; start an empty thread.
+    return [];
+  }
+}
+
+function saveHistory(eventLogId: string | null, messages: Message[]): void {
+  try {
+    const saved: SavedMessage[] = messages
+      .filter((m) => !m.streaming)
+      .map((m) => ({ role: m.role, text: m.text }));
+    if (saved.length > 0) {
+      sessionStorage.setItem(historyKey(eventLogId), JSON.stringify(saved));
+    } else {
+      sessionStorage.removeItem(historyKey(eventLogId));
+    }
+  } catch {
+    // Storage full or blocked; a lost in-browser history is non-fatal.
+  }
+}
+
 export default function FloatingAIChat() {
   const location = useLocation();
   const eventLogId = useMemo(() => eventLogIdFromPath(location.pathname), [location.pathname]);
@@ -129,6 +172,13 @@ export default function FloatingAIChat() {
       }, 60);
     }
   }, [open, prefill, clearPrefill]);
+
+  // Switch the in-memory thread whenever a different event log comes
+  // into scope, loading that scope's saved history (P4).
+  useEffect(() => {
+    setMessages(loadHistory(eventLogId));
+    setLoading(false);
+  }, [eventLogId]);
 
   // Fetch data-anchored suggestions and top-findings whenever a new
   // event log comes into scope. Cached server-side so this is a cheap
@@ -283,11 +333,13 @@ export default function FloatingAIChat() {
       await (eventLogId
         ? aiApi.chatStream(eventLogId, enriched, handlers)
         : aiApi.systemChatStream(enriched, handlers));
-      setMessages((m) =>
-        m.map((msg) =>
+      setMessages((m) => {
+        const next = m.map((msg) =>
           msg.id === assistantMsg.id ? { ...msg, streaming: false } : msg,
-        ),
-      );
+        );
+        saveHistory(eventLogId, next);
+        return next;
+      });
     } catch (err) {
       setMessages((m) =>
         m.map((msg) =>
@@ -338,14 +390,29 @@ export default function FloatingAIChat() {
                   {eventLogId ? `Log ${eventLogId.slice(0, 8)}…` : 'Ganzes System'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-                aria-label="Close"
-              >
-                <X size={14} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessages([]);
+                    setLoading(false);
+                    saveHistory(eventLogId, []);
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded px-1.5 py-0.5 text-[10px] text-fg-muted hover:bg-tint hover:text-fg"
+                  aria-label="Neuer Chat"
+                >
+                  Neu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
+                  aria-label="Close"
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
 
             {/* Thread */}
