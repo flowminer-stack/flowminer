@@ -57,6 +57,7 @@ x-app-env: &app_env
   ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-6}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+  TAVILY_API_KEY: ${TAVILY_API_KEY:-}
   # SMTP — leave blank to disable outbound email entirely.
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-587}

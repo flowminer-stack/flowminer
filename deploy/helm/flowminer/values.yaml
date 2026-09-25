@@ -41,6 +41,7 @@ secrets:
   llmProvider: "null"         # anthropic | openai | ollama | null
   anthropicApiKey: ""
   openaiApiKey: ""
+  tavilyApiKey: ""
   siemHecUrl: ""
   siemHecToken: ""
 

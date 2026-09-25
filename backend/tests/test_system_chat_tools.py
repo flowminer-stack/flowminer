@@ -48,7 +48,7 @@ async def test_system_chat_streams_tool_events(monkeypatch):
     from app.services.ai import web_tools
     monkeypatch.setattr(web_tools, "web_search",
                         lambda args, client=None: {"data": [{"title": "BWI", "url": "https://bwi.at"}],
-                                                    "render": "1. BWI - https://bwi.at",
+                                                    "render": None,
                                                     "summary": "BWI Beratung"})
 
     body = ai_module.SystemChatRequest(question="Wer ist BWI?", stream=True, use_tools=True)

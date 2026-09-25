@@ -123,7 +123,8 @@ def test_web_search_tolerates_malformed_results(monkeypatch):
 
     out = web_tools.web_search({"query": "bwi"}, client=OopsClient())
     assert out["data"] == []
-    assert out["render"] == "Keine Treffer."
+    assert out["render"] is None
+    assert out["summary"] == "Keine Treffer."
     assert "error" not in out
 
     class JunkClient(FakeTavilyClient):
@@ -180,7 +181,7 @@ def test_web_search_caps_results_at_five(monkeypatch):
 
     out = web_tools.web_search({"query": "bwi"}, client=SixClient())
     assert len(out["data"]) == 5
-    assert len(out["render"].splitlines()) == 5
+    assert len(out["summary"].splitlines()) == 5
 
 
 def test_web_search_truncates_summary(monkeypatch):
@@ -194,7 +195,7 @@ def test_web_search_truncates_summary(monkeypatch):
     assert len(out["summary"]) == web_tools.TEXT_PREVIEW_LIMIT
 
 
-def test_web_search_summary_falls_back_to_render(monkeypatch):
+def test_web_search_summary_falls_back_to_listing(monkeypatch):
     monkeypatch.setattr(web_tools, "_tavily_api_key", lambda: "test-key")
 
     class NoAnswerClient(FakeTavilyClient):
@@ -205,7 +206,8 @@ def test_web_search_summary_falls_back_to_render(monkeypatch):
             )
 
     out = web_tools.web_search({"query": "bwi"}, client=NoAnswerClient())
-    assert out["summary"] == out["render"]
+    assert out["render"] is None
+    assert out["summary"] == "1. bwi - https://bwi.at"
 
 
 def test_web_search_non_dict_body_returns_error(monkeypatch):

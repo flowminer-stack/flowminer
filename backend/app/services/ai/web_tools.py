@@ -117,11 +117,12 @@ def web_search(args: dict, client: httpx.Client | None = None) -> dict:
                 "score": r.get("score"),
             }
         )
-    render = "\n".join(
+    listing = "\n".join(
         f"{i + 1}. {r['title']} - {r['url']}" for i, r in enumerate(data)
     ) or "Keine Treffer."
-    summary = str(body.get("answer") or render)[:TEXT_PREVIEW_LIMIT]
-    return {"data": data, "render": render, "summary": summary}
+    summary = str(body.get("answer") or listing)[:TEXT_PREVIEW_LIMIT]
+    # ponytail: render is None, the frontend renderer knows only chart shapes
+    return {"data": data, "render": None, "summary": summary}
 
 
 class _TextExtractor(HTMLParser):
@@ -207,6 +208,6 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
     text = _extract(raw)
     return {
         "data": {"url": url, "status": status, "text_preview": text},
-        "render": f"{status} - {url}",
+        "render": None,
         "summary": text or "Seite enthielt keinen lesbaren Text.",
     }

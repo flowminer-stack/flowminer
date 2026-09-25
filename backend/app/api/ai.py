@@ -596,7 +596,7 @@ _WEB_SYSTEM_PROMPT = (
     "tools, web_search and fetch_web. Use them ONLY when the user asks about "
     "external, current or web-published information that the installation "
     "context does not contain. When you use a tool, ground the answer in its "
-    "result and cite the source url inline as a markdown link. Never invent a "
+    "result and cite the source url inline as plain text. Never invent a "
     "url or a number. Answer in the user's language. Keep answers under ~150 words."
 )
 
