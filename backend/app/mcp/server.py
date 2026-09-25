@@ -32,7 +32,14 @@ from uuid import UUID
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import TextContent, Tool
+from mcp.types import (
+    CallToolRequest,
+    CallToolResult,
+    ListToolsRequest,
+    ListToolsResult,
+    TextContent,
+    Tool,
+)
 
 logger = logging.getLogger("flowminer.mcp")
 
@@ -2036,20 +2043,27 @@ _DISPATCH = {
 def _build_server() -> Server:
     server: Server = Server("flowminer-mcp")
 
-    @server.list_tools()
-    async def _list_tools() -> list[Tool]:
-        return _TOOL_SCHEMAS
+    # mcp 2.x request-handler API. `tools/list` returns the registered
+    # schemas, `tools/call` dispatches by name into _DISPATCH.
 
-    @server.call_tool()
-    async def _call_tool(name: str, arguments: dict) -> list[TextContent]:
+    async def _handle_list_tools(request: ListToolsRequest) -> ListToolsResult:
+        return ListToolsResult(tools=_TOOL_SCHEMAS)
+
+    async def _handle_call_tool(request: CallToolRequest) -> CallToolResult:
+        name = request.params.name
+        arguments = request.params.arguments or {}
         handler = _DISPATCH.get(name)
         if handler is None:
             raise ValueError(f"Unknown tool: {name}")
         try:
-            return await handler(arguments or {})
+            items = await handler(arguments)
         except Exception as e:
             logger.exception("tool %s failed", name)
-            return _text({"error": f"{type(e).__name__}: {str(e)[:240]}"})
+            items = _text({"error": f"{type(e).__name__}: {str(e)[:240]}"})
+        return CallToolResult(content=items)
+
+    server.add_request_handler("tools/list", ListToolsRequest, _handle_list_tools)
+    server.add_request_handler("tools/call", CallToolRequest, _handle_call_tool)
 
     return server
 
