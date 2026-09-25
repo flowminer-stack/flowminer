@@ -117,7 +117,7 @@ def web_search(args: dict, client: httpx.Client | None = None) -> dict:
             }
         )
     render = "\n".join(
-        f"{i + 1}. {r.get('title')} - {r.get('url')}" for i, r in enumerate(data)
+        f"{i + 1}. {r['title']} - {r['url']}" for i, r in enumerate(data)
     ) or "Keine Treffer."
-    summary = (body.get("answer") or render)[:TEXT_PREVIEW_LIMIT]
+    summary = str(body.get("answer") or render)[:TEXT_PREVIEW_LIMIT]
     return {"data": data, "render": render, "summary": summary}
