@@ -91,16 +91,31 @@ def web_search(args: dict, client: httpx.Client | None = None) -> dict:
             return _error(
                 "tavily_http_error", f"Websuche fehlgeschlagen (HTTP {resp.status_code})."
             )
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError:
+            return _error("tavily_bad_response", "Websuche lieferte eine ungültige Antwort.")
+        if not isinstance(body, dict):
+            return _error("tavily_bad_response", "Websuche lieferte eine ungültige Antwort.")
     finally:
         if owner:
             _client.close()
 
-    results = body.get("results") or []
-    data = [
-        {"title": r.get("title"), "url": r.get("url"), "content": r.get("content"), "score": r.get("score")}
-        for r in results[:5]
-    ]
+    raw_results = body.get("results")
+    if not isinstance(raw_results, list):
+        raw_results = []
+    data = []
+    for r in raw_results[:5]:
+        if not isinstance(r, dict):
+            continue
+        data.append(
+            {
+                "title": r.get("title") or "",
+                "url": r.get("url") or "",
+                "content": r.get("content") or "",
+                "score": r.get("score"),
+            }
+        )
     render = "\n".join(
         f"{i + 1}. {r.get('title')} - {r.get('url')}" for i, r in enumerate(data)
     ) or "Keine Treffer."

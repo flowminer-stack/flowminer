@@ -95,3 +95,49 @@ def test_web_search_missing_key_returns_error_without_network(monkeypatch):
     out = web_tools.web_search({"query": "bwi"}, client=Boom())
     assert out["error"] == "tavily_not_configured"
     assert out["data"] is None
+
+def test_web_search_non_json_2xx_returns_error(monkeypatch):
+    monkeypatch.setattr(web_tools, "_tavily_api_key", lambda: "test-key")
+
+    class HtmlClient(FakeTavilyClient):
+        def post(self, url, headers=None, json=None, timeout=None):
+            return httpx.Response(200, text="<html>maintenance</html>")
+
+    out = web_tools.web_search({"query": "bwi"}, client=HtmlClient())
+    assert out["error"] == "tavily_bad_response"
+    assert out["data"] is None
+
+
+def test_web_search_tolerates_malformed_results(monkeypatch):
+    monkeypatch.setattr(web_tools, "_tavily_api_key", lambda: "test-key")
+
+    class OopsClient(FakeTavilyClient):
+        def post(self, url, headers=None, json=None, timeout=None):
+            return httpx.Response(200, json={"results": "oops"})
+
+    out = web_tools.web_search({"query": "bwi"}, client=OopsClient())
+    assert out["data"] == []
+    assert out["render"] == "Keine Treffer."
+    assert "error" not in out
+
+    class JunkClient(FakeTavilyClient):
+        def post(self, url, headers=None, json=None, timeout=None):
+            return httpx.Response(
+                200, json={"results": [{"title": "x"}, "junk"]}
+            )
+
+    out = web_tools.web_search({"query": "bwi"}, client=JunkClient())
+    assert len(out["data"]) == 1
+    assert out["data"][0]["title"] == "x"
+    assert out["data"][0]["url"] == ""
+
+
+def test_web_search_network_error_returns_envelope(monkeypatch):
+    monkeypatch.setattr(web_tools, "_tavily_api_key", lambda: "test-key")
+
+    class Boom(FakeTavilyClient):
+        def post(self, url, headers=None, json=None, timeout=None):
+            raise httpx.ConnectError("boom")
+
+    out = web_tools.web_search({"query": "bwi"}, client=Boom())
+    assert out["error"] == "tavily_unavailable"
