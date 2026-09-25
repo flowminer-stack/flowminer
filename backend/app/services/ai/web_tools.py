@@ -169,7 +169,7 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
 
     try:
         validate_public_url(url, allow_schemes={"http", "https"})
-    except UnsafeUrlError:
+    except (UnsafeUrlError, ValueError):
         return _error("fetch_blocked", "Zugriff verweigert.")
 
     _client = client or httpx.Client(timeout=DEFAULT_TIMEOUT_S, follow_redirects=False)
@@ -194,7 +194,7 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
                 raw = bytes(buf[:MAX_BYTES])
                 final_url = str(resp.url)
                 status = resp.status_code
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             return _error("fetch_unavailable", "Seite derzeit nicht erreichbar.")
     finally:
         if owner:

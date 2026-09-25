@@ -386,3 +386,18 @@ def test_fetch_web_default_client_disables_redirects(monkeypatch):
     assert captured["follow_redirects"] is False
     assert captured["timeout"] == web_tools.DEFAULT_TIMEOUT_S
     assert captured.get("closed") is True
+
+
+def test_fetch_web_malformed_url_is_blocked():
+    client = FakeFetchClient(FakeStreamResponse(200, b"nope"))
+    for url in ("http://[::1", "http://]"):
+        out = web_tools.fetch_web({"url": url}, client=client)
+        assert out["error"] == "fetch_blocked"
+        assert client.calls == []
+
+
+def test_fetch_web_invalid_url_from_httpx_is_envelope(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(exc=httpx.InvalidURL("bad"))
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert out["error"] == "fetch_unavailable"
