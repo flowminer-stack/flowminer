@@ -116,7 +116,7 @@ export const ai = {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ question, stream: true }),
+      body: JSON.stringify({ question, stream: true, use_tools: true }),
     });
     if (!response.ok || !response.body) {
       throw new Error(`Chat request failed: ${response.status}`);
@@ -143,6 +143,18 @@ export const ai = {
         sawAnything = true;
         if (msg.type === 'chunk' && typeof msg.text === 'string') {
           handlers.onChunk(msg.text);
+        } else if (msg.type === 'tool_start') {
+          handlers.onToolStart?.({
+            id: msg.id ?? '',
+            name: msg.name ?? '',
+            args: msg.args ?? {},
+          });
+        } else if (msg.type === 'tool_result') {
+          handlers.onToolResult?.({
+            id: msg.id ?? '',
+            name: msg.name ?? '',
+            result: msg.result ?? {},
+          });
         } else if (msg.type === 'warning') {
           handlers.onWarning?.(msg.message ?? '');
         } else if (msg.type === 'error') {
