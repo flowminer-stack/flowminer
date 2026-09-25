@@ -297,12 +297,13 @@ def test_fetch_web_returns_text_preview(monkeypatch):
 
 def test_fetch_web_caps_body_at_max_bytes(monkeypatch):
     monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
-    monkeypatch.setattr(web_tools, "MAX_BYTES", 10_000)
-    body = b"x" * (web_tools.MAX_BYTES + 5000)
+    monkeypatch.setattr(web_tools, "MAX_BYTES", 1_000)
+    monkeypatch.setattr(web_tools, "TEXT_PREVIEW_LIMIT", 5_000)
+    body = b"x" * 10_000
     resp = FakeStreamResponse(200, body)
     client = FakeFetchClient(resp)
     out = web_tools.fetch_web({"url": "https://example.org/big"}, client=client)
-    assert len(out["data"]["text_preview"]) <= web_tools.TEXT_PREVIEW_LIMIT
+    assert len(out["data"]["text_preview"]) == 1_000
     assert resp.consumed < len(body)
 
 
@@ -401,3 +402,61 @@ def test_fetch_web_invalid_url_from_httpx_is_envelope(monkeypatch):
     client = FakeFetchClient(exc=httpx.InvalidURL("bad"))
     out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
     assert out["error"] == "fetch_unavailable"
+
+
+def test_fetch_web_rejects_client_that_follows_redirects(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(200, GOOD_HTML))
+    client.follow_redirects = True
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert out["error"] == "fetch_blocked"
+    assert client.calls == []
+
+
+HTML_WITHOUT_TEXT = b"<script>var x=1;</script><style>p{}</style>"
+
+
+def test_fetch_web_empty_text_after_extraction(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(200, HTML_WITHOUT_TEXT))
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert out["summary"] == "Seite enthielt keinen lesbaren Text."
+    assert out["data"]["text_preview"] == ""
+
+
+def test_fetch_web_tolerates_latin1_body(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(
+        FakeStreamResponse(200, ("<p>Grüße</p>").encode("latin-1"))
+    )
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert "Gr" in out["data"]["text_preview"]
+    assert "error" not in out
+
+
+def test_fetch_web_decodes_html_entities(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    client = FakeFetchClient(FakeStreamResponse(200, b"<p>A &amp; B</p>"))
+    out = web_tools.fetch_web({"url": "https://example.org/"}, client=client)
+    assert "A & B" in out["data"]["text_preview"]
+
+
+def test_fetch_web_owned_client_closes_on_early_return(monkeypatch):
+    monkeypatch.setattr(web_tools, "validate_public_url", lambda url, **kw: url)
+    captured = {}
+
+    class RecordingClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        @contextlib.contextmanager
+        def stream(self, method, url, headers=None):
+            yield FakeStreamResponse(302, b"")
+
+        def close(self):
+            captured["closed"] = True
+
+    monkeypatch.setattr(web_tools.httpx, "Client", RecordingClient)
+    out = web_tools.fetch_web({"url": "https://example.org/"})
+    assert out["error"] == "fetch_redirect_blocked"
+    assert captured.get("closed") is True

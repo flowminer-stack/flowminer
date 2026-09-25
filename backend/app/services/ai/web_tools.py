@@ -13,7 +13,7 @@ import httpx
 from html.parser import HTMLParser
 
 from app.services.ai import llm
-from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
+from app.services.infra.url_guard import validate_public_url
 
 TAVILY_ENDPOINT = "https://api.tavily.com/search"
 DEFAULT_TIMEOUT_S = 15
@@ -169,7 +169,12 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
 
     try:
         validate_public_url(url, allow_schemes={"http", "https"})
-    except (UnsafeUrlError, ValueError):
+    except ValueError:  # UnsafeUrlError subclasses it; urlparse raises bare ValueError
+        return _error("fetch_blocked", "Zugriff verweigert.")
+
+    # An injected client with follow_redirects=True would follow the 302 into a
+    # possibly private target that url_guard never validated. Refuse it outright.
+    if getattr(client, "follow_redirects", False):
         return _error("fetch_blocked", "Zugriff verweigert.")
 
     _client = client or httpx.Client(timeout=DEFAULT_TIMEOUT_S, follow_redirects=False)
@@ -192,7 +197,6 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
                     if len(buf) >= MAX_BYTES:
                         break
                 raw = bytes(buf[:MAX_BYTES])
-                final_url = str(resp.url)
                 status = resp.status_code
         except (httpx.HTTPError, httpx.InvalidURL):
             return _error("fetch_unavailable", "Seite derzeit nicht erreichbar.")
@@ -202,7 +206,7 @@ def fetch_web(args: dict, client: httpx.Client | None = None) -> dict:
 
     text = _extract(raw)
     return {
-        "data": {"url": final_url, "status": status, "text_preview": text},
-        "render": f"{status} - {final_url}",
+        "data": {"url": url, "status": status, "text_preview": text},
+        "render": f"{status} - {url}",
         "summary": text or "Seite enthielt keinen lesbaren Text.",
     }
