@@ -202,6 +202,28 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["event_log_id", "question"],
         },
     ),
+    Tool(
+        name="list",
+        description=(
+            "List resources the current user can access, by kind. Kinds: "
+            "projects, pipelines, connectors, change_requests, "
+            "scheduled_reports, alerts, tasks. Returns [{id, name, ...}]. "
+            "Call this to discover ids before running a write tool."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "projects", "pipelines", "connectors",
+                        "change_requests", "scheduled_reports", "alerts", "tasks",
+                    ],
+                },
+            },
+            "required": ["kind"],
+        },
+    ),
 ]
 
 
@@ -353,6 +375,72 @@ async def _tool_list_event_logs(args: dict) -> list[TextContent]:
     return _text({"event_logs": out, "count": len(out)})
 
 
+async def _tool_list(args: dict) -> list[TextContent]:
+    """List resources the bound user can access, by kind. Write tools
+    need these ids, so this is the discovery entry point."""
+    from sqlalchemy import select
+
+    from app.api.deps import _user_can_access_project
+    from app.database import async_session
+    from app.models import (
+        Alert,
+        ChangeRequest,
+        Connector,
+        ETLPipeline,
+        Project,
+        ScheduledReport,
+        Task,
+    )
+
+    kind = str(args.get("kind") or "")
+
+    if kind == "projects":
+        async with async_session() as db:
+            rows = (await db.execute(select(Project))).scalars().all()
+        items = [
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+            }
+            for p in rows
+            if _user_can_access_project(_ctx.user, p)
+        ]
+        return _text({"kind": kind, "items": items, "count": len(items)})
+
+    # All other kinds hang off a project via project_id; each row is only
+    # returned when the bound user may access its project.
+    model_for_kind = {
+        "pipelines": ETLPipeline,
+        "connectors": Connector,
+        "change_requests": ChangeRequest,
+        "scheduled_reports": ScheduledReport,
+        "alerts": Alert,
+        "tasks": Task,
+    }
+    model = model_for_kind.get(kind)
+    if model is None:
+        valid = list(model_for_kind) + ["projects"]
+        return _text({"error": f"Unknown kind: {kind}", "valid": valid})
+
+    async with async_session() as db:
+        rows = (await db.execute(select(model))).scalars().all()
+        items = []
+        for row in rows:
+            project = await db.get(Project, row.project_id)
+            if project is None or not _user_can_access_project(_ctx.user, project):
+                continue
+            item = {"id": str(row.id), "project_id": str(row.project_id)}
+            if kind == "change_requests":
+                item["title"] = row.title
+            elif kind == "scheduled_reports" and row.email_recipients:
+                item["email"] = row.email_recipients[0]
+            elif hasattr(row, "name"):
+                item["name"] = row.name
+            items.append(item)
+    return _text({"kind": kind, "items": items, "count": len(items)})
+
+
 async def _tool_get_log_summary(args: dict) -> list[TextContent]:
     from app.services.mining_engine import mining_engine
 
@@ -450,6 +538,7 @@ async def _tool_ask_natural_language(args: dict) -> list[TextContent]:
 
 
 _DISPATCH = {
+    "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
     "get_log_summary": _tool_get_log_summary,
     "get_bottlenecks": _tool_get_bottlenecks,

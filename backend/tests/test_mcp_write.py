@@ -139,3 +139,66 @@ async def test_audit_writes_row(mcp_ctx):
     assert len(rows) == 1
     assert rows[0].path == "mcp/test_alert"
     assert rows[0].user_email == "mcp@test.local"
+
+
+# ── Task 2: list tool ────────────────────────────────────────────────
+
+
+async def test_list_projects(mcp_ctx):
+    """list(kind=projects) returns the visible project with its id."""
+    result = await mcp_server._tool_list({"kind": "projects"})
+    payload = result[0].text
+    assert '"name": "Test Project"' in payload
+    assert str(mcp_ctx.id) in payload
+
+
+async def test_list_unknown_kind(mcp_ctx):
+    """An unknown kind yields an error payload, not a crash."""
+    result = await mcp_server._tool_list({"kind": "nope"})
+    payload = result[0].text
+    assert '"error"' in payload
+    assert "Unknown kind" in payload
+
+
+async def test_list_connectors_scoped(mcp_ctx):
+    """list(kind=connectors) shows the user's connector and hides one from a
+    foreign user's project."""
+    from app.models import Connector, ConnectorType, Project, User, UserRole
+
+    async with app.database.async_session() as db:
+        # Visible: connector in mcp_ctx's project.
+        visible = Connector(
+            project_id=mcp_ctx.id,
+            name="Visible Connector",
+            connector_type=ConnectorType.postgresql,
+            created_by=mcp_ctx.created_by,
+        )
+        db.add(visible)
+        # Hidden: connector in a foreign user's project.
+        foreign = User(
+            id=uuid.uuid4(),
+            email="foreign@test.local",
+            password_hash="$2b$12$xxxx",
+            full_name="Foreign User",
+            role=UserRole.analyst,
+            is_active=True,
+        )
+        db.add(foreign)
+        await db.flush()
+        foreign_project = Project(name="Foreign Project", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.flush()
+        hidden = Connector(
+            project_id=foreign_project.id,
+            name="Hidden Connector",
+            connector_type=ConnectorType.postgresql,
+            created_by=foreign.id,
+        )
+        db.add(hidden)
+        await db.commit()
+
+    result = await mcp_server._tool_list({"kind": "connectors"})
+    payload = result[0].text
+    assert "Visible Connector" in payload
+    assert "Hidden Connector" not in payload
+    assert str(mcp_ctx.id) in payload
