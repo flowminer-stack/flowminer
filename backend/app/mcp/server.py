@@ -437,6 +437,8 @@ async def _tool_list(args: dict) -> list[TextContent]:
                 item["email"] = row.email_recipients[0]
             elif hasattr(row, "name"):
                 item["name"] = row.name
+            elif hasattr(row, "title"):
+                item["title"] = row.title
             items.append(item)
     return _text({"kind": kind, "items": items, "count": len(items)})
 
