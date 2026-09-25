@@ -224,6 +224,69 @@ _TOOL_SCHEMAS: list[Tool] = [
             "required": ["kind"],
         },
     ),
+    Tool(
+        name="create_project",
+        description=(
+            "Create a new project owned by the current user. Returns the "
+            "new project id and name. Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Project display name.",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Optional project description.",
+                },
+            },
+            "required": ["name"],
+        },
+    ),
+    Tool(
+        name="rename_project",
+        description=(
+            "Rename a project the current user can access. Returns the "
+            "updated id and name. Reversible, no confirm needed."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "type": "string",
+                    "description": "UUID of the project to rename.",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "New project name.",
+                },
+            },
+            "required": ["project_id", "name"],
+        },
+    ),
+    Tool(
+        name="delete_project",
+        description=(
+            "Delete a project the current user can access. Irreversible, "
+            "requires confirm=true."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "type": "string",
+                    "description": "UUID of the project to delete.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Set to true to confirm deletion.",
+                },
+            },
+            "required": ["project_id"],
+        },
+    ),
 ]
 
 
@@ -539,6 +602,66 @@ async def _tool_ask_natural_language(args: dict) -> list[TextContent]:
     return _text({"answer": text, "llm_configured": llm.is_llm_configured()})
 
 
+async def _tool_create_project(args: dict) -> list[TextContent]:
+    from app.database import async_session
+    from app.models import Project
+
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ValueError("name must be a non-empty string")
+    project = Project(
+        name=name,
+        description=args.get("description"),
+        created_by=_ctx.user.id,
+    )
+    async with async_session() as db:
+        db.add(project)
+        await db.commit()
+        await db.refresh(project)
+        await _audit("create_project", "project", project.id, {"name": project.name})
+        return _text({"created": True, "id": str(project.id), "name": project.name})
+
+
+async def _tool_rename_project(args: dict) -> list[TextContent]:
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Project
+
+    project_id = _parse_uuid(args["project_id"])
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ValueError("name must be a non-empty string")
+    async with async_session() as db:
+        project = await db.get(Project, project_id)
+        if project is None:
+            raise ValueError("Project not found")
+        await assert_project_access(project_id, db, _ctx.user)
+        old = project.name
+        project.name = name
+        await db.commit()
+        await _audit(
+            "rename_project", "project", project.id, {"old": old, "new": name}
+        )
+        return _text({"updated": True, "id": str(project.id), "name": project.name})
+
+
+async def _tool_delete_project(args: dict) -> list[TextContent]:
+    if args.get("confirm") is not True:
+        return _confirm_required("delete_project")
+    from app.api.deps import assert_project_access
+    from app.database import async_session
+    from app.models import Project
+
+    project_id = _parse_uuid(args["project_id"])
+    async with async_session() as db:
+        await assert_project_access(project_id, db, _ctx.user)
+        project = await db.get(Project, project_id)
+        await db.delete(project)
+        await db.commit()
+        await _audit("delete_project", "project", project_id, {"id": str(project_id)})
+        return _text({"deleted": True, "id": str(project_id)})
+
+
 _DISPATCH = {
     "list": _tool_list,
     "list_event_logs": _tool_list_event_logs,
@@ -550,6 +673,9 @@ _DISPATCH = {
     "get_dfg": _tool_get_dfg,
     "get_insights": _tool_get_insights,
     "ask_natural_language": _tool_ask_natural_language,
+    "create_project": _tool_create_project,
+    "rename_project": _tool_rename_project,
+    "delete_project": _tool_delete_project,
 }
 
 

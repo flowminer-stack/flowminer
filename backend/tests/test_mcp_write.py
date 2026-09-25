@@ -202,3 +202,105 @@ async def test_list_connectors_scoped(mcp_ctx):
     assert "Visible Connector" in payload
     assert "Hidden Connector" not in payload
     assert str(mcp_ctx.id) in payload
+
+
+# ── Task 3: project write tools ──────────────────────────────────────
+
+
+async def test_create_project_ok(mcp_ctx):
+    """create_project persists a new project owned by the bound user."""
+    result = await mcp_server._tool_create_project(
+        {"name": "New", "description": "d"}
+    )
+    payload = result[0].text
+    assert '"created": true' in payload
+    assert '"name": "New"' in payload
+
+    async with app.database.async_session() as db:
+        row = (
+            await db.execute(select(Project).where(Project.name == "New"))
+        ).scalar_one_or_none()
+    assert row is not None
+    assert row.created_by == mcp_ctx.created_by
+
+
+async def test_rename_project(mcp_ctx):
+    """rename_project updates the name and persists it."""
+    result = await mcp_server._tool_rename_project(
+        {"project_id": str(mcp_ctx.id), "name": "Renamed"}
+    )
+    payload = result[0].text
+    assert '"updated": true' in payload
+    assert '"name": "Renamed"' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Project, mcp_ctx.id)
+    assert row.name == "Renamed"
+
+
+async def test_delete_project_requires_confirm(mcp_ctx):
+    """delete_project without confirm is rejected and the project survives."""
+    result = await mcp_server._tool_delete_project(
+        {"project_id": str(mcp_ctx.id)}
+    )
+    payload = result[0].text
+    assert '"requires_confirm": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Project, mcp_ctx.id)
+    assert row is not None
+
+
+async def test_delete_project_with_confirm(mcp_ctx):
+    """delete_project with confirm removes the project."""
+    result = await mcp_server._tool_delete_project(
+        {"project_id": str(mcp_ctx.id), "confirm": True}
+    )
+    payload = result[0].text
+    assert '"deleted": true' in payload
+
+    async with app.database.async_session() as db:
+        row = await db.get(Project, mcp_ctx.id)
+    assert row is None
+
+
+async def test_delete_project_foreign_denied(mcp_db, mcp_ctx):
+    """An analyst who does not own the project cannot delete it."""
+    from app.models import User, UserRole
+
+    async with app.database.async_session() as db:
+        foreign = User(
+            id=uuid.uuid4(),
+            email="foreign2@test.local",
+            password_hash="$2b$12$xxxx",
+            full_name="Foreign Two",
+            role=UserRole.analyst,
+            is_active=True,
+        )
+        db.add(foreign)
+        await db.commit()
+        await db.refresh(foreign)
+        foreign_project = Project(name="Foreign Project 2", created_by=foreign.id)
+        db.add(foreign_project)
+        await db.commit()
+        await db.refresh(foreign_project)
+        foreign_id = foreign_project.id
+
+    mcp_server._ctx.user = foreign
+    try:
+        # Not owned: assert_project_access raises the 404 HTTPException.
+        with pytest.raises(Exception) as excinfo:
+            await mcp_server._tool_delete_project(
+                {"project_id": str(mcp_ctx.id), "confirm": True}
+            )
+        assert "not found" in str(excinfo.value).lower() or "404" in str(excinfo.value)
+    finally:
+        mcp_server._ctx.user = None
+
+    async with app.database.async_session() as db:
+        row = await db.get(Project, mcp_ctx.id)
+    assert row is not None
+    # Sanity: the foreign project still exists too.
+    async with app.database.async_session() as db:
+        foreign_row = await db.get(Project, foreign_id)
+    assert foreign_row is not None
