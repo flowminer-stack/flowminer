@@ -281,3 +281,21 @@ async def assert_event_log_access(
     if project is None or not _user_can_access_project(user, project):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event log not found")
     return event_log
+
+
+async def assert_dashboard_access(
+    dashboard,
+    db: AsyncSession,
+    user: User,
+) -> None:
+    """Imperative helper for every dashboard route.
+
+    A project dashboard follows ``assert_project_access``. A cross-project
+    dashboard (``project_id`` is None) is visible and editable only by its
+    creator and by admins; anyone else gets the same 404 as a missing row.
+    """
+    if dashboard.project_id is None:
+        if user.role == UserRole.admin or dashboard.created_by == user.id:
+            return
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found")
+    await assert_project_access(dashboard.project_id, db, user)

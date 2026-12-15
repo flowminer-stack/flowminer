@@ -1,20 +1,51 @@
 """
-Dashboard router: CRUD operations and public sharing via share tokens.
+Dashboard router: CRUD operations, templates and public sharing via share tokens.
+
+A dashboard either belongs to a project (``project_id`` set, project access
+rules apply) or is cross-project (``project_id`` null, visible and editable
+only by its creator and admins). See ``assert_dashboard_access``.
 """
 
 import uuid as uuid_mod
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Dashboard, User
-from app.schemas.dashboard import DashboardCreate, DashboardResponse, DashboardUpdate
-from app.api.deps import get_current_active_user, assert_project_access
+from app.schemas.dashboard import (
+    DashboardCreate,
+    DashboardFromTemplate,
+    DashboardResponse,
+    DashboardUpdate,
+)
+from app.api.deps import (
+    assert_dashboard_access,
+    assert_event_log_access,
+    assert_project_access,
+    get_current_active_user,
+)
+from app.services.dashboard_templates import (
+    get_template,
+    instantiate_widgets,
+    list_templates,
+)
 
 router = APIRouter()
+
+DEFAULT_LAYOUT = {"filters": None, "refresh_interval_s": 0}
+
+
+async def _get_dashboard_or_404(dashboard_id: UUID, db: AsyncSession) -> Dashboard:
+    result = await db.execute(select(Dashboard).where(Dashboard.id == dashboard_id))
+    dashboard = result.scalar_one_or_none()
+    if dashboard is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found"
+        )
+    return dashboard
 
 
 @router.get("", response_model=list[DashboardResponse])
@@ -25,7 +56,12 @@ async def list_dashboards(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List dashboards, optionally filtered by project ID."""
+    """List dashboards.
+
+    With ``project_id``: that project's dashboards. Without it: every project
+    dashboard the user can access plus the user's own cross-project
+    dashboards (admins see all).
+    """
     if project_id is not None:
         await assert_project_access(project_id, db, current_user)
     query = select(Dashboard)
@@ -42,7 +78,15 @@ async def list_dashboards(
                     & (Project.team_id == current_user.team_id)
                 )
             )
-            query = query.where(Dashboard.project_id.in_(accessible))
+            query = query.where(
+                or_(
+                    Dashboard.project_id.in_(accessible),
+                    and_(
+                        Dashboard.project_id.is_(None),
+                        Dashboard.created_by == current_user.id,
+                    ),
+                )
+            )
     query = query.order_by(Dashboard.created_at.desc()).limit(limit).offset(offset)
 
     result = await db.execute(query)
@@ -56,12 +100,77 @@ async def create_dashboard(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a new dashboard with a unique share token."""
-    await assert_project_access(body.project_id, db, current_user)
+    """Create a new dashboard with a unique share token.
+
+    ``project_id`` null creates a cross-project dashboard owned by the caller.
+    """
+    if body.project_id is not None:
+        await assert_project_access(body.project_id, db, current_user)
     dashboard = Dashboard(
         project_id=body.project_id,
         name=body.name,
         description=body.description,
+        layout=dict(DEFAULT_LAYOUT),
+        widgets=[],
+        created_by=current_user.id,
+        share_token=uuid_mod.uuid4().hex,
+    )
+    db.add(dashboard)
+    await db.commit()
+    await db.refresh(dashboard)
+    return dashboard
+
+
+# /templates and /from-template must stay above /{dashboard_id}, which would
+# otherwise capture them and fail UUID validation.
+
+
+@router.get("/templates")
+async def get_dashboard_templates(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Built-in dashboard templates. Widgets carry no event log yet."""
+    return list_templates()
+
+
+@router.post(
+    "/from-template",
+    response_model=DashboardResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_dashboard_from_template(
+    body: DashboardFromTemplate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Create a dashboard from a template with every data widget bound to one log.
+
+    The caller must be able to read the log. For a project dashboard the log
+    must belong to that project.
+    """
+    template = get_template(body.template_id)
+    if template is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+    if body.project_id is not None:
+        await assert_project_access(body.project_id, db, current_user)
+    event_log = await assert_event_log_access(body.event_log_id, db, current_user)
+    if body.project_id is not None and event_log.project_id != body.project_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The event log does not belong to this project",
+        )
+    if (event_log.log_type or "standard") != "standard":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dashboard templates need a standard event log, not an OCEL log",
+        )
+
+    dashboard = Dashboard(
+        project_id=body.project_id,
+        name=(body.name or "").strip() or template["name"],
+        description=template["description"],
+        layout=dict(DEFAULT_LAYOUT),
+        widgets=instantiate_widgets(template, str(event_log.id)),
         created_by=current_user.id,
         share_token=uuid_mod.uuid4().hex,
     )
@@ -106,15 +215,8 @@ async def get_dashboard(
     current_user: User = Depends(get_current_active_user),
 ):
     """Get a dashboard by ID."""
-    result = await db.execute(
-        select(Dashboard).where(Dashboard.id == dashboard_id)
-    )
-    dashboard = result.scalar_one_or_none()
-    if dashboard is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found"
-        )
-    await assert_project_access(dashboard.project_id, db, current_user)
+    dashboard = await _get_dashboard_or_404(dashboard_id, db)
+    await assert_dashboard_access(dashboard, db, current_user)
     return dashboard
 
 
@@ -126,15 +228,8 @@ async def update_dashboard(
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a dashboard's name, description, layout, widgets, or sharing status."""
-    result = await db.execute(
-        select(Dashboard).where(Dashboard.id == dashboard_id)
-    )
-    dashboard = result.scalar_one_or_none()
-    if dashboard is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found"
-        )
-    await assert_project_access(dashboard.project_id, db, current_user)
+    dashboard = await _get_dashboard_or_404(dashboard_id, db)
+    await assert_dashboard_access(dashboard, db, current_user)
 
     if body.name is not None:
         dashboard.name = body.name
@@ -162,15 +257,8 @@ async def delete_dashboard(
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete a dashboard."""
-    result = await db.execute(
-        select(Dashboard).where(Dashboard.id == dashboard_id)
-    )
-    dashboard = result.scalar_one_or_none()
-    if dashboard is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard not found"
-        )
-    await assert_project_access(dashboard.project_id, db, current_user)
+    dashboard = await _get_dashboard_or_404(dashboard_id, db)
+    await assert_dashboard_access(dashboard, db, current_user)
 
     await db.delete(dashboard)
     await db.commit()
