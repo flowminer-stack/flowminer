@@ -634,8 +634,13 @@ def scheduled_alert_check():
 
 @celery_app.task(name="app.workers.tasks.send_scheduled_report")
 def send_scheduled_report(report_id: str):
-    """Generate and email a scheduled report for a single ScheduledReport record."""
-    from app.models import ScheduledReport, EventLog
+    """Generate and email a scheduled report for a single ScheduledReport record.
+
+    A report with ``dashboard_id`` renders that dashboard's KPI and table
+    widgets (see ``app.services.dashboard_report``). Otherwise it summarises
+    its event log.
+    """
+    from app.models import Dashboard, ScheduledReport, EventLog
     from app.services.mining_engine import mining_engine
     import smtplib
     from email.mime.multipart import MIMEMultipart
@@ -648,25 +653,32 @@ def send_scheduled_report(report_id: str):
         if not report or not report.is_active:
             return {"status": "skipped", "reason": "inactive or not found"}
 
-        event_log = session.get(EventLog, report.event_log_id)
-        if not event_log or not event_log.file_path or not event_log.case_id_column:
-            return {"status": "skipped", "reason": "event log not ready"}
-
-        df = mining_engine.load_event_log(
-            file_path=event_log.file_path,
-            case_id_col=event_log.case_id_column,
-            activity_col=event_log.activity_column,
-            timestamp_col=event_log.timestamp_column,
-            resource_col=event_log.resource_column,
-            cost_col=event_log.cost_column,
-        )
-
-        report_result = _render_report(df, report)
-        html_content = report_result.get("html", "<p>Report generation failed.</p>")
-
         recipients = report.email_recipients or []
         if not recipients:
             return {"status": "skipped", "reason": "no recipients"}
+
+        if report.dashboard_id is not None:
+            from app.services.dashboard_report import render_dashboard_report
+
+            dashboard = session.get(Dashboard, report.dashboard_id)
+            if dashboard is None:
+                return {"status": "skipped", "reason": "dashboard not found"}
+            report_result = render_dashboard_report(session, dashboard, report)
+        else:
+            event_log = session.get(EventLog, report.event_log_id) if report.event_log_id else None
+            if not event_log or not event_log.file_path or not event_log.case_id_column:
+                return {"status": "skipped", "reason": "event log not ready"}
+
+            df = mining_engine.load_event_log(
+                file_path=event_log.file_path,
+                case_id_col=event_log.case_id_column,
+                activity_col=event_log.activity_column,
+                timestamp_col=event_log.timestamp_column,
+                resource_col=event_log.resource_column,
+                cost_col=event_log.cost_column,
+            )
+            report_result = _render_report(df, report)
+        html_content = report_result.get("html", "<p>Report generation failed.</p>")
 
         msg = MIMEMultipart()
         msg["Subject"] = f"[FlowMiner] Scheduled Report: {report.name}"
