@@ -205,6 +205,16 @@ async def test_scheduled_report_for_cross_project_dashboard(client, make_user):
     r = await client.get("/api/v1/scheduled-reports", headers=auth_header(other_token))
     assert report["id"] not in {x["id"] for x in r.json()}
 
+    # The dashboard_id filter narrows the list but keeps the visibility rules.
+    r = await client.get(
+        f"/api/v1/scheduled-reports?dashboard_id={dash_id}", headers=auth_header(owner_token)
+    )
+    assert [x["id"] for x in r.json()] == [report["id"]]
+    r = await client.get(
+        f"/api/v1/scheduled-reports?dashboard_id={dash_id}", headers=auth_header(other_token)
+    )
+    assert r.json() == []
+
     # Someone else's dashboard cannot be mailed out.
     r = await client.post(
         "/api/v1/scheduled-reports",

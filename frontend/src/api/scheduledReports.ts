@@ -16,6 +16,15 @@ export const scheduledReports = {
     return response.data;
   },
 
+  // Reports that render one dashboard. Works for cross-project dashboards,
+  // which have no project page to list them on.
+  listForDashboard: async (dashboardId: string): Promise<ScheduledReport[]> => {
+    const response = await api.get<ScheduledReport[]>('/scheduled-reports', {
+      params: { dashboard_id: dashboardId },
+    });
+    return response.data;
+  },
+
   create: async (data: ScheduledReportCreate): Promise<ScheduledReport> => {
     const response = await api.post<ScheduledReport>('/scheduled-reports', data);
     return response.data;

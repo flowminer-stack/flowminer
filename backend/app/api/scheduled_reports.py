@@ -104,6 +104,9 @@ async def _get_report_or_404(report_id: UUID, db: AsyncSession, user: User) -> S
 @router.get("")
 async def list_reports(
     project_id: UUID | None = None,
+    dashboard_id: UUID | None = Query(
+        default=None, description="Only reports that render this dashboard"
+    ),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -112,6 +115,9 @@ async def list_reports(
     if project_id is not None:
         await assert_project_access(project_id, db, current_user)
     q = select(ScheduledReport)
+    if dashboard_id is not None:
+        # Visibility rules below still apply; this only narrows the list.
+        q = q.where(ScheduledReport.dashboard_id == dashboard_id)
     if project_id:
         q = q.where(ScheduledReport.project_id == project_id)
     else:

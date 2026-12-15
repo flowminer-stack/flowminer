@@ -5,8 +5,10 @@ export type ReportFormat = 'html' | 'csv';
 
 export interface ScheduledReport {
   id: string;
-  project_id: string;
-  event_log_id: string;
+  // null for a report on a cross-project dashboard.
+  project_id: string | null;
+  // null for a dashboard report (it reads the dashboard's widgets instead).
+  event_log_id: string | null;
   name: string;
   frequency: ReportFrequency;
   report_format: ReportFormat;

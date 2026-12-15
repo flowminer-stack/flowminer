@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Mail } from 'lucide-react';
+import { CheckCircle2, Mail, Pause, Play, Trash2 } from 'lucide-react';
 import Modal from '@/components/common/Modal';
 import { scheduledReports } from '@/api/scheduledReports';
 import type { ReportFrequency, ScheduledReport } from '@/types/scheduledReport';
@@ -44,6 +44,10 @@ export default function ScheduleEmailDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<ScheduledReport | null>(null);
+  // Schedules that already mail this dashboard. Listed here because a
+  // cross-project dashboard has no project page to manage them on.
+  const [existing, setExisting] = useState<ScheduledReport[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -53,7 +57,45 @@ export default function ScheduleEmailDialog({
     setSaving(false);
     setError(null);
     setCreated(null);
-  }, [isOpen, dashboard.name]);
+    let cancelled = false;
+    scheduledReports
+      .listForDashboard(dashboard.id)
+      .then((list) => {
+        if (!cancelled) setExisting(list);
+      })
+      .catch(() => {
+        if (!cancelled) setExisting([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, dashboard.name, dashboard.id]);
+
+  const toggleActive = async (report: ScheduledReport) => {
+    setBusyId(report.id);
+    setError(null);
+    try {
+      const updated = await scheduledReports.update(report.id, { is_active: !report.is_active });
+      setExisting((list) => list.map((r) => (r.id === updated.id ? updated : r)));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const remove = async (report: ScheduledReport) => {
+    setBusyId(report.id);
+    setError(null);
+    try {
+      await scheduledReports.delete(report.id);
+      setExisting((list) => list.filter((r) => r.id !== report.id));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const { valid, invalid } = parseRecipients(recipients);
   const blocker =
@@ -134,7 +176,7 @@ export default function ScheduleEmailDialog({
               </Link>
             ) : (
               <p className="mt-2 text-[12px] text-fg-muted">
-                Cross-project reports are not listed on a project's Scheduled reports page.
+                To pause or delete it later, open this dialog again.
               </p>
             )}
           </div>
@@ -171,6 +213,45 @@ export default function ScheduleEmailDialog({
           </Field>
           {error && (
             <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
+          )}
+          {existing.length > 0 && (
+            <div>
+              <p className="mb-1.5 text-[12px] font-medium text-fg-muted">Already scheduled for this dashboard</p>
+              <ul className="divide-y divide-line/60 rounded-lg border border-line">
+                {existing.map((r) => (
+                  <li key={r.id} className="flex items-center gap-2 px-3 py-2 text-[12px]">
+                    <div className="min-w-0 flex-1">
+                      <p className={r.is_active ? 'truncate font-medium text-fg' : 'truncate font-medium text-fg-faint'}>
+                        {r.name}
+                      </p>
+                      <p className="truncate text-[11px] text-fg-faint">
+                        {r.is_active ? r.frequency : 'paused'} · {r.email_recipients.join(', ') || 'no recipients'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(r)}
+                      disabled={busyId === r.id}
+                      className="rounded p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
+                      title={r.is_active ? 'Pause' : 'Resume'}
+                      aria-label={r.is_active ? `Pause ${r.name}` : `Resume ${r.name}`}
+                    >
+                      {r.is_active ? <Pause size={14} /> : <Play size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => remove(r)}
+                      disabled={busyId === r.id}
+                      className="rounded p-1 text-fg-faint transition-colors hover:bg-danger/10 hover:text-danger"
+                      title="Delete"
+                      aria-label={`Delete ${r.name}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       )}

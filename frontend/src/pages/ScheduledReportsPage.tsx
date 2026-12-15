@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   Calendar,
   Plus,
@@ -14,13 +14,15 @@ import {
   Hash,
   X,
   ChevronDown,
+  LayoutDashboard,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import clsx from 'clsx';
 import { scheduledReports as reportsApi } from '@/api/scheduledReports';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
+import { dashboards as dashboardsApi } from '@/api/dashboards';
 import type { ScheduledReport, ReportFrequency, ReportFormat } from '@/types/scheduledReport';
-import type { EventLog } from '@/types';
+import type { Dashboard, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
 import PageHeader from '@/components/common/PageHeader';
@@ -139,12 +141,16 @@ const DEFAULT_FORM: ReportFormValues = {
 function ReportForm({
   initial,
   eventLogs,
+  dashboardReport = false,
   onSave,
   onCancel,
   saving,
 }: {
   initial?: Partial<ReportFormValues>;
   eventLogs: EventLog[];
+  // A dashboard report renders the dashboard's widgets, so it has no event
+  // log or section choices to edit.
+  dashboardReport?: boolean;
   onSave: (v: ReportFormValues) => void;
   onCancel: () => void;
   saving: boolean;
@@ -171,9 +177,10 @@ function ReportForm({
   const validate = (): boolean => {
     const e: typeof errors = {};
     if (!form.name.trim()) e.name = 'Name is required';
-    if (!form.event_log_id) e.event_log_id = 'Select an event log';
+    if (!dashboardReport && !form.event_log_id) e.event_log_id = 'Select an event log';
     if (form.email_recipients.length === 0) e.email_recipients = 'Add at least one recipient';
-    if (form.include_sections.length === 0) e.include_sections = 'Select at least one section';
+    if (!dashboardReport && form.include_sections.length === 0)
+      e.include_sections = 'Select at least one section';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -201,6 +208,7 @@ function ReportForm({
       </div>
 
       {/* Event log */}
+      {!dashboardReport && (
       <div>
         <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
           Event log <span className="text-danger">*</span>
@@ -227,6 +235,7 @@ function ReportForm({
           <p className="mt-1 text-[11px] text-danger">{errors.event_log_id}</p>
         )}
       </div>
+      )}
 
       {/* Frequency + Format */}
       <div className="grid grid-cols-2 gap-4">
@@ -291,6 +300,7 @@ function ReportForm({
       </div>
 
       {/* Sections */}
+      {!dashboardReport && (
       <div>
         <label className="block text-[12px] font-medium text-fg-muted mb-2">
           Report sections <span className="text-danger">*</span>
@@ -329,6 +339,7 @@ function ReportForm({
           <p className="mt-1 text-[11px] text-danger">{errors.include_sections}</p>
         )}
       </div>
+      )}
 
       {/* Footer buttons */}
       <div className="flex justify-end gap-2 border-t border-line/60 pt-4">
@@ -357,6 +368,7 @@ export default function ScheduledReportsPage() {
 
   const [reports, setReports] = useState<ScheduledReport[]>([]);
   const [eventLogs, setEventLogs] = useState<EventLog[]>([]);
+  const [dashboardList, setDashboardList] = useState<Dashboard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -379,12 +391,18 @@ export default function ScheduledReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [reps, logs] = await Promise.all([
+      const [reps, logs, dashes] = await Promise.all([
         reportsApi.list(projectId),
         projectId ? eventLogsApi.list(projectId) : Promise.resolve([] as EventLog[]),
+        // Only used to name dashboard reports; a failure here must not
+        // hide the report list.
+        projectId
+          ? dashboardsApi.list(projectId).catch(() => [] as Dashboard[])
+          : Promise.resolve([] as Dashboard[]),
       ]);
       setReports(reps);
       setEventLogs(logs);
+      setDashboardList(dashes);
     } catch {
       setError('Failed to load scheduled reports. Please try again.');
     } finally {
@@ -505,8 +523,10 @@ export default function ScheduledReportsPage() {
   const activeCount = reports.filter((r) => r.is_active).length;
   const totalSends = reports.reduce((sum, r) => sum + r.send_count, 0);
 
-  const logName = (id: string) =>
-    eventLogs.find((l) => l.id === id)?.name ?? id.slice(0, 8) + '…';
+  const logName = (id: string | null) =>
+    id ? eventLogs.find((l) => l.id === id)?.name ?? id.slice(0, 8) + '…' : 'No event log';
+  const dashboardName = (id: string) =>
+    dashboardList.find((d) => d.id === id)?.name ?? 'Dashboard';
 
   // ─── Render ─────────────────────────────────────────────────────────────
 
@@ -646,10 +666,20 @@ export default function ScheduledReportsPage() {
 
                   {/* Meta row */}
                   <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-fg-faint">
-                    <span className="flex items-center gap-1">
-                      <FileText size={11} />
-                      {logName(report.event_log_id)}
-                    </span>
+                    {report.dashboard_id ? (
+                      <Link
+                        to={`/dashboards/${report.dashboard_id}`}
+                        className="flex items-center gap-1 transition-colors hover:text-accent"
+                      >
+                        <LayoutDashboard size={11} />
+                        Dashboard: {dashboardName(report.dashboard_id)}
+                      </Link>
+                    ) : (
+                      <span className="flex items-center gap-1">
+                        <FileText size={11} />
+                        {logName(report.event_log_id)}
+                      </span>
+                    )}
                     <span className="flex items-center gap-1">
                       <Mail size={11} />
                       {report.email_recipients.length === 0
@@ -775,13 +805,14 @@ export default function ScheduledReportsPage() {
           <ReportForm
             initial={{
               name: editTarget.name,
-              event_log_id: editTarget.event_log_id,
+              event_log_id: editTarget.event_log_id ?? '',
               frequency: editTarget.frequency as ReportFrequency,
               report_format: editTarget.report_format as ReportFormat,
               email_recipients: editTarget.email_recipients,
               include_sections: editTarget.include_sections,
             }}
             eventLogs={eventLogs}
+            dashboardReport={!!editTarget.dashboard_id}
             onSave={handleEdit}
             onCancel={() => setEditTarget(null)}
             saving={saving}
