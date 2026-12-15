@@ -1,0 +1,2768 @@
+[
+ {
+  "log": "running_example",
+  "function": "discover dfg",
+  "status": "differ",
+  "rust_s": 0.0028,
+  "python_s": 0.013,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.end_activities[0]: rust='pay compensation' python='reject request'",
+   "$.statistics.end_activities[1]: rust='reject request' python='pay compensation'"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "discover heuristic",
+  "status": "differ",
+  "rust_s": 0.0042,
+  "python_s": 0.0261,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.petri_net_places: rust=14 python=13",
+   "$.statistics.petri_net_transitions: rust=8 python=15"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0046,
+  "python_s": 0.0189,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "variants",
+  "status": "differ",
+  "rust_s": 0.0008,
+  "python_s": 0.0045,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.variants[0].activities[2]: rust='examine thoroughly' python='examine casually'",
+   "$.variants[0].activities[4]: rust='reject request' python='pay compensation'",
+   "$.variants[0].avg_duration: rust=520920.0 python=779580.0",
+   "$.variants[0].max_duration: rust=520920.0 python=779580.0",
+   "$.variants[0].min_duration: rust=520920.0 python=779580.0"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0018,
+  "python_s": 0.0057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "bottlenecks",
+  "status": "differ",
+  "rust_s": 0.0015,
+  "python_s": 0.0083,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.bottlenecks[1].severity: rust='medium' python='critical'",
+   "extra keys: ['p95_duration']"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0078,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0014,
+  "python_s": 0.0011,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "temporal profile",
+  "status": "differ",
+  "rust_s": 0.001,
+  "python_s": 0.0015,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.deviations[0].case_id: rust='4' python='5'"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0031,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0044,
+  "python_s": 0.0057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.histogram[0].bin_end: rust=30642.0 python=29646.300000000007",
+   "$.histogram[1].bin_end: rust=59484.0 python=57492.60000000001",
+   "$.histogram[1].bin_start: rust=30642.0 python=29646.300000000007",
+   "$.histogram[2].bin_end: rust=88326.0 python=85338.90000000002",
+   "$.histogram[2].bin_start: rust=59484.0 python=57492.60000000001"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "batches",
+  "status": "differ",
+  "rust_s": 0.0016,
+  "python_s": 0.0056,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.batches: length rust=0 python=1"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0044,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0017,
+  "python_s": 0.0039,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=5.0 python=0.11904761904761904",
+   "$.matrix[0][2]: rust=3.0 python=0.07142857142857142",
+   "$.matrix[0][3]: rust=5.0 python=0.11904761904761904",
+   "$.matrix[0][4]: rust=3.0 python=0.07142857142857142",
+   "$.matrix[0][5]: rust=1.0 python=0.023809523809523808"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "social network",
+  "status": "order-only",
+  "rust_s": 0.0027,
+  "python_s": 0.0026,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "running_example",
+  "function": "conformance token replay",
+  "status": "differ",
+  "rust_s": 0.0071,
+  "python_s": 0.1303,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.generalization: rust=0.525929459455888 python=0.5465854051849908"
+  ]
+ },
+ {
+  "log": "running_example",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.0353,
+  "python_s": 0.0764,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights[0].category: rust='bottleneck' python='batch'",
+   "$.insights[0].description: rust='This activity takes 2.8d on average, which is 56% longer than the median activit' python='Resource \"Sara\" processes \"decide\" in Concurrent batching batches, with up to 2 '",
+   "$.insights[0].metric_value: rust=244933.33333333334 python=2",
+   "$.insights[0].recommendation: rust='Focus optimization efforts on \"decide\". Consider automating parts of this step, ' python='Batching can hide individual case delays. Consider whether batch sizes are inten'",
+   "$.insights[0].severity: rust='critical' python='info'",
+   "extra keys: ['impact_estimate', 'related_activities']"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "discover dfg",
+  "status": "differ",
+  "rust_s": 0.0129,
+  "python_s": 0.5083,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.end_activities[0]: rust='Admission NC' python='Release A'",
+   "$.statistics.end_activities[1]: rust='CRP' python='IV Antibiotics'",
+   "$.statistics.end_activities[2]: rust='ER Sepsis Triage' python='Return ER'",
+   "$.statistics.end_activities[3]: rust='ER Triage' python='LacticAcid'",
+   "$.statistics.end_activities[4]: rust='IV Antibiotics' python='Admission NC'"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "discover heuristic",
+  "status": "differ",
+  "rust_s": 0.0201,
+  "python_s": 0.7001,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.edges: length rust=9 python=13",
+   "$.edges[1].avg_duration: rust=746.880701754386 python=174.2718232044199",
+   "$.edges[1].frequency: rust=285 python=905",
+   "$.edges[1].median_duration: rust=23.0 python=25.0",
+   "$.edges[1].source: rust='er_sepsis_triage' python='er_triage'"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "discover inductive",
+  "status": "order-only",
+  "rust_s": 0.0285,
+  "python_s": 0.8057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "variants",
+  "status": "differ",
+  "rust_s": 0.0102,
+  "python_s": 0.175,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.variants[7].percentage: rust=0.4761904761904762 python=0.48",
+   "$.variants[8].activities[3]: rust='LacticAcid' python='CRP'",
+   "$.variants[8].activities[5]: rust='CRP' python='LacticAcid'",
+   "$.variants[8].avg_duration: rust=7377.8 python=11893.4",
+   "$.variants[8].max_duration: rust=11726.0 python=20923.0"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.0073,
+  "python_s": 0.0482,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "bottlenecks",
+  "status": "differ",
+  "rust_s": 0.0051,
+  "python_s": 0.5056,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.bottlenecks[2].is_bottleneck: rust='False' python='True'",
+   "$.bottlenecks[2].severity: rust='low' python='medium'",
+   "$.bottlenecks[10].severity: rust='high' python='critical'",
+   "extra keys: ['p95_duration']"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0055,
+  "python_s": 0.0246,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0049,
+  "python_s": 0.0594,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "temporal profile",
+  "status": "differ",
+  "rust_s": 0.0165,
+  "python_s": 0.2829,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.deviations[0].activity_pair[0]: rust='Admission NC' python='Leucocytes'",
+   "$.deviations[0].activity_pair[1]: rust='Release A' python='Return ER'",
+   "$.deviations[0].actual: rust=2558872.0 python=31473276.0",
+   "$.deviations[0].case_id: rust='1007' python='AI'",
+   "$.deviations[0].expected: rust=563428.7211440245 python=6665864.573300573"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "rework",
+  "status": "differ",
+  "rust_s": 0.007,
+  "python_s": 0.1994,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.self_loops: length rust=7 python=5",
+   "$.self_loops[1].count: rust=175 python=174",
+   "$.self_loops[2].count: rust=318 python=305",
+   "$.self_loops[3].activity: rust='ER Sepsis Triage' python='LacticAcid'",
+   "$.self_loops[3].count: rust=1 python=83"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0173,
+  "python_s": 0.1243,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.avg_duration: rust=20649.010123734533 python=30695.525339925833",
+   "$.case_count_with: rust=758 python=715",
+   "$.case_count_without: rust=292 python=335",
+   "$.coverage_pct: rust=72.19047619047619 python=68.0952380952381",
+   "$.frequency: rust=1778 python=1618"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0042,
+  "python_s": 0.4389,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "batches",
+  "status": "differ",
+  "rust_s": 0.0251,
+  "python_s": 0.0706,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.batches: length rust=1466 python=53",
+   "$.batches[0].activity: rust='Admission NC' python='Admission IC'",
+   "$.batches[0].end_time: rust='2014-02-26T15:00:00+00:00' python='2013-12-30T12:38:00+00:00'",
+   "$.batches[0].resource: rust='O' python='P'",
+   "$.batches[0].start_time: rust='2014-02-26T14:50:23+00:00' python='2013-12-23T04:40:40+00:00'"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0053,
+  "python_s": 0.0825,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0057,
+  "python_s": 0.0345,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=283.0 python=0.01860128828710393",
+   "$.matrix[0][2]: rust=294.0 python=0.019324306559747546",
+   "$.matrix[0][3]: rust=294.0 python=0.019324306559747546",
+   "$.matrix[0][4]: rust=12.0 python=0.0007887472065203101",
+   "$.matrix[0][5]: rust=294.0 python=0.019324306559747546"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "social network",
+  "status": "order-only",
+  "rust_s": 0.0062,
+  "python_s": 0.1759,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sepsis",
+  "function": "conformance token replay",
+  "status": "differ",
+  "rust_s": 0.2077,
+  "python_s": 27.8808,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.generalization: rust=0.9131789227698266 python=0.9024534736155712",
+   "$.precision: rust=0.24014705801416647 python=0.25762075419340746"
+  ]
+ },
+ {
+  "log": "sepsis",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.5482,
+  "python_s": 31.6377,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights[0].description: rust='Resource \"B\" processes \"CRP\" in Simultaneous batches, with up to 9 cases at once' python='Resource \"C\" processes \"ER Triage\" in Concurrent batching batches, with up to 10'",
+   "$.insights[0].metric_value: rust=9 python=1021",
+   "$.insights[0].severity: rust='info' python='warning'",
+   "$.insights[0].title: rust='Batch processing detected on \"CRP\"' python='Batch processing detected on \"ER Triage\"'",
+   "$.insights[1].description: rust='Activities Release A, Admission NC are all taking significantly longer than aver' python='Activities Release A, Admission NC, CRP are all taking significantly longer than'",
+   "extra keys: ['related_activities']"
+  ]
+ },
+ {
+  "log": "bottleneck",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0032,
+  "python_s": 0.0203,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0055,
+  "python_s": 0.0376,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.005,
+  "python_s": 0.0253,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.0023,
+  "python_s": 0.0084,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "bottlenecks",
+  "status": "differ",
+  "rust_s": 0.0014,
+  "python_s": 0.0095,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.bottlenecks[1].is_bottleneck: rust='False' python='True'",
+   "$.bottlenecks[1].severity: rust='low' python='critical'",
+   "extra keys: ['p95_duration']"
+  ]
+ },
+ {
+  "log": "bottleneck",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0067,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0011,
+  "python_s": 0.0018,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "temporal profile",
+  "status": "order-only",
+  "rust_s": 0.001,
+  "python_s": 0.0039,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0053,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0046,
+  "python_s": 0.0087,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0022,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0032,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0048,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0018,
+  "python_s": 0.0042,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=30.0 python=0.25",
+   "$.matrix[0][2]: rust=30.0 python=0.25",
+   "$.matrix[0][3]: rust=30.0 python=0.25",
+   "$.matrix[1][0]: rust=30.0 python=0.25",
+   "$.matrix[1][2]: rust=30.0 python=0.25"
+  ]
+ },
+ {
+  "log": "bottleneck",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0018,
+  "python_s": 0.0104,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0098,
+  "python_s": 0.0209,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "bottleneck",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.0339,
+  "python_s": 0.0602,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights: length rust=4 python=5",
+   "$.insights[0].category: rust='performance' python='bottleneck'",
+   "$.insights[0].description: rust='Cases range from 5.1d to 5.1d. Median is 5.1d.' python='This activity takes 5.0d on average, which is 11900% longer than the median acti'",
+   "$.insights[0].metric_value: rust=439200.0 python=432000.0",
+   "$.insights[0].recommendation: rust='None' python='Focus optimization efforts on \"B\". Consider automating parts of this step, addin'",
+   "extra keys: ['impact_estimate', 'related_activities']"
+  ]
+ },
+ {
+  "log": "rework",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0045,
+  "python_s": 0.0257,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "discover heuristic",
+  "status": "differ",
+  "rust_s": 0.0085,
+  "python_s": 0.0308,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.edges: length rust=2 python=3",
+   "$.edges[1].frequency: rust=20 python=6",
+   "$.edges[1].source: rust='register' python='check'",
+   "$.statistics.petri_net_places: rust=4 python=5",
+   "$.statistics.total_edges: rust=2 python=3"
+  ]
+ },
+ {
+  "log": "rework",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0038,
+  "python_s": 0.0171,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0046,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0023,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0008,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "rework",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "efg",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.001,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "temporal profile",
+  "status": "differ",
+  "rust_s": 0.0007,
+  "python_s": 0.0018,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.deviations[0].activity_pair[0]: rust='Check' python='Register'",
+   "$.deviations[0].actual: rust=7200.0 python=10800.0",
+   "$.deviations[0].case_id: rust='0' python='c000'",
+   "$.deviations[0].expected: rust=4114.285714285715 python=4569.2307692307695",
+   "$.deviations[1].activity_pair[0]: rust='Register' python='Check'"
+  ]
+ },
+ {
+  "log": "rework",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0034,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0031,
+  "python_s": 0.005,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0013,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.002,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "sna working_together",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.003,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "rework",
+  "function": "conformance token replay",
+  "status": "differ",
+  "rust_s": 0.0052,
+  "python_s": 0.0114,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.generalization: rust=0.7855567564539527 python=0.7371054947244988"
+  ]
+ },
+ {
+  "log": "rework",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.0223,
+  "python_s": 0.069,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights[5].recommendation: rust='This idle time is not processing \u2014 it is waiting. Investigate whether it is queu' python='This idle time is not processing \u2014 it is waiting. Investigate whether it is queu'",
+   "$.insights[5].related_activities[0]: rust='Check' python='Register'",
+   "$.insights[5].related_activities[1]: rust='Approve' python='Check'",
+   "$.insights[5].title: rust='Cases wait longest between \"Check\" and \"Approve\"' python='Cases wait longest between \"Register\" and \"Check\"'"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "discover dfg",
+  "status": "differ",
+  "rust_s": 0.0023,
+  "python_s": 0.0114,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.end_activities[0]: rust='C' python='D'",
+   "$.statistics.end_activities[1]: rust='D' python='C'"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "discover heuristic",
+  "status": "differ",
+  "rust_s": 0.005,
+  "python_s": 0.0248,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.petri_net_transitions: rust=4 python=5"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0061,
+  "python_s": 0.0157,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0037,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0011,
+  "python_s": 0.0057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0053,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0008,
+  "python_s": 0.0007,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "temporal profile",
+  "status": "order-only",
+  "rust_s": 0.0007,
+  "python_s": 0.0015,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0007,
+  "python_s": 0.002,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0037,
+  "python_s": 0.0042,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0015,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0029,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0032,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0014,
+  "python_s": 0.0033,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=10.0 python=0.29411764705882354",
+   "$.matrix[0][2]: rust=10.0 python=0.29411764705882354",
+   "$.matrix[1][0]: rust=10.0 python=0.29411764705882354",
+   "$.matrix[1][2]: rust=10.0 python=0.29411764705882354",
+   "$.matrix[2][0]: rust=10.0 python=0.29411764705882354"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.002,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "handover",
+  "function": "conformance token replay",
+  "status": "differ",
+  "rust_s": 0.0055,
+  "python_s": 0.0112,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.generalization: rust=0.6378291754873715 python=0.6286136822971247"
+  ]
+ },
+ {
+  "log": "handover",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0192,
+  "python_s": 0.0331,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0023,
+  "python_s": 0.0124,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0055,
+  "python_s": 0.029,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0055,
+  "python_s": 0.0224,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0022,
+  "python_s": 0.0077,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0012,
+  "python_s": 0.0064,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "batching",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0065,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "efg",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0018,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0032,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0039,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0039,
+  "python_s": 0.0083,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.histogram[15].count: rust=3 python=2",
+   "$.histogram[16].count: rust=2 python=3",
+   "$.histogram[17].count: rust=3 python=2",
+   "$.histogram[18].count: rust=2 python=3"
+  ]
+ },
+ {
+  "log": "batching",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0018,
+  "python_s": 0.0025,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.004,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0016,
+  "python_s": 0.003,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=8.0 python=0.16666666666666666",
+   "$.matrix[1][0]: rust=8.0 python=0.16666666666666666",
+   "$.matrix[1][2]: rust=16.0 python=0.3333333333333333",
+   "$.matrix[2][1]: rust=16.0 python=0.3333333333333333"
+  ]
+ },
+ {
+  "log": "batching",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0054,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0073,
+  "python_s": 0.0084,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "batching",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0555,
+  "python_s": 0.094,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0033,
+  "python_s": 0.0212,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0072,
+  "python_s": 0.0401,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0058,
+  "python_s": 0.0237,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0058,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0032,
+  "python_s": 0.0094,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0013,
+  "python_s": 0.0074,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "four_eyes",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0082,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0011,
+  "python_s": 0.0012,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "temporal profile",
+  "status": "order-only",
+  "rust_s": 0.0014,
+  "python_s": 0.0021,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0025,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0041,
+  "python_s": 0.006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0017,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0035,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0034,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0015,
+  "python_s": 0.0031,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][3]: rust=7.0 python=0.2333333333333333",
+   "$.matrix[0][4]: rust=1.0 python=0.03333333333333333",
+   "$.matrix[0][5]: rust=1.0 python=0.03333333333333333",
+   "$.matrix[0][6]: rust=1.0 python=0.03333333333333333",
+   "$.matrix[0][7]: rust=1.0 python=0.03333333333333333"
+  ]
+ },
+ {
+  "log": "four_eyes",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0021,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0061,
+  "python_s": 0.0101,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "four_eyes",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.0345,
+  "python_s": 0.0417,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights[4].recommendation: rust='This idle time is not processing \u2014 it is waiting. Investigate whether it is queu' python='This idle time is not processing \u2014 it is waiting. Investigate whether it is queu'",
+   "$.insights[4].related_activities[0]: rust='Approve' python='Request'",
+   "$.insights[4].related_activities[1]: rust='Pay' python='Approve'",
+   "$.insights[4].title: rust='Cases wait longest between \"Approve\" and \"Pay\"' python='Cases wait longest between \"Request\" and \"Approve\"'"
+  ]
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0023,
+  "python_s": 0.0152,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0041,
+  "python_s": 0.0285,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0048,
+  "python_s": 0.0167,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0045,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.0025,
+  "python_s": 0.0061,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "bottlenecks",
+  "status": "differ",
+  "rust_s": 0.0009,
+  "python_s": 0.0046,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.bottlenecks[0].is_bottleneck: rust='False' python='True'",
+   "$.bottlenecks[0].severity: rust='low' python='critical'",
+   "extra keys: ['p95_duration']"
+  ]
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0066,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0009,
+  "python_s": 0.0007,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0009,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0011,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0027,
+  "python_s": 0.0047,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.case_count_with: rust=6 python=5",
+   "$.case_count_without: rust=0 python=1",
+   "$.coverage_pct: rust=100.0 python=83.33333333333334",
+   "$.frequency: rust=6 python=5",
+   "$.histogram[0].count: rust=6 python=5"
+  ]
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0014,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0024,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0025,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0013,
+  "python_s": 0.0025,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=6.0 python=0.3333333333333333",
+   "$.matrix[0][2]: rust=6.0 python=0.3333333333333333",
+   "$.matrix[1][0]: rust=6.0 python=0.3333333333333333",
+   "$.matrix[1][2]: rust=6.0 python=0.3333333333333333",
+   "$.matrix[2][0]: rust=6.0 python=0.3333333333333333"
+  ]
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0019,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0066,
+  "python_s": 0.0115,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "duplicate_timestamps",
+  "function": "insights",
+  "status": "differ",
+  "rust_s": 0.0257,
+  "python_s": 0.0424,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.insights: length rust=5 python=6",
+   "$.insights[0].category: rust='data_quality' python='bottleneck'",
+   "$.insights[0].description: rust='6 events share a timestamp with the previous event in the same case, and 0 event' python='This activity takes 1.0h on average, which is 0% longer than the median activity'",
+   "$.insights[0].metric_value: rust=33.33333333333333 python=3600.0",
+   "$.insights[0].recommendation: rust='Run the timestamp-repair tool from the event log settings before trusting orderi' python='Focus optimization efforts on \"A\". Consider automating parts of this step, addin'",
+   "extra keys: ['impact_estimate', 'related_activities']"
+  ]
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.003,
+  "python_s": 0.0165,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0049,
+  "python_s": 0.0296,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0052,
+  "python_s": 0.0232,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0049,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0025,
+  "python_s": 0.0081,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0014,
+  "python_s": 0.0053,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "efg",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0011,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0044,
+  "python_s": 0.006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.p95_duration: rust=5400.0 python=5310.0"
+  ]
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0014,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0026,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0029,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "sna working_together",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0031,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0008,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0046,
+  "python_s": 0.0084,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "mixed_timezones",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0159,
+  "python_s": 0.032,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0028,
+  "python_s": 0.0206,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0066,
+  "python_s": 0.0338,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.006,
+  "python_s": 0.0219,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0033,
+  "python_s": 0.009,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0011,
+  "python_s": 0.0045,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "dst",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0066,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "efg",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0007,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0007,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0009,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0037,
+  "python_s": 0.004,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0014,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0031,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0015,
+  "python_s": 0.0034,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "sna working_together",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0032,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0012,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0057,
+  "python_s": 0.0094,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "dst",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0218,
+  "python_s": 0.0294,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0027,
+  "python_s": 0.0159,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0053,
+  "python_s": 0.0279,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0038,
+  "python_s": 0.0148,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.004,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.002,
+  "python_s": 0.0063,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0009,
+  "python_s": 0.0047,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "non_ascii",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0062,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0008,
+  "python_s": 0.0006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "temporal profile",
+  "status": "order-only",
+  "rust_s": 0.0007,
+  "python_s": 0.0008,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0007,
+  "python_s": 0.0011,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0028,
+  "python_s": 0.0043,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0014,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.001,
+  "python_s": 0.0023,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=5.0 python=0.2",
+   "$.matrix[1][0]: rust=5.0 python=0.2"
+  ]
+ },
+ {
+  "log": "non_ascii",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0014,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "non_ascii",
+  "function": "conformance token replay",
+  "status": "differ",
+  "rust_s": 0.0055,
+  "python_s": 0.0086,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.precision: rust=1.0 python=0.6666666666666667"
+  ]
+ },
+ {
+  "log": "non_ascii",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0176,
+  "python_s": 0.0343,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0029,
+  "python_s": 0.0129,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0056,
+  "python_s": 0.0319,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0058,
+  "python_s": 0.0229,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0041,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.002,
+  "python_s": 0.0066,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0011,
+  "python_s": 0.0045,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "single_case",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0057,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0008,
+  "python_s": 0.0004,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.0008,
+  "python_s": 0.0005,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0007,
+  "python_s": 0.0006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0029,
+  "python_s": 0.0039,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "case overlap",
+  "status": "equal",
+  "rust_s": 0.0007,
+  "python_s": 0.0009,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0019,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0022,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "sna working_together",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0022,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0035,
+  "python_s": 0.006,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "single_case",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0156,
+  "python_s": 0.0239,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.0021,
+  "python_s": 0.0118,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "discover heuristic",
+  "status": "equal",
+  "rust_s": 0.0039,
+  "python_s": 0.028,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0062,
+  "python_s": 0.0226,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0059,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "statistics",
+  "status": "order-only",
+  "rust_s": 0.0022,
+  "python_s": 0.0075,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0014,
+  "python_s": 0.0059,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "sla",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0062,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "efg",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0009,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "temporal profile",
+  "status": "equal",
+  "rust_s": 0.0009,
+  "python_s": 0.0018,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.002,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "edge stats",
+  "status": "differ",
+  "rust_s": 0.0038,
+  "python_s": 0.0059,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.histogram[2].bin_end: rust=203040.0 python=201873.59999999998",
+   "$.histogram[3].bin_end: rust=241920.0 python=240364.8",
+   "$.histogram[3].bin_start: rust=203040.0 python=201873.59999999998",
+   "$.histogram[4].bin_end: rust=280800.0 python=278856.0",
+   "$.histogram[4].bin_start: rust=241920.0 python=240364.8"
+  ]
+ },
+ {
+  "log": "sla",
+  "function": "case overlap",
+  "status": "differ",
+  "rust_s": 0.001,
+  "python_s": 0.0015,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.avg_overlap: rust=2.6 python=3.0",
+   "$.max_overlap: rust=4 python=5",
+   "$.overlaps[2]: rust=1 python=2",
+   "$.overlaps[3]: rust=2 python=3",
+   "$.overlaps[5]: rust=3 python=4"
+  ]
+ },
+ {
+  "log": "sla",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.003,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0013,
+  "python_s": 0.0036,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "sna working_together",
+  "status": "differ",
+  "rust_s": 0.0015,
+  "python_s": 0.0041,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.matrix[0][1]: rust=10.0 python=0.5",
+   "$.matrix[1][0]: rust=10.0 python=0.5"
+  ]
+ },
+ {
+  "log": "sla",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0046,
+  "python_s": 0.0029,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0082,
+  "python_s": 0.0109,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "sla",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0225,
+  "python_s": 0.0412,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "discover dfg",
+  "status": "equal",
+  "rust_s": 0.004,
+  "python_s": 0.0467,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "discover heuristic",
+  "status": "differ",
+  "rust_s": 0.0084,
+  "python_s": 0.0606,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.statistics.petri_net_places: rust=7 python=5"
+  ]
+ },
+ {
+  "log": "drift",
+  "function": "discover inductive",
+  "status": "equal",
+  "rust_s": 0.0055,
+  "python_s": 0.0339,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "variants",
+  "status": "equal",
+  "rust_s": 0.001,
+  "python_s": 0.0071,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "statistics",
+  "status": "equal",
+  "rust_s": 0.003,
+  "python_s": 0.0087,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "bottlenecks",
+  "status": "order+schema",
+  "rust_s": 0.0009,
+  "python_s": 0.0229,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "p95_duration"
+  ]
+ },
+ {
+  "log": "drift",
+  "function": "performance dfg",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.0063,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "efg",
+  "status": "order-only",
+  "rust_s": 0.0009,
+  "python_s": 0.0067,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "temporal profile",
+  "status": "order-only",
+  "rust_s": 0.0009,
+  "python_s": 0.0169,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "rework",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0278,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "edge stats",
+  "status": "equal",
+  "rust_s": 0.0035,
+  "python_s": 0.0182,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "case overlap",
+  "status": "differ",
+  "rust_s": 0.001,
+  "python_s": 0.0131,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": [
+   "$.avg_overlap: rust=1.992 python=2.975",
+   "$.max_overlap: rust=3 python=5",
+   "$.overlaps[120]: rust=2 python=3",
+   "$.overlaps[121]: rust=3 python=4",
+   "$.overlaps[122]: rust=3 python=5"
+  ]
+ },
+ {
+  "log": "drift",
+  "function": "batches",
+  "status": "equal",
+  "rust_s": 0.0016,
+  "python_s": 0.0027,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "sna handover",
+  "status": "equal",
+  "rust_s": 0.0012,
+  "python_s": 0.004,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "sna working_together",
+  "status": "equal",
+  "rust_s": 0.0014,
+  "python_s": 0.0039,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "social network",
+  "status": "equal",
+  "rust_s": 0.0011,
+  "python_s": 0.0275,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "conformance token replay",
+  "status": "equal",
+  "rust_s": 0.0241,
+  "python_s": 0.0303,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ },
+ {
+  "log": "drift",
+  "function": "insights",
+  "status": "equal",
+  "rust_s": 0.0384,
+  "python_s": 0.1374,
+  "rust_error": null,
+  "python_error": null,
+  "diffs": []
+ }
+]
