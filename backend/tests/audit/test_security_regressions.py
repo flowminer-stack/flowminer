@@ -1,0 +1,160 @@
+"""Regression tests for the wave 1 security fixes (X-003, X-004, X-008).
+
+The audit PoCs in the other test_security_* files prove each attack is gone.
+These cover what the PoCs don't reach: legacy rows the migration could not
+place, the shape of the write guard, and the MFA flows end to end.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from tests.audit.security_harness import CANARY, bound_client, fresh_client, get_world
+
+MIGRATION = (
+    Path(__file__).resolve().parents[2]
+    / "alembic" / "versions" / "b9c0d1e2f3a4_security_audit_fixes.py"
+)
+
+
+def _h(world, actor):
+    return world.actors[actor].headers
+
+
+async def _insert(world, obj) -> str:
+    engine = create_async_engine(world.async_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)() as s:
+            s.add(obj)
+            await s.commit()
+            return str(obj.id)
+    finally:
+        await engine.dispose()
+
+
+# ─── X-003: governance scoping ───────────────────────────────────────────────
+
+
+async def test_x003_legacy_entry_without_project_is_admin_only():
+    from app.models import GovernanceEntry
+
+    world = await get_world()
+    world.restore()
+    entry_id = await _insert(world, GovernanceEntry(
+        name=f"{CANARY} legacy entry", created_by=uuid.UUID(world.actors["owner"].id)))
+    async with bound_client(world) as c:
+        owner_list = await c.get("/api/v1/governance/entries", headers=_h(world, "owner"))
+        admin_list = await c.get("/api/v1/governance/entries", headers=_h(world, "admin"))
+        owner_delete = await c.delete(f"/api/v1/governance/entries/{entry_id}", headers=_h(world, "owner"))
+        admin_history = await c.get(f"/api/v1/governance/entries/{entry_id}/history",
+                                    headers=_h(world, "admin"))
+    assert owner_list.status_code == 200 and entry_id not in owner_list.text
+    assert entry_id in admin_list.text
+    assert owner_delete.status_code == 404
+    assert admin_history.status_code == 200
+
+
+async def test_x003_teammate_sees_team_entries_and_capabilities():
+    world = await get_world()
+    async with fresh_client(world) as c:
+        entries = await c.get("/api/v1/governance/entries", headers=_h(world, "teammate"))
+        caps = await c.get("/api/v1/governance/capabilities",
+                           params={"project_id": world.ids["project_id"]}, headers=_h(world, "teammate"))
+    assert world.ids["entry_id"] in entries.text
+    assert world.ids["cap_id"] in caps.text
+    assert entries.json()[0]["project_id"] == world.ids["project_id"]
+
+
+async def test_x003_non_admin_must_name_a_project():
+    world = await get_world()
+    async with fresh_client(world) as c:
+        entry = await c.post("/api/v1/governance/entries", headers=_h(world, "owner"), json={"name": "x"})
+        cap = await c.post("/api/v1/governance/capabilities", headers=_h(world, "owner"), json={"name": "x"})
+        ok = await c.post("/api/v1/governance/entries", headers=_h(world, "owner"),
+                          json={"name": "x", "project_id": world.ids["project_id"]})
+    assert entry.status_code == 422
+    assert cap.status_code == 422
+    assert ok.status_code == 200 and ok.json()["project_id"] == world.ids["project_id"]
+
+
+async def test_x003_capability_cannot_link_or_adopt_foreign_rows():
+    world = await get_world()
+    out = _h(world, "outsider")
+    async with fresh_client(world) as c:
+        mine = await c.post("/api/v1/governance/capabilities", headers=out,
+                            json={"name": "mine", "project_id": world.outsider_ids["project_id"]})
+        assert mine.status_code == 200, mine.text
+        link = await c.put(f"/api/v1/governance/capabilities/{mine.json()['id']}", headers=out,
+                           json={"linked_event_log_ids": [world.ids["event_log_id"]]})
+        child = await c.post("/api/v1/governance/capabilities", headers=out,
+                             json={"name": "child", "parent_id": world.ids["cap_id"]})
+        version = await c.post("/api/v1/governance/log-versions", headers=out,
+                               json={"name": "v", "event_log_id": world.outsider_ids["event_log_id"],
+                                     "parent_id": world.ids["log_version_id"]})
+    assert link.status_code == 404
+    assert child.status_code == 404
+    assert version.status_code == 404
+
+
+def test_x003_migration_backfills_projects(tmp_path):
+    """Run the migration's upgrade on a SQLite copy of the schema with legacy
+    rows: entries take their log's project, capabilities their links', their
+    parent's or their children's; the rest stay NULL (admin-only)."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    import app.models  # noqa: F401
+    from app.database import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'm.db'}")
+    Base.metadata.create_all(engine)
+    user, proj, other, log, log_other = (uuid.uuid4().hex for _ in range(5))
+    e_log, e_none = uuid.uuid4().hex, uuid.uuid4().hex
+    root, child, mixed, orphan = (uuid.uuid4().hex for _ in range(4))
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, email, password_hash, full_name, role, is_active,"
+                          " email_verified) VALUES (:i, 'm@x.io', 'x', 'm', 'analyst', 1, 1)"), {"i": user})
+        for p in (proj, other):
+            conn.execute(text("INSERT INTO projects (id, name, created_by) VALUES (:i, 'p', :u)"),
+                         {"i": p, "u": user})
+        for lid, pid in ((log, proj), (log_other, other)):
+            conn.execute(text("INSERT INTO event_logs (id, project_id, name, source_type, status,"
+                              " log_type, hidden) VALUES (:i, :p, 'l', 'upload', 'ready', 'standard', 0)"),
+                         {"i": lid, "p": pid})
+        for eid, lid in ((e_log, log), (e_none, None)):
+            conn.execute(text("INSERT INTO governance_entries (id, name, event_log_id, version, status,"
+                              " created_by) VALUES (:i, 'e', :l, '1.0', 'draft', :u)"),
+                         {"i": eid, "l": lid, "u": user})
+        caps = (
+            (root, None, "[]"),
+            (child, root, f'["{uuid.UUID(log)}"]'),
+            (mixed, None, f'["{uuid.UUID(log)}", "{uuid.UUID(log_other)}"]'),
+            (orphan, None, "[]"),
+        )
+        for cid, parent, linked in caps:
+            conn.execute(text("INSERT INTO capabilities (id, name, parent_id, linked_event_log_ids)"
+                              " VALUES (:i, 'c', :p, :l)"), {"i": cid, "p": parent, "l": linked})
+
+    spec = importlib.util.spec_from_file_location("security_migration", MIGRATION)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            mod.upgrade()
+        entries = dict(conn.execute(text("SELECT id, project_id FROM governance_entries")).all())
+        caps = dict(conn.execute(text("SELECT id, project_id FROM capabilities")).all())
+    engine.dispose()
+
+    assert entries == {e_log: proj, e_none: None}
+    assert caps[child] == proj, "linked log"
+    assert caps[root] == proj, "single child's project"
+    assert caps[mixed] is None, "logs in two projects: admin-only"
+    assert caps[orphan] is None

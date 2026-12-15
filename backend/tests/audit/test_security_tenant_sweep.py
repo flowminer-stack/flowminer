@@ -44,17 +44,6 @@ from tests.audit.security_sweep_config import CONTROL, OVERRIDES
 
 FINDINGS_OWNER: dict[str, str] = {
     "POST /api/v1/projects": "X-007: any user can create a project inside another team",
-    "PUT /api/v1/governance/entries/{entry_id}": "X-003: governance entries are not scoped",
-    "DELETE /api/v1/governance/entries/{entry_id}": "X-003: governance entries are not scoped",
-    "POST /api/v1/governance/entries/{entry_id}/promote": "X-003: governance entries are not scoped",
-    "POST /api/v1/governance/entries": "X-003: governance entries accept another tenant's log",
-    "PUT /api/v1/governance/capabilities/{cap_id}": "X-003: capabilities are not scoped",
-    "DELETE /api/v1/governance/capabilities/{cap_id}": "X-003: capabilities are not scoped",
-    "POST /api/v1/governance/capabilities": "X-003: capabilities accept another tenant's log",
-    "GET /api/v1/governance/log-versions": "X-003: log versions are listed for every tenant",
-    "POST /api/v1/governance/log-versions": "X-003: log versions accept another tenant's log",
-    "DELETE /api/v1/governance/log-versions/{version_id}": "X-003: log versions are not scoped",
-    "GET /api/v1/governance/entries/{entry_id}/history": "X-003: governance history is not scoped",
 }
 
 FINDINGS_MIXED: dict[str, str] = {
@@ -62,8 +51,6 @@ FINDINGS_MIXED: dict[str, str] = {
 }
 
 FINDINGS_NO_ID: dict[str, str] = {
-    "GET /api/v1/governance/entries": "X-003: every tenant's governance entries are listed",
-    "GET /api/v1/governance/capabilities": "X-003: every tenant's capabilities are listed",
 }
 
 # ─── Non-denied outcomes checked by hand ─────────────────────────────────────

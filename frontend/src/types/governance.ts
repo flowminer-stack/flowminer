@@ -4,6 +4,8 @@ export type GovernanceStatus = 'draft' | 'review' | 'approved' | 'published' | '
 
 export interface GovernanceEntry {
   id: string;
+  /** null only for legacy rows, which only admins see. */
+  project_id: string | null;
   name: string;
   owner_id: string | null;
   event_log_id: string | null;
@@ -17,6 +19,8 @@ export interface GovernanceEntry {
 
 export interface Capability {
   id: string;
+  /** null only for legacy rows, which only admins see. */
+  project_id: string | null;
   name: string;
   description: string | null;
   parent_id: string | null;

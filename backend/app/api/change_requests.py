@@ -22,7 +22,7 @@ from app.api.deps import (
     get_owned_project,
 )
 from app.database import get_db
-from app.models import ChangeRequest, Dashboard, GovernanceEntry, Project, User
+from app.models import ChangeRequest, Dashboard, Project, User
 
 router = APIRouter()
 
@@ -78,9 +78,11 @@ async def _assert_entity_in_project(
         if dashboard.project_id != project_id:
             raise HTTPException(status_code=400, detail="The dashboard belongs to a different project")
     elif entity_type == "governance_entry":
-        entry = await db.get(GovernanceEntry, _parse_uuid(entity_id, "Governance entry"))
-        if entry is None:
-            raise HTTPException(status_code=404, detail="Governance entry not found")
+        from app.api.governance import get_governance_entry
+
+        entry = await get_governance_entry(_parse_uuid(entity_id, "Entry"), db, user)
+        if entry.project_id != project_id:
+            raise HTTPException(status_code=400, detail="The entry belongs to a different project")
 
 
 def _to_dict(cr: ChangeRequest) -> dict:

@@ -146,7 +146,6 @@ async def test_x002_legacy_action_rule_cannot_evaluate_another_tenants_log():
     assert CANARY not in ev.text
 
 
-@pytest.mark.xfail(strict=True, reason="X-003: governance entries, capabilities and log versions are global")
 async def test_x003_governance_is_not_scoped():
     world = await get_world()
     out = _h(world, "outsider")

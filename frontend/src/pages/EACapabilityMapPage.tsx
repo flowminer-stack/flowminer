@@ -13,6 +13,7 @@ import {
 } from '@/api/client';
 import type { EventLog, Project } from '@/types';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { useProjectsStore } from '@/store';
 
 // Mavim-style EA capability map backed by the ``capabilities`` table.
 // Users build a tree of business capabilities (each with a parent),
@@ -51,6 +52,10 @@ export default function EACapabilityMapPage() {
   // Name modal for add-root / add-child (replaces window.prompt).
   const [nameTarget, setNameTarget] = useState<{ parentId: string | null } | null>(null);
   const [nameValue, setNameValue] = useState('');
+  // Every capability belongs to a project. A root needs one picked; a child
+  // takes its parent's on the server.
+  const currentProject = useProjectsStore((s) => s.currentProject);
+  const [nameProjectId, setNameProjectId] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Capabilities (the tree) are the ONLY thing this page should block on.
@@ -100,6 +105,7 @@ export default function EACapabilityMapPage() {
 
   const openNameModal = (parentId: string | null) => {
     setNameValue('');
+    setNameProjectId(currentProject?.id ?? projById.keys().next().value ?? '');
     setNameTarget({ parentId });
     // Focus the input after the modal mounts.
     setTimeout(() => nameInputRef.current?.focus(), 50);
@@ -114,7 +120,8 @@ export default function EACapabilityMapPage() {
     if (nameTarget.parentId) {
       await governance.createCapability({ name: trimmed, parent_id: nameTarget.parentId });
     } else {
-      await governance.createCapability({ name: trimmed });
+      if (!nameProjectId) return;
+      await governance.createCapability({ name: trimmed, project_id: nameProjectId });
     }
     setNameTarget(null);
     setNameValue('');
@@ -313,6 +320,23 @@ export default function EACapabilityMapPage() {
               className="w-full rounded-lg border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
             />
           </div>
+          {!nameTarget?.parentId && (
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-fg-muted">Project</label>
+              <select
+                value={nameProjectId}
+                onChange={(e) => setNameProjectId(e.target.value)}
+                className="input w-full text-[12px]"
+              >
+                <option value="">Select a project…</option>
+                {[...projById.entries()].map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -324,7 +348,7 @@ export default function EACapabilityMapPage() {
             <button
               type="button"
               onClick={submitName}
-              disabled={!nameValue.trim()}
+              disabled={!nameValue.trim() || (!nameTarget?.parentId && !nameProjectId)}
               className="btn-primary text-[11px] disabled:opacity-40"
             >
               Create
@@ -335,7 +359,12 @@ export default function EACapabilityMapPage() {
 
       {linkTarget && (() => {
         const linked = new Set(linkTarget.linked_event_log_ids);
-        const available = allLogs.filter((l) => !linked.has(l.id));
+        // The API only links logs from the capability's own project.
+        const available = allLogs.filter(
+          (l) =>
+            !linked.has(l.id) &&
+            (!linkTarget.project_id || l.project_id === linkTarget.project_id),
+        );
         const q = logSearch.trim().toLowerCase();
         const candidates = q
           ? available.filter(
@@ -355,7 +384,7 @@ export default function EACapabilityMapPage() {
               <p className="py-6 text-center text-[12px] text-fg-muted">
                 {allLogs.length === 0
                   ? 'No event logs yet — upload one from a project first.'
-                  : 'Every available log is already linked to this capability.'}
+                  : 'Every log in this project is already linked to this capability.'}
               </p>
             ) : (
               <>

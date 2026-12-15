@@ -10,10 +10,15 @@ export type { GovernanceStatus, GovernanceEntry, Capability, LogVersion } from '
 
 export const governance = {
   // Governance entries
-  listEntries: async (): Promise<GovernanceEntry[]> =>
-    (await api.get('/governance/entries')).data,
+  // Without a project id the API returns entries from every project the
+  // caller can open.
+  listEntries: async (projectId?: string): Promise<GovernanceEntry[]> =>
+    (await api.get('/governance/entries', { params: projectId ? { project_id: projectId } : {} }))
+      .data,
+  // A non-admin must name the project, directly or through event_log_id.
   createEntry: async (body: {
     name: string;
+    project_id?: string | null;
     event_log_id?: string | null;
     version?: string;
     notes?: string | null;
@@ -40,10 +45,16 @@ export const governance = {
   deleteEntry: async (id: string) => (await api.delete(`/governance/entries/${id}`)).data,
 
   // Capabilities
-  listCapabilities: async (): Promise<Capability[]> =>
-    (await api.get('/governance/capabilities')).data,
+  listCapabilities: async (projectId?: string): Promise<Capability[]> =>
+    (
+      await api.get('/governance/capabilities', {
+        params: projectId ? { project_id: projectId } : {},
+      })
+    ).data,
+  // A child takes its parent's project; a root needs project_id.
   createCapability: async (body: {
     name: string;
+    project_id?: string | null;
     description?: string | null;
     parent_id?: string | null;
     linked_event_log_ids?: string[];

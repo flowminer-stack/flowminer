@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { FileCheck, Plus, Clock, GitPullRequest } from 'lucide-react';
 import clsx from 'clsx';
 import PageHeader from '@/components/common/PageHeader';
@@ -43,7 +43,7 @@ export default function ProcessGovernancePage() {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, unknown[]>>({});
 
-  // Project scope for the change-requests panel
+  // Entries and change requests both belong to a project.
   const projects = useProjectsStore((s) => s.projects);
   const fetchProjects = useProjectsStore((s) => s.fetchProjects);
   const currentProject = useProjectsStore((s) => s.currentProject);
@@ -56,18 +56,29 @@ export default function ProcessGovernancePage() {
     fetchProjects();
   }, [fetchProjects]);
 
-  const reload = () => {
+  const reload = useCallback(() => {
+    if (!projectId) {
+      setEntries([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     governance
-      .listEntries()
+      .listEntries(projectId)
       .then(setEntries)
       .finally(() => setLoading(false));
-  };
+  }, [projectId]);
 
-  useEffect(reload, []);
+  useEffect(reload, [reload]);
 
   const handleAdd = async () => {
-    await governance.createEntry({ name: 'Untitled process', version: '1.0', notes: '' });
+    if (!projectId) return;
+    await governance.createEntry({
+      name: 'Untitled process',
+      version: '1.0',
+      notes: '',
+      project_id: projectId,
+    });
     reload();
   };
 
@@ -132,6 +143,25 @@ export default function ProcessGovernancePage() {
         ]}
       />
 
+      {/* Project picker, shown only when no current project is set in the store */}
+      {!currentProject && (
+        <div className="mt-5 flex items-center gap-3">
+          <label className="text-[12px] font-medium text-fg-muted">Project</label>
+          <select
+            value={selectedProjectId}
+            onChange={(e) => setSelectedProjectId(e.target.value)}
+            className="input py-1 text-[11px]"
+          >
+            <option value="">Select a project…</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* Tab bar */}
       <div className="mt-5 flex items-center gap-1 border-b border-line">
         {TABS.map(({ value, label, icon: Icon }) => (
@@ -155,7 +185,7 @@ export default function ProcessGovernancePage() {
       {tab === 'entries' && (
         <>
           <div className="mt-6 flex items-center justify-end">
-            <button onClick={handleAdd} className="btn-primary text-[11px]">
+            <button onClick={handleAdd} disabled={!projectId} className="btn-primary text-[11px]">
               <Plus size={11} />
               New process entry
             </button>
@@ -180,7 +210,13 @@ export default function ProcessGovernancePage() {
             <span className="text-[10px] text-fg-faint">superseded</span>
           </div>
 
-          {loading ? (
+          {!projectId ? (
+            <div className="mt-8 rounded-lg border border-dashed border-line bg-surface-1 p-8 text-center">
+              <p className="text-[12px] text-fg-muted">
+                Select a project above to view and create governance entries.
+              </p>
+            </div>
+          ) : loading ? (
             <LoadingSpinner fullPage text="Loading governance entries…" />
           ) : entries.length === 0 ? (
             <div className="mt-8 rounded-lg border border-dashed border-line bg-surface-1 px-8 py-10 text-center">
@@ -285,25 +321,6 @@ export default function ProcessGovernancePage() {
       {/* ── Change requests tab ───────────────────────────────────────── */}
       {tab === 'change-requests' && (
         <div className="mt-6">
-          {/* Project picker — shown only when no current project is set in the store */}
-          {!currentProject && (
-            <div className="mb-5 flex items-center gap-3">
-              <label className="text-[12px] font-medium text-fg-muted">Project</label>
-              <select
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                className="input py-1 text-[11px]"
-              >
-                <option value="">Select a project…</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           {projectId ? (
             <ChangeRequestsPanel projectId={projectId} />
           ) : (
