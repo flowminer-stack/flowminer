@@ -77,6 +77,7 @@ from app.schemas.mining import (
 )
 from app.api.deps import _user_can_access_project, get_current_active_user
 from app.models import Project
+from app.schemas.conformance import AlignmentJobResponse
 from app.services.mining_engine import mining_engine
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
 
@@ -98,6 +99,13 @@ from app.api._mining_deps import (  # noqa: E402
     _load_event_log_and_df,
     _run_in_thread,
     _set_cached,
+)
+from app.api._conformance_deps import (  # noqa: E402
+    alignment_params_hash,
+    cached_alignment,
+    conformance_result,
+    normalize_method,
+    parse_reference_model,
 )
 
 
@@ -323,11 +331,11 @@ async def check_conformance(
     method: str = Query(
         default="auto",
         description=(
-            "Conformance method: 'auto' (picks alignment for small logs, "
-            "decomposed for large ones), 'token_replay' (fast), 'alignment' "
-            "(strictly more accurate, ~10-100× slower), 'decomposed' "
-            "(scales to 100k+ events), or 'footprints' (cheapest, "
-            "structural only)."
+            "Conformance method: 'auto' or 'token_replay' (fast, the default), "
+            "'footprints' (cheapest, structural only) or 'jsd' (stochastic). "
+            "'alignment' and 'decomposed' return the result of the background "
+            "alignment job (POST /mining/conformance/{id}/alignment) and answer "
+            "409 until it has one. The response's 'method' says which ran."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -337,21 +345,8 @@ async def check_conformance(
     Run conformance checking on the event log. Optionally provide a reference
     model as a JSON query parameter. If not provided, one is auto-discovered.
     """
-    ref_model_dict = None
-    if reference_model:
-        try:
-            ref_model_dict = json.loads(reference_model)
-        except json.JSONDecodeError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="reference_model must be a valid JSON string",
-            )
-
-    if method not in {"auto", "token_replay", "alignment", "decomposed", "footprints", "jsd"}:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="method must be one of: auto, token_replay, alignment, decomposed, footprints, jsd",
-        )
+    ref_model_dict = parse_reference_model(reference_model)
+    normalize_method(method)
 
     await _assert_event_log_access(event_log_id, db, current_user)
 
@@ -365,27 +360,135 @@ async def check_conformance(
 
         ref_model_dict = read_reference_model_sidecar(event_log.file_path)
 
-    cache_params = {"reference_model": ref_model_dict, "method": method}
-    cached = _get_cached(event_log_id, "conformance", cache_params)
-    if cached is not None:
-        return ConformanceResponse(**cached)
-
     try:
-        result = await _run_in_thread(
-            mining_engine.run_conformance,
-            df,
-            reference_model=ref_model_dict,
-            method=method,
-        )
+        result = await conformance_result(event_log_id, df, ref_model_dict, method)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Conformance checking failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Conformance checking failed: {str(e)}",
         )
-
-    _set_cached(event_log_id, "conformance", result, cache_params)
     return ConformanceResponse(**result)
+
+
+async def _alignment_job_context(
+    event_log_id: UUID,
+    reference_model: str | None,
+    db: AsyncSession,
+    user: User,
+) -> tuple[EventLog, dict | None, str]:
+    """(event log, reference model, scoped result hash) for the alignment
+    job routes. Does not load the log's data, so polling stays cheap."""
+    ref_model_dict = parse_reference_model(reference_model)
+    await _assert_event_log_access(event_log_id, db, user)
+    event_log = (
+        await db.execute(select(EventLog).where(EventLog.id == event_log_id))
+    ).scalar_one()
+    if event_log.log_type == "ocel" or not event_log.case_id_column:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Alignment needs a standard event log with its case, activity and timestamp columns mapped.",
+        )
+    if ref_model_dict is None:
+        from app.services.log_builder_recipes import read_reference_model_sidecar
+
+        ref_model_dict = read_reference_model_sidecar(event_log.file_path)
+    return event_log, ref_model_dict, alignment_params_hash(ref_model_dict)
+
+
+def _alignment_unavailable_message(event_log: EventLog) -> str | None:
+    from app.services.conformance import ALIGNMENT_MAX_EVENTS, alignment_method_for
+
+    if alignment_method_for(int(event_log.total_events or 0)) is None:
+        return (
+            f"Alignment is not available for logs of {ALIGNMENT_MAX_EVENTS:,} events or more: "
+            "it runs out of memory at that size. Token replay is the result to use."
+        )
+    return None
+
+
+def _alignment_job_response(
+    event_log: EventLog, ref_model_dict: dict | None, params_hash: str
+) -> AlignmentJobResponse:
+    from app.services import conformance_jobs
+
+    record = conformance_jobs.get_job(str(event_log.id), params_hash)
+    view = conformance_jobs.public_view(record)
+    cached = cached_alignment(event_log.id, ref_model_dict)
+    if cached is not None:
+        view["method"] = cached.get("method") or view["method"]
+        view["error"] = None
+        return AlignmentJobResponse(status="done", result=ConformanceResponse(**cached), **view)
+    message = _alignment_unavailable_message(event_log)
+    if message:
+        return AlignmentJobResponse(status="unavailable", message=message)
+    if record is None or record.get("status") == conformance_jobs.DONE:
+        # A done record without a cached result: the result expired or the
+        # cache was cleared. Nothing to show, the user can run it again.
+        return AlignmentJobResponse(status="not_started")
+    return AlignmentJobResponse(status=record["status"], **view)
+
+
+@router.get("/conformance/{event_log_id}/alignment", response_model=AlignmentJobResponse)
+async def get_alignment_job(
+    event_log_id: UUID,
+    reference_model: str | None = Query(default=None, description="Optional reference model as JSON string"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """State of the background alignment for this log, with the result once
+    it is done. Cheap to poll: it reads the job record and the result cache."""
+    event_log, ref_model_dict, params_hash = await _alignment_job_context(
+        event_log_id, reference_model, db, current_user
+    )
+    return _alignment_job_response(event_log, ref_model_dict, params_hash)
+
+
+@router.post("/conformance/{event_log_id}/alignment", response_model=AlignmentJobResponse)
+async def start_alignment_job(
+    event_log_id: UUID,
+    reference_model: str | None = Query(default=None, description="Optional reference model as JSON string"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Start alignment-based conformance in the background worker.
+
+    Alignment is exact where token replay approximates, but it can take many
+    minutes. At most one job runs per log and result scope: a second call
+    while one is queued or running returns that job. A finished result is
+    returned as is; it is cleared when the log's column mapping changes.
+    """
+    from app.services import conformance_jobs
+    from app.services.conformance import alignment_method_for
+
+    event_log, ref_model_dict, params_hash = await _alignment_job_context(
+        event_log_id, reference_model, db, current_user
+    )
+    current = _alignment_job_response(event_log, ref_model_dict, params_hash)
+    if current.status == "unavailable":
+        raise HTTPException(status_code=422, detail=current.message)
+    if current.status in ("done", "queued", "running"):
+        return current
+
+    def _dispatch(job_id: str) -> None:
+        from app.workers import conformance_tasks
+
+        conformance_tasks.dispatch_alignment(
+            event_log_id=str(event_log_id),
+            user_id=str(current_user.id),
+            params_hash=params_hash,
+            job_id=job_id,
+            reference_model=ref_model_dict,
+        )
+
+    method = alignment_method_for(int(event_log.total_events or 0)) or "alignment"
+    # The broker call can block for a moment; keep it off the event loop.
+    await _run_in_thread(
+        conformance_jobs.start_job, str(event_log_id), params_hash, method, _dispatch
+    )
+    return _alignment_job_response(event_log, ref_model_dict, params_hash)
 
 
 @router.get(

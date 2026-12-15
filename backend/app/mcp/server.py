@@ -202,11 +202,13 @@ TOOLS: list[types.Tool] = [
         "(0-1, how little extra behaviour the model allows), generalization, conformant cases and deviations. "
         "The log is checked against the reference model stored with it if there is one; otherwise against a "
         "model discovered from the same log, where fitness is about 1 by construction and is no evidence of "
-        "compliance. reference_model says which. The web UI's conformance page may use alignments instead, so "
-        "its numbers can differ slightly.",
+        "compliance. reference_model says which. The web UI's conformance page shows the same token-replay "
+        "result. If someone ran the slower, exact alignment check in the UI, 'alignment' carries its numbers "
+        "too; method says which method produced each set.",
         {"event_log_id": _LOG_ID},
         ["event_log_id"],
-        _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}),
+        _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}, method={"type": "string"},
+             alignment=_OBJ),
     ),
     _tool(
         "get_dfg",
@@ -928,14 +930,20 @@ async def _tool_get_rework(args: dict) -> dict:
 
 
 async def _tool_get_conformance(args: dict) -> dict:
+    from app.api._conformance_deps import cached_alignment, conformance_result
+    from app.api._mining_deps import _assert_event_log_access
+    from app.database import async_session
     from app.services.log_builder_recipes import read_reference_model_sidecar
-    from app.services.mining_engine import mining_engine
 
     event_log, _df, df, env = await _load_filtered({"event_log_id": args.get("event_log_id")})
+    # Binds this user to the result-cache scope, as the REST routes do, so
+    # the tool reads and shares the conformance page's cached result.
+    async with async_session() as db:
+        await _assert_event_log_access(event_log.id, db, _ctx.user)
     # Same model choice as GET /mining/conformance: a reference model stored
     # next to the log wins over discovery from the log itself.
     reference = read_reference_model_sidecar(event_log.file_path)
-    result = await _in_thread(mining_engine.run_conformance, df, reference_model=reference, method="token_replay")
+    result = await conformance_result(event_log.id, df, reference, "token_replay")
     devs = result.get("deviations") or []
     out = {
         **env,
@@ -956,8 +964,23 @@ async def _tool_get_conformance(args: dict) -> dict:
         ),
         "ui_url": _ui_url(f"/conformance/{event_log.id}"),
     }
+    notes = []
     if len(devs) > 20:
-        out["notes"] = [f"deviations lists 20 of {len(devs)}."]
+        notes.append(f"deviations lists 20 of {len(devs)}.")
+    aligned = cached_alignment(event_log.id, reference)
+    if aligned is not None:
+        out["alignment"] = {
+            "method": aligned.get("method"),
+            "fitness": aligned.get("fitness"),
+            "conformant_cases": aligned.get("conformant_cases"),
+            "total_cases": aligned.get("total_cases"),
+        }
+        notes.append(
+            "alignment holds the result of the exact alignment check someone ran in the web UI; "
+            "the top-level numbers are token replay."
+        )
+    if notes:
+        out["notes"] = notes
     return out
 
 

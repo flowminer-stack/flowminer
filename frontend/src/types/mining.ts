@@ -217,10 +217,33 @@ export interface ConformanceResponse {
   deviations: Deviation[];
   conformant_cases: number;
   total_cases: number;
+  /** Method that produced the numbers: token_replay, alignment, decomposed,
+   *  footprints, jsd, or a fallback such as decomposed_fallback_token_replay. */
+  method?: string | null;
+  /** Alignment only: cases not aligned within the time limit. */
+  unaligned_cases?: number | null;
+  /** Caveat about this result, in plain words. */
+  note?: string | null;
+}
+
+/** State of the background alignment job for one log
+ *  (GET/POST /mining/conformance/{id}/alignment). */
+export interface AlignmentJobStatus {
+  status: 'not_started' | 'queued' | 'running' | 'done' | 'failed' | 'unavailable';
+  /** alignment, or decomposed for logs of 50,000 events or more. */
+  method: string | null;
+  queued_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  /** Why alignment is unavailable for this log. */
+  message: string | null;
+  result: ConformanceResponse | null;
 }
 
 export interface Deviation {
-  case_id: string;
+  /** Null for methods that report variants or activity pairs. */
+  case_id: string | null;
   deviation_type: string;
   expected: string | null;
   actual: string | null;

@@ -27,6 +27,44 @@ CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
+# Methods cheap enough to run while a request waits. Token replay is bounded
+# (Rust accelerated, sampled precision on huge logs), footprints is structural
+# and JSD samples a fixed number of model traces.
+INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
+
+# Alignment-based methods are exact, but their cost grows with the number of
+# distinct variants: sepsis (15k events, 846 variants) takes about 8 minutes
+# of pure Python. They only run as a background job
+# (app.workers.conformance_tasks), never inside an API request.
+ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
+
+# From this many events the job uses decomposed alignment. At
+# ALIGNMENT_MAX_EVENTS and above even decomposed alignment runs out of memory
+# or recursion (BPIC 2019, 1.6M events), so alignment is not offered there.
+DECOMPOSED_FROM_EVENTS = 50_000
+ALIGNMENT_MAX_EVENTS = 150_000
+
+
+def alignment_method_for(event_count: int) -> str | None:
+    """The alignment variant a background job runs for a log of this size,
+    or None when the log is too large for any alignment."""
+    if event_count >= ALIGNMENT_MAX_EVENTS:
+        return None
+    return "decomposed" if event_count >= DECOMPOSED_FROM_EVENTS else "alignment"
+
+
+def _to_event_log(df: pd.DataFrame):
+    """Convert the frame to a pm4py EventLog once, plus the case id of each
+    trace in the same order.
+
+    pm4py orders traces by case id when it converts a frame itself, not in
+    the frame's order, so alignment results have to be labelled from the log
+    they were computed on.
+    """
+    log = pm4py.convert_to_event_log(df, case_id_key=CASE_COL)
+    case_ids = [str(trace.attributes.get("concept:name", i)) for i, trace in enumerate(log)]
+    return log, case_ids
+
 
 class ConformanceService:
     """Service for process conformance checking and deviation analysis."""
@@ -125,7 +163,9 @@ class ConformanceService:
             df: event log DataFrame (pm4py column names)
             reference_model: optional serialized Petri net; discovered via
                 Inductive Miner if omitted
-            method: "token_replay" (default), "alignment", or "footprints"
+            method: "token_replay" (default), "alignment", "decomposed",
+                "footprints" or "jsd". Alignment and decomposed can run for
+                many minutes; only the background job should ask for them.
 
         Alignment-based conformance is strictly more accurate than token
         replay on logs with invisible transitions, skipped activities, or
@@ -307,19 +347,10 @@ class ConformanceService:
             )
             return self._decomposed_alignment_conformance(df, net, im, fm)
 
-        pm4py_kw = {
-            "case_id_key": CASE_COL,
-            "activity_key": ACTIVITY_COL,
-            "timestamp_key": TIMESTAMP_COL,
-        }
         # Per-trace / overall alignment time guards. Passed through pm4py's
         # high-level diagnostics wrapper (which forwards **kwargs into the
-        # algorithm parameters). The values are deliberately generous so they
-        # never trigger on normal logs — verified byte-identical output with
-        # and without these limits on the bundled running-example log. NOTE:
-        # only the *diagnostics* wrapper accepts these kwargs; the
-        # fitness_alignments wrapper rejects unknown kwargs, so it is left
-        # untouched.
+        # algorithm parameters). A trace that runs out of time comes back as
+        # None and is counted in ``unaligned_cases``.
         _align_time_kw = {
             "max_align_time_trace": _ALIGN_MAX_TIME_TRACE,
             "max_align_time": _ALIGN_MAX_TIME_TOTAL,
@@ -344,46 +375,55 @@ class ConformanceService:
         except Exception:
             _reach_variant = None
 
+        # Align the converted log, not the frame, so each result can be
+        # labelled with its own case id (see _to_event_log).
+        log, case_ids = _to_event_log(df)
+
         if _reach_variant is not None:
             logger.debug(
                 "Using pm4py DIJKSTRA_LESS_MEMORY alignment variant (REACH, IS 2023)"
             )
             try:
                 aligned = pm4py.conformance_diagnostics_alignments(
-                    df, net, im, fm,
+                    log, net, im, fm,
                     variant=_reach_variant,
                     **_align_time_kw,
-                    **pm4py_kw,
                 )
             except TypeError:
                 # Some pm4py builds don't forward the variant kwarg through the
                 # high-level wrapper — fall back silently.
                 aligned = pm4py.conformance_diagnostics_alignments(
-                    df, net, im, fm, **_align_time_kw, **pm4py_kw
+                    log, net, im, fm, **_align_time_kw
                 )
         else:
             # A* state-pruning enabled per REACH (Information Systems 2023) —
             # pm4py 2.7+ default.
             aligned = pm4py.conformance_diagnostics_alignments(
-                df, net, im, fm, **_align_time_kw, **pm4py_kw
+                log, net, im, fm, **_align_time_kw
             )
+        aligned = list(aligned or [])
 
-        fitness_result = pm4py.fitness_alignments(df, net, im, fm, **pm4py_kw)
+        # Fitness from the alignments just computed. pm4py.fitness_alignments
+        # would align the whole log a second time, with no time limit.
+        from pm4py.algo.evaluation.replay_fitness.variants import alignment_based
+
+        fitness_result = alignment_based.evaluate(aligned)
 
         deviations = []
         conformant = 0
-        unique_cases = df[CASE_COL].unique().tolist()
-        for i, a in enumerate(aligned or []):
-            if a is None:
+        unaligned = 0
+        for i, a in enumerate(aligned):
+            if not isinstance(a, dict):
+                unaligned += 1
                 continue
             # fitness == 1.0 means a perfectly conformant trace; cost alone is
             # not usable because synchronous moves carry non-zero costs in pm4py.
-            case_fitness = a.get("fitness", 0.0) if isinstance(a, dict) else 0.0
-            case_id = unique_cases[i] if i < len(unique_cases) else f"case_{i}"
+            case_fitness = a.get("fitness", 0.0)
+            case_id = case_ids[i] if i < len(case_ids) else f"case_{i}"
             if case_fitness >= 1.0:
                 conformant += 1
                 continue
-            alignment = a.get("alignment") if isinstance(a, dict) else None
+            alignment = a.get("alignment")
             if alignment:
                 for log_move, model_move in alignment:
                     # Sync move = both non->>>; log-only move = model_move is '>>'
@@ -404,15 +444,22 @@ class ConformanceService:
                             "activity": model_move,
                         })
 
-        return {
+        result = {
             "fitness": float(fitness_result.get("average_trace_fitness", 0.0)),
             "precision": None,  # alignment precision requires a separate call
             "generalization": None,
             "deviations": deviations[:500],  # cap to avoid huge payloads
             "conformant_cases": conformant,
-            "total_cases": len(aligned or []),
+            "total_cases": len(aligned),
             "method": "alignment",
         }
+        if unaligned:
+            result["unaligned_cases"] = unaligned
+            result["note"] = (
+                f"{unaligned} of {len(aligned)} cases could not be aligned within the "
+                f"{_ALIGN_MAX_TIME_TOTAL // 60}-minute limit. Fitness covers the other cases."
+            )
+        return result
 
     def _decomposed_alignment_conformance(self, df, net, im, fm) -> dict:
         """Decomposed alignment conformance via pm4py's SESE decomposition.
@@ -451,7 +498,9 @@ class ConformanceService:
             params = None
 
         try:
-            aligned = decomp_algo.apply(df, net, im, fm, parameters=params)
+            # Align the converted log so results carry the right case ids.
+            log, case_ids = _to_event_log(df)
+            aligned = decomp_algo.apply(log, net, im, fm, parameters=params)
         except Exception as e:
             logger.warning(
                 "Decomposed alignment raised %s — falling back to full alignment",
@@ -469,14 +518,13 @@ class ConformanceService:
         # report per-case cost rather than per-move diagnostics.
         conformant = 0
         deviations = []
-        unique_cases = df[CASE_COL].unique().tolist()
         total_cost = 0.0
         for i, a in enumerate(aligned or []):
             if a is None:
                 continue
             cost = a.get("cost", 0) if isinstance(a, dict) else 0
             total_cost += float(cost or 0)
-            case_id = unique_cases[i] if i < len(unique_cases) else f"case_{i}"
+            case_id = case_ids[i] if i < len(case_ids) else f"case_{i}"
             if cost == 0:
                 conformant += 1
                 continue
@@ -580,9 +628,11 @@ class ConformanceService:
             from pm4py.algo.simulation.playout.petri_net import algorithm as pn_playout
         except Exception as e:
             logger.warning("Playout unavailable (%s), cannot compute JSD", e)
-            # Fall back to alignment-based so the caller still gets a number
-            result = self._alignment_conformance(df, net, im, fm)
-            result["method"] = "jsd_fallback_alignment"
+            # Fall back to token replay so the caller still gets a number.
+            # Not alignment: JSD runs inside API requests, alignment can take
+            # many minutes there.
+            result = self._token_replay_conformance(df, net, im, fm)
+            result["method"] = "jsd_fallback_token_replay"
             return result
 
         # Build the log's variant distribution from the dataframe. Uses the
@@ -614,9 +664,9 @@ class ConformanceService:
                 },
             )
         except Exception as e:
-            logger.warning("Playout failed (%s), falling back to alignment", e)
-            result = self._alignment_conformance(df, net, im, fm)
-            result["method"] = "jsd_fallback_alignment"
+            logger.warning("Playout failed (%s), falling back to token replay", e)
+            result = self._token_replay_conformance(df, net, im, fm)
+            result["method"] = "jsd_fallback_token_replay"
             return result
 
         model_variants: Counter = Counter()

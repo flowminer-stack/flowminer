@@ -19,6 +19,7 @@ import ComplianceMatrix from '@/components/Conformance/ComplianceMatrix';
 import SideBySideConformance from '@/components/Conformance/SideBySideConformance';
 import StochasticConformancePanel from '@/components/Conformance/StochasticConformancePanel';
 import ConformanceDeviationHeatmap from '@/components/Conformance/ConformanceDeviationHeatmap';
+import AlignmentPanel, { type ConformanceView } from '@/components/Conformance/AlignmentPanel';
 import ExplainButton from '@/components/AI/ExplainButton';
 import { mining as miningApi } from '@/api/client';
 import { useUIStore } from '@/store';
@@ -36,7 +37,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import DataTable from '@/components/common/DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
-import type { Deviation } from '@/types';
+import type { ConformanceResponse, Deviation } from '@/types';
 
 const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   {
@@ -144,6 +145,10 @@ export default function ConformancePage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [activeTab, setActiveTab] = useState<ConformanceTab>('token_replay');
+  // The page loads token replay. A finished background alignment can be
+  // shown instead; AlignmentPanel runs it and reports its result here.
+  const [view, setView] = useState<ConformanceView>('token_replay');
+  const [alignmentResult, setAlignmentResult] = useState<ConformanceResponse | null>(null);
 
   const { eventLog } = useEventLogData(eventLogId);
 
@@ -163,14 +168,23 @@ export default function ConformancePage() {
       },
     });
   };
-  const { conformance, conformanceLoading, error, fetchConformance } =
-    useMiningStore();
+  const {
+    conformance: tokenReplay,
+    conformanceLoading,
+    error,
+    fetchConformance,
+  } = useMiningStore();
+  const showingAlignment = view === 'alignment' && alignmentResult !== null;
+  const conformance = showingAlignment ? alignmentResult : tokenReplay;
 
   const exportPdf = async () => {
     if (!eventLogId) return;
     setExportingPdf(true);
     try {
-      await miningApi.downloadConformancePdf(eventLogId, 'alignment');
+      await miningApi.downloadConformancePdf(
+        eventLogId,
+        showingAlignment ? 'alignment' : 'token_replay',
+      );
     } catch (err) {
       addNotification({
         type: 'error',
@@ -186,6 +200,8 @@ export default function ConformancePage() {
     if (eventLogId) {
       fetchConformance(eventLogId);
     }
+    setView('token_replay');
+    setAlignmentResult(null);
   }, [eventLogId, fetchConformance]);
 
   if (conformanceLoading) {
@@ -276,7 +292,7 @@ export default function ConformancePage() {
           )}
         >
           <ShieldCheck size={14} />
-          Token Replay / Alignment
+          Fitness and deviations
         </button>
         <button
           type="button"
@@ -298,6 +314,16 @@ export default function ConformancePage() {
         <div className="mt-6">
           <StochasticConformancePanel eventLogId={eventLogId} />
         </div>
+      )}
+
+      {activeTab === 'token_replay' && eventLogId && tokenReplay && (
+        <AlignmentPanel
+          eventLogId={eventLogId}
+          tokenReplay={tokenReplay}
+          view={view}
+          onViewChange={setView}
+          onAlignmentResult={setAlignmentResult}
+        />
       )}
 
       {activeTab === 'token_replay' && conformance && (

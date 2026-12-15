@@ -821,27 +821,22 @@ def _conformance(log: _Log, p: dict, reference_model: dict | None) -> dict:
         }
     from app.services.mining_engine import mining_engine
 
-    # method="auto" is the default of GET /mining/conformance/{id}: alignment
-    # under 50k events, decomposed alignment under 150k, token replay above.
+    # Token replay, the default of GET /mining/conformance/{id}, so the widget
+    # and the conformance page agree. Widget data is computed inside a
+    # request, where alignment (minutes on a mid-size log) must never run.
     result = mining_engine.run_conformance(
-        log.df, reference_model=reference_model, method="auto"
+        log.df, reference_model=reference_model, method="token_replay"
     )
-    method = str(result.get("method") or "auto")
+    method = str(result.get("method") or "token_replay")
     fitness = result.get("fitness")
     precision = result.get("precision")
     reason = None
     if precision is None:
-        if method in ("alignment", "decomposed"):
-            reason = (
-                "Precision is only computed with token replay, which FlowMiner uses for"
-                f" logs of 150,000 events or more. This check used {method} alignment."
-            )
-        else:
-            reason = (
-                "Token-replay precision could not be computed for this log: it is too"
-                " large for the Python fallback without the Rust accelerator, or the"
-                " precision step failed."
-            )
+        reason = (
+            "Token-replay precision could not be computed for this log: it is too"
+            " large for the Python fallback without the Rust accelerator, or the"
+            " precision step failed."
+        )
     return {
         "fitness": float(fitness) if fitness is not None else None,
         "precision": float(precision) if precision is not None else None,

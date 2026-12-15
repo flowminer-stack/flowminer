@@ -144,7 +144,7 @@ _AGENT_TOOLS = [
     },
     {
         "name": "run_conformance",
-        "description": "Run alignment-based conformance checking on an event log.",
+        "description": "Run token-replay conformance checking on an event log (fitness, precision, deviations).",
         "input_schema": {
             "type": "object",
             "properties": {"event_log_id": {"type": "string"}},
@@ -191,7 +191,9 @@ async def ai_agent_run(
         if name == "get_insights":
             return mining_engine.generate_insights(df)
         if name == "run_conformance":
-            return mining_engine.run_conformance(df, method="alignment")
+            # Token replay, like the conformance page. Alignment can run for
+            # many minutes and only runs as a background job.
+            return mining_engine.run_conformance(df, method="token_replay")
         return {"error": f"unknown tool {name}"}
 
     system = (

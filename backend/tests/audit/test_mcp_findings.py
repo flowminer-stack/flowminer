@@ -67,8 +67,12 @@ async def test_ai_context_reports_variant_case_counts(db_session, make_user, tmp
     assert "(0 cases)" not in context
 
 
-@pytest.mark.xfail(strict=True, reason="M-019: conformance widget precision_reason says 'alignment alignment'")
 def test_conformance_widget_precision_reason_reads_cleanly():
+    """M-019. The widget asked for method "auto", which ran alignment on small
+    logs, and its precision_reason read "This check used alignment alignment."
+    The widget now runs token replay like the conformance page (U-001: no
+    alignment inside a request), which computes precision, so the sentence and
+    its cause are gone."""
     from app.services.dashboard_metrics import compute_widget_data
 
     df = _frame({
@@ -76,5 +80,6 @@ def test_conformance_widget_precision_reason_reads_cleanly():
         "2": [("a", "2024-01-02"), ("c", "2024-01-04")],
     })
     data = compute_widget_data(df, "conformance", {})
-    assert data["precision"] is None  # alignment does not compute precision
+    assert data["method"] == "token_replay"
+    assert data["precision"] is not None
     assert "alignment alignment" not in (data["precision_reason"] or "")

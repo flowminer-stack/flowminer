@@ -230,24 +230,15 @@ class MiningEngine:
                   on large logs (>50k events)
                 - "footprints": footprint-based conformance (cheapest,
                   structural-only)
-                - "auto": choose automatically based on log size —
-                  alignment for small logs, decomposed for large ones
+                - "auto": token replay. It used to pick alignment for logs
+                  under 50k events, which kept the API busy for many
+                  minutes on mid-size logs (U-001). Alignment and
+                  decomposed now only run when asked for by name, and the
+                  API asks for them only from the background job in
+                  app.workers.conformance_tasks.
         """
-        # Auto-mode routing: decomposed alignment scales to millions of
-        # events where plain alignment OOMs around ~100k. The cost model
-        # is approximate — full alignment is exact, decomposed is an
-        # upper bound but 10-100x faster on wide nets.
         if method == "auto":
-            event_count = len(df)
-            if event_count >= 150_000:
-                # Very large logs: token replay (Rust-accelerated, bounded RAM).
-                # Alignment / decomposed alignment OOM or recurse to death at
-                # this scale (e.g. BPIC's 1.6M events).
-                method = "token_replay"
-            elif event_count >= 50_000:
-                method = "decomposed"
-            else:
-                method = "alignment"
+            method = "token_replay"
 
         return self.conformance_service.check_conformance(
             df=df, reference_model=reference_model, method=method,

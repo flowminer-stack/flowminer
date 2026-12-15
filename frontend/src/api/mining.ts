@@ -5,6 +5,7 @@ import type {
   DiscoveryResponse,
   VariantResponse,
   BottleneckResponse,
+  AlignmentJobStatus,
   ConformanceResponse,
   RootCauseResponse,
   ProcessStatistics,
@@ -105,9 +106,25 @@ export const mining = {
     return response.data;
   },
 
+  /** State of the background alignment job, with its result once done. */
+  getAlignmentJob: async (eventLogId: string): Promise<AlignmentJobStatus> => {
+    const response = await api.get<AlignmentJobStatus>(
+      `/mining/conformance/${eventLogId}/alignment`,
+    );
+    return response.data;
+  },
+
+  /** Start alignment in the background worker, or join the running job. */
+  startAlignmentJob: async (eventLogId: string): Promise<AlignmentJobStatus> => {
+    const response = await api.post<AlignmentJobStatus>(
+      `/mining/conformance/${eventLogId}/alignment`,
+    );
+    return response.data;
+  },
+
   downloadConformancePdf: async (
     eventLogId: string,
-    method: 'token_replay' | 'alignment' | 'footprints' = 'alignment',
+    method: 'token_replay' | 'alignment' | 'footprints' = 'token_replay',
   ): Promise<void> => {
     const response = await api.get(`/mining/conformance/${eventLogId}/pdf`, {
       params: { method },

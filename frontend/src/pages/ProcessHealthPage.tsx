@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Activity, HeartPulse, Clock, ShieldCheck, Repeat, Gauge, TrendingUp } from 'lucide-react';
 import {
   RadialBarChart,
@@ -12,6 +12,7 @@ import FeatureGuide from '@/components/common/FeatureGuide';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import CostOfQualityCard from '@/components/Scorecards/CostOfQualityCard';
+import { conformanceMethodLabel } from '@/components/Conformance/AlignmentPanel';
 import { mining } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceResponse, ReworkResponse, ProcessStatistics } from '@/types';
@@ -43,6 +44,8 @@ interface Dimension {
   label: string;
   weight: number;
   value: number | null; // 0..1, higher = healthier; null = unavailable
+  /** How the value was measured, shown under the bar. */
+  detail?: string;
 }
 
 function Sparkline({ points, color }: { points: number[]; color: string }) {
@@ -116,7 +119,13 @@ export default function ProcessHealthPage() {
         ? Math.max(0, Math.min(1, stats.median_case_duration / stats.avg_case_duration))
         : null;
     return [
-      { key: 'conformance', label: 'Conformance', weight: 0.3, value: conf ? clamp01(conf.fitness) : null },
+      {
+        key: 'conformance',
+        label: 'Conformance',
+        weight: 0.3,
+        value: conf ? clamp01(conf.fitness) : null,
+        detail: conf ? `fitness by ${conformanceMethodLabel(conf.method)}` : undefined,
+      },
       { key: 'sla', label: 'SLA adherence', weight: 0.3, value: stats?.sla_compliance != null ? clamp01(stats.sla_compliance) : null },
       { key: 'flow', label: 'Flow consistency', weight: 0.2, value: flowConsistency },
       // overall_rework_rate is a PERCENTAGE (0-100) from the backend.
@@ -273,7 +282,18 @@ export default function ProcessHealthPage() {
                       />
                     )}
                   </div>
-                  <p className="mt-1 text-[10px] text-fg-faint">weight {Math.round(d.weight * 100)}%</p>
+                  <p className="mt-1 text-[10px] text-fg-faint">
+                    weight {Math.round(d.weight * 100)}%
+                    {d.detail && <> · {d.detail}</>}
+                    {d.key === 'conformance' && d.value != null && eventLogId && (
+                      <>
+                        {' · '}
+                        <Link to={`/conformance/${eventLogId}`} className="text-accent hover:underline">
+                          run the exact alignment check
+                        </Link>
+                      </>
+                    )}
+                  </p>
                 </div>
               );
             })}

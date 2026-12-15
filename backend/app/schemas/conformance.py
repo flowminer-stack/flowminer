@@ -2,6 +2,7 @@
 Pydantic schemas for conformance checking, root-cause and stochastic-conformance endpoints.
 """
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -21,7 +22,10 @@ class ConformanceRequest(BaseModel):
 
 
 class Deviation(BaseModel):
-    case_id: str = Field(..., description="Case identifier with deviation")
+    case_id: str | None = Field(
+        ...,
+        description="Case identifier with deviation. None for methods that report variants or activity pairs (footprints, jsd)",
+    )
     deviation_type: str = Field(
         ..., description="Type of deviation (e.g., missing_activity, extra_activity, wrong_order)"
     )
@@ -49,6 +53,35 @@ class ConformanceResponse(BaseModel):
         ..., description="Number of fully conformant cases"
     )
     total_cases: int = Field(..., description="Total number of cases analyzed")
+    method: str | None = Field(
+        default=None,
+        description=(
+            "Method that produced these numbers: token_replay, alignment, decomposed, "
+            "footprints, jsd, or a fallback such as decomposed_fallback_token_replay"
+        ),
+    )
+    unaligned_cases: int | None = Field(
+        default=None,
+        description="Alignment only: cases that could not be aligned within the time limit",
+    )
+    note: str | None = Field(default=None, description="Caveat about this result, in plain words")
+
+
+class AlignmentJobResponse(BaseModel):
+    """State of the background alignment job for one log."""
+
+    status: Literal["not_started", "queued", "running", "done", "failed", "unavailable"]
+    method: str | None = Field(
+        default=None, description="alignment, or decomposed for logs of 50,000 events or more"
+    )
+    queued_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = Field(default=None, description="Why the job failed")
+    message: str | None = Field(default=None, description="Why alignment is unavailable")
+    result: ConformanceResponse | None = Field(
+        default=None, description="The alignment result once status is done"
+    )
 
 
 # --- Root Cause Analysis ---
