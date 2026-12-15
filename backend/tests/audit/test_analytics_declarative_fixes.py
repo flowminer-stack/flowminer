@@ -197,3 +197,61 @@ async def test_log_skeleton_activity_frequencies_are_integers(audit):
     assert all(isinstance(n, int) for counts in c["activ_freq"].values() for n in counts)
     for key in ("equivalence", "always_after", "always_before", "never_together", "directly_follows"):
         assert c[key] == sorted(c[key])
+
+
+# ─── BPMN-Q (A-120) ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_bpmn_q_end_pattern_counts_cases_ending_with_the_activity(audit):
+    df = _trace_log({"c1": "ABA", "c2": "BA", "c3": "AB"})
+    log_id = await audit.add_log(df, name="ends2.csv")
+    body = await audit.post("/competitive/bpmn-q", {"event_log_id": log_id, "pattern": "A -> <end>"})
+    assert body["matches"] == [{"source": "A", "target": "<end>", "count": 2}]
+    body = await audit.post("/competitive/bpmn-q", {"event_log_id": log_id, "pattern": "A -> ?"})
+    assert body["matches"] == [{"source": "A", "target": "B", "count": 2}]
+
+
+@pytest.mark.asyncio
+async def test_bpmn_q_rejects_incomplete_patterns(audit):
+    log_id = await audit.add_running_example()
+    for pattern in ("decide", "decide ->", "-> decide", "a -> b -> a"):
+        r = await call(audit, "POST", "/competitive/bpmn-q", body={"event_log_id": log_id, "pattern": pattern})
+        assert r.status_code == 400, pattern
+
+
+# ─── Compliance matrix (A-121, A-122) ────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_compliance_matrix_assigns_each_case_its_first_value(audit):
+    # c1's first event has no region, so its first non-empty value is
+    # "north". c3 has no region at all and is counted as left out.
+    df = _trace_log({"c1": "ABC", "c2": "ABC", "c3": "AB"})
+    df["region"] = [None, "north", "south", "south", "north", "north", None, None]
+    log_id = await audit.add_log(df, name="regions.csv")
+    body = await get_json(audit, f"/competitive/compliance-matrix/{log_id}", {"segment_by": "region"})
+    assert body["segments"] == ["north", "south"]
+    assert body["total_segments"] == 2
+    assert body["cases_without_segment"] == 1
+    cases = {c["segment"]: c["cases"] for c in body["cells"] if c["rule"].startswith("Has activity")}
+    assert cases == {"north": 1, "south": 1}
+
+
+@pytest.mark.asyncio
+async def test_compliance_matrix_numeric_segment_with_gaps_reads_as_integers(audit):
+    df = _trace_log({"c1": "AB", "c2": "AB"})
+    df["tier"] = [1, None, 2, 2]
+    log_id = await audit.add_log(df, name="tiers.csv")
+    body = await get_json(audit, f"/competitive/compliance-matrix/{log_id}", {"segment_by": "tier"})
+    assert sorted(body["segments"]) == ["1", "2"]
+
+
+@pytest.mark.asyncio
+async def test_compliance_matrix_self_loop_rule_fails_direct_repeats(audit):
+    df = _trace_log({"c1": "ABBC", "c2": "ABCB", "c3": "ABC", "c4": "AABC"})
+    df["seg"] = "x"
+    log_id = await audit.add_log(df, name="loops.csv")
+    body = await get_json(audit, f"/competitive/compliance-matrix/{log_id}", {"segment_by": "seg"})
+    cells = {c["rule"]: c for c in body["cells"]}
+    assert cells["No self-loop rework"]["pass_rate"] == pytest.approx(0.5)

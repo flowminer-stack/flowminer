@@ -466,7 +466,6 @@ async def test_compliance_matrix_planted(audit):
     assert cells[("Completes within 30 days", "south")]["cases"] == 10
 
 
-@pytest.mark.xfail(strict=True, reason="A-121: compliance matrix returns no cells when the segment column is numeric")
 @pytest.mark.asyncio
 async def test_compliance_matrix_numeric_segment(audit):
     df, _ = syn.rework_log()
@@ -476,7 +475,6 @@ async def test_compliance_matrix_numeric_segment(audit):
     assert {c["segment"] for c in body["cells"]} == {"1", "2"}
 
 
-@pytest.mark.xfail(strict=True, reason="A-121: segments come from event values but cases are assigned by their first event, so listed segments have no cells")
 @pytest.mark.asyncio
 async def test_compliance_matrix_every_listed_segment_has_cells(audit):
     log_id = await audit.add_running_example()
@@ -484,7 +482,6 @@ async def test_compliance_matrix_every_listed_segment_has_cells(audit):
     assert {c["segment"] for c in body["cells"]} == set(body["segments"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-122: 'No self-loop rework' fails any repeated activity, not just self-loops")
 @pytest.mark.asyncio
 async def test_compliance_matrix_self_loop_rule_label(audit):
     df = _trace_log({"c1": "ABA", "c2": "AB"})  # c1 repeats A, but never A -> A

@@ -494,7 +494,6 @@ async def test_bpmn_q_direct_and_any_successor(audit):
     }
 
 
-@pytest.mark.xfail(strict=True, reason="A-120: 'A -> <end>' matches A -> X where X ends some other case")
 @pytest.mark.asyncio
 async def test_bpmn_q_end_pattern(audit):
     # A is never the last activity, and in no case is A's successor the last

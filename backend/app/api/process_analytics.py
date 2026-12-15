@@ -12,11 +12,11 @@ from uuid import UUID
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user
-from app.api._mining_deps import _assert_event_log_access, _load_event_log_and_df
+from app.api._mining_deps import _assert_event_log_access, _load_event_log_and_df, _run_in_thread
 from app.database import get_db
 from app.models import User
 from app.services.ingestion import (
@@ -721,6 +721,87 @@ class ComplianceMatrixResponse(BaseModel):
     segments: list[str]
     rules: list[str]
     cells: list[ComplianceCell]
+    total_segments: int = Field(
+        default=0, description="Distinct case-level segment values; the matrix shows the largest 12",
+    )
+    cases_without_segment: int = Field(
+        default=0, description="Cases with no value in the segment column, left out of every cell",
+    )
+
+
+_MAX_COMPLIANCE_SEGMENTS = 12
+
+
+def _segment_label(value) -> str:
+    # 2.0 -> "2": a numeric column read with gaps comes back as float.
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _compliance_matrix(df: pd.DataFrame, segment_by: str) -> dict:
+    """Pass rate of three structural rules for each segment of cases.
+
+    A case belongs to the segment given by its first non-empty value of
+    ``segment_by`` in time order, so every case sits in exactly one
+    segment, and every listed segment has the cases it is named after.
+    """
+    ordered = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    cases = ordered[CASE_COL]
+    acts = ordered[ACTIVITY_COL].astype(str)
+
+    case_seg = ordered.groupby(CASE_COL, sort=False)[segment_by].first()
+    cases_without_segment = int(case_seg.isna().sum())
+    case_seg = case_seg.dropna().map(_segment_label)
+    seg_sizes = case_seg.value_counts()
+    ranked = sorted(seg_sizes.items(), key=lambda kv: (-kv[1], kv[0]))
+    segments = [seg for seg, _n in ranked[:_MAX_COMPLIANCE_SEGMENTS]]
+
+    # Per-case results, computed once for the whole log.
+    top = acts.value_counts()
+    required_activity = str(top.index[0]) if len(top) else None
+    # A self-loop is an activity directly followed by itself in the same case.
+    self_loop = cases.eq(cases.shift()) & acts.eq(acts.shift())
+    case_has_self_loop = self_loop.groupby(cases).any()
+    case_times = ordered.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+    case_duration = (case_times["max"] - case_times["min"]).dt.total_seconds()
+    case_has_required = (
+        (acts == required_activity).groupby(cases).any() if required_activity else None
+    )
+
+    rules: list[str] = []
+    if required_activity:
+        rules.append(f"Has activity: {required_activity}")
+    rules.append("No self-loop rework")
+    rules.append("Completes within 30 days")
+
+    cells: list[dict] = []
+    for seg in segments:
+        seg_cases = case_seg.index[case_seg == seg]
+        n = len(seg_cases)
+        if required_activity:
+            cells.append({
+                "rule": f"Has activity: {required_activity}", "segment": seg,
+                "pass_rate": float(case_has_required.loc[seg_cases].mean()), "cases": n,
+            })
+        cells.append({
+            "rule": "No self-loop rework", "segment": seg,
+            "pass_rate": 1.0 - float(case_has_self_loop.loc[seg_cases].mean()), "cases": n,
+        })
+        durations = case_duration.loc[seg_cases].dropna()
+        cells.append({
+            "rule": "Completes within 30 days", "segment": seg,
+            "pass_rate": float((durations <= 30 * 86400).mean()) if len(durations) else 0.0,
+            "cases": n,
+        })
+
+    return {
+        "segments": segments,
+        "rules": rules,
+        "cells": cells,
+        "total_segments": len(ranked),
+        "cases_without_segment": cases_without_segment,
+    }
 
 
 @router.get("/compliance-matrix/{event_log_id}", response_model=ComplianceMatrixResponse)
@@ -730,12 +811,14 @@ async def compliance_matrix(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Rule × segment heatmap of pass rates.
+    """Rule x segment heatmap of pass rates.
 
-    Rules are inferred from the log's DECLARE-style structure: every
-    case must touch a required activity, end at a valid end activity,
-    and avoid rework above some threshold. Segments come from the
-    chosen attribute column's distinct values.
+    Three structural rules: the case contains the log's most frequent
+    activity, no activity is directly repeated (a self-loop), and the case
+    completes within 30 days. Each case belongs to the segment named by its
+    first non-empty value of ``segment_by``. The 12 largest segments are
+    shown; ``total_segments`` and ``cases_without_segment`` say what was
+    left out.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
@@ -743,70 +826,8 @@ async def compliance_matrix(
     if segment_by not in df.columns:
         raise HTTPException(status_code=404, detail=f"Segment column '{segment_by}' not found")
 
-    # Define a small set of structural rules we can check generically.
-    # Real deployments would plug in the DECLARE model here.
-    top_activities = df[ACTIVITY_COL].value_counts().head(5).index.tolist()
-    required_activity = top_activities[0] if top_activities else None
-    rules: list[str] = []
-    if required_activity:
-        rules.append(f"Has activity: {required_activity}")
-    rules.append("No self-loop rework")
-    rules.append("Completes within 30 days")
-
-    segments = df[segment_by].dropna().astype(str).unique().tolist()[:12]
-
-    case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
-    case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
-    case_seg = df.groupby(CASE_COL)[segment_by].first()
-
-    cells: list[ComplianceCell] = []
-    for seg in segments:
-        seg_cases = case_seg[case_seg == seg].index
-        if len(seg_cases) == 0:
-            continue
-        sub = df[df[CASE_COL].isin(seg_cases)]
-
-        # Rule 1: touches required activity
-        if required_activity:
-            touched = sub[sub[ACTIVITY_COL] == required_activity][CASE_COL].nunique()
-            cells.append(
-                ComplianceCell(
-                    rule=f"Has activity: {required_activity}",
-                    segment=str(seg),
-                    pass_rate=touched / len(seg_cases),
-                    cases=int(len(seg_cases)),
-                )
-            )
-
-        # Rule 2: no activity repeats in a single case
-        rep = sub.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name="n")
-        bad = rep[rep["n"] > 1][CASE_COL].nunique()
-        cells.append(
-            ComplianceCell(
-                rule="No self-loop rework",
-                segment=str(seg),
-                pass_rate=1.0 - (bad / len(seg_cases)),
-                cases=int(len(seg_cases)),
-            )
-        )
-
-        # Rule 3: completes within 30 days
-        dur_seg = case_times.loc[case_times.index.isin(seg_cases), "_dur"].dropna()
-        within = (dur_seg <= 30 * 86400).sum()
-        cells.append(
-            ComplianceCell(
-                rule="Completes within 30 days",
-                segment=str(seg),
-                pass_rate=float(within / len(dur_seg)) if len(dur_seg) > 0 else 0.0,
-                cases=int(len(seg_cases)),
-            )
-        )
-
-    return ComplianceMatrixResponse(
-        segments=[str(s) for s in segments],
-        rules=rules,
-        cells=cells,
-    )
+    result = await _run_in_thread(_compliance_matrix, df, segment_by)
+    return ComplianceMatrixResponse(**result)
 
 
 # ─── 9. Inter-app path graph (Workfellow) ────────────────────────────────
@@ -1000,11 +1021,11 @@ async def filter_expression(
 
 # ─── 12. BPMN-Q pattern query (Apromore) ─────────────────────────────────
 #
-# Small structural query engine on the discovered directly-follows
-# graph. Patterns supported:
-#   loops: "A -> B -> A"
-#   skip:  "A -> ?"  (any activity following A)
-#   dead-end: "A -> <end>"
+# Small structural query engine on the directly-follows relation of the
+# log. Patterns supported:
+#   "A -> B"      A directly followed by B
+#   "A -> ?"      A directly followed by any activity
+#   "A -> <end>"  A as the last activity of a case
 
 
 class BpmnQRequest(BaseModel):
@@ -1017,44 +1038,49 @@ class BpmnQResponse(BaseModel):
     pattern: str
 
 
+def _bpmn_q(df: pd.DataFrame, src: str, dst: str) -> list[dict]:
+    ordered = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    cases = ordered[CASE_COL]
+    acts = ordered[ACTIVITY_COL].astype(str)
+    if dst == "<end>":
+        # Cases whose last event (in time order) is src.
+        count = int((acts.groupby(cases, sort=False).last() == src).sum())
+        return [{"source": src, "target": "<end>", "count": count}] if count else []
+
+    # The next activity in the same case, or NaN after the last event.
+    nxt = acts.shift(-1).where(cases.eq(cases.shift(-1)))
+    mask = (acts == src) & nxt.notna()
+    if dst != "?":
+        mask &= nxt == dst
+    return [
+        {"source": src, "target": str(target), "count": int(count)}
+        for target, count in nxt[mask].value_counts().items()
+    ]
+
+
 @router.post("/bpmn-q", response_model=BpmnQResponse)
 async def bpmn_q(
     body: BpmnQRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Evaluate a small structural pattern against the DFG of the log.
+    """Evaluate a small structural pattern against the log.
 
-    Minimal grammar: `<src> -> <dst>` where `<dst>` can be `?` (any) or
-    `<end>` (a terminal activity). Returns matching edges with their
-    frequency so the caller can rank them.
+    Grammar: ``<src> -> <dst>``. ``<dst>`` is an activity (directly
+    follows), ``?`` (any next activity) or ``<end>`` (``<src>`` is the last
+    activity of the case). Directly-follows matches return one row per
+    edge with its frequency; an ``<end>`` match returns the number of cases
+    that end with ``<src>``.
     """
+    parts = [p.strip() for p in body.pattern.split("->")]
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise HTTPException(
+            status_code=400, detail="Pattern must be 'A -> B', 'A -> ?' or 'A -> <end>'",
+        )
     await _assert_event_log_access(body.event_log_id, db, current_user)
     _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
 
-    parts = [p.strip() for p in body.pattern.split("->")]
-    if len(parts) != 2:
-        raise HTTPException(status_code=400, detail="Pattern must be 'A -> B'")
-    src, dst = parts[0], parts[1]
-
-    sorted_df = _add_dwell(df)
-    sorted_df = sorted_df.dropna(subset=["_next_act"]).rename(columns={"_next_act": "_next"})
-
-    mask = sorted_df[ACTIVITY_COL] == src
-    if dst == "?":
-        pass  # any successor
-    elif dst == "<end>":
-        ends = set(df.groupby(CASE_COL)[ACTIVITY_COL].last().unique())
-        mask &= sorted_df["_next"].isin(ends)
-    else:
-        mask &= sorted_df["_next"] == dst
-
-    matched = sorted_df[mask]
-    grouped = matched.groupby([ACTIVITY_COL, "_next"]).size().reset_index(name="count")
-    results = [
-        {"source": str(r[ACTIVITY_COL]), "target": str(r["_next"]), "count": int(r["count"])}
-        for _, r in grouped.iterrows()
-    ]
+    results = await _run_in_thread(_bpmn_q, df, parts[0], parts[1])
     return BpmnQResponse(matches=results, pattern=body.pattern)
 
 

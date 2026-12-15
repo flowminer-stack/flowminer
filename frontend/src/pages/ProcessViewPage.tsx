@@ -868,8 +868,9 @@ export default function ProcessViewPage() {
 
               {/* Actions */}
               <div className="flex items-center gap-1.5">
-                {/* Path search (bpmn-q) — structural query on the DFG.
-                    e.g. "Approve -> Pay", "Approve -> ?", "Pay -> <end>".
+                {/* Path search (bpmn-q), a structural query on the log's
+                    directly-follows relation. e.g. "Approve -> Pay",
+                    "Approve -> ?", "Pay -> <end>" (cases ending with Pay).
                     Results render in the right side panel. */}
                 <div className="flex items-center gap-1 rounded-lg border border-line bg-surface-1 pl-2 pr-1 py-0.5">
                   <Search size={11} className="shrink-0 text-fg-faint" />
@@ -878,7 +879,7 @@ export default function ProcessViewPage() {
                     onChange={(e) => setPathQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') runPathSearch(); }}
                     placeholder="A -> B"
-                    title="Find paths: A -> B, A -> ? (any next), A -> <end>"
+                    title="Find paths: A -> B (A directly followed by B), A -> ? (anything after A), A -> <end> (cases that end with A)"
                     className="w-24 bg-transparent text-[11px] text-fg placeholder:text-fg-faint focus:outline-none"
                   />
                   <button
@@ -1089,8 +1090,14 @@ export default function ProcessViewPage() {
               ) : pathResults ? (
                 <>
                   <p className="mt-1 text-[11px] text-fg-muted">
-                    {pathResults.matches.length} matching transition{pathResults.matches.length === 1 ? '' : 's'} ·{' '}
-                    {pathResults.matches.reduce((s, m) => s + m.count, 0).toLocaleString()} occurrences
+                    {pathResults.matches.length === 1 && pathResults.matches[0].target === '<end>' ? (
+                      `${pathResults.matches[0].count.toLocaleString()} case${pathResults.matches[0].count === 1 ? '' : 's'} end with ${pathResults.matches[0].source}`
+                    ) : (
+                      <>
+                        {pathResults.matches.length} matching transition{pathResults.matches.length === 1 ? '' : 's'} ·{' '}
+                        {pathResults.matches.reduce((s, m) => s + m.count, 0).toLocaleString()} occurrences
+                      </>
+                    )}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {pathResults.matches

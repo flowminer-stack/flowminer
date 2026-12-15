@@ -288,10 +288,14 @@ export interface CohortSignificanceResponse {
   }>;
 }
 
+// Each case belongs to the segment named by its first non-empty value of
+// the segment column. The 12 largest segments are returned.
 export interface ComplianceMatrixResponse {
   segments: string[];
   rules: string[];
   cells: Array<{ rule: string; segment: string; pass_rate: number; cases: number }>;
+  total_segments?: number;
+  cases_without_segment?: number;
 }
 
 export interface InterAppGraphResponse {
