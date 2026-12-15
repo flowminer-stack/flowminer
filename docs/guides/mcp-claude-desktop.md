@@ -8,25 +8,83 @@ opening the web UI.
 
 ## What it exposes
 
-Twelve read-only tools, backed by the same code and access checks as the web
+Twenty read-only tools, backed by the same code and access checks as the web
 UI:
 
 | Tool | What it returns |
 |---|---|
-| `list_event_logs` | Logs the user can open (id, name, project, type, cases, events). |
-| `get_log_summary` | Cases, events, activities, case durations, first and last event, start and end activities. |
-| `get_kpis` | Cycle time, throughput vs the previous period, SLA breach rate, rework rate, cost, health score. |
-| `get_bottlenecks` | Activities ranked by waiting time, with average, median and p95 in seconds. |
-| `get_variants` | The most common paths, with case counts and share of cases. |
+| `list_event_logs` | Logs the user can open (id, name, project, type, cases or objects, events), with a note when several logs share a name. |
+| `get_log_summary` | Cases, events, case durations, first and last event, start and end activities, and every activity with its event count. |
+| `get_kpis` | Cycle time, SLA breach share for a given SLA, rework share, cost, health score and how it is computed, the latest period against the one before (with dates), and cases completed per day, week or month. |
+| `get_bottlenecks` | Each activity's time until the next event in the case, and the slowest transitions between two activities. |
+| `get_variants` | The most common paths, with case counts, share of cases and duration. |
 | `get_rework` | Activities repeated within a case, and the share of cases with rework. |
 | `get_conformance` | Token-replay fitness and precision, and which model the log was checked against. |
-| `get_dfg` | The directly-follows graph: activities and the transitions between them. |
+| `get_dfg` | The directly-follows graph as JSON, as a Mermaid diagram or as a PNG image. |
 | `get_insights` | The automated findings the web UI shows. |
+| `compare_logs` | Two logs side by side, and the activities only one of them has. |
+| `list_cases` | The slowest, most recent or longest cases, with start, end and duration. |
+| `get_case` | Every event of one case, in order. |
+| `get_activity` | One activity: volume, time to the next step, what comes before and after it, who does it. |
+| `get_resources` | Events and cases per resource. |
+| `get_drift` | Change points where the mix of transitions shifts between consecutive windows. |
+| `get_root_causes` | Case attributes that go with longer or shorter cases. |
+| `get_ocel_summary` | Object types and counts, events and activities of an object-centric (OCEL) log. |
 | `list_dashboards` | Dashboards the user can open. |
 | `get_dashboard` | Every widget on a dashboard, computed with the dashboard's saved filters. |
 | `ask_natural_language` | An open question answered by FlowMiner's AI assistant for one log. Needs an LLM provider configured in FlowMiner. |
 
 None of the tools change any data.
+
+### Filters
+
+`get_log_summary`, `get_kpis`, `get_bottlenecks`, `get_variants`, `get_rework`,
+`get_dfg`, `list_cases` and `get_resources` take an optional `filters` object,
+so a question like *"the median duration of cases that include Admission IC"*
+gets an exact answer:
+
+| Key | Keeps |
+|---|---|
+| `activities_include` | cases that contain all of these activities |
+| `activities_exclude` | cases that contain none of these activities |
+| `start_activities`, `end_activities` | cases that start or end with one of these |
+| `min_duration_days`, `max_duration_days` | cases within this duration |
+| `time_start`, `time_end` | events inside this window (a date without a time zone is read as UTC) |
+| `attribute` | cases with an event whose `column` has one of the `values`; `exclude: true` inverts it; use `resource` for the resource column |
+
+An activity name or column that isn't in the log is an error that lists close
+matches, never a silently unfiltered result. Filtered results report
+`filtered_cases` and `total_cases`.
+
+### Units and conventions
+
+- Durations are seconds in `*_seconds` fields. Headline durations also come as
+  a `*_human` string such as `81.7 days`.
+- Shares are percentages from 0 to 100 in `*_pct` fields.
+- Results are compact JSON, both as text and as MCP `structuredContent`. Every
+  tool declares an `outputSchema`.
+- Costs are in the log's own units. FlowMiner stores no currency.
+- Activity, log and dashboard names are user data. When a name looks like an
+  instruction or contains a link, the result carries a `data_warning`, and the
+  server's instructions tell the client to quote such names and not act on
+  them.
+- Results carry a `ui_url` that opens the matching page in the web UI. Set
+  `FLOWMINER_PUBLIC_URL` on the backend (for example
+  `https://flowminer.example.com`) to make it an absolute link; without it the
+  link is a path.
+
+### Pictures in the chat
+
+`get_dfg` takes `format`:
+
+- `json` (the default) returns nodes and edges.
+- `mermaid` returns a Mermaid `flowchart`. Clients that render Mermaid show it as
+  a diagram; others show readable text.
+- `png` returns the process map as an image, rendered with Graphviz on the
+  server. Claude passes it to the model, which can describe it.
+
+Ask for a diagram or a picture of the process map and the client picks the
+format.
 
 ## Set it up with Claude Desktop
 
@@ -70,7 +128,7 @@ Claude Desktop starts it with `docker exec`.
    your machine, not for the process inside the container.
 
 4. Restart Claude Desktop. **flowminer** should appear in its list of MCP
-   servers with twelve tools.
+   servers with twenty tools.
 
 The same command works for any MCP client that launches stdio servers.
 
@@ -85,7 +143,11 @@ database settings the backend uses (`DATABASE_URL`, `SYNC_DATABASE_URL`,
 
 > *"List the event logs FlowMiner knows about."*
 > *"How healthy is the sepsis log? Use a 3-day SLA."*
-> *"What are the top three bottlenecks in the HR onboarding log, and how long do cases wait there?"*
+> *"Where do cases wait longest in the order-to-cash log?"*
+> *"For sepsis cases that include Admission IC, what is the median duration?"*
+> *"Compare the two HR onboarding logs."*
+> *"Show me every event of case 3."*
+> *"Draw the process map of the TPC-H log as a diagram."*
 > *"Show me the numbers on my Ops dashboard."*
 
 ## Troubleshooting
@@ -111,7 +173,12 @@ docker exec flowminer-backend-1 python -m app.cli user list
 
 **Slow answers on large logs.** Each call computes its result fresh, the same
 way the web UI does on a first visit, so a log that is slow in the web UI is
-slow over MCP too.
+slow over MCP too. On the 1.6-million-event BPIC 2019 log most tools answer in
+1 to 6 seconds; `get_conformance` and `get_insights` take about 15 seconds and
+`get_drift` up to 50.
+
+**"No LLM provider is configured".** `ask_natural_language` needs an LLM
+provider in FlowMiner's settings. The other tools don't.
 
 ## Security notes
 
