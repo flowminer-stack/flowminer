@@ -1,0 +1,255 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import Modal from '@/components/common/Modal';
+import EventLogPicker from '@/components/common/EventLogPicker';
+import { dashboards as dashboardsApi } from '@/api/dashboards';
+import { dashboardData } from '@/api/dashboardData';
+import type { Dashboard, Project } from '@/types';
+import type { DashboardTemplate, DataSourceLog } from '@/types/dashboardData';
+import TemplateGallery from './TemplateGallery';
+import { Field } from './WidgetConfigFields';
+import { errorMessage } from './runtime';
+import { rememberLog } from './logOptions';
+
+const ALL_PROJECTS = '__all__';
+
+/**
+ * Two steps: pick a template or a blank dashboard, then name it and choose
+ * its scope (one project or all projects) and, for a template, the event log
+ * its widgets read.
+ */
+export default function CreateDashboardDialog({
+  isOpen,
+  onClose,
+  initialTemplate,
+  templates,
+  templatesLoading,
+  templatesError,
+  projects,
+  defaultProjectId,
+  onCreated,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  /** undefined opens on the picker, null or a template opens on the details. */
+  initialTemplate: DashboardTemplate | null | undefined;
+  templates: DashboardTemplate[];
+  templatesLoading: boolean;
+  templatesError: string | null;
+  projects: Project[];
+  defaultProjectId?: string;
+  onCreated: (dashboard: Dashboard) => void;
+}) {
+  const [step, setStep] = useState<'pick' | 'details'>('pick');
+  const [template, setTemplate] = useState<DashboardTemplate | null>(null);
+  const [name, setName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [description, setDescription] = useState('');
+  const [scope, setScope] = useState('');
+  const [eventLogId, setEventLogId] = useState('');
+  const [sources, setSources] = useState<DataSourceLog[] | null>(null);
+  const [sourcesError, setSourcesError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStep(initialTemplate === undefined ? 'pick' : 'details');
+    setTemplate(initialTemplate ?? null);
+    setName('');
+    setNameTouched(false);
+    setDescription('');
+    setScope(defaultProjectId ?? projects[0]?.id ?? ALL_PROJECTS);
+    setEventLogId('');
+    setError(null);
+    setSaving(false);
+    setSourcesError(false);
+    dashboardData
+      .listSources()
+      .then(setSources)
+      .catch(() => {
+        setSources([]);
+        setSourcesError(true);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  // Projects can load after the dialog opens.
+  useEffect(() => {
+    if (isOpen && !scope && projects[0]) setScope(defaultProjectId ?? projects[0].id);
+  }, [isOpen, scope, projects, defaultProjectId]);
+
+  const scopedSources = useMemo(() => {
+    const usable = (sources ?? []).filter((s) => s.log_type !== 'ocel');
+    return scope === ALL_PROJECTS ? usable : usable.filter((s) => s.project_id === scope);
+  }, [sources, scope]);
+
+  // Keep the log valid for the scope; pick it when there is only one.
+  useEffect(() => {
+    if (!template) return;
+    if (eventLogId && scopedSources.some((s) => s.id === eventLogId)) return;
+    setEventLogId(scopedSources.length === 1 ? scopedSources[0].id : '');
+  }, [template, scopedSources, eventLogId]);
+
+  const effectiveName = nameTouched ? name : template?.name ?? '';
+
+  const blocker = (() => {
+    if (!effectiveName.trim()) return 'Name the dashboard.';
+    if (!scope) return 'Pick a project.';
+    if (template && !eventLogId) {
+      if (sources && scopedSources.length === 0) {
+        return scope === ALL_PROJECTS
+          ? 'There are no event logs to build from yet.'
+          : 'This project has no event logs yet. Upload one or pick another project.';
+      }
+      return 'Pick the event log the widgets read.';
+    }
+    return null;
+  })();
+
+  const create = async () => {
+    if (blocker) return;
+    setSaving(true);
+    setError(null);
+    const projectId = scope === ALL_PROJECTS ? null : scope;
+    try {
+      const d = template
+        ? await dashboardData.createFromTemplate({
+            template_id: template.id,
+            name: effectiveName.trim(),
+            project_id: projectId,
+            event_log_id: eventLogId,
+          })
+        : await dashboardsApi.create({
+            project_id: projectId,
+            name: effectiveName.trim(),
+            description: description.trim() || undefined,
+          });
+      if (template && eventLogId) rememberLog(eventLogId);
+      onCreated(d);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={step === 'pick' ? 'New dashboard' : template ? `New dashboard from ${template.name}` : 'New blank dashboard'}
+      size={step === 'pick' ? 'xl' : 'md'}
+      disableBackdropClose={step === 'details'}
+      footer={
+        step === 'details' ? (
+          <div className="flex w-full items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setStep('pick')}
+              className="btn-ghost mr-auto shrink-0 whitespace-nowrap px-2 text-[13px]"
+            >
+              <ArrowLeft size={15} />
+              Templates
+            </button>
+            {blocker && (
+              <p className="min-w-0 text-right text-[12px] text-fg-muted" role="status">
+                {blocker}
+              </p>
+            )}
+            <button type="button" onClick={onClose} className="btn-secondary shrink-0 whitespace-nowrap">
+              Cancel
+            </button>
+            <button type="button" onClick={create} disabled={saving || !!blocker} className="btn-primary shrink-0 whitespace-nowrap">
+              {saving ? 'Creating…' : 'Create dashboard'}
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
+      {step === 'pick' ? (
+        <TemplateGallery
+          templates={templates}
+          loading={templatesLoading}
+          error={templatesError}
+          compact={false}
+          onPick={(t) => {
+            setTemplate(t);
+            setStep('details');
+          }}
+        />
+      ) : (
+        <div className="space-y-4">
+          <Field label="Name" htmlFor="cd-name">
+            <input
+              id="cd-name"
+              autoFocus
+              value={effectiveName}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameTouched(true);
+              }}
+              placeholder="e.g. Order-to-cash weekly review"
+              className="input"
+              maxLength={200}
+            />
+          </Field>
+          <Field
+            label="Scope"
+            htmlFor="cd-scope"
+            hint={
+              scope === ALL_PROJECTS
+                ? 'Widgets can read logs from any project you can access. Only you and admins can open it.'
+                : 'Widgets read logs from this project. Project members can open it.'
+            }
+          >
+            <select id="cd-scope" value={scope} onChange={(e) => setScope(e.target.value)} className="select">
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value={ALL_PROJECTS}>All projects (cross-project)</option>
+            </select>
+          </Field>
+          {template && (
+            <Field label="Event log" hint="Every widget in the template reads this log. You can change each one later.">
+              {sources == null ? (
+                <div className="skeleton h-10" />
+              ) : sourcesError ? (
+                <p className="text-[12px] text-danger">Could not load event logs.</p>
+              ) : (
+                <EventLogPicker
+                  logs={[]}
+                  sources={scopedSources}
+                  value={eventLogId}
+                  onChange={(id) => setEventLogId(id)}
+                  emptyHint={
+                    scope === ALL_PROJECTS
+                      ? 'No event logs you can read yet.'
+                      : 'This project has no event logs yet.'
+                  }
+                  className="max-h-56 overflow-y-auto pr-1"
+                />
+              )}
+            </Field>
+          )}
+          {!template && (
+            <Field label="Description (optional)" htmlFor="cd-desc">
+              <textarea
+                id="cd-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={2}
+                className="input resize-none"
+              />
+            </Field>
+          )}
+          {error && (
+            <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
