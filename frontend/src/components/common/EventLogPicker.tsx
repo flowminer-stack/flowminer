@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Boxes, ChevronRight, Loader2, CheckCircle2 } from 'lucide-react';
+import clsx from 'clsx';
+import { Boxes, ChevronRight, Loader2 } from 'lucide-react';
 import { ocel as ocelApi } from '@/api/client';
 import { useUIStore } from '@/store';
 import type { EventLog } from '@/types';
+import type { DataSourceLog } from '@/types/dashboardData';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -13,12 +15,67 @@ interface EventLogPickerProps {
   onChange: (eventLogId: string, displayLabel: string) => void;
   /** Optional placeholder when no logs exist. */
   emptyHint?: string;
+  /**
+   * Cross-project mode: every log the user can read, grouped by project.
+   * When set, `logs` is ignored. OCEL logs are left out here because
+   * flattening needs the object types, which only the project list carries.
+   */
+  sources?: DataSourceLog[];
+  /** Extra classes for the scroll container, e.g. a max height. */
+  className?: string;
+}
+
+/** Radio indicator: an empty ring when off, a ring with a dot when on. */
+function RadioDot({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={clsx(
+        'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-2 transition-colors',
+        on ? 'border-accent' : 'border-line-strong bg-surface-1',
+      )}
+    >
+      {on && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
+    </span>
+  );
+}
+
+function LogRow({
+  selected,
+  label,
+  meta,
+  onClick,
+}: {
+  selected: boolean;
+  label: string;
+  meta?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onClick}
+      className={clsx(
+        'flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-[13px] transition-colors',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
+        selected
+          ? 'border-accent bg-accent/10 font-medium text-fg'
+          : 'border-line bg-surface-2 text-fg-secondary hover:border-line-strong hover:bg-surface-3',
+      )}
+    >
+      <RadioDot on={selected} />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {meta && <span className="shrink-0 text-[11px] text-fg-faint">{meta}</span>}
+    </button>
+  );
 }
 
 /**
  * Unified event-log source picker that understands OCEL logs.
  *
- * Standard logs render as clickable rows. OCEL logs render as expandable
+ * Standard logs render as radio rows. OCEL logs render as expandable
  * cards with one chip per object_type; clicking a chip lazily flattens
  * the OCEL via POST /ocel/{id}/flatten/{type} and selects the resulting
  * (hidden) standard EventLog. Backend + client-side caching mean repeat
@@ -29,6 +86,8 @@ export default function EventLogPicker({
   value,
   onChange,
   emptyHint,
+  sources,
+  className,
 }: EventLogPickerProps) {
   const addNotification = useUIStore((s) => s.addNotification);
 
@@ -44,14 +103,14 @@ export default function EventLogPicker({
     const key: FlattenKey = `${ocelLog.id}:${objectType}`;
     const cached = flattenCache[key];
     if (cached) {
-      onChange(cached, `${ocelLog.name} — ${objectType}`);
+      onChange(cached, `${ocelLog.name}, ${objectType}`);
       return;
     }
     setFlattening((f) => new Set(f).add(key));
     try {
       const r = await ocelApi.flatten(ocelLog.id, objectType);
       setFlattenCache((c) => ({ ...c, [key]: r.event_log_id }));
-      onChange(r.event_log_id, `${ocelLog.name} — ${objectType}`);
+      onChange(r.event_log_id, `${ocelLog.name}, ${objectType}`);
     } catch (e: any) {
       addNotification({
         type: 'error',
@@ -67,47 +126,76 @@ export default function EventLogPicker({
     }
   };
 
+  // ── Cross-project mode ──────────────────────────────────────────────────
+  if (sources) {
+    const usable = sources.filter((s) => s.log_type !== 'ocel');
+    const skipped = sources.length - usable.length;
+    if (usable.length === 0) {
+      return (
+        <p className="rounded-lg border border-dashed border-line py-3 text-center text-[12px] text-fg-muted">
+          {emptyHint || 'No event logs you can read yet.'}
+        </p>
+      );
+    }
+    const groups = new Map<string, DataSourceLog[]>();
+    for (const s of usable) {
+      const k = s.project_name || 'Untitled project';
+      groups.set(k, [...(groups.get(k) ?? []), s]);
+    }
+    return (
+      <div role="radiogroup" className={clsx('space-y-3', className)}>
+        {Array.from(groups.entries()).map(([project, items]) => (
+          <div key={project} className="space-y-1.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">{project}</p>
+            {items.map((s) => (
+              <LogRow
+                key={s.id}
+                selected={value === s.id}
+                label={s.name}
+                meta={`${s.total_cases.toLocaleString('en-US')} cases`}
+                onClick={() => onChange(s.id, s.name)}
+              />
+            ))}
+          </div>
+        ))}
+        {skipped > 0 && (
+          <p className="text-[11px] text-fg-faint">
+            {skipped === 1
+              ? '1 object-centric log is hidden here. Add it from a dashboard in its project, where you can pick the object type.'
+              : `${skipped} object-centric logs are hidden here. Add them from a dashboard in their project, where you can pick the object type.`}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   if (logs.length === 0) {
     return (
-      <p className="text-[12px] text-fg-muted py-3 text-center border border-dashed border-line rounded-lg">
+      <p className="rounded-lg border border-dashed border-line py-3 text-center text-[12px] text-fg-muted">
         {emptyHint || 'No event logs in this project yet.'}
       </p>
     );
   }
 
   return (
-    <div className="space-y-2">
+    <div role="radiogroup" className={clsx('space-y-2', className)}>
       {/* Standard logs */}
-      {standardLogs.map((l) => {
-        const isSel = value === l.id;
-        return (
-          <button
-            key={l.id}
-            type="button"
-            onClick={() => onChange(l.id, l.name)}
-            className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-[13px] transition-colors ${
-              isSel
-                ? 'border-accent bg-accent/10 text-accent'
-                : 'border-line bg-surface-2 text-fg-muted hover:bg-tint/40'
-            }`}
-          >
-            <CheckCircle2
-              size={14}
-              className={isSel ? 'text-accent' : 'text-fg-ghost'}
-              fill={isSel ? 'currentColor' : 'none'}
-              strokeWidth={2}
-            />
-            <span className="truncate flex-1">{l.name}</span>
-          </button>
-        );
-      })}
+      {standardLogs.map((l) => (
+        <LogRow
+          key={l.id}
+          selected={value === l.id}
+          label={l.name}
+          meta={l.total_cases ? `${l.total_cases.toLocaleString('en-US')} cases` : undefined}
+          onClick={() => onChange(l.id, l.name)}
+        />
+      ))}
 
-      {/* OCEL logs — expand into object-type slices */}
+      {/* OCEL logs, which expand into object-type slices */}
       {ocelLogs.length > 0 && (
         <>
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-muted pt-1.5">
+          <div className="flex items-center gap-1.5 pt-1.5 text-[12px] font-semibold text-fg-muted">
             <Boxes size={13} className="text-accent" />
-            OCEL logs — pick an object type to use as the case
+            OCEL logs: pick an object type to use as the case
           </div>
           {ocelLogs.map((l) => (
             <div key={l.id} className="rounded-lg border border-line bg-surface-2 p-3">
@@ -125,21 +213,23 @@ export default function EventLogPicker({
                     <button
                       key={ot}
                       type="button"
+                      role="radio"
+                      aria-checked={isSel}
                       disabled={busy}
                       onClick={() => pickOcelSlice(l, ot)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors ${
+                      className={clsx(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',
                         isSel
-                          ? 'border-accent bg-accent/10 text-accent'
-                          : 'border-line bg-surface-1 text-fg-muted hover:bg-tint/40'
-                      } ${busy ? 'cursor-wait opacity-70' : ''}`}
-                      title={
-                        cached
-                          ? 'Select this flattened view'
-                          : 'Flatten on first use (cached after)'
-                      }
+                          ? 'border-accent bg-accent/10 font-medium text-fg'
+                          : 'border-line bg-surface-1 text-fg-muted hover:bg-tint/40',
+                        busy && 'cursor-wait opacity-70',
+                      )}
+                      title={cached ? 'Select this flattened view' : 'Flatten on first use (cached after)'}
                     >
                       {busy ? (
                         <Loader2 size={11} className="animate-spin" />
+                      ) : isSel ? (
+                        <RadioDot on />
                       ) : (
                         <ChevronRight size={11} />
                       )}
