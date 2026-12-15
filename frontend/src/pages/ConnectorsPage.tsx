@@ -26,7 +26,7 @@ import PageHeader from '@/components/common/PageHeader';
 import ConnectorForm from '@/components/Connectors/ConnectorForm';
 import ExtractionCopilot from '@/components/Connectors/ExtractionCopilot';
 import BiExportCard from '@/components/BI/BiExportCard';
-import { useUIStore } from '@/store';
+import { useCanWrite, useUIStore } from '@/store';
 
 const typeIcons: Record<string, React.ElementType> = {
   postgresql: Database,
@@ -71,6 +71,8 @@ const statusConfig = {
 };
 
 export default function ConnectorsPage() {
+  // Connectors are analyst work: create, test, sync and delete all need it.
+  const canWrite = useCanWrite();
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [connectorList, setConnectorList] = useState<Connector[]>([]);
@@ -194,13 +196,15 @@ export default function ConnectorsPage() {
               <Sparkles size={16} />
               Extraction Copilot
             </button>
-            <button
-              className="btn-primary"
-              onClick={() => setShowCreateModal(true)}
-            >
-              <Plus size={18} />
-              New Connector
-            </button>
+            {canWrite && (
+              <button
+                className="btn-primary"
+                onClick={() => setShowCreateModal(true)}
+              >
+                <Plus size={18} />
+                New Connector
+              </button>
+            )}
           </div>
         }
       />
@@ -217,13 +221,15 @@ export default function ConnectorsPage() {
             Connect to databases, file watchers, or API endpoints to
             automatically import event data.
           </p>
-          <button
-            className="btn-primary mt-6"
-            onClick={() => setShowCreateModal(true)}
-          >
-            <Plus size={18} />
-            Add Connector
-          </button>
+          {canWrite && (
+            <button
+              className="btn-primary mt-6"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus size={18} />
+              Add Connector
+            </button>
+          )}
         </div>
       ) : (
         <div className="mt-6 space-y-3">
@@ -288,6 +294,7 @@ export default function ConnectorsPage() {
                     </div>
                   </div>
 
+                  {canWrite && (
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleTest(connector.id)}
@@ -313,6 +320,7 @@ export default function ConnectorsPage() {
                       <Trash2 size={14} />
                     </button>
                   </div>
+                  )}
                 </div>
               </div>
             );

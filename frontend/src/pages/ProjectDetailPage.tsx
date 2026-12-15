@@ -25,7 +25,7 @@ import {
 import { format } from 'date-fns';
 import clsx from 'clsx';
 import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client';
-import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore } from '@/store';
+import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWrite } from '@/store';
 import type { Project, EventLog } from '@/types';
 import { Skeleton } from '@/components/common/LoadingSpinner';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
@@ -52,8 +52,9 @@ function UploadButton({
 }) {
   const navigate = useNavigate();
   const demoMode = useAuthStore((s) => s.demoMode);
+  const canWrite = useCanWrite();
 
-  if (!demoMode) {
+  if (canWrite) {
     const go = () => navigate(`/upload/${projectId}`);
     if (size === 'sm') {
       return (
@@ -73,6 +74,9 @@ function UploadButton({
       </button>
     );
   }
+  // A viewer can't upload: no button at all. The demo keeps its locked
+  // button, which explains that uploads need a self-hosted install.
+  if (!demoMode) return null;
 
   if (size === 'sm') {
     return (
@@ -494,7 +498,7 @@ function EventLogCard({
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
-  const demoMode = useAuthStore((s) => s.demoMode);
+  const canWrite = useCanWrite();
   const status = statusConfig[eventLog.status];
   const StatusIcon = status.icon;
 
@@ -553,7 +557,7 @@ function EventLogCard({
           </div>
 
           {/* Right: delete only. Single action, single purpose. */}
-          {!demoMode && (
+          {canWrite && (
             <button
               onClick={(e) => { e.stopPropagation(); onDelete(); }}
               className="rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-danger/10 hover:text-danger shrink-0"

@@ -18,6 +18,7 @@ from app.database import get_db
 from app.models import User, UserRole
 from app.schemas.user import ActivateRequest, Token, UserCreate, UserLogin, UserResponse
 from app.api.deps import create_access_token, get_current_active_user, oauth2_scheme
+from app.api.sso import require_login_mfa
 from app.services.infra.password_policy import assert_strong_password
 from app.services.infra.rate_limit import limiter
 from app.services.infra.token_revocation import revoke_jti
@@ -170,26 +171,8 @@ async def login(
             detail="User account is deactivated",
         )
 
-    # MFA enforcement: if the user has a TOTP secret, require a valid code.
-    if getattr(user, "mfa_secret", None):
-        from app.api.sso import _totp_code
-        import time as _time
-
-        totp_code = (form_data.scopes[0] if form_data.scopes else "").strip()
-        if not totp_code:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="MFA code required — pass the 6-digit TOTP code in the OAuth2 scope field.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        expected = _totp_code(user.mfa_secret)
-        previous = _totp_code(user.mfa_secret, at=int(_time.time()) - 30)
-        if totp_code not in (expected, previous):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid MFA code",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    # MFA: the TOTP code travels in the OAuth2 scope field.
+    await require_login_mfa(db, user, form_data.scopes[0] if form_data.scopes else None)
 
     access_token = create_access_token(data={"sub": str(user.id)})
     return Token(access_token=access_token, token_type="bearer")
@@ -206,7 +189,8 @@ async def login_json(
     Authenticate a user using a JSON body with email and password.
     Returns a JWT access token. Rate-limited to match the form-based
     /login endpoint — otherwise this alternate path was a trivial
-    brute-force bypass.
+    brute-force bypass. A user with MFA sends the TOTP code as
+    ``mfa_code``; the same check as /login applies.
     """
     result = await db.execute(select(User).where(User.email == body.email))
     user = result.scalar_one_or_none()
@@ -222,6 +206,8 @@ async def login_json(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is deactivated",
         )
+
+    await require_login_mfa(db, user, body.mfa_code)
 
     access_token = create_access_token(data={"sub": str(user.id)})
     return Token(access_token=access_token, token_type="bearer")

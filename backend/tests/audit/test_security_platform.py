@@ -87,6 +87,9 @@ def demo_mode(monkeypatch):
     return holder
 
 
+# No longer xfail. Two layers now refuse these writes: the demo middleware
+# is an allowlist (X-033), and the demo user is a viewer, whom the central
+# write guard (app/api/write_guard.py) keeps read-only (X-004).
 async def test_x033_demo_user_can_write(demo_mode):
     world = await get_world()
     demo_mode["id"] = world.actors["viewer"].id  # the demo user is a viewer in a seeded project

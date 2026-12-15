@@ -225,6 +225,24 @@ async def get_owned_project(
     return project
 
 
+async def get_deletable_project(
+    project=Depends(get_owned_project),
+    user: User = Depends(get_current_active_user),
+):
+    """A project only its creator or an admin may delete.
+
+    Team members can read and edit a team project, but deleting it removes
+    every log, dashboard and result the team built in it, so a teammate
+    gets 403 here. Admins can still clean up after a creator who left.
+    """
+    if user.role != UserRole.admin and project.created_by != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the project's creator or an admin can delete it",
+        )
+    return project
+
+
 async def get_accessible_event_log(
     event_log_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -281,6 +299,42 @@ async def assert_event_log_access(
     if project is None or not _user_can_access_project(user, project):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event log not found")
     return event_log
+
+
+async def assert_event_log_in_project(
+    event_log_id: UUID,
+    project_id: UUID,
+    db: AsyncSession,
+    user: User,
+):
+    """For bodies that name both a project and an event log.
+
+    Checking only ``project_id`` let a caller attach another tenant's log to
+    a rule, alert or initiative in their own project, and the follow-up
+    routes then read that log for them (X-002). The log must be one the
+    caller can open AND it must live in the same project.
+    """
+    event_log = await assert_event_log_access(event_log_id, db, user)
+    if event_log.project_id != project_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The event log belongs to a different project",
+        )
+    return event_log
+
+
+def accessible_project_ids(user: User):
+    """A ``SELECT projects.id`` of every project ``user`` may open, for
+    filtering list queries. Mirrors ``_user_can_access_project``. Returns
+    None for admins, who see everything."""
+    from app.models import Project
+
+    if user.role == UserRole.admin:
+        return None
+    clause = Project.created_by == user.id
+    if user.team_id is not None:
+        clause = clause | (Project.team_id == user.team_id)
+    return select(Project.id).where(clause)
 
 
 async def assert_dashboard_access(

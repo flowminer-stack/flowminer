@@ -12,6 +12,11 @@ strongly coupled to pre-existing models):
   - ``LogVersion``: a named snapshot of a filter set applied to an
     event log — think "Q3 after the process change" as a reusable
     derived log without the file overhead.
+
+Access follows the project. Entries and capabilities carry a
+``project_id``; a row without one (legacy data the migration could not
+place) is visible to admins only. A log version always has an event log,
+so it is scoped through that log's project.
 """
 
 from __future__ import annotations
@@ -38,6 +43,13 @@ class GovernanceEntry(Base):
     __tablename__ = "governance_entries"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # NULL only for legacy rows with no derivable project: admins only.
+    project_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     name = Column(String, nullable=False)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     # Optional link to the event log or discovered model this entry
@@ -95,6 +107,13 @@ class Capability(Base):
     __tablename__ = "capabilities"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # NULL only for legacy rows with no derivable project: admins only.
+    project_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
     parent_id = Column(

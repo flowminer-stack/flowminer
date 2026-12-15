@@ -11,9 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Alert, AlertCondition, EventLog, NotificationChannel, User
+from app.models import Alert, AlertCondition, NotificationChannel, User
 from app.schemas.alert import AlertCreate, AlertResponse, AlertUpdate
-from app.api.deps import get_current_active_user, assert_project_access, assert_event_log_access
+from app.api.deps import assert_event_log_in_project, assert_project_access, get_current_active_user
 from app.services.alert_evaluator import AlertEvaluator
 from app.services.infra.notifier import Notifier
 from app.services.mining_engine import mining_engine
@@ -105,15 +105,8 @@ async def create_alert(
 ):
     """Create a new alert."""
     await assert_project_access(body.project_id, db, current_user)
-    # Validate event log exists
-    el_result = await db.execute(
-        select(EventLog).where(EventLog.id == body.event_log_id)
-    )
-    event_log = el_result.scalar_one_or_none()
-    if event_log is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Event log not found"
-        )
+    # The log must be one the caller can open, in the alert's own project.
+    await assert_event_log_in_project(body.event_log_id, body.project_id, db, current_user)
 
     # Validate condition enum
     try:
@@ -264,16 +257,11 @@ async def test_alert(
         )
     await assert_project_access(alert.project_id, db, current_user)
 
-    # Load the associated event log
-    el_result = await db.execute(
-        select(EventLog).where(EventLog.id == alert.event_log_id)
+    # Load the associated event log. Re-check it: alerts saved before create
+    # validated the log may still point at another tenant's log.
+    event_log = await assert_event_log_in_project(
+        alert.event_log_id, alert.project_id, db, current_user
     )
-    event_log = el_result.scalar_one_or_none()
-    if event_log is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Associated event log not found",
-        )
 
     if not event_log.case_id_column:
         raise HTTPException(

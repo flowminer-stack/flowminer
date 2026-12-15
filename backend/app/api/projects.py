@@ -17,7 +17,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import EventLog, EventLogStatus, LogType, Project, SourceType, User, UserRole
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
-from app.api.deps import get_current_active_user, get_owned_project
+from app.api.deps import get_current_active_user, get_deletable_project, get_owned_project
 
 logger = logging.getLogger(__name__)
 
@@ -281,7 +281,7 @@ async def seed_sample_project(
 
 @router.delete("/{project_id}", status_code=status.HTTP_200_OK)
 async def delete_project(
-    project: Project = Depends(get_owned_project),
+    project: Project = Depends(get_deletable_project),
     db: AsyncSession = Depends(get_db),
 ):
     """

@@ -10,13 +10,15 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
 import TemplateGallery from '@/components/Dashboard/TemplateGallery';
 import CreateDashboardDialog from '@/components/Dashboard/CreateDashboardDialog';
-import { useUIStore, useProjectsStore } from '@/store';
+import { useCanWrite, useUIStore, useProjectsStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 
 export default function DashboardsPage() {
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
   const { projects, fetchProjects, currentProject } = useProjectsStore();
+  // Viewers open dashboards but can't create or delete them.
+  const canWrite = useCanWrite();
 
   const [dashboardList, setDashboardList] = useState<Dashboard[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,7 +82,7 @@ export default function DashboardsPage() {
         icon={LayoutDashboard}
         description="KPIs, trends and tables that stay live, filter together and drill into the process"
         actions={
-          dashboardList.length > 0 ? (
+          canWrite && dashboardList.length > 0 ? (
             <button onClick={() => setCreateWith('picker')} className="btn-primary">
               <Plus size={18} />
               New dashboard
@@ -89,7 +91,11 @@ export default function DashboardsPage() {
         }
       />
 
-      {dashboardList.length === 0 ? (
+      {dashboardList.length === 0 && !canWrite ? (
+        <p className="mt-8 text-center text-[12px] text-fg-muted">
+          No dashboards have been shared with you yet.
+        </p>
+      ) : dashboardList.length === 0 ? (
         <section className="mt-6">
           <h2 className="text-[14px] font-semibold text-fg">Start from a template</h2>
           <p className="mb-4 mt-0.5 text-[12px] text-fg-muted">
@@ -126,14 +132,16 @@ export default function DashboardsPage() {
                       <Share2 size={14} />
                     </div>
                   )}
-                  <button
-                    onClick={() => handleDelete(dashboard.id, dashboard.name)}
-                    className="rounded-md p-1 text-fg-faint transition-colors hover:bg-tint hover:text-danger"
-                    aria-label="Delete dashboard"
-                    title="Delete dashboard"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {canWrite && (
+                    <button
+                      onClick={() => handleDelete(dashboard.id, dashboard.name)}
+                      className="rounded-md p-1 text-fg-faint transition-colors hover:bg-tint hover:text-danger"
+                      aria-label="Delete dashboard"
+                      title="Delete dashboard"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
 

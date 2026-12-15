@@ -163,3 +163,21 @@ export const useAuthStore = create<AuthSlice>()(
     },
   ),
 );
+
+// ─── Role helpers ────────────────────────────────────────────────────────────
+// The API refuses every write from a viewer (app/api/write_guard.py), so the
+// UI hides write actions instead of offering buttons that answer 403. The
+// demo user is a viewer too, so demo mode is covered by the same check.
+
+/** True when the signed-in user may create, edit or delete project data. */
+export const useCanWrite = () =>
+  useAuthStore((s) => !s.demoMode && (s.user?.role === 'admin' || s.user?.role === 'analyst'));
+
+/** Only a project's creator or an admin may delete it (team members can't). */
+export const useCanDeleteProject = () => {
+  const user = useAuthStore((s) => s.user);
+  const demoMode = useAuthStore((s) => s.demoMode);
+  return (project: { created_by: string }) =>
+    !demoMode &&
+    (user?.role === 'admin' || (user?.role === 'analyst' && project.created_by === user.id));
+};

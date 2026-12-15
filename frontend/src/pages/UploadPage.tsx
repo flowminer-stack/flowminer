@@ -7,7 +7,7 @@ import type { Project, EventLogPreview, ColumnMapping } from '@/types';
 import FileUpload from '@/components/common/FileUpload';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
-import { useUIStore, useEventLogsStore, useAuthStore } from '@/store';
+import { useUIStore, useEventLogsStore, useAuthStore, useCanWrite } from '@/store';
 import DataQualityCard from '@/components/DataQuality/DataQualityCard';
 import ColumnMapper from '@/components/ColumnMapper/ColumnMapper';
 import { markOnboardingStep } from '@/utils/onboarding';
@@ -23,6 +23,7 @@ export default function UploadPage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const addEventLog = useEventLogsStore((s) => s.addEventLog);
   const demoMode = useAuthStore((s) => s.demoMode);
+  const canWrite = useCanWrite();
 
   const [, setProject] = useState<Project | null>(null);
   const [step, setStep] = useState<Step>('upload');
@@ -286,6 +287,30 @@ export default function UploadPage() {
               Browse all demo logs
             </button>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Viewers can read a project but not add logs to it; the API answers 403.
+  if (!canWrite) {
+    return (
+      <div className="mx-auto max-w-2xl">
+        <PageHeader
+          title="Upload Event Log"
+          icon={Upload}
+          description="Your role can't upload logs"
+          backTo={`/projects/${projectId}`}
+        />
+        <div className="mt-6 rounded-xl border border-dashed border-line bg-surface-2 p-10 text-center">
+          <p className="text-[13px] font-semibold text-fg">Viewers can't upload event logs</p>
+          <p className="mx-auto mt-1.5 max-w-md text-[12px] text-fg-muted">
+            Ask an analyst or an admin on your team to upload the log, or to change your role.
+          </p>
+          <button onClick={() => navigate(`/projects/${projectId}`)} className="btn-primary mt-5">
+            <ArrowLeft size={14} />
+            Back to the project
+          </button>
         </div>
       </div>
     );

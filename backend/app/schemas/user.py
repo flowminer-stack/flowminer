@@ -41,6 +41,9 @@ class UserResponse(BaseModel):
 class UserLogin(BaseModel):
     email: str = Field(..., description="User email address")
     password: str = Field(..., description="User password")
+    mfa_code: str | None = Field(
+        default=None, description="Current 6-digit TOTP code, required when MFA is on"
+    )
 
 
 class Token(BaseModel):

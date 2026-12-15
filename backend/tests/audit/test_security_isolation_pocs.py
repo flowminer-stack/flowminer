@@ -11,14 +11,31 @@ from __future__ import annotations
 
 import pytest
 
-from tests.audit.security_harness import CANARY, bearer, fresh_client, get_world
+import uuid
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from tests.audit.security_harness import CANARY, bearer, bound_client, fresh_client, get_world
 
 
 def _h(world, actor):
     return world.actors[actor].headers
 
 
-@pytest.mark.xfail(strict=True, reason="X-001: OCEL convert has no access check; any user reads any log")
+async def _legacy_row(world, obj) -> str:
+    """Write ``obj`` straight into the world DB, the way a row saved before a
+    fix still sits in a real database, and return its id."""
+    engine = create_async_engine(world.async_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)() as s:
+            s.add(obj)
+            await s.commit()
+            return str(obj.id)
+    finally:
+        await engine.dispose()
+
+
 async def test_x001_outsider_reads_owner_log_through_ocel_convert():
     world = await get_world()
     log_id = world.ids["event_log_id"]
@@ -46,7 +63,6 @@ async def test_x001_column_names_leak_through_convert_errors():
     assert r.status_code in (400, 403, 404)
 
 
-@pytest.mark.xfail(strict=True, reason="X-002: an action rule in your own project evaluates another tenant's log")
 async def test_x002_action_rule_reads_cases_of_another_tenant():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -66,7 +82,6 @@ async def test_x002_action_rule_reads_cases_of_another_tenant():
     assert r.status_code in (403, 404), f"create answered {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-002: an alert in your own project evaluates another tenant's log")
 async def test_x002_alert_test_evaluates_another_tenants_log():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -74,24 +89,63 @@ async def test_x002_alert_test_evaluates_another_tenants_log():
             "project_id": world.outsider_ids["project_id"], "event_log_id": world.ids["event_log_id"],
             "name": "probe", "metric": "case_count", "condition": "gt", "threshold": 0,
             "notification_channel": "in_app"})
-        assert r.status_code in (403, 404), f"create answered {r.status_code}"
-        t = await c.post(f"/api/v1/alerts/{r.json()['id']}/test", headers=_h(world, "outsider"))
-        assert t.status_code in (403, 404), t.text[:300]
+    assert r.status_code in (403, 404), f"create answered {r.status_code}"
+
+    # An alert saved before create checked the log still names it. /test
+    # must check the stored log again instead of trusting the row.
+    from app.models import Alert, AlertCondition, NotificationChannel
+
+    alert_id = await _legacy_row(world, Alert(
+        project_id=uuid.UUID(world.outsider_ids["project_id"]),
+        event_log_id=uuid.UUID(world.ids["event_log_id"]), name="legacy probe",
+        metric="case_count", condition=AlertCondition.gt, threshold=0,
+        notification_channel=NotificationChannel.in_app,
+        created_by=uuid.UUID(world.actors["outsider"].id)))
+    async with bound_client(world) as c:
+        t = await c.post(f"/api/v1/alerts/{alert_id}/test", headers=_h(world, "outsider"))
+    assert t.status_code in (403, 404), t.text[:300]
 
 
-@pytest.mark.xfail(strict=True, reason="X-002: an initiative in your own project measures another tenant's log")
 async def test_x002_initiative_measures_another_tenants_log():
     world = await get_world()
     async with fresh_client(world) as c:
         r = await c.post("/api/v1/initiatives", headers=_h(world, "outsider"), json={
             "project_id": world.outsider_ids["project_id"], "event_log_id": world.ids["event_log_id"],
             "name": "probe", "metric": "avg_case_duration", "baseline_value": 1, "target_value": 1})
-        assert r.status_code in (403, 404), f"create answered {r.status_code}"
-        m = await c.post(f"/api/v1/initiatives/{r.json()['id']}/measure", headers=_h(world, "outsider"))
-        assert m.status_code in (403, 404), m.text[:300]
+    assert r.status_code in (403, 404), f"create answered {r.status_code}"
+
+    from app.models.initiative import Initiative
+
+    init_id = await _legacy_row(world, Initiative(
+        project_id=uuid.UUID(world.outsider_ids["project_id"]),
+        event_log_id=uuid.UUID(world.ids["event_log_id"]), name="legacy probe",
+        metric="avg_case_duration", baseline_value=1, target_value=1,
+        created_by=uuid.UUID(world.actors["outsider"].id)))
+    async with bound_client(world) as c:
+        m = await c.post(f"/api/v1/initiatives/{init_id}/measure", headers=_h(world, "outsider"))
+    assert m.status_code in (403, 404), m.text[:300]
+    assert CANARY not in m.text
 
 
-@pytest.mark.xfail(strict=True, reason="X-003: governance entries, capabilities and log versions are global")
+async def test_x002_legacy_action_rule_cannot_evaluate_another_tenants_log():
+    """Regression for the evaluate re-check: a rule stored before create
+    validated its log must not read that log."""
+    world = await get_world()
+    world.restore()
+    from app.models.action_rule import ActionRule
+
+    rule_id = await _legacy_row(world, ActionRule(
+        project_id=uuid.UUID(world.outsider_ids["project_id"]),
+        event_log_id=uuid.UUID(world.ids["event_log_id"]), name="legacy rule",
+        condition={"metric": "event_count", "operator": "gt", "value": 0},
+        action={"type": "create_task", "params": {}},
+        created_by=uuid.UUID(world.actors["outsider"].id)))
+    async with bound_client(world) as c:
+        ev = await c.post(f"/api/v1/action-rules/{rule_id}/evaluate", headers=_h(world, "outsider"))
+    assert ev.status_code in (403, 404), ev.text[:300]
+    assert CANARY not in ev.text
+
+
 async def test_x003_governance_is_not_scoped():
     world = await get_world()
     out = _h(world, "outsider")
@@ -104,7 +158,6 @@ async def test_x003_governance_is_not_scoped():
     assert deleted.status_code in (403, 404), "the outsider deleted the owner's governance entry"
 
 
-@pytest.mark.xfail(strict=True, reason="X-004: a viewer can delete the team project")
 async def test_x004_viewer_deletes_team_project():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -113,7 +166,6 @@ async def test_x004_viewer_deletes_team_project():
     assert r.status_code == 403 and after.status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="X-004: a viewer can publish a dashboard to anonymous visitors")
 async def test_x004_viewer_publishes_dashboard():
     world = await get_world()
     async with fresh_client(world) as c:

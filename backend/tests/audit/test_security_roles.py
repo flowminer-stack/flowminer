@@ -1,8 +1,10 @@
 """Role matrix: what a viewer can change (security audit, X-004).
 
-FlowMiner has three roles: admin, analyst and viewer. The viewer is meant to be
-read-only, but ``require_analyst`` guards only ``POST /templates``. Every
-other write route takes any active user who can see the project.
+FlowMiner has three roles: admin, analyst and viewer. The viewer is read-only.
+Until X-004 was fixed, ``require_analyst`` guarded only ``POST /templates`` and
+every other write route took any active user who could see the project. Now
+``app/api/write_guard.py`` gates every non-GET route centrally, with a short
+documented allowlist (sign-in, own account, read-only analyses).
 
 For every non-GET operation in the OpenAPI schema this test sends the same
 request (the owner's team project and its resources) as the ``viewer`` and as
@@ -14,9 +16,9 @@ analytics, AI) stay open to viewers.
 Self-service routes (the caller's own profile, password, MFA, API keys) are out
 of scope here: a viewer may manage their own account.
 
-Every write the viewer can make today is listed in ``VIEWER_WRITES`` and runs as
-xfail(strict). Fixing X-004 turns them into passes, and pytest then asks for the
-marker to go. Set FM_SECURITY_SWEEP_OUT to write the full matrix as JSON lines.
+``VIEWER_WRITES`` lists every write a viewer could make before the fix. They
+were xfail(strict) until X-004 was fixed and are plain regression tests now.
+Set FM_SECURITY_SWEEP_OUT to write the full matrix as JSON lines.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ NON_DB_WRITES = {
     "POST /api/v1/annotations/{annotation_id}/unresolve": "reopens an annotation",
 }
 
-_X004 = "X-004: viewers can write through the REST API (require_analyst unused)"
+_X004 = "X-004: viewers could write through the REST API (fixed by app/api/write_guard.py)"
 VIEWER_WRITES = {
     "POST /api/v1/projects", "PUT /api/v1/projects/{project_id}",
     "DELETE /api/v1/projects/{project_id}", "POST /api/v1/projects/seed-sample",
@@ -117,8 +119,7 @@ WRITE_OPS = [op for op in operations() if op.method != "GET" and op.key not in S
 
 
 def _param(op):
-    marks = [pytest.mark.xfail(strict=True, reason=_X004)] if op.key in VIEWER_WRITES else []
-    return pytest.param(op, id=op.key, marks=marks)
+    return pytest.param(op, id=op.key)
 
 
 @pytest.mark.parametrize("op", [_param(op) for op in WRITE_OPS])
@@ -152,3 +153,20 @@ def test_role_tables_name_real_routes():
     for table in (SELF_SERVICE, NON_DB_WRITES, VIEWER_WRITES, UNVERIFIED):
         stale = set(table) - keys
         assert not stale, f"entries for routes that no longer exist: {sorted(stale)}"
+
+
+def test_write_guard_allowlist_matches_the_role_tables():
+    """The guard's allowlist must name real routes, cover every self-service
+    route, and never let a viewer through to a known write."""
+    from app.api.write_guard import SELF_SERVICE as GUARD_SELF, VIEWER_ALLOWED
+
+    keys = {op.key for op in operations()}
+    # The Shopify webhook is hidden from the schema but still a real route.
+    hidden = {"POST /api/v1/webhooks/shopify/{connector_id}"}
+    stale = set(VIEWER_ALLOWED) - keys - hidden
+    assert not stale, f"allowlist entries for routes that no longer exist: {sorted(stale)}"
+    assert not set(VIEWER_ALLOWED) & VIEWER_WRITES, "a known write is on the viewer allowlist"
+    assert not set(VIEWER_ALLOWED) & set(NON_DB_WRITES)
+    missing = {k for k in SELF_SERVICE if k not in VIEWER_ALLOWED}
+    assert not missing, f"self-service routes the guard would refuse a viewer: {sorted(missing)}"
+    assert set(GUARD_SELF) <= SELF_SERVICE
