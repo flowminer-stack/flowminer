@@ -10,7 +10,7 @@ import asyncio
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -28,13 +28,79 @@ if not _sync_url or "asyncpg" in _sync_url:
         "postgresql+asyncpg", "postgresql+psycopg2"
     ).replace("postgresql+aiopg", "postgresql+psycopg2")
 
-_sync_engine = create_engine(_sync_url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+# SQLite (the test suite) rejects the pool sizing args, as in app/database.py.
+_sync_engine_kwargs: dict = {"pool_pre_ping": True}
+if not _sync_url.startswith("sqlite"):
+    _sync_engine_kwargs.update(pool_size=5, max_overflow=5)
+_sync_engine = create_engine(_sync_url, **_sync_engine_kwargs)
 SyncSession = sessionmaker(bind=_sync_engine, expire_on_commit=False)
 
 
 def _get_sync_session() -> Session:
     """Create a new synchronous database session."""
     return SyncSession()
+
+
+# ─── Runs lost with their worker (S-018) ─────────────────────────────────────
+#
+# celery_app sets task_acks_late + task_reject_on_worker_lost, so a task whose
+# worker dies goes back on the queue. A file that kills the worker every time
+# (out of memory, say) would then loop forever. Each run of a task id bumps a
+# Redis counter and clears it when the run ends in any normal way (success,
+# error or a scheduled retry), so the counter only grows for runs that died.
+# After _LOST_RUN_LIMIT such runs the task gives up and says so on the log.
+
+_LOST_RUN_LIMIT = 2
+_RUN_KEY_PREFIX = "flowminer:task-run:"
+
+
+def _run_counter_client():
+    """Redis client for the run counters, or None (no Redis: no counting)."""
+    url = getattr(settings, "REDIS_URL", "") or ""
+    if not url:
+        return None
+    try:
+        import redis
+
+        return redis.from_url(url, socket_timeout=2, socket_connect_timeout=2)
+    except Exception:
+        return None
+
+
+class _RunTracker:
+    """Counts runs of one task id that started and never ended."""
+
+    def __init__(self, task_id: str | None):
+        self.key = f"{_RUN_KEY_PREFIX}{task_id}" if task_id else None
+        self.client = _run_counter_client() if self.key else None
+
+    def start(self) -> int:
+        """Register this run; return how many earlier runs died mid-task."""
+        if self.client is None:
+            return 0
+        try:
+            started = int(self.client.incr(self.key))
+            self.client.expire(self.key, 24 * 3600)
+            return started - 1
+        except Exception as e:
+            logger.warning("task run counter unavailable: %s", e)
+            return 0
+
+    def finish(self) -> None:
+        if self.client is None:
+            return
+        try:
+            self.client.delete(self.key)
+        except Exception as e:
+            logger.warning("task run counter unavailable: %s", e)
+
+
+def _lost_runs_message(what: str, lost: int) -> str:
+    return (
+        f"{what} stopped the background worker {lost} times, most likely because it "
+        "ran out of memory. Ask an admin to raise the worker's memory limit, or "
+        "upload a smaller file."
+    )
 
 
 def _run_async(coro):
@@ -177,6 +243,8 @@ def process_uploaded_file(self, event_log_id: str, file_path: str):
 
     session = _get_sync_session()
     ingestion = IngestionService()
+    run = _RunTracker(self.request.id)
+    lost_runs = run.start()
 
     try:
         # Fetch the event log record
@@ -184,6 +252,17 @@ def process_uploaded_file(self, event_log_id: str, file_path: str):
         if event_log is None:
             logger.error(f"EventLog {event_log_id} not found in database")
             return {"status": "error", "message": "Event log not found"}
+
+        # A redelivered message for a log an earlier run already finished.
+        if event_log.status == EventLogStatus.ready:
+            return {"status": "skipped", "message": "Already processed"}
+
+        if lost_runs >= _LOST_RUN_LIMIT:
+            event_log.status = EventLogStatus.error
+            event_log.error_message = _lost_runs_message("Processing this file", lost_runs)
+            session.commit()
+            logger.error("Giving up on EventLog %s after %d lost runs", event_log_id, lost_runs)
+            return {"status": "error", "message": event_log.error_message}
 
         if not os.path.exists(file_path):
             event_log.status = EventLogStatus.error
@@ -238,6 +317,7 @@ def process_uploaded_file(self, event_log_id: str, file_path: str):
             return {"status": "error", "message": str(e)}
 
     finally:
+        run.finish()
         session.close()
 
 
@@ -255,12 +335,21 @@ def compute_event_log_stats(self, event_log_id: str):
 
     session = _get_sync_session()
     ingestion = IngestionService()
+    run = _RunTracker(self.request.id)
+    lost_runs = run.start()
 
     try:
         event_log = session.get(EventLog, uuid.UUID(event_log_id))
         if event_log is None:
             logger.error(f"EventLog {event_log_id} not found")
             return {"status": "error", "message": "Event log not found"}
+
+        if lost_runs >= _LOST_RUN_LIMIT:
+            # The log itself stays usable; its counts are just not refreshed.
+            event_log.error_message = _lost_runs_message("Computing statistics for this log", lost_runs)
+            session.commit()
+            logger.error("Giving up on stats for EventLog %s after %d lost runs", event_log_id, lost_runs)
+            return {"status": "error", "message": event_log.error_message}
 
         if not event_log.case_id_column:
             logger.warning(
@@ -311,6 +400,55 @@ def compute_event_log_stats(self, event_log_id: str):
         except self.MaxRetriesExceededError:
             return {"status": "error", "message": str(e)}
 
+    finally:
+        run.finish()
+        session.close()
+
+
+# Uploads still "processing" after this many minutes are marked failed. Normal
+# processing takes seconds to a few minutes; a task that died with its worker
+# comes back on its own only after the broker's visibility timeout (65 min),
+# and the user shouldn't stare at a spinner that long.
+_STUCK_PROCESSING_MINUTES = int(os.getenv("FLOWMINER_STUCK_PROCESSING_MINUTES", "30") or 30)
+
+
+@celery_app.task(name="app.workers.tasks.fail_stuck_event_logs")
+def fail_stuck_event_logs(max_minutes: int | None = None):
+    """Mark uploads that never finished processing as failed (S-018).
+
+    Only logs with a file are considered: project imports create placeholder
+    logs without one, and those wait for their file, not for a worker. If the
+    lost task does come back later and succeeds, it sets the log to ready
+    again and clears the message.
+    """
+    from app.models import EventLog, EventLogStatus
+
+    minutes = max_minutes if max_minutes is not None else _STUCK_PROCESSING_MINUTES
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    session = _get_sync_session()
+    try:
+        stuck = session.execute(
+            select(EventLog).where(
+                EventLog.status == EventLogStatus.processing,
+                EventLog.file_path.is_not(None),
+                EventLog.created_at < cutoff,
+            )
+        ).scalars().all()
+        for event_log in stuck:
+            event_log.status = EventLogStatus.error
+            event_log.error_message = (
+                f"Processing didn't finish within {minutes} minutes. The background "
+                "worker may have restarted or run out of memory while reading this "
+                "file. Upload it again; if it fails the same way, an admin can check "
+                "the worker logs (docker compose logs worker)."
+            )
+            logger.warning("Marked EventLog %s failed: stuck in processing since %s", event_log.id, event_log.created_at)
+        session.commit()
+        return {"status": "success", "failed": len(stuck)}
+    except Exception as e:
+        logger.error(f"fail_stuck_event_logs failed: {e}", exc_info=True)
+        session.rollback()
+        return {"status": "error", "message": str(e)}
     finally:
         session.close()
 
@@ -1413,6 +1551,10 @@ def backup_database():
     return {"status": "ok", "path": target, "size_bytes": os.path.getsize(target)}
 
 
+# Inbox task statuses that still need someone (see app/models/task.py).
+_OPEN_TASK_STATUSES = ("open", "in_progress", "snoozed")
+
+
 @celery_app.task(name="app.workers.tasks.check_conformance_drift")
 def check_conformance_drift():
     """Nightly job: for every ready event log with mapping, run the JSD-based
@@ -1474,6 +1616,32 @@ def check_conformance_drift():
                 f"max JSD {summary.get('max_jsd', top.get('jsd', 0)):.3f}. "
                 f"First/strongest shift around {top.get('timestamp', 'unknown')}."
             )
+            context = {
+                "source": "conformance_drift",
+                "summary": summary,
+                "top_drift": top,
+            }
+            # One open drift task per log. The job runs every night, and it
+            # used to add another copy of the same task each time (S-014).
+            # If someone is already on it (open, in progress or snoozed),
+            # refresh that task with tonight's numbers instead.
+            existing = next(
+                (
+                    t
+                    for t in session.execute(
+                        select(Task).where(
+                            Task.event_log_id == event_log.id,
+                            Task.status.in_(_OPEN_TASK_STATUSES),
+                        )
+                    ).scalars()
+                    if (t.context or {}).get("source") == "conformance_drift"
+                ),
+                None,
+            )
+            if existing is not None:
+                existing.description = description
+                existing.context = {**(existing.context or {}), **context}
+                continue
             task = Task(
                 project_id=event_log.project_id,
                 event_log_id=event_log.id,
@@ -1481,11 +1649,7 @@ def check_conformance_drift():
                 description=description,
                 priority="high",
                 status="open",
-                context={
-                    "source": "conformance_drift",
-                    "summary": summary,
-                    "top_drift": top,
-                },
+                context=context,
             )
             session.add(task)
 

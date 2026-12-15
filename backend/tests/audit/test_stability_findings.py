@@ -54,7 +54,6 @@ def test_drift_weekly_windows_find_the_planted_change():
     assert result["summary"]["total_drifts"] >= 1
 
 
-@pytest.mark.xfail(strict=True, reason="S-018: tasks are acked on receipt, so a worker killed mid-task loses it")
 def test_celery_requeues_tasks_lost_with_their_worker():
     from app.workers.celery_app import celery_app
 
