@@ -53,7 +53,6 @@ async def test_date_filter_with_utc_offset_keeps_events_in_range(audit, sla):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-002: date filters without a UTC offset (what the UI sends) are silently ignored")
 async def test_date_filter_as_the_ui_sends_it(audit, sla):
     """The dashboard date picker sends ``YYYY-MM-DDT00:00:00`` and the map's
     datetime-local inputs send ``YYYY-MM-DDTHH:MM``, both without an offset.

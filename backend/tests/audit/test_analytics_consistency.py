@@ -231,7 +231,6 @@ async def test_variant_counts_agree(audit, mcp, log):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-006: variants page and variant widget order tied variants differently")
 async def test_tied_variants_are_listed_in_the_same_order(audit, log):
     """Two variants have 3 and 2 tied cases each. The variants page and the
     variant widget must rank ties the same way, because the widget's index is
@@ -383,7 +382,6 @@ async def ties_log(audit):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-004: variant widget reorders events that share a timestamp")
 async def test_variant_widget_keeps_file_order_on_ties(audit, ties_log):
     log_id, exp = ties_log
     w = await widget(audit, log_id, "variants", {"limit": 20})
@@ -392,7 +390,6 @@ async def test_variant_widget_keeps_file_order_on_ties(audit, ties_log):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("filters", [{"end_activities": ["C"]}, {"variants": [0]}], ids=["end_activities", "variants"])
-@pytest.mark.xfail(strict=True, reason="A-004: start/end-activity and variant filters reorder tied timestamps")
 async def test_filters_keep_file_order_on_ties(audit, ties_log, filters):
     """Every case ends with C in file order, and there is one variant, so
     both filters must keep all 400 cases."""

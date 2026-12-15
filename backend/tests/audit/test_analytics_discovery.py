@@ -165,7 +165,6 @@ async def test_discover_time_filter_with_utc_suffix_works(audit):
     assert body["statistics"]["total_events"] == len(kept)
 
 
-@pytest.mark.xfail(strict=True, reason="A-101: a time filter without a UTC offset (what the UI sends) is silently ignored")
 @pytest.mark.asyncio
 async def test_discover_time_filter_without_offset_is_applied(audit):
     """FilterPanel's datetime-local input sends '2024-01-20T00:00' and the
@@ -179,7 +178,6 @@ async def test_discover_time_filter_without_offset_is_applied(audit):
     assert body["statistics"]["total_events"] < full["statistics"]["total_events"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-102: end-activity filter uses an unstable sort, so tied timestamps drop cases at random")
 @pytest.mark.asyncio
 async def test_discover_end_activity_filter_with_tied_timestamps(audit):
     df, _ = syn.duplicate_timestamp_log(50)
@@ -335,7 +333,6 @@ async def test_filter_options_on_running_example(audit):
     assert body["duration_max"] == pytest.approx(durations.max())
 
 
-@pytest.mark.xfail(strict=True, reason="A-102: filter-options start/end activities use an unstable sort on tied timestamps")
 @pytest.mark.asyncio
 async def test_filter_options_end_activities_with_tied_timestamps(audit):
     df, _ = syn.duplicate_timestamp_log(50)

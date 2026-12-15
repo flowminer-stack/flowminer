@@ -3,9 +3,11 @@ Pydantic schemas for process discovery, variants, case exploration, comparison,
 organizational mining, clustering, insights and reporting endpoints.
 """
 
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+import pandas as pd
+from pydantic import BaseModel, Field, field_validator
 
 # ProcessSummary embeds a Bottleneck list, which lives in the performance domain.
 from app.schemas.performance import Bottleneck
@@ -20,18 +22,73 @@ class AttributeFilter(BaseModel):
     exclude: bool = Field(default=False, description="If true, exclude matching rows")
 
 
+class AttributeRangeFilter(BaseModel):
+    column: str = Field(..., description="Numeric column to filter on")
+    min: float | None = Field(default=None, description="Inclusive lower bound")
+    max: float | None = Field(default=None, description="Inclusive upper bound")
+
+
+TimeMode = Literal["trim", "intersecting", "started", "completed", "contained"]
+
+
 class ProcessFilter(BaseModel):
-    """Filters applied to event log data before analysis."""
-    time_start: str | None = Field(default=None, description="ISO datetime lower bound")
-    time_end: str | None = Field(default=None, description="ISO datetime upper bound")
+    """Filters applied to event log data before analysis.
+
+    Every condition keeps or drops whole cases, except ``time_mode="trim"``,
+    which drops the events outside the time range.
+    """
+    time_start: str | None = Field(
+        default=None,
+        description="ISO date or datetime lower bound. A value without a UTC offset is read as UTC.",
+    )
+    time_end: str | None = Field(
+        default=None,
+        description="ISO date or datetime upper bound. A value without a UTC offset is read as UTC.",
+    )
+    time_mode: TimeMode | None = Field(
+        default=None,
+        description=(
+            "How time_start and time_end apply. trim (the default when omitted): keep only the "
+            "events inside the range, so a case that straddles a bound is cut short. "
+            "intersecting: keep whole cases with any event in the range. started: keep whole "
+            "cases whose first event is in the range. completed: keep whole cases whose last "
+            "event is in the range. contained: keep whole cases that start and end in the range."
+        ),
+    )
     duration_min: float | None = Field(default=None, description="Min case duration in seconds")
     duration_max: float | None = Field(default=None, description="Max case duration in seconds")
     activities_include: list[str] | None = Field(default=None, description="Only cases containing ALL these activities")
     activities_exclude: list[str] | None = Field(default=None, description="Exclude cases containing ANY of these activities")
     start_activities: list[str] | None = Field(default=None, description="Only cases starting with one of these")
     end_activities: list[str] | None = Field(default=None, description="Only cases ending with one of these")
-    variants: list[int] | None = Field(default=None, description="Variant indices (0-based) to include")
+    variants: list[int] | None = Field(
+        default=None,
+        description=(
+            "Variant indices (0-based) to include, ranked by case count with ties broken by "
+            "the activity sequence, as GET /mining/variants and the variants widget list them"
+        ),
+    )
+    variant_paths: list[list[str]] | None = Field(
+        default=None,
+        description="Only cases whose full activity sequence equals one of these sequences",
+    )
+    case_ids: list[str] | None = Field(default=None, description="Only these case ids")
+    expressions: list[str] | None = Field(
+        default=None,
+        description=(
+            "Only cases matching EVERY filter expression, in the POST "
+            "/competitive/filter-expression grammar (for example case.duration > 3d)"
+        ),
+    )
+    resources: list[str] | None = Field(
+        default=None,
+        description="Only cases with at least one event performed by one of these resources",
+    )
     attributes: list[AttributeFilter] | None = Field(default=None, description="Attribute-based filters")
+    attribute_ranges: list[AttributeRangeFilter] | None = Field(
+        default=None,
+        description="Only cases with at least one event whose numeric column value is inside [min, max]",
+    )
     required_edges: list[tuple[str, str]] | None = Field(
         default=None,
         description="Only cases whose trace contains EVERY listed [source, target] directly-follows pair",
@@ -40,6 +97,21 @@ class ProcessFilter(BaseModel):
         default=None,
         description="Exclude cases whose trace contains ANY listed [source, target] directly-follows pair",
     )
+
+    @field_validator("time_start", "time_end")
+    @classmethod
+    def _time_bound_parses(cls, value: str | None) -> str | None:
+        # A bound that doesn't parse used to be dropped silently, so the view
+        # showed the whole log under a date chip. Reject it instead.
+        if value is None or value == "":
+            return None
+        try:
+            stamp = pd.Timestamp(value)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"not an ISO date or datetime: {value!r}") from e
+        if pd.isna(stamp):
+            raise ValueError(f"not an ISO date or datetime: {value!r}")
+        return value
 
 
 # --- Process Discovery ---

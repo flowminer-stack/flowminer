@@ -91,6 +91,8 @@ router = APIRouter()
 # calling them unchanged.
 from app.api._mining_deps import (  # noqa: E402
     _apply_filters,
+    _filter_cache_params,
+    process_filter_query,
     _assert_event_log_access,
     _build_log_context,
     _clear_cache_for_event_log,
@@ -117,8 +119,9 @@ async def get_filter_options(
 
     activities = sorted(df[ACTIVITY_COL].unique().tolist())
 
-    # Start/end activities
-    sorted_df = df.sort_values(TIMESTAMP_COL)
+    # Start/end activities. A stable sort keeps tied timestamps in file
+    # order, as the variants and the map do (A-102).
+    sorted_df = df.sort_values(TIMESTAMP_COL, kind="stable")
     first_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].first()
     last_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].last()
     start_activities = sorted(first_acts.unique().tolist())
@@ -180,7 +183,11 @@ async def discover_process(
         )
 
     event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
-    df = _apply_filters(df, body.filters)
+    if body.filters is not None:
+        try:
+            df = await _run_in_thread(_apply_filters, df, body.filters)
+        except (ValueError, KeyError, TypeError) as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filters: {e}") from e
 
     if df.empty:
         return DiscoveryResponse(
@@ -221,16 +228,17 @@ async def discover_process(
 @router.get("/variants/{event_log_id}", response_model=VariantResponse)
 async def get_variants(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Run variant analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "variants")
+    cached = _get_cached(event_log_id, "variants", _filter_cache_params(filters))
     if cached is not None:
         return VariantResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.run_variant_analysis, df)
@@ -249,23 +257,24 @@ async def get_variants(
     if isinstance(variants, list) and len(variants) > MAX_VARIANTS_IN_RESPONSE:
         result = {**result, "variants": variants[:MAX_VARIANTS_IN_RESPONSE]}
 
-    _set_cached(event_log_id, "variants", result)
+    _set_cached(event_log_id, "variants", result, _filter_cache_params(filters))
     return VariantResponse(**result)
 
 
 @router.get("/bottlenecks/{event_log_id}", response_model=BottleneckResponse)
 async def get_bottlenecks(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Run bottleneck analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "bottlenecks")
+    cached = _get_cached(event_log_id, "bottlenecks", _filter_cache_params(filters))
     if cached is not None:
         return BottleneckResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.run_bottleneck_analysis, df)
@@ -276,13 +285,14 @@ async def get_bottlenecks(
             detail=f"Bottleneck analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "bottlenecks", result)
+    _set_cached(event_log_id, "bottlenecks", result, _filter_cache_params(filters))
     return BottleneckResponse(**result)
 
 
 @router.get("/queue-mining/{event_log_id}", response_model=QueueMiningResponse)
 async def get_queue_mining(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -294,11 +304,11 @@ async def get_queue_mining(
     Reference: Senderovich et al., Information Systems 2015.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "queue_mining")
+    cached = _get_cached(event_log_id, "queue_mining", _filter_cache_params(filters))
     if cached is not None:
         return QueueMiningResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.analyze_queue, df)
@@ -309,7 +319,7 @@ async def get_queue_mining(
             detail=f"Queue mining analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "queue_mining", result)
+    _set_cached(event_log_id, "queue_mining", result, _filter_cache_params(filters))
     return QueueMiningResponse(**result)
 
 
@@ -468,6 +478,7 @@ async def get_counterfactual(
     case_id: str = Query(..., description="Case ID to generate a counterfactual for"),
     max_generations: int = Query(20, ge=5, le=100),
     population_size: int = Query(32, ge=8, le=128),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -485,7 +496,7 @@ async def get_counterfactual(
     from app.services.counterfactual import generate_counterfactual
 
     await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(
@@ -510,6 +521,7 @@ async def get_causal_dag(
     event_log_id: UUID,
     top_k: int = Query(20, ge=5, le=50),
     threshold: float = Query(0.1, ge=0.0, le=1.0),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -529,11 +541,11 @@ async def get_causal_dag(
     from app.services.causal import discover_causal_dag
 
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "causal_dag", {"top_k": top_k, "threshold": threshold})
+    cached = _get_cached(event_log_id, "causal_dag", _filter_cache_params(filters, {"top_k": top_k, "threshold": threshold}))
     if cached is not None:
         return cached
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(discover_causal_dag, df, top_k, threshold)
@@ -544,23 +556,24 @@ async def get_causal_dag(
             detail=f"Causal DAG discovery failed: {e}",
         )
 
-    _set_cached(event_log_id, "causal_dag", result, {"top_k": top_k, "threshold": threshold})
+    _set_cached(event_log_id, "causal_dag", result, _filter_cache_params(filters, {"top_k": top_k, "threshold": threshold}))
     return result
 
 
 @router.get("/root-cause/{event_log_id}", response_model=RootCauseResponse)
 async def get_root_causes(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Run root cause analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "root_cause")
+    cached = _get_cached(event_log_id, "root_cause", _filter_cache_params(filters))
     if cached is not None:
         return RootCauseResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.run_root_cause_analysis, df)
@@ -571,23 +584,24 @@ async def get_root_causes(
             detail=f"Root cause analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "root_cause", result)
+    _set_cached(event_log_id, "root_cause", result, _filter_cache_params(filters))
     return RootCauseResponse(**result)
 
 
 @router.get("/statistics/{event_log_id}", response_model=ProcessStatistics)
 async def get_statistics(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Compute comprehensive process statistics for the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "statistics")
+    cached = _get_cached(event_log_id, "statistics", _filter_cache_params(filters))
     if cached is not None:
         return ProcessStatistics(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.compute_statistics, df)
@@ -598,13 +612,14 @@ async def get_statistics(
             detail=f"Statistics computation failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "statistics", result)
+    _set_cached(event_log_id, "statistics", result, _filter_cache_params(filters))
     return ProcessStatistics(**result)
 
 
 @router.get("/summary/{event_log_id}", response_model=ProcessSummary)
 async def get_summary(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -613,11 +628,11 @@ async def get_summary(
     bottlenecks, and the process map.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "summary")
+    cached = _get_cached(event_log_id, "summary", _filter_cache_params(filters))
     if cached is not None:
         return ProcessSummary(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.generate_summary, df)
@@ -633,13 +648,14 @@ async def get_summary(
             detail=f"Summary generation failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "summary", result)
+    _set_cached(event_log_id, "summary", result, _filter_cache_params(filters))
     return ProcessSummary(**result)
 
 
 @router.get("/cases/{event_log_id}", response_model=CaseListResponse)
 async def get_cases(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -648,11 +664,11 @@ async def get_cases(
     activity, variant). Limited to the first 1000 cases for performance.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "cases")
+    cached = _get_cached(event_log_id, "cases", _filter_cache_params(filters))
     if cached is not None:
         return CaseListResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_cases, df)
@@ -663,7 +679,7 @@ async def get_cases(
             detail=f"Case list failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "cases", result)
+    _set_cached(event_log_id, "cases", result, _filter_cache_params(filters))
     return CaseListResponse(**result)
 
 
@@ -708,6 +724,7 @@ async def get_case_detail(
 @router.get("/timeline/{event_log_id}", response_model=TimelineResponse)
 async def get_timeline(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -718,11 +735,11 @@ async def get_timeline(
     events for performance.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "timeline")
+    cached = _get_cached(event_log_id, "timeline", _filter_cache_params(filters))
     if cached is not None:
         return TimelineResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_timeline, df)
@@ -733,7 +750,7 @@ async def get_timeline(
             detail=f"Timeline failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "timeline", result)
+    _set_cached(event_log_id, "timeline", result, _filter_cache_params(filters))
     return TimelineResponse(**result)
 
 
@@ -742,6 +759,7 @@ async def get_edge_stats(
     event_log_id: UUID,
     source: str = Query(..., description="Source activity"),
     target: str = Query(..., description="Target activity"),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -752,11 +770,11 @@ async def get_edge_stats(
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     cache_key = f"edges:{source}→{target}"
-    cached = _get_cached(event_log_id, cache_key)
+    cached = _get_cached(event_log_id, cache_key, _filter_cache_params(filters))
     if cached is not None:
         return cached
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(
@@ -769,13 +787,14 @@ async def get_edge_stats(
             detail=f"Edge stats failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, cache_key, result)
+    _set_cached(event_log_id, cache_key, result, _filter_cache_params(filters))
     return result
 
 
 @router.get("/export-bpmn/{event_log_id}", response_model=BPMNExportResponse)
 async def export_bpmn(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -784,11 +803,11 @@ async def export_bpmn(
     The resulting XML string is returned in the JSON response body.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "export_bpmn")
+    cached = _get_cached(event_log_id, "export_bpmn", _filter_cache_params(filters))
     if cached is not None:
         return BPMNExportResponse(event_log_id=event_log_id, **cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         import tempfile
@@ -859,13 +878,14 @@ async def export_bpmn(
         )
 
     result = {"bpmn_xml": bpmn_xml, "algorithm": "inductive"}
-    _set_cached(event_log_id, "export_bpmn", result)
+    _set_cached(event_log_id, "export_bpmn", result, _filter_cache_params(filters))
     return BPMNExportResponse(event_log_id=event_log_id, **result)
 
 
 @router.get("/dotted-chart/{event_log_id}", response_model=DottedChartResponse)
 async def get_dotted_chart(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -875,11 +895,11 @@ async def get_dotted_chart(
     Limited to the first 10,000 events.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "dotted_chart")
+    cached = _get_cached(event_log_id, "dotted_chart", _filter_cache_params(filters))
     if cached is not None:
         return DottedChartResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_dotted_chart, df)
@@ -890,13 +910,14 @@ async def get_dotted_chart(
             detail=f"Dotted chart failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "dotted_chart", result)
+    _set_cached(event_log_id, "dotted_chart", result, _filter_cache_params(filters))
     return DottedChartResponse(**result)
 
 
 @router.get("/social-network/{event_log_id}", response_model=SocialNetworkResponse)
 async def get_social_network(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -906,11 +927,11 @@ async def get_social_network(
     case. If no resource column is present, an empty network is returned.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "social_network")
+    cached = _get_cached(event_log_id, "social_network", _filter_cache_params(filters))
     if cached is not None:
         return SocialNetworkResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_social_network, df)
@@ -921,13 +942,14 @@ async def get_social_network(
             detail=f"Social network analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "social_network", result)
+    _set_cached(event_log_id, "social_network", result, _filter_cache_params(filters))
     return SocialNetworkResponse(**result)
 
 
 @router.post("/compare", response_model=ComparisonResponse)
 async def compare_process(
     body: ComparisonRequest,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -942,11 +964,11 @@ async def compare_process(
         "split_value_b": body.split_value_b,
     }
     await _assert_event_log_access(body.event_log_id, db, current_user)
-    cached = _get_cached(body.event_log_id, "compare", cache_params)
+    cached = _get_cached(body.event_log_id, "compare", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return ComparisonResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(
@@ -967,13 +989,14 @@ async def compare_process(
             detail=f"Process comparison failed: {str(e)}",
         )
 
-    _set_cached(body.event_log_id, "compare", result, cache_params)
+    _set_cached(body.event_log_id, "compare", result, _filter_cache_params(filters, cache_params))
     return ComparisonResponse(**result)
 
 
 @router.get("/rework/{event_log_id}", response_model=ReworkResponse)
 async def get_rework(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -983,11 +1006,11 @@ async def get_rework(
     overall rework statistics.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "rework")
+    cached = _get_cached(event_log_id, "rework", _filter_cache_params(filters))
     if cached is not None:
         return ReworkResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_rework, df)
@@ -998,7 +1021,7 @@ async def get_rework(
             detail=f"Rework detection failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "rework", result)
+    _set_cached(event_log_id, "rework", result, _filter_cache_params(filters))
     return ReworkResponse(**result)
 
 
@@ -1204,10 +1227,11 @@ async def run_des_simulation(
     return DESSimulationResponse(**result)
 
 
-@router.get("/activity-detail/{event_log_id}/{activity_name}", response_model=ActivityDetailResponse)
+@router.get("/activity-detail/{event_log_id}/{activity_name:path}", response_model=ActivityDetailResponse)
 async def get_activity_detail(
     event_log_id: UUID,
     activity_name: str,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1218,11 +1242,11 @@ async def get_activity_detail(
     """
     cache_params = {"activity_name": activity_name}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "activity_detail", cache_params)
+    cached = _get_cached(event_log_id, "activity_detail", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return ActivityDetailResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_activity_detail, df, activity_name=activity_name)
@@ -1237,7 +1261,7 @@ async def get_activity_detail(
             detail=f"Activity detail failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "activity_detail", result, cache_params)
+    _set_cached(event_log_id, "activity_detail", result, _filter_cache_params(filters, cache_params))
     return ActivityDetailResponse(**result)
 
 
@@ -1275,6 +1299,7 @@ async def get_data_quality(
 @router.get("/performance-dfg/{event_log_id}", response_model=PerformanceDFGResponse)
 async def get_performance_dfg(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1283,11 +1308,11 @@ async def get_performance_dfg(
     duration in seconds between the two activities.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "performance_dfg")
+    cached = _get_cached(event_log_id, "performance_dfg", _filter_cache_params(filters))
     if cached is not None:
         return PerformanceDFGResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_performance_dfg, df)
@@ -1298,7 +1323,7 @@ async def get_performance_dfg(
             detail=f"Performance DFG failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "performance_dfg", result)
+    _set_cached(event_log_id, "performance_dfg", result, _filter_cache_params(filters))
     return PerformanceDFGResponse(**result)
 
 
@@ -1309,6 +1334,7 @@ async def get_performance_dfg(
 @router.get("/efg/{event_log_id}", response_model=EFGResponse)
 async def get_efg(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1317,11 +1343,11 @@ async def get_efg(
     eventually precedes b within a case, with occurrence counts.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "efg")
+    cached = _get_cached(event_log_id, "efg", _filter_cache_params(filters))
     if cached is not None:
         return EFGResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_efg, df)
@@ -1332,7 +1358,7 @@ async def get_efg(
             detail=f"EFG discovery failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "efg", result)
+    _set_cached(event_log_id, "efg", result, _filter_cache_params(filters))
     return EFGResponse(**result)
 
 
@@ -1343,6 +1369,7 @@ async def get_efg(
 @router.get("/temporal-profile/{event_log_id}", response_model=TemporalProfileResponse)
 async def get_temporal_profile(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1351,11 +1378,11 @@ async def get_temporal_profile(
     and flag cases/pairs that deviate by more than 2 standard deviations.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "temporal_profile")
+    cached = _get_cached(event_log_id, "temporal_profile", _filter_cache_params(filters))
     if cached is not None:
         return TemporalProfileResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_temporal_profile, df)
@@ -1366,7 +1393,7 @@ async def get_temporal_profile(
             detail=f"Temporal profile failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "temporal_profile", result)
+    _set_cached(event_log_id, "temporal_profile", result, _filter_cache_params(filters))
     return TemporalProfileResponse(**result)
 
 
@@ -1377,6 +1404,7 @@ async def get_temporal_profile(
 @router.get("/batches/{event_log_id}", response_model=BatchResponse)
 async def get_batches(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1385,11 +1413,11 @@ async def get_batches(
     by the same resource. Returns an empty list if no resource column is mapped.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "batches")
+    cached = _get_cached(event_log_id, "batches", _filter_cache_params(filters))
     if cached is not None:
         return BatchResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_batches, df)
@@ -1400,7 +1428,7 @@ async def get_batches(
             detail=f"Batch detection failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "batches", result)
+    _set_cached(event_log_id, "batches", result, _filter_cache_params(filters))
     return BatchResponse(**result)
 
 
@@ -1411,6 +1439,7 @@ async def get_batches(
 @router.get("/case-overlap/{event_log_id}", response_model=CaseOverlapResponse)
 async def get_case_overlap(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1419,11 +1448,11 @@ async def get_case_overlap(
     Returns the raw overlap series, maximum, and average overlap.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "case_overlap")
+    cached = _get_cached(event_log_id, "case_overlap", _filter_cache_params(filters))
     if cached is not None:
         return CaseOverlapResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_case_overlap, df)
@@ -1434,7 +1463,7 @@ async def get_case_overlap(
             detail=f"Case overlap failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "case_overlap", result)
+    _set_cached(event_log_id, "case_overlap", result, _filter_cache_params(filters))
     return CaseOverlapResponse(**result)
 
 
@@ -1445,6 +1474,7 @@ async def get_case_overlap(
 @router.get("/org-roles/{event_log_id}", response_model=OrgRolesResponse)
 async def get_org_roles(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1454,11 +1484,11 @@ async def get_org_roles(
     is mapped.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "org_roles")
+    cached = _get_cached(event_log_id, "org_roles", _filter_cache_params(filters))
     if cached is not None:
         return OrgRolesResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_org_roles, df)
@@ -1469,7 +1499,7 @@ async def get_org_roles(
             detail=f"Organizational roles failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "org_roles", result)
+    _set_cached(event_log_id, "org_roles", result, _filter_cache_params(filters))
     return OrgRolesResponse(**result)
 
 
@@ -1484,6 +1514,7 @@ async def get_sna(
         default="handover",
         description="Network type: handover, working_together, subcontracting",
     ),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1500,11 +1531,11 @@ async def get_sna(
 
     cache_params = {"network_type": network_type}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "sna", cache_params)
+    cached = _get_cached(event_log_id, "sna", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return SNAResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_sna, df, network_type=network_type)
@@ -1519,7 +1550,7 @@ async def get_sna(
             detail=f"SNA failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "sna", result, cache_params)
+    _set_cached(event_log_id, "sna", result, _filter_cache_params(filters, cache_params))
     return SNAResponse(**result)
 
 
@@ -1531,6 +1562,7 @@ async def get_sna(
 async def cluster_log(
     event_log_id: UUID,
     body: ClusterRequest,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1551,11 +1583,11 @@ async def cluster_log(
 
     cache_params = {"n_clusters": body.n_clusters}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "cluster", cache_params)
+    cached = _get_cached(event_log_id, "cluster", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return ClusterResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.cluster_log, df, n_clusters=body.n_clusters)
@@ -1566,7 +1598,7 @@ async def cluster_log(
             detail=f"Clustering failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "cluster", result, cache_params)
+    _set_cached(event_log_id, "cluster", result, _filter_cache_params(filters, cache_params))
     return ClusterResponse(**result)
 
 
@@ -1577,6 +1609,7 @@ async def cluster_log(
 @router.get("/log-skeleton/{event_log_id}", response_model=LogSkeletonResponse)
 async def get_log_skeleton(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1585,11 +1618,11 @@ async def get_log_skeleton(
     always-before, always-after, equivalence, and never-together constraints.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "log_skeleton")
+    cached = _get_cached(event_log_id, "log_skeleton", _filter_cache_params(filters))
     if cached is not None:
         return LogSkeletonResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_log_skeleton, df)
@@ -1600,7 +1633,7 @@ async def get_log_skeleton(
             detail=f"Log skeleton failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "log_skeleton", result)
+    _set_cached(event_log_id, "log_skeleton", result, _filter_cache_params(filters))
     return LogSkeletonResponse(**result)
 
 
@@ -1612,6 +1645,7 @@ async def get_log_skeleton(
 async def get_declare(
     event_log_id: UUID,
     support_threshold: float = Query(default=0.7, ge=0.0, le=1.0, description="Minimum support threshold (0–1). Rules with support below this value are omitted."),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1624,11 +1658,11 @@ async def get_declare(
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     cache_params = {"support_threshold": support_threshold}
-    cached = _get_cached(event_log_id, "declare", cache_params)
+    cached = _get_cached(event_log_id, "declare", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return DeclareResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_declare, df, support_threshold)
@@ -1639,7 +1673,7 @@ async def get_declare(
             detail=f"DECLARE discovery failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "declare", result, cache_params)
+    _set_cached(event_log_id, "declare", result, _filter_cache_params(filters, cache_params))
     return DeclareResponse(**result)
 
 
@@ -1651,6 +1685,7 @@ async def get_declare(
 async def check_four_eyes(
     event_log_id: UUID,
     body: FourEyesRequest,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1661,11 +1696,11 @@ async def check_four_eyes(
     """
     cache_params = {"activity1": body.activity1, "activity2": body.activity2}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "four_eyes", cache_params)
+    cached = _get_cached(event_log_id, "four_eyes", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return FourEyesResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.check_four_eyes, df, body.activity1, body.activity2)
@@ -1676,7 +1711,7 @@ async def check_four_eyes(
             detail=f"Four-eyes check failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "four_eyes", result, cache_params)
+    _set_cached(event_log_id, "four_eyes", result, _filter_cache_params(filters, cache_params))
     return FourEyesResponse(**result)
 
 
@@ -1687,6 +1722,7 @@ async def check_four_eyes(
 @router.get("/performance-spectrum/{event_log_id}", response_model=PerformanceSpectrumResponse)
 async def get_performance_spectrum(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1696,11 +1732,11 @@ async def get_performance_spectrum(
     {activity, timestamp} events.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "performance_spectrum")
+    cached = _get_cached(event_log_id, "performance_spectrum", _filter_cache_params(filters))
     if cached is not None:
         return PerformanceSpectrumResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_performance_spectrum, df, limit=100)
@@ -1711,7 +1747,7 @@ async def get_performance_spectrum(
             detail=f"Performance spectrum failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "performance_spectrum", result)
+    _set_cached(event_log_id, "performance_spectrum", result, _filter_cache_params(filters))
     return PerformanceSpectrumResponse(**result)
 
 
@@ -1722,6 +1758,7 @@ async def get_performance_spectrum(
 @router.get("/features/{event_log_id}", response_model=FeatureExportResponse)
 async def get_features(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1731,11 +1768,11 @@ async def get_features(
     case count.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "features")
+    cached = _get_cached(event_log_id, "features", _filter_cache_params(filters))
     if cached is not None:
         return FeatureExportResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.get_features, df)
@@ -1746,7 +1783,7 @@ async def get_features(
             detail=f"Feature extraction failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "features", result)
+    _set_cached(event_log_id, "features", result, _filter_cache_params(filters))
     return FeatureExportResponse(**result)
 
 
@@ -1757,6 +1794,7 @@ async def get_features(
 @router.get("/insights/{event_log_id}", response_model=InsightsResponse)
 async def get_insights(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1768,11 +1806,11 @@ async def get_insights(
     severity (critical → warning → info) with a short summary string.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "insights")
+    cached = _get_cached(event_log_id, "insights", _filter_cache_params(filters))
     if cached is not None:
         return InsightsResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(mining_engine.generate_insights, df)
@@ -1783,7 +1821,7 @@ async def get_insights(
             detail=f"Insights generation failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "insights", result)
+    _set_cached(event_log_id, "insights", result, _filter_cache_params(filters))
     return InsightsResponse(**result)
 
 
@@ -1808,6 +1846,7 @@ async def get_drift(
             "Lower = more sensitive; default 0.15."
         ),
     ),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -1824,11 +1863,11 @@ async def get_drift(
     await _assert_event_log_access(event_log_id, db, current_user)
 
     cache_params = {"window": window, "sensitivity": sensitivity}
-    cached = _get_cached(event_log_id, "drift", cache_params)
+    cached = _get_cached(event_log_id, "drift", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return DriftResponse(**cached)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
         result = await _run_in_thread(
@@ -1841,7 +1880,7 @@ async def get_drift(
             detail=f"Drift detection failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "drift", result, cache_params)
+    _set_cached(event_log_id, "drift", result, _filter_cache_params(filters, cache_params))
     return DriftResponse(**result)
 
 
@@ -1998,6 +2037,7 @@ async def cluster_log_dbscan(
     event_log_id: UUID,
     eps: float = Query(0.5, ge=0.0),
     min_samples: int = Query(5, ge=2),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -2009,11 +2049,11 @@ async def cluster_log_dbscan(
     """
     cache_params = {"eps": eps, "min_samples": min_samples}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "cluster_dbscan", cache_params)
+    cached = _get_cached(event_log_id, "cluster_dbscan", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return cached
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     try:
         result = await _run_in_thread(
             mining_engine.cluster_log_dbscan, df, eps=eps, min_samples=min_samples,
@@ -2021,52 +2061,54 @@ async def cluster_log_dbscan(
     except Exception as e:
         logger.error("DBSCAN clustering failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"DBSCAN clustering failed: {e}")
-    _set_cached(event_log_id, "cluster_dbscan", result, cache_params)
+    _set_cached(event_log_id, "cluster_dbscan", result, _filter_cache_params(filters, cache_params))
     return result
 
 
 @router.get("/discover-ilp/{event_log_id}")
 async def discover_ilp(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Discover a Petri net using ILP Miner. More precise than Inductive
     Miner on logs with complex concurrency; slower."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "discover_ilp")
+    cached = _get_cached(event_log_id, "discover_ilp", _filter_cache_params(filters))
     if cached is not None:
         return cached
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     try:
         result = await _run_in_thread(mining_engine.run_discovery_ilp, df)
     except Exception as e:
         logger.error("ILP discovery failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"ILP discovery failed: {e}")
-    _set_cached(event_log_id, "discover_ilp", result)
+    _set_cached(event_log_id, "discover_ilp", result, _filter_cache_params(filters))
     return result
 
 
 @router.get("/discover-correlation/{event_log_id}")
 async def discover_correlation(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Correlation-miner discovery for logs with unreliable case IDs."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "discover_correlation")
+    cached = _get_cached(event_log_id, "discover_correlation", _filter_cache_params(filters))
     if cached is not None:
         return cached
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     try:
         result = await _run_in_thread(mining_engine.run_correlation_mining, df)
     except Exception as e:
         logger.error("Correlation mining failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Correlation mining failed: {e}")
-    _set_cached(event_log_id, "discover_correlation", result)
+    _set_cached(event_log_id, "discover_correlation", result, _filter_cache_params(filters))
     return result
 
 
@@ -2366,23 +2408,25 @@ async def digital_twin(
 @router.get("/decision-rules/{event_log_id}")
 async def decision_rules(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Decision mining: tree-based rules for each branching point."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "decision_rules")
+    cached = _get_cached(event_log_id, "decision_rules", _filter_cache_params(filters))
     if cached is not None:
         return cached
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     result = await _run_in_thread(mining_engine.discover_decision_rules, df)
-    _set_cached(event_log_id, "decision_rules", result)
+    _set_cached(event_log_id, "decision_rules", result, _filter_cache_params(filters))
     return result
 
 
 @router.get("/decision-rules/{event_log_id}/dmn")
 async def decision_rules_dmn(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -2398,7 +2442,7 @@ async def decision_rules_dmn(
     await _assert_event_log_access(event_log_id, db, current_user)
 
     # Reuse cached decision-rules result if available
-    cached = _get_cached(event_log_id, "decision_rules")
+    cached = _get_cached(event_log_id, "decision_rules", _filter_cache_params(filters))
     if cached is not None:
         rules = cached
         # Fetch log name separately (cheap)
@@ -2406,10 +2450,10 @@ async def decision_rules_dmn(
         event_log = result.scalar_one_or_none()
         log_name = event_log.name if event_log else "Process"
     else:
-        event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+        event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
         log_name = event_log.name
         rules = await _run_in_thread(mining_engine.discover_decision_rules, df)
-        _set_cached(event_log_id, "decision_rules", rules)
+        _set_cached(event_log_id, "decision_rules", rules, _filter_cache_params(filters))
 
     xml_content = decision_rules_to_dmn(rules, log_name)
 
@@ -2427,34 +2471,36 @@ async def decision_rules_dmn(
 @router.get("/staff-assignment/{event_log_id}")
 async def staff_assignment(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Staff assignment mining: who does what, with confidence."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "staff_assignment")
+    cached = _get_cached(event_log_id, "staff_assignment", _filter_cache_params(filters))
     if cached is not None:
         return cached
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     result = await _run_in_thread(mining_engine.discover_staff_assignment, df)
-    _set_cached(event_log_id, "staff_assignment", result)
+    _set_cached(event_log_id, "staff_assignment", result, _filter_cache_params(filters))
     return result
 
 
 @router.get("/dcr-rules/{event_log_id}")
 async def dcr_rules(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """DCR graph discovery: conditions ('B requires A') and responses ('A obliges B')."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "dcr_rules")
+    cached = _get_cached(event_log_id, "dcr_rules", _filter_cache_params(filters))
     if cached is not None:
         return cached
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     result = await _run_in_thread(mining_engine.discover_dcr_rules, df)
-    _set_cached(event_log_id, "dcr_rules", result)
+    _set_cached(event_log_id, "dcr_rules", result, _filter_cache_params(filters))
     return result
 
 
@@ -2462,6 +2508,7 @@ async def dcr_rules(
 async def ltl_check(
     event_log_id: UUID,
     formula: str = Query(..., description="LTL-f formula as a string"),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -2476,7 +2523,7 @@ async def ltl_check(
     skeleton endpoint as a pre-check.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     try:
         result = await _run_in_thread(mining_engine.check_ltl, df, formula)
     except Exception as e:

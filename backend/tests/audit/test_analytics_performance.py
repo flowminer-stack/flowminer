@@ -297,7 +297,6 @@ async def test_activity_detail_non_ascii_names(audit):
         assert body["activity"] == act and body["frequency"] == exp["n_cases"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-210: an activity name containing '/' cannot be opened in activity detail (404)")
 async def test_activity_detail_name_with_slash(audit):
     df, exp = syn.non_ascii_log()
     lid = await audit.add_log(df, name="na.csv")

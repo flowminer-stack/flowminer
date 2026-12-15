@@ -23,15 +23,16 @@ from contextvars import ContextVar
 from uuid import UUID
 
 import pandas as pd
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Query, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import _user_can_access_project
 from app.models import EventLog, Project, User
 from app.schemas.mining import ProcessFilter
-from app.services.dashboard_metrics import case_variant_strings
-from app.services.ingestion import ACTIVITY_COL, CASE_COL, TIMESTAMP_COL
+from app.services.dashboard_metrics import ranked_variants
+from app.services.ingestion import ACTIVITY_COL, CASE_COL, RESOURCE_COL, TIMESTAMP_COL
 from app.services.mining_engine import mining_engine
 
 # Shared mining result cache (Redis-backed, with in-process fallback).
@@ -44,6 +45,10 @@ from app.services.infra.result_cache import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Detail of the 422 an analysis returns when the filters match no case. The
+# frontend matches on its start to show "no cases match" instead of an error.
+FILTERED_TO_ZERO_DETAIL = "No cases match the active filters. Remove or change a filter to see results."
 
 
 async def _run_in_thread(func, *args, **kwargs):
@@ -118,11 +123,20 @@ async def _assert_event_log_access(event_log_id: UUID, db: AsyncSession, user: U
     _current_user_ctx.set(user)
 
 
-async def _load_event_log_and_df(event_log_id: UUID, db: AsyncSession, user: User | None = None):
+async def _load_event_log_and_df(
+    event_log_id: UUID,
+    db: AsyncSession,
+    user: User | None = None,
+    filters: ProcessFilter | None = None,
+):
     """
     Fetch the EventLog record from the DB, verify the caller has access to
     its parent project, validate it has column mapping, and load the
     DataFrame using the mining engine.
+
+    With ``filters`` (from ``process_filter_query``), the frame holds only
+    the matching cases. Filters run after the privacy step, so they match
+    the redacted names the caller sees.
 
     Every mining endpoint funnels through this helper, so the authorization
     check applied here covers all 39 endpoints at once. The ``user``
@@ -223,29 +237,126 @@ async def _load_event_log_and_df(event_log_id: UUID, db: AsyncSession, user: Use
     except Exception as e:
         logger.warning("Privacy enforcement failed (continuing with raw data): %s", e)
 
+    if filters is not None and not df.empty:
+        try:
+            df = await _run_in_thread(_apply_filters, df, filters)
+        except (ValueError, KeyError, TypeError) as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid filters: {e}",
+            ) from e
+        if df.empty:
+            # Most analyses can't run on zero cases. Say why instead of
+            # failing with a 500 from deep inside the analysis.
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=FILTERED_TO_ZERO_DETAIL,
+            )
+
     return event_log, df
 
 
+def _time_bound(value: str, column: pd.Series) -> pd.Timestamp:
+    """Parse a filter bound so it compares with the timestamp column.
+
+    The UI sends bounds without an offset (``2024-01-10T00:00`` from the
+    datetime-local inputs, ``2024-01-10T00:00:00`` from the dashboard date
+    picker) while the loader stores UTC. Comparing a naive bound with an aware
+    column raises TypeError, which used to be swallowed so the filter did
+    nothing (A-002). A naive bound is read as UTC.
+    """
+    stamp = pd.Timestamp(value)
+    column_tz = getattr(column.dt, "tz", None) if pd.api.types.is_datetime64_any_dtype(column) else None
+    if column_tz is not None:
+        return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+    # A naive column holds UTC wall times (the loader converts aware input).
+    return stamp.tz_convert("UTC").tz_localize(None) if stamp.tzinfo is not None else stamp
+
+
+def _time_ordered(df: pd.DataFrame) -> pd.DataFrame:
+    """Rows in timestamp order, ties in frame order.
+
+    The loader's frame keeps file order for tied timestamps. A default
+    (quicksort) sort scrambles them, which flipped start and end activities
+    and variants for cases with simultaneous events (A-004, A-102).
+    """
+    return df.sort_values(TIMESTAMP_COL, kind="stable")
+
+
+def _keep_cases(df: pd.DataFrame, keep) -> pd.DataFrame:
+    return df[df[CASE_COL].isin(keep)]
+
+
+def _apply_time_filter(df: pd.DataFrame, filters: ProcessFilter) -> pd.DataFrame:
+    ts = df[TIMESTAMP_COL]
+    lo = _time_bound(filters.time_start, ts) if filters.time_start else None
+    hi = _time_bound(filters.time_end, ts) if filters.time_end else None
+    mode = filters.time_mode or "trim"
+    if mode == "trim":
+        mask = pd.Series(True, index=df.index)
+        if lo is not None:
+            mask &= ts >= lo
+        if hi is not None:
+            mask &= ts <= hi
+        return df[mask]
+
+    bounds = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+    first, last = bounds["min"], bounds["max"]
+    keep = pd.Series(True, index=bounds.index)
+    if mode == "intersecting":
+        if lo is not None:
+            keep &= last >= lo
+        if hi is not None:
+            keep &= first <= hi
+    elif mode == "started":
+        if lo is not None:
+            keep &= first >= lo
+        if hi is not None:
+            keep &= first <= hi
+    elif mode == "completed":
+        if lo is not None:
+            keep &= last >= lo
+        if hi is not None:
+            keep &= last <= hi
+    else:  # contained
+        if lo is not None:
+            keep &= first >= lo
+        if hi is not None:
+            keep &= last <= hi
+    return _keep_cases(df, keep[keep].index)
+
+
 def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFrame:
-    """Apply process-level filters to a DataFrame, returning a filtered copy."""
+    """Apply process-level filters to a DataFrame, returning a filtered copy.
+
+    Every condition must hold. Conditions keep or drop whole cases, except a
+    time range in ``trim`` mode, which drops events outside it.
+    """
     if filters is None:
         return df
 
     filtered = df
 
     # Timeframe filter
-    if filters.time_start:
-        try:
-            ts = pd.Timestamp(filters.time_start)
-            filtered = filtered[filtered[TIMESTAMP_COL] >= ts]
-        except Exception:
-            pass
-    if filters.time_end:
-        try:
-            ts = pd.Timestamp(filters.time_end)
-            filtered = filtered[filtered[TIMESTAMP_COL] <= ts]
-        except Exception:
-            pass
+    if filters.time_start or filters.time_end:
+        filtered = _apply_time_filter(filtered, filters)
+
+    # Explicit case ids
+    if filters.case_ids is not None:
+        wanted = {str(c) for c in filters.case_ids}
+        filtered = filtered[filtered[CASE_COL].astype(str).isin(wanted)]
+
+    # Filter expressions (the expression bar's chips), each one must match
+    if filters.expressions:
+        from app.services.filter_engine import _evaluate_filter
+
+        for expression in filters.expressions:
+            expression = expression.strip()
+            if not expression or filtered.empty:
+                continue
+            all_ids = set(filtered[CASE_COL].astype(str).unique())
+            matched, _warnings = _evaluate_filter(expression, filtered, all_ids)
+            filtered = filtered[filtered[CASE_COL].astype(str).isin(matched)]
 
     # Case duration filter
     if filters.duration_min is not None or filters.duration_max is not None:
@@ -257,41 +368,53 @@ def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFr
             keep = case_dur[case_dur >= filters.duration_min].index
         if filters.duration_max is not None:
             keep = keep.intersection(case_dur[case_dur <= filters.duration_max].index)
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        filtered = _keep_cases(filtered, keep)
 
     # Activity include (cases must contain ALL listed activities)
     if filters.activities_include:
         case_acts = filtered.groupby(CASE_COL)[ACTIVITY_COL].apply(set)
         required = set(filters.activities_include)
         keep = case_acts[case_acts.apply(lambda s: required.issubset(s))].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        filtered = _keep_cases(filtered, keep)
 
     # Activity exclude (cases containing ANY listed activity are removed)
     if filters.activities_exclude:
         excluded = set(filters.activities_exclude)
         case_acts = filtered.groupby(CASE_COL)[ACTIVITY_COL].apply(set)
         keep = case_acts[case_acts.apply(lambda s: s.isdisjoint(excluded))].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        filtered = _keep_cases(filtered, keep)
 
     # Start activity filter
     if filters.start_activities:
         starts = set(filters.start_activities)
-        first_act = filtered.sort_values(TIMESTAMP_COL).groupby(CASE_COL)[ACTIVITY_COL].first()
-        keep = first_act[first_act.isin(starts)].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        first_act = _time_ordered(filtered).groupby(CASE_COL)[ACTIVITY_COL].first()
+        filtered = _keep_cases(filtered, first_act[first_act.isin(starts)].index)
 
     # End activity filter
     if filters.end_activities:
         ends = set(filters.end_activities)
-        last_act = filtered.sort_values(TIMESTAMP_COL).groupby(CASE_COL)[ACTIVITY_COL].last()
-        keep = last_act[last_act.isin(ends)].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        last_act = _time_ordered(filtered).groupby(CASE_COL)[ACTIVITY_COL].last()
+        filtered = _keep_cases(filtered, last_act[last_act.isin(ends)].index)
+
+    # Resources: cases with at least one event by one of them
+    if filters.resources:
+        if RESOURCE_COL not in filtered.columns:
+            filtered = filtered.iloc[0:0]
+        else:
+            wanted = {str(r) for r in filters.resources}
+            matched = filtered.loc[filtered[RESOURCE_COL].astype(str).isin(wanted), CASE_COL].unique()
+            filtered = _keep_cases(filtered, matched)
 
     # Attribute filters
     if filters.attributes:
         for attr_filter in filters.attributes:
             col = attr_filter.column
             if col not in filtered.columns:
+                # A filter on a column the log doesn't have matches nothing
+                # (or, as an exclusion, removes nothing). Skipping it used to
+                # show the whole log under the chip.
+                if not attr_filter.exclude:
+                    filtered = filtered.iloc[0:0]
                 continue
             vals = set(attr_filter.values)
             # Vectorized membership instead of building a Python set per case:
@@ -303,13 +426,27 @@ def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFr
                 keep = pd.Index(filtered[CASE_COL].unique()).difference(matched)
             else:                    # keep cases with a matching value
                 keep = matched
-            filtered = filtered[filtered[CASE_COL].isin(keep)]
+            filtered = _keep_cases(filtered, keep)
+
+    # Numeric attribute ranges: cases with at least one event inside [min, max]
+    if filters.attribute_ranges:
+        for rng in filters.attribute_ranges:
+            if rng.column not in filtered.columns:
+                filtered = filtered.iloc[0:0]
+                continue
+            values = pd.to_numeric(filtered[rng.column], errors="coerce")
+            mask = values.notna()
+            if rng.min is not None:
+                mask &= values >= rng.min
+            if rng.max is not None:
+                mask &= values <= rng.max
+            filtered = _keep_cases(filtered, filtered.loc[mask, CASE_COL].unique())
 
     # Edge-based filters: walk each case's activity sequence in time order
     # and build a set of consecutive (prev, current) pairs. Required edges
     # must ALL be present; forbidden edges must NOT appear.
     if filters.required_edges or filters.forbidden_edges:
-        ordered = filtered.sort_values(TIMESTAMP_COL)
+        ordered = _time_ordered(filtered)
         case_pairs: dict = {}
         for case_id, group in ordered.groupby(CASE_COL, sort=False):
             acts = group[ACTIVITY_COL].tolist()
@@ -329,20 +466,66 @@ def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFr
             return True
 
         keep_ids = [cid for cid, p in case_pairs.items() if case_passes(p)]
-        filtered = filtered[filtered[CASE_COL].isin(keep_ids)]
+        filtered = _keep_cases(filtered, keep_ids)
 
-    # Variant filter. Runs last so variant indices rank the variants of the
-    # data every other filter left, which is what the dashboard variants
-    # widget lists. case_variant_strings is the one definition of that
-    # ranking: value_counts() order, ties as pandas orders them.
+    # Variant filters. They run last so variant indices rank the variants of
+    # the data every other filter left, which is what the dashboard variants
+    # widget lists. ranked_variants is the one definition of that ranking.
+    if filters.variant_paths is not None:
+        case_variants, rows = ranked_variants(filtered)
+        wanted_paths = {tuple(str(a) for a in path) for path in filters.variant_paths}
+        selected = {variant for variant, _count, acts in rows if acts in wanted_paths}
+        filtered = _keep_cases(filtered, case_variants[case_variants.isin(selected)].index)
+
     if filters.variants is not None:
-        case_variants = case_variant_strings(filtered)
-        variant_list = case_variants.value_counts().index.tolist()
-        selected_variant_strings = {variant_list[i] for i in filters.variants if i < len(variant_list)}
-        keep = case_variants[case_variants.isin(selected_variant_strings)].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
+        case_variants, rows = ranked_variants(filtered)
+        selected = {rows[i][0] for i in filters.variants if 0 <= i < len(rows)}
+        filtered = _keep_cases(filtered, case_variants[case_variants.isin(selected)].index)
 
     return filtered
+
+
+def _filter_cache_params(filters: ProcessFilter | None, params: dict | None = None) -> dict | None:
+    """Cache params for an analysis, with the active filter folded in.
+
+    An unfiltered call keeps the exact key it had before filters existed, so
+    the existing cache entries stay valid.
+    """
+    if filters is None:
+        return params
+    filter_dict = filters.model_dump(exclude_none=True)
+    if not filter_dict:
+        return params
+    return {**(params or {}), "filters": filter_dict}
+
+
+def process_filter_query(
+    filters: str | None = Query(
+        default=None,
+        description=(
+            "Optional ProcessFilter as JSON (the same object POST /mining/discover takes in "
+            "its filters field). The analysis runs on the matching cases only."
+        ),
+    ),
+) -> ProcessFilter | None:
+    """FastAPI dependency: the ``filters`` query parameter as a ProcessFilter.
+
+    This is how GET analysis endpoints accept the same filter the process map
+    and dashboards apply. Pass the result to ``_load_event_log_and_df`` and to
+    ``_filter_cache_params``.
+    """
+    if filters is None or filters.strip() in ("", "{}", "null"):
+        return None
+    try:
+        parsed = ProcessFilter.model_validate_json(filters)
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid filters: {e.errors(include_url=False, include_input=False)}",
+        ) from e
+    if not parsed.model_dump(exclude_none=True):
+        return None
+    return parsed
 
 
 def _build_log_context(

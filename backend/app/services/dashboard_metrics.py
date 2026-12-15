@@ -34,6 +34,7 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 
+from app.services.variant_analysis import variant_rank_key
 from app.services.ingestion import (
     ACTIVITY_COL,
     CASE_COL,
@@ -263,14 +264,13 @@ def _days_out(days: float):
 def _ordered_case_blocks(df: pd.DataFrame):
     """Events grouped per case, each case's events in timestamp order.
 
-    Rows are first ordered with ``df.sort_values(TIMESTAMP_COL)`` and then
-    stably grouped by case id (sorted), so the order of tied timestamps is the
-    one the variant filter has always used.
+    Both steps are stable sorts, so events that share a timestamp keep the
+    frame's order, which is the file order the loader keeps (A-004).
 
     Returns ``(case_ids, activities, block_starts)``: ``case_ids[i]`` owns
     ``activities[block_starts[i]:block_starts[i + 1]]``.
     """
-    ordered = df.sort_values(TIMESTAMP_COL)
+    ordered = df.sort_values(TIMESTAMP_COL, kind="stable")
     codes, uniques = pd.factorize(ordered[CASE_COL], sort=True)
     order = np.argsort(codes, kind="stable")
     acts = ordered[ACTIVITY_COL].to_numpy(dtype=object)[order]
@@ -280,15 +280,39 @@ def _ordered_case_blocks(df: pd.DataFrame):
 
 
 def case_variant_strings(df: pd.DataFrame) -> pd.Series:
-    """Activity sequence of every case joined with ``' → '``, indexed by case id.
-
-    ``_apply_filters`` ranks variants with ``value_counts()`` on this Series
-    and the ``variants`` widget uses the same ranking, so a widget's variant
-    index can be fed back into ``ProcessFilter.variants``.
-    """
+    """Activity sequence of every case joined with ``' → '``, indexed by case id."""
     if df.empty:
         return pd.Series([], dtype=object, index=pd.Index([], name=CASE_COL), name=ACTIVITY_COL)
     return _join_blocks(*_ordered_case_blocks(df))
+
+
+def ranked_variants(df: pd.DataFrame) -> tuple[pd.Series, list[tuple[str, int, tuple[str, ...]]]]:
+    """Every case's variant string, and the variants in rank order.
+
+    The rank is the one ``GET /mining/variants`` uses (``variant_rank_key``):
+    most cases first, ties broken by the activity sequence. ``_apply_filters``
+    reads ``ProcessFilter.variants`` indices against this list and the
+    ``variants`` widget numbers its items with it, so an index means the same
+    path on every surface (A-006).
+
+    Returns ``(case_variants, rows)`` where each row is
+    ``(variant string, case count, activity tuple)``.
+    """
+    if df.empty:
+        return case_variant_strings(df), []
+    case_ids, acts, starts = _ordered_case_blocks(df)
+    variants = _join_blocks(case_ids, acts, starts)
+    counts = variants.value_counts()
+    # First case of each distinct variant gives its activity list without
+    # splitting the joined string (activity names may contain the separator).
+    firsts = pd.Series(variants.to_numpy()).drop_duplicates()
+    bounds = np.r_[starts, len(acts)]
+    rows = [
+        (v, int(counts[v]), tuple(str(a) for a in acts[bounds[i]:bounds[i + 1]]))
+        for i, v in firsts.items()
+    ]
+    rows.sort(key=lambda r: variant_rank_key(r[2], r[1]))
+    return variants, rows
 
 
 def _join_blocks(case_ids, acts: np.ndarray, starts: np.ndarray) -> pd.Series:
@@ -726,33 +750,17 @@ def _variants(log: _Log, p: dict) -> dict:
     out = {"total_cases": log.n_cases, "total_variants": 0, "items": []}
     if log.n_cases == 0:
         return out
-    case_ids, acts, starts = _ordered_case_blocks(log.df)
-    variants = _join_blocks(case_ids, acts, starts)
-    counts = variants.value_counts()
-    out["total_variants"] = int(len(counts))
-
-    top = counts.iloc[: p["limit"]]
-    # One representative case per top variant gives its activity list without
-    # splitting the joined string (activity names may contain the separator).
-    wanted = set(top.index)
-    position: dict = {}
-    values = variants.to_numpy()
-    for i, v in enumerate(values):
-        if v in wanted and v not in position:
-            position[v] = i
-            if len(position) == len(wanted):
-                break
-    bounds = np.r_[starts, len(acts)]
-    items = []
-    for index, (variant, count) in enumerate(top.items()):
-        i = position[variant]
-        items.append({
+    _case_variants, rows = ranked_variants(log.df)
+    out["total_variants"] = len(rows)
+    out["items"] = [
+        {
             "index": index,
-            "activities": [str(a) for a in acts[bounds[i]:bounds[i + 1]]],
-            "count": int(count),
-            "share": int(count) / log.n_cases,
-        })
-    out["items"] = items
+            "activities": list(activities),
+            "count": count,
+            "share": count / log.n_cases,
+        }
+        for index, (_variant, count, activities) in enumerate(rows[: p["limit"]])
+    ]
     return out
 
 
