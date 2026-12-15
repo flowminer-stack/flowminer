@@ -1,76 +1,48 @@
-# FlowMiner MCP server — Claude Desktop setup
+# FlowMiner MCP server: Claude Desktop setup
 
-FlowMiner ships a Model Context Protocol server (`flowminer-mcp`) that
-lets Claude Desktop, Cursor, Zed, or any other MCP-aware client query
-your FlowMiner installation directly. You can ask *"what are the top
-bottlenecks in the HR onboarding log?"* from inside Claude Desktop and
-get a grounded answer without ever opening the web UI.
+FlowMiner ships a Model Context Protocol (MCP) server, so Claude Desktop,
+Cursor, Zed or any other MCP client can query your FlowMiner installation
+directly. Ask *"what are the top bottlenecks in the HR onboarding log?"* in
+Claude Desktop and it answers with FlowMiner's real numbers, without you
+opening the web UI.
 
 ## What it exposes
 
-Nine tools, all backed by the same mining engine the web UI uses:
+Twelve read-only tools, backed by the same code and access checks as the web
+UI:
 
-| Tool | What it does |
+| Tool | What it returns |
 |---|---|
-| `list_event_logs` | Returns every log the user can see (id, name, project). |
-| `get_log_summary` | Headline stats — cases, events, activities, date range, avg duration. |
-| `get_bottlenecks` | Activities with the longest average duration. |
-| `get_variants` | Most common execution paths ranked by case count. |
-| `get_rework` | Per-activity rework rates and total rework cases. |
-| `get_conformance` | Fitness + precision + deviations against an inductive model. |
-| `get_dfg` | Directly-follows graph as a list of edges. |
-| `get_insights` | Full automated plain-language insights (same set the web UI shows). |
-| `ask_natural_language` | Open-ended question → delegates to FlowMiner's chat endpoint for a narrated answer. |
+| `list_event_logs` | Logs the user can open (id, name, project, type, cases, events). |
+| `get_log_summary` | Cases, events, activities, case durations, first and last event, start and end activities. |
+| `get_kpis` | Cycle time, throughput vs the previous period, SLA breach rate, rework rate, cost, health score. |
+| `get_bottlenecks` | Activities ranked by waiting time, with average, median and p95 in seconds. |
+| `get_variants` | The most common paths, with case counts and share of cases. |
+| `get_rework` | Activities repeated within a case, and the share of cases with rework. |
+| `get_conformance` | Token-replay fitness and precision, and which model the log was checked against. |
+| `get_dfg` | The directly-follows graph: activities and the transitions between them. |
+| `get_insights` | The automated findings the web UI shows. |
+| `list_dashboards` | Dashboards the user can open. |
+| `get_dashboard` | Every widget on a dashboard, computed with the dashboard's saved filters. |
+| `ask_natural_language` | An open question answered by FlowMiner's AI assistant for one log. Needs an LLM provider configured in FlowMiner. |
 
-Every tool call respects the user's project permissions — the MCP
-server can only see logs the configured user can see in the web UI.
+None of the tools change any data.
 
-## Running the server
+## Set it up with Claude Desktop
 
-### Option A — alongside an existing FlowMiner backend container
+The server runs inside the backend container and talks to its database.
+Claude Desktop starts it with `docker exec`.
 
-The simplest setup. The MCP server lives in the same container as the
-FastAPI backend and talks to the same database. Claude Desktop
-launches it over stdio via `docker exec`.
+1. Pick the FlowMiner user the server should act as. It only returns what that
+   user can see in the web UI. The user must exist and be active.
 
-1. Pick a FlowMiner user whose logs you want to expose. The MCP
-   server will act on behalf of that user and only return logs they
-   can access.
+2. Find the backend container's name. With the standard `docker compose`
+   setup it is `flowminer-backend-1`; check with `docker ps`.
 
-2. Add a stanza to Claude Desktop's config file. On macOS the file
-   lives at `~/Library/Application Support/Claude/claude_desktop_config.json`.
-   On Windows it's `%APPDATA%\Claude\claude_desktop_config.json`. On
-   Linux: `~/.config/Claude/claude_desktop_config.json`.
-
-   ```json
-   {
-     "mcpServers": {
-       "flowminer": {
-         "command": "docker",
-         "args": [
-           "exec",
-           "-i",
-           "processmining-backend-1",
-           "python3",
-           "-m",
-           "app.mcp.server"
-         ],
-         "env": {
-           "FLOWMINER_MCP_USER_EMAIL": "admin@flowminer.io"
-         }
-       }
-     }
-   }
-   ```
-
-   The `-i` on `docker exec` is important — MCP is a stdio protocol
-   and without interactive mode Claude won't be able to write to the
-   server's stdin.
-
-3. **Important:** the `env` block in Claude's config is passed to
-   `docker exec`, not to the container process. To make it reach the
-   Python code, add `-e FLOWMINER_MCP_USER_EMAIL=admin@flowminer.io`
-   to the `args` list instead:
+3. Add this to Claude Desktop's config file. On macOS it is
+   `~/Library/Application Support/Claude/claude_desktop_config.json`, on
+   Windows `%APPDATA%\Claude\claude_desktop_config.json`, on Linux
+   `~/.config/Claude/claude_desktop_config.json`.
 
    ```json
    {
@@ -81,9 +53,9 @@ launches it over stdio via `docker exec`.
            "exec",
            "-i",
            "-e",
-           "FLOWMINER_MCP_USER_EMAIL=admin@flowminer.io",
-           "processmining-backend-1",
-           "python3",
+           "FLOWMINER_MCP_USER_EMAIL=you@example.com",
+           "flowminer-backend-1",
+           "python",
            "-m",
            "app.mcp.server"
          ]
@@ -92,87 +64,61 @@ launches it over stdio via `docker exec`.
    }
    ```
 
-4. Restart Claude Desktop. The **flowminer** entry should appear in
-   the MCP server list (click the hammer icon next to the message
-   box). All nine tools should be listed.
+   Use `-i` and not `-it`. MCP talks JSON over stdin and stdout, and a TTY
+   (`-t`) corrupts that stream. Pass the email with `-e` as shown: an `env`
+   block in the Claude config sets the variable for the `docker` command on
+   your machine, not for the process inside the container.
 
-### Option B — standalone
+4. Restart Claude Desktop. **flowminer** should appear in its list of MCP
+   servers with twelve tools.
 
-If you're running FlowMiner on a different machine from Claude, or
-you want to ship `flowminer-mcp` to your laptop as a lightweight
-process without launching the full stack, install the backend as a
-package and run `python3 -m app.mcp.server` directly. You'll need
-the same environment variables the main backend reads
-(`DATABASE_URL`, `REDIS_URL`, `FLOWMINER_ENCRYPTION_KEY`, plus the
-`FLOWMINER_MCP_USER_EMAIL`). This mode is mostly useful for CI or
-embedding the MCP server into a bigger agent deployment; for day-to-
-day use from Claude Desktop, option A is simpler.
+The same command works for any MCP client that launches stdio servers.
+
+### Running it outside Docker
+
+Any machine with the backend's Python environment can run
+`python -m app.mcp.server` from the `backend/` directory, given the same
+database settings the backend uses (`DATABASE_URL`, `SYNC_DATABASE_URL`,
+`FLOWMINER_ENCRYPTION_KEY`, ...) plus `FLOWMINER_MCP_USER_EMAIL`.
 
 ## Example prompts
 
-Once the server is wired up, you can ask Claude things like:
-
 > *"List the event logs FlowMiner knows about."*
-> *"Summarise the `container_logistics.json — Forklift (flattened)` log."*
-> *"What are the top three bottlenecks for the HR onboarding log? Tell me which are real process issues versus inventory dwell."*
-> *"Ask FlowMiner for a plain-English analysis of the biggest rework hotspots in the latest running-example upload."*
-
-Claude will call the appropriate tools, get real numeric data back,
-and ground its answer in that data. If you ask something open-ended
-it will fall back to `ask_natural_language` which delegates to the
-same narration pipeline the web UI uses (enriched context +
-grounding rules).
+> *"How healthy is the sepsis log? Use a 3-day SLA."*
+> *"What are the top three bottlenecks in the HR onboarding log, and how long do cases wait there?"*
+> *"Show me the numbers on my Ops dashboard."*
 
 ## Troubleshooting
 
-**"Server disconnected immediately" in Claude Desktop logs.** Check
-that `FLOWMINER_MCP_USER_EMAIL` is set and points to a real user. The
-server refuses to start without it (deliberate — we don't want to
-silently expose all data).
-
-**"User not found" at startup.** Double-check the email matches
-exactly (case-sensitive, no trailing whitespace). List users:
+**Claude Desktop says the server disconnected right away.** Run the command
+yourself to see the error:
 
 ```bash
-docker exec processmining-db-1 psql -U flowminer -d flowminer \
-  -c "select email, role from users order by created_at"
+docker exec -i -e FLOWMINER_MCP_USER_EMAIL=you@example.com \
+  flowminer-backend-1 python -m app.mcp.server < /dev/null
 ```
 
-**Tools list is empty in Claude.** Make sure you ran `docker compose
-build backend` after pulling the MCP code — the `mcp` package is
-listed in `requirements.txt` and must be baked into the image for the
-server to import. Or install it live:
+It stops with a clear message when `FLOWMINER_MCP_USER_EMAIL` is missing, the
+user doesn't exist, or the user is deactivated.
+
+**"User not found".** The email must match exactly. List users with:
 
 ```bash
-docker exec processmining-backend-1 pip install mcp
+docker exec flowminer-backend-1 python -m app.cli user list
 ```
 
-**Slow responses.** The MCP server re-uses the same mining engine the
-REST API uses, so any log that's slow in the web UI will also be slow
-over MCP. Cache your improvement report by visiting the OCPM page
-once first — many MCP tools pick up the cached result for free.
+**"No such container".** Use the name `docker ps` shows for the backend.
+
+**Slow answers on large logs.** Each call computes its result fresh, the same
+way the web UI does on a first visit, so a log that is slow in the web UI is
+slow over MCP too.
 
 ## Security notes
 
-- The MCP server is designed to run as a subprocess of a trusted
-  client on the same host (the standard MCP stdio model). Exposing
-  it over the network would require wrapping it in an HTTPS gateway
-  with its own authentication — out of scope for v1.
-- Tool calls are authorised against the **single** user named by
-  `FLOWMINER_MCP_USER_EMAIL`. The server cannot impersonate any
-  other user. To serve multiple users, run multiple server instances
-  (one per user) or wait for a future version that accepts a
-  per-request bearer token.
-- Every tool call is logged to stderr with the tool name and user
-  email. Redirect stderr to a file if you want an audit trail:
-  `2>> /var/log/flowminer-mcp.log`.
-
-## What's next
-
-v2 plans (tracked in `phases.md`):
-
-- HTTP+SSE mode for remote MCP deployment.
-- Per-request auth via bearer token so one running server can serve
-  many users.
-- Write-back tools (apply filters, tag cases, save dashboards) once
-  the intra-app write-back surface lands in Phase 6.
+- The server is meant to run as a subprocess of a trusted client on the same
+  host (the standard MCP stdio model). Don't expose it over the network.
+- Every call runs as the single user named by `FLOWMINER_MCP_USER_EMAIL` and
+  uses the same access checks as the REST API. To serve several users, run one
+  server per user.
+- Each tool call is logged to the server's stderr with the tool name, the
+  user's email and the arguments.

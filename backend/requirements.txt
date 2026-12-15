@@ -86,7 +86,11 @@ anthropic
 # Anthropic's Model Context Protocol SDK — backs the optional
 # ``flowminer-mcp`` server in app/mcp/ which exposes the mining
 # endpoints as MCP tools for Claude Desktop, Cursor, Zed, etc.
-mcp
+# PINNED to the 2.x API. app/mcp/server.py passes its handlers to
+# Server(on_list_tools=..., on_call_tool=...), which is how 2.x works; the
+# unpinned requirement drifted from 1.x to 2.x and the server crashed on
+# startup because the 1.x decorators were gone.
+mcp>=2.3,<3
 # Backs the operator CLI at app/cli.py (``python -m app.cli``) —
 # tiny click-based framework for the user-management subcommands.
 typer>=0.12,<0.16
