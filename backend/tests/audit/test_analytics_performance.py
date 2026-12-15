@@ -7,9 +7,11 @@ from the answers planted by the generators, never from FlowMiner code.
 Tests marked xfail(strict=True) document a wrong result. Their reason starts
 with the finding id in docs/audits/2026-12-15/analytics-scorecard.md.
 
-Note on "duration": the bottleneck, activity-detail and queue endpoints
-measure an activity's duration as the gap from that event to the next event
-in the same case. The running-example test below pins that meaning down.
+Note on "duration": the bottleneck and activity-detail endpoints measure an
+activity's duration as the gap from the previous event in the same case to
+that activity (with one timestamp per event, the wait plus the work that ends
+with it). They used to charge the gap to the activity before it (A-202). The
+running-example test below pins the meaning down.
 """
 
 from __future__ import annotations
@@ -28,11 +30,11 @@ from tests.audit.ground_truth import synthetic as syn
 pytestmark = pytest.mark.asyncio
 
 
-def _gap_after(df: pd.DataFrame) -> dict[str, list[float]]:
-    """Seconds from each event to the next one in its case, keyed by the earlier activity."""
+def _gap_before(df: pd.DataFrame) -> dict[str, list[float]]:
+    """Seconds from the previous event in the case to each event, keyed by the later activity."""
     out: dict[str, list[float]] = {}
-    for (a, _b), secs in ref.edge_durations(df).items():
-        out.setdefault(a, []).extend(secs)
+    for (_a, b), secs in ref.edge_durations(df).items():
+        out.setdefault(b, []).extend(secs)
     return out
 
 
@@ -174,25 +176,28 @@ async def test_timeline_is_time_ordered_with_previous_activity(audit):
 # ─── bottlenecks and queue mining ────────────────────────────────────────────
 
 
-async def test_bottleneck_duration_is_gap_to_next_event(audit):
-    """Pins down what avg_duration means: seconds from the activity to the next event.
+async def test_bottleneck_duration_is_gap_from_previous_event(audit):
+    """Pins down what avg_duration means: seconds from the previous event to the activity.
 
-    On the running example "decide" averages 244,933 s (2.8 days): the mean
-    gap from each of its 9 occurrences to whatever comes next (pay
-    compensation, reinitiate request or reject request). The page labels
-    this "Activity Duration".
+    Until wave 2 this was the gap from the activity to the next event, which
+    blamed the activity before a wait (A-202): "decide" averaged 244,933 s,
+    the time until pay compensation, reinitiate or reject happened. Now each
+    activity owns the gap that ends with it, so "decide" averages the time
+    from the checks before it, and "register request", which only ever starts
+    a case, has no previous event and is not listed.
     """
     lid = await audit.add_running_example()
-    gaps = _gap_after(running_example_df())
+    gaps = _gap_before(running_example_df())
     body = await audit.get(f"/mining/bottlenecks/{lid}")
     got = {b["activity"]: b for b in body["bottlenecks"]}
-    assert got["decide"]["avg_duration"] == pytest.approx(244933.333, abs=0.01)
     for act, secs in gaps.items():
         assert got[act]["avg_duration"] == pytest.approx(np.mean(secs))
         assert got[act]["median_duration"] == pytest.approx(np.median(secs))
+        assert got[act]["p95_duration"] == pytest.approx(np.percentile(secs, 95))
+        assert got[act]["max_duration"] == pytest.approx(max(secs))
         assert got[act]["frequency"] == len(secs)
-    # The two end activities never have a next event, so they are not listed.
-    assert set(got) == set(gaps) and "pay compensation" not in got
+    assert set(got) == set(gaps) and "register request" not in got
+    assert {"pay compensation", "reject request"} <= set(got)
     waits = {(w["source"], w["target"]): w for w in body["waiting_times"]}
     for edge, secs in ref.edge_durations(running_example_df()).items():
         assert waits[edge]["avg_waiting"] == pytest.approx(np.mean(secs))
@@ -208,7 +213,6 @@ async def test_bottleneck_waiting_time_finds_planted_edge(audit):
     assert top["avg_waiting"] == exp["slowest_edge_seconds"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-202: bottleneck charges the B->C wait to B, the activity before the gap, not C")
 async def test_bottleneck_activity_is_the_one_that_waits(audit):
     df, exp = syn.bottleneck_log()
     lid = await audit.add_log(df, name="bn.csv")
@@ -276,7 +280,7 @@ async def test_activity_detail_running_example(audit):
     df = running_example_df()
     body = await audit.get(f"/mining/activity-detail/{lid}/decide")
     assert body["frequency"] == 9 and body["case_count"] == 6
-    assert body["avg_duration"] == pytest.approx(np.mean(_gap_after(df)["decide"]))
+    assert body["avg_duration"] == pytest.approx(np.mean(_gap_before(df)["decide"]))
     dfg = ref.dfg(df)
     assert {s["activity"]: s["frequency"] for s in body["successors"]} == {
         b: n for (a, b), n in dfg.items() if a == "decide"}

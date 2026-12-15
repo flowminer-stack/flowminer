@@ -10,23 +10,37 @@ from pydantic import BaseModel, Field
 
 class Bottleneck(BaseModel):
     activity: str = Field(..., description="Activity name")
-    avg_duration: float = Field(..., description="Average duration in seconds")
-    median_duration: float = Field(..., description="Median duration in seconds")
-    frequency: int = Field(..., description="Number of occurrences")
+    avg_duration: float = Field(
+        ...,
+        description=(
+            "Average seconds from the previous event in the same case to this activity "
+            "(waiting plus work when the log has one timestamp per event)"
+        ),
+    )
+    median_duration: float = Field(..., description="Median of the same gaps, in seconds")
+    p95_duration: float | None = Field(default=None, description="95th percentile of the same gaps, in seconds")
+    max_duration: float | None = Field(default=None, description="Longest of the same gaps, in seconds")
+    frequency: int = Field(
+        ..., description="Number of measured gaps (occurrences that follow another event in the case)"
+    )
     is_bottleneck: bool = Field(
         ..., description="Whether this activity is classified as a bottleneck"
     )
     severity: str = Field(
         ..., description="Bottleneck severity: low, medium, high, critical"
     )
+    too_few_events: bool = Field(
+        default=False,
+        description="True when the activity has fewer gaps than min_events_to_rate, so it is not rated",
+    )
 
 
 class WaitingTime(BaseModel):
     source: str = Field(..., description="Source activity")
     target: str = Field(..., description="Target activity")
-    avg_waiting: float = Field(..., description="Average waiting time in seconds")
-    median_waiting: float = Field(..., description="Median waiting time in seconds")
-    max_waiting: float = Field(..., description="Maximum waiting time in seconds")
+    avg_waiting: float = Field(..., description="Average seconds from the source event to the next event, the target")
+    median_waiting: float = Field(..., description="Median of the same gaps, in seconds")
+    max_waiting: float = Field(..., description="Longest of the same gaps, in seconds")
     frequency: int = Field(..., description="Number of transitions observed")
 
 
@@ -43,6 +57,9 @@ class BottleneckResponse(BaseModel):
     bottlenecks: list[Bottleneck]
     waiting_times: list[WaitingTime]
     dbsm_scores: list[DBSMScore] = Field(default_factory=list)
+    min_events_to_rate: int | None = Field(
+        default=None, description="Activities with fewer gaps than this are listed but not rated"
+    )
 
 
 # --- Performance DFG ---

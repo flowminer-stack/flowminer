@@ -152,8 +152,12 @@ export default function ActivityDetailModal({
           <div>
             <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
               <Clock size={13} />
-              Duration
+              Time from the previous step
             </h3>
+            <p className="-mt-2 mb-3 text-[11px] text-fg-faint">
+              From the previous event in the case to this activity: the wait for it plus the work on it.
+              {data.avg_duration == null && ' This activity only starts cases, so there is no previous step.'}
+            </p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <StatPill label="Avg" value={data.avg_duration == null ? '—' : formatDuration(data.avg_duration)} icon={Clock} />
               <StatPill label="Median" value={data.median_duration == null ? '—' : formatDuration(data.median_duration)} icon={Clock} />
@@ -166,7 +170,7 @@ export default function ActivityDetailModal({
           {histogramData.length > 0 && (
             <div>
               <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-                Duration Distribution
+                Distribution of the time from the previous step
               </h3>
               <div className="h-40">
                 <ResponsiveContainer width="100%" height="100%">

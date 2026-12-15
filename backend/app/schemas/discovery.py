@@ -332,6 +332,9 @@ class ActivityDetailResponse(BaseModel):
     activity: str
     frequency: int
     case_count: int  # how many unique cases contain this activity
+    # Durations: seconds from the previous event in the same case to this
+    # activity (the same measure as GET /mining/bottlenecks). None when the
+    # activity only ever starts a case.
     avg_duration: float | None
     median_duration: float | None
     min_duration: float | None

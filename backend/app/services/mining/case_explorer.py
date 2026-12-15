@@ -268,9 +268,10 @@ def get_activity_detail(engine, df: pd.DataFrame, activity_name: str) -> dict:
     """
     Return detailed statistics for a single activity.
 
-    Computes duration (time to next event in same case), a 10-bin histogram,
-    resource distribution, predecessor/successor frequencies from the DFG,
-    and start/end flags.
+    Computes duration (time from the previous event in the same case to this
+    activity, as the bottleneck analysis does), a 10-bin histogram, resource
+    distribution, predecessor/successor frequencies from the DFG, and
+    start/end flags.
 
     Returns:
         dict compatible with ActivityDetailResponse, or raises ValueError if
@@ -351,8 +352,11 @@ def get_activity_detail(engine, df: pd.DataFrame, activity_name: str) -> dict:
         n_labels = len(labels)
 
         out_mask = (cur == a_idx) & (~is_last)
+        if a_idx >= 0:
+            # The gap from the previous event ends at this activity.
+            into = _t.duration_secs[nxt == a_idx]
+            _fill_duration_stats(into[np.isfinite(into)])
         if a_idx >= 0 and out_mask.any():
-            _fill_duration_stats(_t.duration_secs[out_mask][np.isfinite(_t.duration_secs[out_mask])])
             succ_codes = nxt[out_mask]
             succ_codes = succ_codes[succ_codes >= 0]
             if succ_codes.size:
@@ -388,9 +392,9 @@ def get_activity_detail(engine, df: pd.DataFrame, activity_name: str) -> dict:
     else:
         # FALLBACK (Rust accel unavailable) — pandas durations + a single DFG
         # discovery + one start/end scan (still avoids the old double call).
-        sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
-        sorted_df["_next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
-        sorted_df["_duration"] = (sorted_df["_next_ts"] - sorted_df[TIMESTAMP_COL]).dt.total_seconds()
+        sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable").copy()
+        sorted_df["_prev_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(1)
+        sorted_df["_duration"] = (sorted_df[TIMESTAMP_COL] - sorted_df["_prev_ts"]).dt.total_seconds()
         _fill_duration_stats(
             sorted_df.loc[sorted_df[ACTIVITY_COL] == activity_name, "_duration"].dropna().to_numpy()
         )

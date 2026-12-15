@@ -170,10 +170,10 @@ TOOLS: list[types.Tool] = [
     ),
     _tool(
         "get_bottlenecks",
-        "Where time goes. 'activities': each activity's time until the next event in the same case (the time a "
-        "case spends at or after that step before moving on, NOT the wait before it), average/median/p95, with "
-        "FlowMiner's severity ranking. For the last activity of a case there is no next event, so it is not "
-        "counted. 'slowest_transitions': average time between two consecutive activities (source -> target), "
+        "Where time goes. 'activities': each activity's time since the previous event in the same case (the wait "
+        "for that step plus the work on it, since events carry one timestamp), average/median/p95, with "
+        "FlowMiner's severity ranking. An activity that only starts cases has no previous event, so it is not "
+        "listed. 'slowest_transitions': average time between two consecutive activities (source -> target), "
         "slowest first; use it for 'where do cases wait'.",
         {"event_log_id": _LOG_ID, "top_n": _TOP_N, "filters": _FILTERS},
         ["event_log_id"],
@@ -867,7 +867,7 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
         }
         for w in waits[:top_n]
     ]
-    notes = ["Times are measured from an activity to the next event in the same case."]
+    notes = ["Activity times are measured from the previous event in the same case to the activity."]
     rare = [a["activity"] for a in acts if (a["events"] or 0) < 5]
     if rare:
         notes.append(f"Based on fewer than 5 events, so weak evidence: {rare[:5]}.")
@@ -1327,7 +1327,7 @@ def _widget_data_for_chat(data: Any) -> Any:
     items = data.get("items")
     if isinstance(items, list) and items and isinstance(items[0], dict) and "avg_duration" in items[0]:
         data["items"] = [{**i, "avg_human": _human(i.get("avg_duration"))} for i in items]
-        data["items_note"] = "avg_duration is seconds from the activity to the next event in the same case"
+        data["items_note"] = "avg_duration is seconds from the previous event in the same case to the activity"
     return data
 
 

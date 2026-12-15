@@ -584,7 +584,7 @@ async def generate_report(
   <thead>
     <tr>
       <th>Activity</th>
-      <th style="text-align:center">Avg Duration</th>
+      <th style="text-align:center">Avg Time From Previous Step</th>
       <th style="text-align:center">Frequency</th>
       <th style="text-align:center">Severity</th>
     </tr>

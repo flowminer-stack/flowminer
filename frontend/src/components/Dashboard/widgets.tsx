@@ -479,47 +479,69 @@ function BottlenecksWidget({ widget, resolved }: { widget: WidgetConfig; resolve
   return (
     <DataGate state={state} skeleton="rows" isEmpty={(d) => d.items.length === 0} emptyTitle="No bottlenecks found">
       {(d, env) => (
-        <ScrollArea className="px-2 pb-2">
-          <table className="w-full table-fixed text-[12px]">
-            <thead>
-              <tr className="border-b border-line">
-                <Th>Activity</Th>
-                <Th right>Avg wait</Th>
-                <Th right>Events</Th>
-                <Th right>Severity</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.items.map((b) => {
-                const go = drill
-                  ? () => drill({ eventLogId: env.event_log_id, filters: { activities_include: [b.activity] } })
-                  : undefined;
-                const p = rowProps(go, `${b.activity}${go ? `\n${DRILL_HINT} activity` : ''}`);
-                return (
-                  <tr key={b.activity} {...p} className={clsx('border-b border-line/60', p.className)}>
-                    <td className="truncate px-2 py-1.5 font-medium text-fg-secondary">{b.activity}</td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
-                      {formatDuration(b.avg_duration)}
-                    </td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
-                      {b.frequency.toLocaleString('en-US')}
-                    </td>
-                    <td className="px-2 py-1.5 text-right">
-                      <span
-                        className={clsx(
-                          'rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize',
-                          SEVERITY_CLASS[b.severity] ?? 'bg-tint text-fg-muted',
+        <div className="flex h-full flex-col">
+          {d.flagged !== undefined && d.total_activities !== undefined && (
+            <Caption>
+              {pluralize(d.flagged, 'bottleneck')} among {pluralize(d.total_activities, 'activity', 'activities')}
+              {d.items.some((b) => b.too_few_events) &&
+                ` · rows marked n/a have fewer than ${d.min_events_to_rate ?? 5} events`}
+            </Caption>
+          )}
+          <ScrollArea className="px-2 pb-2">
+            <table className="w-full table-fixed text-[12px]">
+              <thead>
+                <tr className="border-b border-line">
+                  <Th>Activity</Th>
+                  <Th right>
+                    <span title="Average time from the previous event in the case to this activity (wait plus work)">
+                      Avg time before
+                    </span>
+                  </Th>
+                  <Th right>Events</Th>
+                  <Th right>Severity</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.items.map((b) => {
+                  const go = drill
+                    ? () => drill({ eventLogId: env.event_log_id, filters: { activities_include: [b.activity] } })
+                    : undefined;
+                  const p = rowProps(go, `${b.activity}${go ? `\n${DRILL_HINT} activity` : ''}`);
+                  return (
+                    <tr key={b.activity} {...p} className={clsx('border-b border-line/60', p.className)}>
+                      <td className="truncate px-2 py-1.5 font-medium text-fg-secondary">{b.activity}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
+                        {formatDuration(b.avg_duration)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
+                        {b.frequency.toLocaleString('en-US')}
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        {b.too_few_events ? (
+                          <span
+                            className="rounded bg-tint px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted"
+                            title="Too few events to rate"
+                          >
+                            n/a
+                          </span>
+                        ) : (
+                          <span
+                            className={clsx(
+                              'rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize',
+                              SEVERITY_CLASS[b.severity] ?? 'bg-tint text-fg-muted',
+                            )}
+                          >
+                            {b.severity}
+                          </span>
                         )}
-                      >
-                        {b.severity}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </ScrollArea>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </ScrollArea>
+        </div>
       )}
     </DataGate>
   );

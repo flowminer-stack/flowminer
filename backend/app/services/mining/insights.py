@@ -97,15 +97,17 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             pct_above = ((avg_dur - median_val) / median_val * 100) if median_val > 0 else 0
             half_saved = avg_dur * 0.5
 
+            # avg_duration is the gap from the previous event to this
+            # activity: the wait for it plus the work on it.
             insights.append({
                 'category': 'bottleneck',
                 'severity': 'critical',
                 'title': f'"{worst["activity"]}" is your biggest bottleneck',
-                'description': f'This activity takes {dur_str} on average, which is {pct_above:.0f}% longer than the median activity duration.',
+                'description': f'Cases take {dur_str} on average to get from the previous step to "{worst["activity"]}" (waiting plus work), {pct_above:.0f}% more than the median activity.',
                 'metric_value': avg_dur,
-                'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Consider automating parts of this step, adding resources, or redesigning the workflow to reduce time spent here.',
+                'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Find out how much of that time cases sit in a queue before it and how much is the work itself, then add capacity, automate or redesign the step.',
                 'related_activities': [worst['activity']],
-                'impact_estimate': f'Reducing duration by 50% would save ~{_fmt_dur(half_saved)} per occurrence.',
+                'impact_estimate': f'Halving the time before "{worst["activity"]}" would save ~{_fmt_dur(half_saved)} per occurrence.',
             })
 
         if len(critical) > 1:
@@ -113,7 +115,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'bottleneck',
                 'severity': 'warning',
                 'title': f'{len(critical)} activities flagged as bottlenecks',
-                'description': f'Activities {", ".join(b["activity"] for b in critical[:3])} are all taking significantly longer than average.',
+                'description': f'Cases take much longer than usual to reach {", ".join(b["activity"] for b in critical[:3])}.',
                 'metric_value': len(critical),
                 'recommendation': 'Prioritize the slowest bottleneck first, then work through the list.',
                 'related_activities': [b['activity'] for b in critical[:5]],

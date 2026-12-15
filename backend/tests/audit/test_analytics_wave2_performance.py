@@ -90,3 +90,68 @@ def test_drift_month_windows_work_on_naive_and_aware_timestamps():
     for df in (naive, aware):
         out = DriftDetector().detect_drifts(df, window="month")
         assert out["summary"]["total_windows"] == 10  # 300 days from 1 January
+
+
+# ─── bottlenecks (A-202, U-036) ──────────────────────────────────────────────
+
+
+async def test_bottleneck_numbers_are_the_same_on_the_accelerated_path(audit, monkeypatch):
+    """Production computes the gaps from the Rust transition arrays; the
+    numbers must match the pandas path exactly, ties included."""
+    from tests.audit.analytics_competitive_fake_accel import enable_fake_accel
+
+    df, _ = syn.bottleneck_log()
+    lid = await audit.add_log(df, name="bn.csv")
+    plain = await audit.get(f"/mining/bottlenecks/{lid}")
+    detail = await audit.get(f"/mining/activity-detail/{lid}/C")
+    enable_fake_accel(monkeypatch)
+    lid2 = await audit.add_log(df, name="bn-accel.csv")
+    fast = await audit.get(f"/mining/bottlenecks/{lid2}")
+    assert fast["bottlenecks"] == plain["bottlenecks"]
+    assert fast["waiting_times"] == plain["waiting_times"]
+    detail_fast = await audit.get(f"/mining/activity-detail/{lid2}/C")
+    assert detail_fast["avg_duration"] == detail["avg_duration"] == 5 * DAY
+
+
+async def test_bottleneck_rare_activity_is_listed_but_not_rated(audit):
+    """One 112-day gap must not read as a rated 'low' next to a rated 'high'."""
+    df, _ = syn.bottleneck_log()
+    extra = pd.DataFrame([
+        {"case": "c000", "activity": "Release E", "timestamp": "2024-04-30T08:00:00Z", "resource": "x"},
+    ])
+    lid = await audit.add_log(pd.concat([df, extra], ignore_index=True), name="rare.csv")
+    body = await audit.get(f"/mining/bottlenecks/{lid}")
+    rows = {b["activity"]: b for b in body["bottlenecks"]}
+    assert body["min_events_to_rate"] == 5
+    assert rows["Release E"]["too_few_events"] is True and rows["Release E"]["is_bottleneck"] is False
+    assert rows["C"]["too_few_events"] is False and rows["C"]["is_bottleneck"] is True
+
+
+async def test_bottleneck_widget_reports_the_page_count(audit):
+    from app.services.dashboard_metrics import compute_widget_data
+    from app.services.mining_engine import mining_engine
+
+    df, _ = syn.bottleneck_log()
+    lid = await audit.add_log(df, name="bn.csv")
+    page = await audit.get(f"/mining/bottlenecks/{lid}")
+    flagged = sum(b["is_bottleneck"] for b in page["bottlenecks"])
+    log = await _engine_frame(lid, audit)
+    widget = compute_widget_data(log, "bottlenecks", {"limit": 2})
+    assert widget["flagged"] == flagged == 1
+    assert widget["total_activities"] == len(page["bottlenecks"]) == 3
+    assert [i["is_bottleneck"] for i in widget["items"]] == [b["is_bottleneck"] for b in page["bottlenecks"][:2]]
+    assert mining_engine.run_bottleneck_analysis(log)["bottlenecks"][0]["activity"] == "C"
+
+
+async def _engine_frame(log_id: str, audit) -> pd.DataFrame:
+    """The normalized frame the API works on for ``log_id``."""
+    import uuid
+
+    from app.models import EventLog
+    from app.services.mining_engine import mining_engine
+
+    log = await audit.db_session.get(EventLog, uuid.UUID(log_id))
+    return mining_engine.load_event_log(
+        file_path=log.file_path, case_id_col=log.case_id_column, activity_col=log.activity_column,
+        timestamp_col=log.timestamp_column, resource_col=log.resource_column, cost_col=log.cost_column,
+    )

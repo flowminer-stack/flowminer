@@ -709,8 +709,9 @@ def _bottlenecks(log: _Log, p: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
     result = mining_engine.run_bottleneck_analysis(log.df)
+    rows = result.get("bottlenecks") or []
     items = []
-    for b in (result.get("bottlenecks") or [])[: p["limit"]]:
+    for b in rows[: p["limit"]]:
         median = b.get("median_duration")
         items.append({
             "activity": str(b.get("activity")),
@@ -718,8 +719,17 @@ def _bottlenecks(log: _Log, p: dict) -> dict:
             "median_duration": float(median) if median is not None else None,
             "frequency": int(b.get("frequency") or 0),
             "severity": str(b.get("severity") or "low"),
+            "is_bottleneck": bool(b.get("is_bottleneck")),
+            "too_few_events": bool(b.get("too_few_events")),
         })
-    return {"items": items}
+    # The same count the Bottlenecks page shows ("N bottlenecks"), so the
+    # widget can say how many of its rows are flagged.
+    return {
+        "items": items,
+        "flagged": sum(1 for b in rows if b.get("is_bottleneck")),
+        "total_activities": len(rows),
+        "min_events_to_rate": result.get("min_events_to_rate"),
+    }
 
 
 def _variants(log: _Log, p: dict) -> dict:
