@@ -1,0 +1,461 @@
+"""OCEL analytics on a hand-made OCEL 2.0 log with planted answers.
+
+The log is ``ground_truth/ocel/planted_orders.json``. All times are UTC and
+2024-01-01 is a Monday.
+
+    e1 Create Order  01-01 09:00  o1, i1, i2
+    e2 Create Order  01-01 09:00  o2, i3        (same timestamp as e1)
+    e3 Pick Item     01-01 12:00  i1
+    e4 Pick Item     01-01 13:00  i2
+    e5 Pick Item     01-02 09:00  i3
+    e6 Ship          01-02 10:00  o1, i1, i2
+    e7 Invoice       01-03 09:00  o1, inv1
+    e8 Ship          01-04 09:00  o2            (no item)
+    e9 Pay           01-05 09:00  inv1
+
+Objects: orders o1, o2 (attribute ``status``: "new", and o1 changes to
+"invoiced" at 01-03 09:00), items i1, i2, i3 (``status`` "picked"), invoice
+inv1. Hand-computed answers are in the assertions below.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from tests.audit.analytics_ocel_support import (  # noqa: F401  (fixture imports)
+    PLANTED,
+    mirror_rows,
+    mirrored_sync_db,
+    ocel_upload_dir,
+    read_pm4py,
+    upload_ocel,
+)
+
+DAY = 86400.0
+HOUR = 3600.0
+
+ACTIVITIES = ["Create Order", "Invoice", "Pay", "Pick Item", "Ship"]
+
+
+@pytest.fixture
+async def planted(audit, ocel_upload_dir):
+    up = await upload_ocel(audit, PLANTED)
+    return audit, up["id"], up
+
+
+# ─── Counts and discovery: verified correct ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_upload_and_summary_counts(planted):
+    audit, oid, up = planted
+    assert up["event_count"] == 9 and up["object_count"] == 6
+    s = await audit.get(f"/ocel/{oid}/summary")
+    assert s["event_count"] == 9
+    assert s["object_count"] == 6
+    assert sorted(s["object_types"]) == ["invoice", "item", "order"]
+    assert s["objects_per_type"] == {"order": 2, "item": 3, "invoice": 1}
+    assert s["activities"] == ACTIVITIES
+
+
+@pytest.mark.asyncio
+async def test_ocdfg_matches_planted_and_pm4py(planted):
+    import pm4py
+
+    audit, oid, _ = planted
+    g = await audit.get(f"/ocel/{oid}/discover")
+    freq = {n["label"]: n["frequency"] for n in g["nodes"]}
+    assert freq == {"Create Order": 2, "Pick Item": 3, "Ship": 2, "Invoice": 1, "Pay": 1}
+    label = {n["id"]: n["label"] for n in g["nodes"]}
+    edges = {(e["object_type"], label[e["source"]], label[e["target"]]): e["frequency"] for e in g["edges"]}
+    assert edges == {
+        ("order", "Create Order", "Ship"): 2,
+        ("order", "Ship", "Invoice"): 1,
+        ("item", "Create Order", "Pick Item"): 3,
+        ("item", "Pick Item", "Ship"): 2,
+        ("invoice", "Invoice", "Pay"): 1,
+    }
+    ref = pm4py.discover_ocdfg(read_pm4py(PLANTED))["edges"]["unique_objects"]
+    ref_edges = {(ot, a, b): len(objs) for ot, d in ref.items() for (a, b), objs in d.items()}
+    assert edges == ref_edges
+
+
+@pytest.mark.asyncio
+async def test_object_lifecycle_matches_planted(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/object-lifecycle")
+    lc = {r["object_type"]: r for r in body["lifecycles"]}
+    # o1 01-01 09:00 -> 01-03 09:00 (2 d, 3 events); o2 -> 01-04 09:00 (3 d, 2 events)
+    assert lc["order"]["object_count"] == 2
+    assert lc["order"]["avg_lifecycle_duration"] == pytest.approx(2.5 * DAY)
+    assert lc["order"]["avg_events_per_object"] == 2.5
+    # i1, i2: 25 h, 3 events each. i3: 24 h, 2 events.
+    assert lc["item"]["object_count"] == 3
+    assert lc["item"]["avg_lifecycle_duration"] == pytest.approx((25 + 25 + 24) * HOUR / 3)
+    assert lc["item"]["avg_events_per_object"] == 2.7
+    assert lc["invoice"]["avg_lifecycle_duration"] == pytest.approx(2 * DAY)
+    assert lc["invoice"]["avg_events_per_object"] == 2.0
+    assert lc["order"]["activities"] == ["Create Order", "Invoice", "Ship"]
+    assert lc["item"]["activities"] == ["Create Order", "Pick Item", "Ship"]
+
+
+@pytest.mark.asyncio
+async def test_oc_petri_net_activities_per_type(planted):
+    import pm4py
+
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/oc-petri-net")
+    acts = {r["object_type"]: r["activities"] for r in body["object_types"]}
+    assert acts == {
+        "order": ["Create Order", "Invoice", "Ship"],
+        "item": ["Create Order", "Pick Item", "Ship"],
+        "invoice": ["Invoice", "Pay"],
+    }
+    ref = pm4py.discover_oc_petri_net(read_pm4py(PLANTED))["petri_nets"]
+    for ot, (net, _im, _fm) in ref.items():
+        row = next(r for r in body["object_types"] if r["object_type"] == ot)
+        assert row["place_count"] == len(net.places)
+        assert row["arc_count"] == len(net.arcs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("graph_type", [
+    "object_interaction", "object_descendants", "object_inheritance", "object_cobirth", "object_codeath",
+])
+async def test_objects_graph_totals_match_pm4py(planted, graph_type):
+    import pm4py
+
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type=graph_type)
+    ref = pm4py.discover_objects_graph(read_pm4py(PLANTED), graph_type=graph_type)
+    assert body["total_edges"] == len(ref)
+    assert sum(e["count"] for e in body["edges"]) == len(ref)
+
+
+@pytest.mark.asyncio
+async def test_objects_graph_interaction_planted(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type="object_interaction")
+    # o1-i1, o1-i2, o2-i3 (item-order), i1-i2 (item-item), o1-inv1 (invoice-order)
+    pairs = {(e["source_obj"], e["target_obj"]): e["count"] for e in body["edges"]}
+    assert pairs == {("item", "order"): 3, ("item", "item"): 1, ("invoice", "order"): 1}
+
+
+@pytest.mark.asyncio
+async def test_features_one_row_per_object(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/features/order")
+    assert body["total_objects"] == 2
+    durations = sorted(r["@@object_lifecycle_duration"] for r in body["rows"])
+    assert durations == [2 * DAY, 3 * DAY]
+
+
+@pytest.mark.asyncio
+async def test_insights_and_improvement_report_counts(planted):
+    audit, oid, _ = planted
+    ins = await audit.get(f"/ocel/{oid}/insights")
+    assert ins["summary"].startswith("OCEL with 3 object types, 6 objects, 9 events.")
+    rep = await audit.get(f"/ocel/{oid}/improvement-report")
+    assert rep["ocel_event_count"] == 9 and rep["ocel_object_count"] == 6
+    # Every flattened perspective has fewer than 20 events, so the report
+    # skips them and says so instead of inventing findings.
+    assert all(s["error"] and "too small" in s["error"] for s in rep["per_object_type"])
+
+
+@pytest.mark.asyncio
+async def test_html_report_renders(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/report")
+    assert body["html"].startswith("<!DOCTYPE html>")
+    assert "planted_orders.json" in body["html"]
+
+
+# ─── Flatten, then the standard analytics: verified correct ───────────────
+
+
+@pytest.mark.asyncio
+async def test_flatten_order_then_standard_analytics(planted):
+    audit, oid, _ = planted
+    fl = await audit.post(f"/ocel/{oid}/flatten/order")
+    assert (fl["total_cases"], fl["total_events"], fl["total_activities"]) == (2, 5, 3)
+    lid = fl["event_log_id"]
+    st = await audit.get(f"/mining/statistics/{lid}")
+    assert st["total_cases"] == 2 and st["total_events"] == 5
+    assert st["avg_case_duration"] == pytest.approx(2.5 * DAY)
+    variants = await audit.get(f"/mining/variants/{lid}")
+    got = Counter({tuple(v["activities"]): v["frequency"] for v in variants["variants"]})
+    assert got == Counter({("Create Order", "Ship", "Invoice"): 1, ("Create Order", "Ship"): 1})
+    dfg = await audit.post("/mining/discover", {"event_log_id": lid, "algorithm": "dfg"})
+    label = {n["id"]: n["label"] for n in dfg["nodes"]}
+    edges = {(label[e["source"]], label[e["target"]]): e["frequency"] for e in dfg["edges"]}
+    assert edges == {("Create Order", "Ship"): 2, ("Ship", "Invoice"): 1}
+
+
+@pytest.mark.asyncio
+async def test_flatten_item_then_variants(planted):
+    audit, oid, _ = planted
+    fl = await audit.post(f"/ocel/{oid}/flatten/item")
+    assert (fl["total_cases"], fl["total_events"]) == (3, 8)
+    variants = await audit.get(f"/mining/variants/{fl['event_log_id']}")
+    got = Counter({tuple(v["activities"]): v["frequency"] for v in variants["variants"]})
+    assert got == Counter({("Create Order", "Pick Item", "Ship"): 2, ("Create Order", "Pick Item"): 1})
+
+
+@pytest.mark.asyncio
+async def test_flatten_unknown_type_is_a_clean_400(planted):
+    audit, oid, _ = planted
+    r = await audit.raw("POST", f"/ocel/{oid}/flatten/pallet")
+    assert r.status_code == 400 and "not found" in r.json()["detail"]
+
+
+# ─── Clean failure without optional parts ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_opera_without_ocpa_is_a_clean_501(planted):
+    audit, oid, _ = planted
+    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
+    assert r.status_code == 501
+
+
+@pytest.mark.asyncio
+async def test_narrate_and_explain_without_llm_fail_cleanly(planted):
+    audit, oid, _ = planted
+    narr = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert narr["llm_configured"] is False
+    exp = await audit.post(
+        f"/ocel/{oid}/improvement-report/explain",
+        {"finding": {"severity": "info", "category": "x", "title": "t", "description": "d"}},
+    )
+    assert exp["llm_configured"] is False
+
+
+# ─── Wrong results ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.xfail(strict=True, reason="A-401: temporal summary counts distinct timestamps, not events")
+@pytest.mark.asyncio
+async def test_temporal_summary_counts_every_event(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/temporal-summary")
+    by_hour = {b["hour"]: b["count"] for b in body["events_by_hour"]}
+    by_day = {b["date"]: b["count"] for b in body["events_by_day"]}
+    assert sum(by_hour.values()) == 9
+    assert by_hour[9] == 6  # e1, e2, e5, e7, e8, e9
+    assert by_day["2024-01-01"] == 4  # e1, e2, e3, e4
+
+
+@pytest.mark.xfail(strict=True, reason="A-402: temporal activity timeline counts event-object links, not events")
+@pytest.mark.asyncio
+async def test_temporal_activity_timeline_counts_events(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/temporal-summary")
+    counts = {a["activity"]: a["event_count"] for a in body["activity_timeline"]}
+    assert counts == {"Create Order": 2, "Pick Item": 3, "Ship": 2, "Invoice": 1, "Pay": 1}
+
+
+@pytest.mark.xfail(strict=True, reason="A-403: object interactions list each type pair twice and double the total")
+@pytest.mark.asyncio
+async def test_object_interactions_count_each_pair_once(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/object-interactions")
+    seen = Counter(frozenset((i["type_a"], i["type_b"])) for i in body["interactions"])
+    assert all(n == 1 for n in seen.values()), seen
+    counts = {frozenset((i["type_a"], i["type_b"])): i["interaction_count"] for i in body["interactions"]}
+    # Object pairs that share an event: o1-i1, o1-i2 (e1, e6 count once
+    # each as a pair, so 2 + 2), o2-i3 (e2), and o1-inv1 (e7).
+    assert counts[frozenset(("order", "item"))] == 5
+    assert counts[frozenset(("order", "invoice"))] == 1
+    assert body["total_interactions"] == sum(counts.values())
+
+
+@pytest.mark.xfail(strict=True, reason="A-404: activity x object type averages are rounded and skip events without the type")
+@pytest.mark.asyncio
+async def test_activity_object_type_averages(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/activity-object-types")
+    rows = {r["activity"]: r["object_types"] for r in body["activities"]}
+    assert rows["Create Order"]["item"] == pytest.approx(1.5)  # e1 has 2 items, e2 has 1
+    assert rows["Ship"]["item"] == pytest.approx(1.0)  # e6 has 2 items, e8 has none
+
+
+@pytest.mark.xfail(strict=True, reason="A-405: state-aware ignores OCEL 2.0 object attribute changes")
+@pytest.mark.asyncio
+async def test_state_aware_sees_object_attribute_changes(planted):
+    audit, oid, _ = planted
+    body = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", persist="false")
+    assert "invoiced" in body["distinct_states"].get("order", [])
+    changes = [t for t in body["state_transitions"] if t["oid"] == "o1" and t["to_state"] == "invoiced"]
+    assert len(changes) == 1 and changes[0]["from_state"] == "new"
+    assert changes[0]["timestamp"].startswith("2024-01-03T09:00:00")
+
+
+@pytest.mark.xfail(strict=True, reason="A-406: state-aware 'annotated events' counts event-object links")
+@pytest.mark.asyncio
+async def test_state_aware_annotated_events_counts_events(planted):
+    audit, oid, _ = planted
+    body = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", persist="false")
+    # e1..e8 each touch at least one order or item; e9 only touches inv1,
+    # which has no status.
+    assert body["annotated_events"] == 8
+
+
+@pytest.mark.xfail(strict=True, reason="A-407: state-aware persist leaves cached OCEL results stale")
+@pytest.mark.asyncio
+async def test_state_aware_persist_refreshes_cached_results(planted, mirrored_sync_db):
+    audit, oid, _ = planted
+    await mirror_rows(audit, mirrored_sync_db, oid)
+    before = await audit.get(f"/ocel/{oid}/summary")
+    assert before["event_count"] == 9
+    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")  # persist defaults to true
+    after = await audit.get(f"/ocel/{oid}/summary")
+    dfg = await audit.get(f"/ocel/{oid}/discover")
+    dfg_acts = {n["label"] for n in dfg["nodes"]}
+    # Summary and OC-DFG must describe the same log.
+    assert dfg_acts <= set(after["activities"]), dfg_acts - set(after["activities"])
+
+
+@pytest.mark.xfail(strict=True, reason="A-408: repeated state-aware persist keeps adding synthetic events")
+@pytest.mark.asyncio
+async def test_state_aware_persist_is_idempotent(planted, mirrored_sync_db):
+    """The OCPM page calls state-aware without ``persist``, so it defaults to
+    true and rewrites the uploaded file. A second click must not add the
+    synthetic events again."""
+    from sqlalchemy.orm import Session
+
+    from app.models import EventLog
+
+    audit, oid, _ = planted
+    await mirror_rows(audit, mirrored_sync_db, oid)
+    with Session(mirrored_sync_db) as s:
+        path = s.get(EventLog, __import__("uuid").UUID(oid)).file_path
+    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")
+    first = len(read_pm4py(type(PLANTED)(path)).events)
+    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")
+    second = len(read_pm4py(type(PLANTED)(path)).events)
+    assert first == 9 + 5  # 5 objects carry a status
+    assert second == first
+
+
+@pytest.mark.xfail(strict=True, reason="A-409: objects graph reverses direction for descendant/inheritance graphs")
+@pytest.mark.asyncio
+async def test_objects_graph_keeps_direction(planted):
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type="object_descendants")
+    # pm4py: o1 (order) is the ancestor of inv1 (invoice).
+    assert body["edges"] == [{"source_obj": "order", "target_obj": "invoice", "count": 1}]
+
+
+@pytest.mark.xfail(strict=True, reason="A-410: connected components count attribute-change records as nodes")
+@pytest.mark.asyncio
+async def test_connected_components_sizes(planted, mirrored_sync_db):
+    audit, oid, _ = planted
+    await mirror_rows(audit, mirrored_sync_db, oid)  # the handler checks access via the sync engine
+    body = await audit.get(f"/ocel/{oid}/connected-components")
+    # {o1, i1, i2, inv1, e1, e3, e4, e6, e7, e9} and {o2, i3, e2, e5, e8}
+    assert body["total_components"] == 2
+    assert body["largest_component_size"] == 10
+    assert body["size_distribution"] == [{"size": 5, "count": 1}, {"size": 10, "count": 1}]
+
+
+@pytest.mark.xfail(strict=True, reason="A-411: narrate caches the no-LLM placeholder for 12 hours")
+@pytest.mark.asyncio
+async def test_narrate_not_cached_while_llm_missing(planted, monkeypatch):
+    from app.services.ai import llm as llm_service
+
+    audit, oid, _ = planted
+    first = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert first["llm_configured"] is False
+    # The admin configures a provider afterwards.
+    monkeypatch.setattr(llm_service, "is_llm_configured", lambda: True)
+    monkeypatch.setattr(llm_service, "complete", lambda *_a, **_k: "Real narrative.")
+    second = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert second["llm_configured"] is True
+    assert second["narrative"] == "Real narrative."
+
+
+@pytest.mark.xfail(strict=True, reason="A-412: OPerA 501 tells users to pip install ocpa, which breaks OCEL 2.0")
+@pytest.mark.asyncio
+async def test_opera_501_does_not_recommend_breaking_install(planted):
+    audit, oid, _ = planted
+    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
+    assert r.status_code == 501
+    assert "pip install ocpa" not in r.json()["detail"]
+
+
+@pytest.mark.xfail(strict=True, reason="A-413: flatten crashes for OCELs uploaded from the OCPM page (no project)")
+@pytest.mark.asyncio
+async def test_flatten_after_ocpm_page_upload(audit, ocel_upload_dir):
+    up = await upload_ocel(audit, PLANTED, with_project=False)
+    try:
+        r = await audit.raw("POST", f"/ocel/{up['id']}/flatten/order")
+    except Exception as e:  # the IntegrityError escapes the handler
+        pytest.fail(f"flatten raised {type(e).__name__}")
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.xfail(strict=True, reason="A-414: OCPM-page uploads and conversions live only in process memory")
+@pytest.mark.asyncio
+async def test_ocpm_page_upload_survives_restart(audit, ocel_upload_dir, monkeypatch):
+    from app.services import ocel_store
+
+    up = await upload_ocel(audit, PLANTED, with_project=False)
+    # A backend restart (or a second worker) starts with empty in-process maps.
+    monkeypatch.setattr(ocel_store._ocel_store, "_data", {})
+    monkeypatch.setattr("app.api.ocel._ocel_owners", {})
+    r = await audit.raw("GET", f"/ocel/{up['id']}/discover")
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.xfail(strict=True, reason="A-415: POST /ocel/convert skips the project access check")
+@pytest.mark.asyncio
+async def test_convert_requires_access_to_the_source_log(audit, make_user, ocel_upload_dir):
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "case": ["c1", "c1", "c2"], "activity": ["A", "B", "A"],
+        "timestamp": ["2024-01-01T09:00:00Z", "2024-01-01T10:00:00Z", "2024-01-02T09:00:00Z"],
+        "resource": ["r", "r", "r"], "order_ref": ["o1", "o1", "o2"],
+    })
+    lid = await audit.add_log(df, name="private.csv")
+    _other, other_token = await make_user()
+    r = await audit.client.post(
+        f"/api/v1/ocel/convert/{lid}", json={"object_type_columns": ["order_ref"]},
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert r.status_code == 404, r.text
+
+
+@pytest.mark.asyncio
+async def test_convert_counts(audit, ocel_upload_dir):
+    """Convert a standard log: one event per row, one object per distinct id."""
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "case": ["c1", "c1", "c2", "c2"], "activity": ["A", "B", "A", "C"],
+        "timestamp": ["2024-01-01T09:00:00Z", "2024-01-01T10:00:00Z",
+                      "2024-01-02T09:00:00Z", "2024-01-02T11:00:00Z"],
+        "resource": ["r", "r", "r", "r"],
+        "order_ref": ["o1", "o1", "o2", "o2"], "item_ref": ["i1", "i2", "i3", "i3"],
+    })
+    lid = await audit.add_log(df, name="convert.csv")
+    conv = await audit.post(f"/ocel/convert/{lid}", {"object_type_columns": ["order_ref", "item_ref"]})
+    assert conv["event_count"] == 4
+    assert conv["object_count"] == 5  # o1, o2, i1, i2, i3
+    s = await audit.get(f"/ocel/{conv['ocel_id']}/summary")
+    assert s["objects_per_type"] == {"order_ref": 2, "item_ref": 3}
+
+
+@pytest.mark.asyncio
+async def test_project_upload_reloads_from_disk_after_restart(planted, mirrored_sync_db, monkeypatch):
+    """OCELs uploaded into a project survive a restart: the store re-reads
+    the file the EventLog row points at."""
+    from app.services import ocel_store
+
+    audit, oid, _ = planted
+    await mirror_rows(audit, mirrored_sync_db, oid)
+    monkeypatch.setattr(ocel_store._ocel_store, "_data", {})
+    g = await audit.get(f"/ocel/{oid}/discover")
+    assert {n["label"]: n["frequency"] for n in g["nodes"]}["Pick Item"] == 3

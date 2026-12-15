@@ -1,0 +1,255 @@
+{
+ "objectTypes": [
+  {
+   "name": "order",
+   "attributes": [
+    {
+     "name": "status",
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "name": "item",
+   "attributes": [
+    {
+     "name": "status",
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "name": "invoice",
+   "attributes": []
+  }
+ ],
+ "eventTypes": [
+  {
+   "name": "Create Order",
+   "attributes": []
+  },
+  {
+   "name": "Pick Item",
+   "attributes": []
+  },
+  {
+   "name": "Ship",
+   "attributes": []
+  },
+  {
+   "name": "Invoice",
+   "attributes": []
+  },
+  {
+   "name": "Pay",
+   "attributes": []
+  }
+ ],
+ "objects": [
+  {
+   "id": "o1",
+   "type": "order",
+   "attributes": [
+    {
+     "name": "status",
+     "time": "1970-01-01T00:00:00Z",
+     "value": "new"
+    },
+    {
+     "name": "status",
+     "time": "2024-01-03T09:00:00Z",
+     "value": "invoiced"
+    }
+   ],
+   "relationships": []
+  },
+  {
+   "id": "o2",
+   "type": "order",
+   "attributes": [
+    {
+     "name": "status",
+     "time": "1970-01-01T00:00:00Z",
+     "value": "new"
+    }
+   ],
+   "relationships": []
+  },
+  {
+   "id": "i1",
+   "type": "item",
+   "attributes": [
+    {
+     "name": "status",
+     "time": "1970-01-01T00:00:00Z",
+     "value": "picked"
+    }
+   ],
+   "relationships": []
+  },
+  {
+   "id": "i2",
+   "type": "item",
+   "attributes": [
+    {
+     "name": "status",
+     "time": "1970-01-01T00:00:00Z",
+     "value": "picked"
+    }
+   ],
+   "relationships": []
+  },
+  {
+   "id": "i3",
+   "type": "item",
+   "attributes": [
+    {
+     "name": "status",
+     "time": "1970-01-01T00:00:00Z",
+     "value": "picked"
+    }
+   ],
+   "relationships": []
+  },
+  {
+   "id": "inv1",
+   "type": "invoice",
+   "attributes": [],
+   "relationships": []
+  }
+ ],
+ "events": [
+  {
+   "id": "e1",
+   "type": "Create Order",
+   "time": "2024-01-01T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "o1",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "i1",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "i2",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e2",
+   "type": "Create Order",
+   "time": "2024-01-01T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "o2",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "i3",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e3",
+   "type": "Pick Item",
+   "time": "2024-01-01T12:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "i1",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e4",
+   "type": "Pick Item",
+   "time": "2024-01-01T13:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "i2",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e5",
+   "type": "Pick Item",
+   "time": "2024-01-02T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "i3",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e6",
+   "type": "Ship",
+   "time": "2024-01-02T10:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "o1",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "i1",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "i2",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e7",
+   "type": "Invoice",
+   "time": "2024-01-03T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "o1",
+     "qualifier": "rel"
+    },
+    {
+     "objectId": "inv1",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e8",
+   "type": "Ship",
+   "time": "2024-01-04T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "o2",
+     "qualifier": "rel"
+    }
+   ]
+  },
+  {
+   "id": "e9",
+   "type": "Pay",
+   "time": "2024-01-05T09:00:00Z",
+   "attributes": [],
+   "relationships": [
+    {
+     "objectId": "inv1",
+     "qualifier": "rel"
+    }
+   ]
+  }
+ ]
+}
