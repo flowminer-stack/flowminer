@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# upgrade.sh — move a running FlowMiner install to the images named in
+# upgrade.sh: move a running FlowMiner install to the images named in
 # docker-compose.yml (or to FLOWMINER_VERSION, if .env pins one).
 #
 #   1. Makes sure .env says which compose files to use. Installs from
