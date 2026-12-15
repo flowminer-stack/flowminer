@@ -50,10 +50,11 @@ export default function OPeraPerformancePanel({ ocelId }: { ocelId: string }) {
       .catch((e) => {
         const status = e?.response?.status;
         const detail = e?.response?.data?.detail;
-        // 501 = optional `ocpa` package not installed. Surface as an
-        // informative empty state, not an error toast.
+        // 501: this build ships without ocpa (it would downgrade pm4py and
+        // break OCEL 2.0 reading). Show the server's explanation as an empty
+        // state, never an install hint.
         if (status === 501) {
-          setUnavailable(detail ?? 'OPerA metrics require the optional ocpa package.');
+          setUnavailable(detail ?? 'OPerA metrics are not available in this build of FlowMiner.');
         } else {
           setError(detail ?? e.message ?? 'Request failed');
         }
@@ -70,10 +71,9 @@ export default function OPeraPerformancePanel({ ocelId }: { ocelId: string }) {
           <PackageOpen size={22} />
         </div>
         <div>
-          <p className="text-[13px] font-semibold text-fg">OPerA metrics unavailable</p>
+          <p className="text-[13px] font-semibold text-fg">Not available in this build</p>
           <p className="mx-auto mt-1.5 max-w-md text-[12px] text-fg-muted">{unavailable}</p>
         </div>
-        <code className="rounded bg-tint px-2.5 py-1 text-[11px] text-fg-secondary">pip install ocpa</code>
       </div>
     );
   }

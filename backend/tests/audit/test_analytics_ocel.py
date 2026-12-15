@@ -374,7 +374,6 @@ async def test_narrate_not_cached_while_llm_missing(planted, monkeypatch):
     assert second["narrative"] == "Real narrative."
 
 
-@pytest.mark.xfail(strict=True, reason="A-412: OPerA 501 tells users to pip install ocpa, which breaks OCEL 2.0")
 @pytest.mark.asyncio
 async def test_opera_501_does_not_recommend_breaking_install(planted):
     audit, oid, _ = planted

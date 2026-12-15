@@ -123,8 +123,8 @@ export const ocel = {
 
   // OPerA object-centric performance metrics (flow / synchronization /
   // pooling / lagging time per activity, all in seconds). Returns HTTP 501
-  // when the optional `ocpa` package is not installed — callers should
-  // surface that as a "feature requires ocpa" state rather than an error.
+  // in builds without ocpa (the default: ocpa needs a pm4py that can't read
+  // OCEL 2.0). Callers show the 501 detail as an empty state, not an error.
   getOPeraPerformance: async (ocelId: string): Promise<OPeraPerformanceResponse> =>
     (await api.get<OPeraPerformanceResponse>(`/ocel/${ocelId}/opera-performance`)).data,
 

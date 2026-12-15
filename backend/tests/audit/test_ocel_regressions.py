@@ -96,3 +96,24 @@ async def test_html_report_picks_up_the_summary_once_an_llm_is_configured(plante
     monkeypatch.setattr(llm_service, "complete", lambda *_a, **_k: "Real narrative.")
     after = await audit.get(f"/ocel/{oid}/report")
     assert "AI executive summary" in after["html"] and "Real narrative." in after["html"]
+
+
+# ─── A-412: OPerA without ocpa ─────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_opera_501_comes_before_loading_the_log(planted, monkeypatch):
+    """Without ocpa the route answers 501 at once instead of parsing the
+    OCEL first, and never suggests installing ocpa."""
+    import app.api.ocel as ocel_api
+
+    audit, oid, _ = planted
+
+    def _boom(_ocel_id):
+        raise AssertionError("the OCEL was loaded for a request that can only fail")
+
+    monkeypatch.setattr(ocel_api, "_get_ocel_or_404", _boom)
+    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
+    assert r.status_code == 501
+    detail = r.json()["detail"]
+    assert "not available in this build" in detail and "pip" not in detail

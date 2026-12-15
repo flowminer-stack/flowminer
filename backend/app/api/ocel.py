@@ -2516,6 +2516,22 @@ def _resolve_ocel_disk_path_sync(ocel_id: str) -> str | None:
     return None
 
 
+# Deliberately no install hint: following "pip install ocpa" downgrades
+# pm4py to 2.2.32 and breaks OCEL 2.0 reading for the whole OCPM page.
+OPERA_UNAVAILABLE = (
+    "OPerA metrics are not available in this build of FlowMiner. They need "
+    "the ocpa library, which requires an old pm4py that can't read OCEL 2.0 "
+    "logs, so FlowMiner ships without it. The other object-centric views "
+    "cover lifecycles, interactions and per-type performance."
+)
+
+
+def _ocpa_available() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("ocpa") is not None
+
+
 def _compute_opera_performance(ocel_id: str, ocel_obj) -> dict:
     """Synchronous OPerA computation (dispatched to a thread).
 
@@ -2604,13 +2620,17 @@ async def get_opera_performance(
     anti-Celonis differentiator on the OCPM side.
 
     The computation uses ocpa's token-replay-based performance over a
-    discovered object-centric Petri net. ocpa is an OPTIONAL dependency:
-    if it isn't installed this endpoint returns ``501 Not Implemented``
-    with an actionable message rather than crashing.
+    discovered object-centric Petri net. FlowMiner ships without ocpa:
+    ocpa 1.3.4 hard-pins pm4py 2.2.32, which can't read OCEL 2.0 and would
+    break every other OCPM view (see backend/requirements.txt). Without it
+    this endpoint answers ``501 Not Implemented`` before loading the log.
     """
     import asyncio as _asyncio
 
     await _assert_ocel_access(ocel_id, db, current_user)
+
+    if not _ocpa_available():
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
 
     cached = _ocel_cache_get(ocel_id, "opera_performance")
     if cached is not None:
@@ -2621,14 +2641,7 @@ async def get_opera_performance(
     try:
         result = await _asyncio.to_thread(_compute_opera_performance, ocel_id, ocel_obj)
     except ImportError:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=(
-                "OPerA performance metrics require the optional 'ocpa' package, "
-                "which is not installed in this environment. Install it "
-                "(pip install ocpa) and restart the backend to enable this feature."
-            ),
-        )
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
     except Exception as e:
         logger.error("OPerA performance computation failed: %s", e, exc_info=True)
         raise HTTPException(
