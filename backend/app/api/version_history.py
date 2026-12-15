@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import VersionHistory, User, Dashboard
-from app.api.deps import get_current_active_user, assert_project_access
+from app.api.deps import assert_dashboard_access, get_current_active_user
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ async def _assert_entity_access(entity_type: str, entity_id: UUID, db, user) -> 
         if dashboard is None:
             from fastapi import HTTPException as _HTTPException
             raise _HTTPException(status_code=404, detail="Entity not found")
-        await assert_project_access(dashboard.project_id, db, user)
+        await assert_dashboard_access(dashboard, db, user)
     # Other entity types (event_log, etc.) can be added here as needed
 
 

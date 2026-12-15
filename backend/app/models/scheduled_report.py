@@ -25,8 +25,17 @@ class ScheduledReport(Base):
     __tablename__ = "scheduled_reports"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
-    event_log_id = Column(UUID(as_uuid=True), ForeignKey("event_logs.id"), nullable=False)
+    # A dashboard report may be cross-project and needs no single event log,
+    # so both are nullable. Log reports still set them.
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=True)
+    event_log_id = Column(UUID(as_uuid=True), ForeignKey("event_logs.id"), nullable=True)
+    # Set for a dashboard report: the email renders this dashboard's widgets.
+    dashboard_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("dashboards.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     name = Column(String, nullable=False)
     frequency = Column(SQLEnum(ReportFrequency), nullable=False, default=ReportFrequency.weekly)
     report_format = Column(SQLEnum(ReportFormat), nullable=False, default=ReportFormat.html)

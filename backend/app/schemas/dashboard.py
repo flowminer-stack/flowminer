@@ -5,7 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class DashboardCreate(BaseModel):
-    project_id: UUID = Field(..., description="Associated project ID")
+    project_id: UUID | None = Field(
+        default=None,
+        description="Associated project ID. Null creates a cross-project dashboard.",
+    )
     name: str = Field(..., min_length=1, description="Dashboard name")
     description: str | None = Field(default=None, description="Dashboard description")
 
@@ -28,7 +31,7 @@ class DashboardUpdate(BaseModel):
 
 class DashboardResponse(BaseModel):
     id: UUID
-    project_id: UUID
+    project_id: UUID | None = None
     name: str
     description: str | None = None
     layout: dict = {}
@@ -54,3 +57,12 @@ class WidgetConfig(BaseModel):
         ...,
         description="Widget position with x, y, w, h properties",
     )
+
+
+class DashboardFromTemplate(BaseModel):
+    template_id: str = Field(..., description="Template id from GET /dashboards/templates")
+    name: str | None = Field(default=None, description="Dashboard name, defaults to the template name")
+    project_id: UUID | None = Field(
+        default=None, description="Project ID, or null for a cross-project dashboard"
+    )
+    event_log_id: UUID = Field(..., description="Event log every data widget reads")

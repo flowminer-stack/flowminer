@@ -9,9 +9,13 @@ Supports:
 Authentication:
   Every endpoint is authenticated. The REST endpoints use the standard
   ``get_current_active_user`` dependency and authorize the caller against the
-  event log's parent project. The WebSocket endpoints cannot use header-based
-  ``Depends`` cleanly, so they accept the JWT as a ``?token=`` query parameter
-  and validate it with the SAME logic the rest of the app uses
+  event log's parent project. Browsers cannot set an Authorization header on
+  a WebSocket, so clients send the JWT as the second entry of the
+  ``Sec-WebSocket-Protocol`` header (``new WebSocket(url, ["flowminer.jwt",
+  token])``) and the server accepts with the ``flowminer.jwt`` subprotocol.
+  A ``?token=`` query parameter still works for old clients but is
+  deprecated, since query strings end up in proxy access logs. The token is
+  validated with the SAME logic the rest of the app uses
   (``get_current_user`` → jose decode + token revocation / API-key lookup).
   An invalid or missing token closes the socket with code 1008 (policy
   violation) before any subscription is created.
@@ -42,8 +46,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, s
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    assert_dashboard_access,
     assert_event_log_access,
-    assert_project_access,
     get_current_active_user,
     get_current_user,
 )
@@ -283,9 +287,34 @@ live_metrics = LiveMetrics()
 # ─── WebSocket authentication helper ───────────────────────────────────────
 #
 # WebSockets can't carry an Authorization header through the browser API, so
-# the client passes the JWT as a ``?token=`` query parameter. We validate it
-# with the SAME ``get_current_user`` used by every REST route — jose decode,
-# revocation blocklist, and the ``fmk_`` API-key path all apply identically.
+# the client offers two subprotocols, ``flowminer.jwt`` and the token itself.
+# The server reads the token from that header and answers with the
+# ``flowminer.jwt`` subprotocol. ``?token=`` is the deprecated fallback. We
+# validate the token with the SAME ``get_current_user`` used by every REST
+# route, so jose decode, the revocation blocklist and the ``fmk_`` API-key path
+# all apply identically.
+
+WS_SUBPROTOCOL = "flowminer.jwt"
+
+
+def _ws_token(websocket: WebSocket, query_token: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Return ``(token, subprotocol_to_accept)`` for a WebSocket handshake.
+
+    The token comes from ``Sec-WebSocket-Protocol: flowminer.jwt, <token>``
+    when present; the subprotocol is then ``flowminer.jwt``, which the server
+    must echo or browsers drop the connection. Otherwise it falls back to the
+    deprecated ``?token=`` query parameter and no subprotocol.
+    """
+    header = websocket.headers.get("sec-websocket-protocol") or ""
+    offered = [p.strip() for p in header.split(",") if p.strip()]
+    if WS_SUBPROTOCOL in offered:
+        i = offered.index(WS_SUBPROTOCOL)
+        token = offered[i + 1] if i + 1 < len(offered) else None
+        return token, WS_SUBPROTOCOL
+    if query_token:
+        logger.debug("WebSocket authenticated with the deprecated ?token= parameter")
+    return query_token, None
+
 
 async def _authenticate_ws(token: Optional[str]) -> Optional[User]:
     """Validate a WebSocket ``?token=`` value. Returns the active user or None.
@@ -318,13 +347,14 @@ async def _ws_can_access_event_log(user: User, event_log_id: UUID) -> bool:
 
 
 async def _ws_can_access_dashboard(user: User, dashboard_id: str) -> bool:
-    """True if ``user`` may access the given dashboard's parent project.
+    """True if ``user`` may access the given dashboard.
 
     Mirrors the REST dashboard routes, which gate every operation on
-    ``assert_project_access(dashboard.project_id, ...)``. Any failure — a
-    malformed id, a missing dashboard, or no project access — denies the
-    connection, so a caller who merely knows (or guesses) a dashboard UUID
-    can't join another tenant's collaboration channel on a shared instance.
+    ``assert_dashboard_access``: project access for a project dashboard,
+    creator or admin for a cross-project one. Any failure denies the
+    connection: a malformed id, a missing dashboard, or no access. A caller
+    who knows or guesses a dashboard UUID therefore can't join another
+    tenant's collaboration channel on a shared instance.
     """
     from sqlalchemy import select
     from app.models import Dashboard
@@ -339,7 +369,7 @@ async def _ws_can_access_dashboard(user: User, dashboard_id: str) -> bool:
             dashboard = result.scalar_one_or_none()
             if dashboard is None:
                 return False
-            await assert_project_access(dashboard.project_id, db, user)
+            await assert_dashboard_access(dashboard, db, user)
         except Exception:
             return False
         return True
@@ -398,8 +428,9 @@ async def dashboard_collab_ws(
 ):
     """Real-time collaboration channel for a single dashboard.
 
-    Authentication: requires a valid ``?token=`` JWT. The presence label is
-    derived FROM the validated token (the user's email), never from a
+    Authentication: requires a valid JWT in ``Sec-WebSocket-Protocol``
+    (``flowminer.jwt, <token>``) or the deprecated ``?token=``. The presence
+    label is derived FROM the validated token (the user's email), never from a
     client-supplied ``?user=`` string, so a peer can't spoof another viewer's
     identity. An invalid token closes the socket with code 1008.
 
@@ -414,6 +445,7 @@ async def dashboard_collab_ws(
     same dashboard. The server also announces presence changes (who joined,
     who left) as ``{"type": "presence", "viewers": [...]}``.
     """
+    token, subprotocol = _ws_token(websocket, token)
     user = await _authenticate_ws(token)
     if user is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -425,7 +457,7 @@ async def dashboard_collab_ws(
     # Presence label is the authenticated identity — NOT a query string.
     user_label = user.email
 
-    await websocket.accept()
+    await websocket.accept(subprotocol=subprotocol)
     await dashboard_hub.connect(dashboard_id, websocket, user_label)
     logger.info("Dashboard collab WS connected: dashboard=%s user=%s", dashboard_id, user_label)
     try:
@@ -457,10 +489,12 @@ async def websocket_endpoint(
 ):
     """WebSocket for real-time event streaming and KPI subscription.
 
-    Authentication: requires a valid ``?token=`` JWT whose owner can access the
-    event log's parent project. An invalid token / unauthorized caller closes
-    the socket with code 1008 before any subscription is created.
+    Authentication: requires a valid JWT, sent in ``Sec-WebSocket-Protocol``
+    (``flowminer.jwt, <token>``) or the deprecated ``?token=``, whose owner can
+    access the event log's parent project. An invalid token / unauthorized
+    caller closes the socket with code 1008 before any subscription is created.
     """
+    token, subprotocol = _ws_token(websocket, token)
     user = await _authenticate_ws(token)
     if user is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -470,7 +504,7 @@ async def websocket_endpoint(
         return
 
     log_id = str(event_log_id)
-    await websocket.accept()
+    await websocket.accept(subprotocol=subprotocol)
     live_metrics.subscribe(log_id, websocket)
     logger.info(f"WebSocket connected for event_log {log_id}")
 

@@ -169,6 +169,7 @@ _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.compliance", "/api/v1/compliance", ["compliance"]),
     ("app.api.search", "/api/v1/search", ["search"]),
     ("app.api.dashboards", "/api/v1/dashboards", ["dashboards"]),
+    ("app.api.dashboard_data", "/api/v1/dashboard-data", ["dashboard-data"]),
     ("app.api.alerts", "/api/v1/alerts", ["alerts"]),
     ("app.api.connectors", "/api/v1/connectors", ["connectors"]),
     ("app.api.shopify_webhooks", "/api/v1/webhooks/shopify", ["webhooks"]),

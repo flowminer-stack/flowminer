@@ -12,8 +12,10 @@ class Dashboard(Base):
     __tablename__ = "dashboards"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # NULL = cross-project dashboard: its widgets may read logs from any
+    # project the creator can access, and only the creator and admins see it.
     project_id = Column(
-        UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False
+        UUID(as_uuid=True), ForeignKey("projects.id"), nullable=True
     )
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
