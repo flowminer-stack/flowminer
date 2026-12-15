@@ -117,7 +117,7 @@ async def test_x004_viewer_deletes_team_project():
 async def test_x004_viewer_publishes_dashboard():
     world = await get_world()
     async with fresh_client(world) as c:
-        # The owner's personal-free team dashboard is already shared; take a fresh one.
+        # The seeded team dashboard is already shared, so use a new one.
         d = await c.post("/api/v1/dashboards", headers=_h(world, "owner"),
                          json={"project_id": world.ids["project_id"], "name": "private"})
         r = await c.put(f"/api/v1/dashboards/{d.json()['id']}", headers=_h(world, "viewer"),

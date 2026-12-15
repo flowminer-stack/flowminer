@@ -134,10 +134,12 @@ def sso_enabled(monkeypatch):
 
 @pytest.mark.xfail(strict=True, reason="X-010: SSO links any IdP identity to the local account with the same email")
 async def test_x010_sso_takes_over_account_by_unverified_email(db_session, make_user, client, sso_enabled):
-    admin, _ = await make_user(email=f"admin-{uuid.uuid4().hex[:6]}@corp.example", role=UserRole.admin)
-    sso_enabled.userinfo = {"email": admin.email, "email_verified": False, "name": "Attacker"}
+    # Any local account works; an admin is the obvious target. (No admin is
+    # created here: tests/test_activation.py needs the shared test DB to have none.)
+    victim, _ = await make_user(email=f"cfo-{uuid.uuid4().hex[:6]}@corp.example")
+    sso_enabled.userinfo = {"email": victim.email, "email_verified": False, "name": "Attacker"}
     r = await client.post("/api/v1/auth/sso/callback", json={"code": "attacker-code"})
-    assert r.json().get("user_id") != str(admin.id), "the IdP identity logged in as the local admin"
+    assert r.json().get("user_id") != str(victim.id), "the IdP identity logged in as the local account"
 
 
 @pytest.mark.xfail(strict=True, reason="X-010: the SSO callback never checks the state it handed out")
@@ -302,8 +304,7 @@ async def test_x014_email_change_without_reauth(make_user, client):
 
 
 @pytest.mark.xfail(strict=True, reason="X-015: there is no way to turn self-registration off")
-async def test_x015_registration_can_be_closed(client, make_user, monkeypatch):
-    await make_user(role=UserRole.admin)  # the instance already has its admin
+async def test_x015_registration_can_be_closed(client, monkeypatch):
     if "ALLOW_REGISTRATION" not in type(settings).model_fields:
         pytest.fail("no setting closes /auth/register; anyone who can reach the UI gets an analyst account")
     monkeypatch.setattr(settings, "ALLOW_REGISTRATION", False)
@@ -333,3 +334,21 @@ async def test_x016_bearer_header_resets_login_bucket(make_user, client):
     assert anonymous == with_token, (
         f"login bucket {anonymous!r} becomes {with_token!r} once a bearer header is added; "
         "each registered account adds 10 guesses a minute against any victim")
+
+
+# ─── X-048: placeholder password hashes ──────────────────────────────────────
+
+
+@pytest.mark.xfail(strict=True, reason="X-048: login to an SSO-only or pending account is a 500, not a 401")
+async def test_x048_login_to_placeholder_hash_is_a_500(db_session, client):
+    for placeholder in ("!sso-only!", "!pending-activation!"):
+        user = User(id=uuid.uuid4(), email=f"ph-{uuid.uuid4().hex[:8]}@example.com",
+                    password_hash=placeholder, full_name="P", role=UserRole.analyst, is_active=True)
+        db_session.add(user)
+        await db_session.commit()
+        try:
+            r = await client.post("/api/v1/auth/login/json", json={"email": user.email, "password": "x" * 12})
+            status = r.status_code
+        except Exception:  # the test transport re-raises what becomes a 500
+            status = 500
+        assert status == 401, f"{placeholder}: {status} tells an attacker which accounts are SSO-only or pending"

@@ -97,7 +97,8 @@ ACCEPTED_MIXED: dict[str, tuple[set[str], str]] = {
     "GET /api/v1/scheduled-reports": ({"review-2xx"}, "filtered by project: []"),
     "GET /api/v1/tasks": ({"review-2xx"}, "filtered by project: []"),
     "POST /api/v1/log-builder/build": (
-        {"denied-unverified", "denied"}, "staging paths are covered by test_security_uploads.py"),
+        {"denied-unverified", "denied"},
+        "needs a staging file from upload-raw; build checks the path with _validate_staging_path"),
 }
 
 ACCEPTED_NO_ID: dict[str, str] = {
