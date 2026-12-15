@@ -89,7 +89,6 @@ def demo_mode(monkeypatch):
     return holder
 
 
-@pytest.mark.xfail(strict=True, reason="X-033: the demo write guard is a blocklist; most writes stay open to the anonymous demo user")
 async def test_x033_demo_user_can_write(demo_mode):
     world = await get_world()
     demo_mode["id"] = world.actors["viewer"].id  # the demo user is a viewer in a seeded project
