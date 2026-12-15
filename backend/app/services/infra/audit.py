@@ -108,11 +108,31 @@ def _action_for(method: str) -> str:
     }.get(method, method.lower())
 
 
+def _is_sensitive_key(key: Any) -> bool:
+    """True for keys whose value must never reach the audit table.
+
+    Besides the fixed list above, this uses the same rules that decide which
+    connector config values are encrypted (``secret_box``), so a connector
+    secret such as ``api_token`` or a ``headers`` block carrying an
+    Authorization header is redacted here too.
+    """
+    from app.services.infra.secret_box import _SECRET_WHOLE_VALUE_KEYS, is_secret_key_name
+
+    if not isinstance(key, str):
+        return False
+    lowered = key.lower()
+    return (
+        lowered in _SENSITIVE_KEYS
+        or lowered in _SECRET_WHOLE_VALUE_KEYS
+        or is_secret_key_name(key)
+    )
+
+
 def _scrub(obj: Any) -> Any:
     """Recursively remove sensitive keys from a JSON-serializable structure."""
     if isinstance(obj, dict):
         return {
-            k: ("<redacted>" if k.lower() in _SENSITIVE_KEYS else _scrub(v))
+            k: ("<redacted>" if _is_sensitive_key(k) else _scrub(v))
             for k, v in obj.items()
         }
     if isinstance(obj, list):
