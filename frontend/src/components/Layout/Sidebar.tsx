@@ -1,131 +1,10 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import {
-  FolderKanban,
-  LayoutDashboard,
-  Bell,
-  Plug,
-  BookTemplate,
-  Settings,
-  X,
-  Activity,
-  ChevronsLeft,
-  ChevronsRight,
-  LogOut,
-  Target,
-  BarChart3,
-  Home,
-  Inbox,
-  ShieldCheck,
-  Network,
-  Workflow,
-  Layers,
-  Users,
-  ClipboardList,
-  BarChart2,
-  Search,
-} from 'lucide-react';
+import { X, Activity, ChevronsLeft, ChevronsRight, LogOut } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore, useUIStore } from '@/store';
 import ProjectSwitcher from './ProjectSwitcher';
 import ActiveLogNav from './ActiveLogNav';
-
-interface NavItem {
-  label: string;
-  path: string;
-  icon: React.ElementType;
-  /** Plain-language "what is this?" shown as the hover tooltip. */
-  hint?: string;
-  /** If true, only show this item to users with role === 'admin' */
-  adminOnly?: boolean;
-}
-
-interface NavSection {
-  label: string;
-  items: NavItem[];
-}
-
-// Labels are outcome-first plain language — the audit flagged the jargon ones
-// ("Benchmark", "Initiatives", "Capability Map", "OCPM") as unguessable. Each
-// renamed item keeps a hover hint explaining what's behind it.
-const navSections: NavSection[] = [
-  {
-    label: 'Workspace',
-    items: [
-      { label: 'Overview', path: '/overview', icon: Home },
-      { label: 'Projects', path: '/projects', icon: FolderKanban },
-      { label: 'Inbox', path: '/inbox', icon: Inbox },
-      { label: 'Alerts', path: '/alerts', icon: Bell },
-      {
-        label: 'Automations',
-        path: '/action-rules',
-        icon: Workflow,
-        hint: 'When-this-then-that rules that watch your processes and act',
-      },
-      { label: 'Dashboards', path: '/dashboards', icon: LayoutDashboard },
-    ],
-  },
-  {
-    label: 'Analyze',
-    items: [
-      {
-        label: 'Compare Logs',
-        path: '/benchmark',
-        icon: BarChart3,
-        hint: 'Benchmark KPIs across your event logs side by side',
-      },
-      {
-        label: 'Savings Tracker',
-        path: '/initiatives',
-        icon: Target,
-        hint: 'Track improvement initiatives and the savings they realize',
-      },
-      {
-        label: 'KPIs',
-        path: '/kpis',
-        icon: Activity,
-        hint: 'Define custom KPIs with targets and track their status',
-      },
-      {
-        label: 'Object-Centric',
-        path: '/ocpm',
-        icon: Layers,
-        hint: 'Mine processes that span linked objects — orders, items, invoices (OCEL)',
-      },
-    ],
-  },
-  {
-    label: 'Govern',
-    items: [
-      {
-        label: 'Governance',
-        path: '/governance',
-        icon: ShieldCheck,
-        hint: 'Process ownership, approvals and change requests',
-      },
-      {
-        label: 'Process Landscape',
-        path: '/capability-map',
-        icon: Network,
-        hint: 'Map business capabilities to the processes that support them',
-      },
-      // Mission Control is scoped to /mission-control/:eventLogId — there is no
-      // bare /mission-control route in App.tsx, so it must be reached from an
-      // event-log detail page, not from a top-level sidebar link. Removed to
-      // prevent a navigation 404.
-    ],
-  },
-  {
-    label: 'Admin',
-    items: [
-      { label: 'Connectors', path: '/connectors', icon: Plug },
-      { label: 'Templates', path: '/templates', icon: BookTemplate },
-      { label: 'Usage', path: '/admin/usage', icon: BarChart2, adminOnly: true },
-      { label: 'Audit', path: '/admin/audit', icon: ClipboardList, adminOnly: true },
-      { label: 'Users', path: '/admin/users', icon: Users, adminOnly: true },
-      { label: 'Settings', path: '/settings', icon: Settings },
-    ],
-  },
-];
+import { NAV_SECTIONS, isNavItemActive } from './navConfig';
 
 export default function Sidebar() {
   const location = useLocation();
@@ -134,7 +13,6 @@ export default function Sidebar() {
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
-  const openPalette = useUIStore((s) => s.openPalette);
 
   const isAdmin = user?.role === 'admin';
 
@@ -197,42 +75,10 @@ export default function Sidebar() {
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto px-2 py-3">
-          {/* Global analysis search — makes the ⌘K palette discoverable from
-              every page, not just from inside a process map. */}
-          <button
-            onClick={() => {
-              if (!sidebarOpen) setSidebarOpen(true);
-              openPalette();
-            }}
-            title={!sidebarOpen ? 'Search analyses (⌘K)' : undefined}
-            className={clsx(
-              'mb-3 flex w-full items-center gap-2 rounded-lg border border-line/60 bg-surface-2 px-2.5 py-2 text-[12px] text-fg-faint transition-colors hover:border-line-strong hover:text-fg-muted',
-              !sidebarOpen && 'justify-center lg:justify-center max-lg:justify-start',
-            )}
-          >
-            <Search size={14} className="shrink-0" />
-            <span
-              className={clsx(
-                'flex-1 text-left whitespace-nowrap transition-opacity duration-150',
-                sidebarOpen ? 'opacity-100' : 'opacity-0 lg:hidden max-lg:inline max-lg:opacity-100',
-              )}
-            >
-              Search analyses…
-            </span>
-            <kbd
-              className={clsx(
-                'rounded border border-line bg-surface-1 px-1 py-px text-[9px] font-medium',
-                sidebarOpen ? 'inline-block' : 'hidden max-lg:inline-block',
-              )}
-            >
-              ⌘K
-            </kbd>
-          </button>
-
           {/* Context-aware quick links to the active log's analyses. */}
           <ActiveLogNav />
 
-          {navSections.map((section, sIdx) => {
+          {NAV_SECTIONS.map((section, sIdx) => {
             // Filter admin-only items for non-admin users
             const visibleItems = section.items.filter(
               (item) => !item.adminOnly || isAdmin,
@@ -251,9 +97,7 @@ export default function Sidebar() {
                 </p>
                 <div className="space-y-0.5">
                   {visibleItems.map((item) => {
-                    const isActive =
-                      location.pathname === item.path ||
-                      location.pathname.startsWith(item.path + '/');
+                    const isActive = isNavItemActive(location.pathname, item.path);
 
                     return (
                       <NavLink

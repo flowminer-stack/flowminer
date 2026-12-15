@@ -1,0 +1,782 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  ArrowLeft,
+  CornerDownLeft,
+  FileText,
+  FolderKanban,
+  LayoutDashboard,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Search,
+  Star,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import clsx from 'clsx';
+import { useAuthStore, useUIStore } from '@/store';
+import { search as searchApi } from '@/api/search';
+import { dashboards as dashboardsApi } from '@/api/dashboards';
+import { dashboardData } from '@/api/dashboardData';
+import type { Dashboard, EventLog, SearchResult } from '@/types';
+import type { DataSourceLog } from '@/types/dashboardData';
+import { eventLogs as eventLogsApi } from '@/api/eventLogs';
+import { getCached } from '@/store/analysisCache';
+import { getActiveLogId } from '@/utils/activeLog';
+import { getAnalysisHints } from '@/utils/analysisHints';
+import { markOnboardingStep } from '@/utils/onboarding';
+import {
+  ANALYSIS_PALETTE_GROUPS,
+  HUB_BY_ID,
+  analysisHintKey,
+  analysisPath,
+  type AnalysisPaletteItem,
+} from '@/components/ProcessMap/AnalysisPalette';
+import { NAV_SECTIONS } from './navConfig';
+
+/* ── Command palette ──────────────────────────────────────────────────────
+ * The one search in the app. Layout mounts it once; it opens from the header
+ * trigger, "/", Cmd/Ctrl+K, the process-view "Analyze" button and the
+ * active-log quick links, all through useUIStore().openPalette.
+ *
+ * Sources:
+ *   - Go to: top-level pages from navConfig (filtered client side)
+ *   - Analyses: the registry in ProcessMap/AnalysisPalette
+ *   - Projects, event logs, activities: GET /search (debounced)
+ *   - Dashboards: GET /dashboards, fetched once per open, filtered here
+ *   - Ask AI: hands the query to the "ask" analysis
+ *
+ * Analyses run on a target log: the log in the current route, else a log
+ * picked in this palette, else the last opened log. With no usable target,
+ * choosing an analysis switches the palette to a log picker
+ * (GET /dashboard-data/sources, falling back to search results).
+ */
+
+type Row = {
+  id: string;
+  label: string;
+  detail?: string | null;
+  meta?: string;
+  icon: LucideIcon;
+  tone: 'accent' | 'muted';
+  blocked?: boolean;
+  recommended?: boolean;
+  onSelect: () => void;
+};
+
+type Section = { id: string; label: string; rows: Row[] };
+
+type Picker = { analysis: AnalysisPaletteItem | null; ask: string | null };
+
+type Load<T> = { status: 'idle' | 'loading' | 'ok' | 'error'; data: T };
+
+const LIMIT = { pages: 5, projects: 5, logs: 6, dashboards: 5, activities: 5, sources: 50 };
+const SEARCH_DEBOUNCE_MS = 200;
+
+function isTypingTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  return (
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    el.isContentEditable
+  );
+}
+
+function includes(q: string, ...fields: Array<string | null | undefined>): boolean {
+  return fields.some((f) => !!f && f.toLowerCase().includes(q));
+}
+
+export default function CommandPalette() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
+  const titleId = `${baseId}-title`;
+
+  const open = useUIStore((s) => s.paletteOpen);
+  const openPalette = useUIStore((s) => s.openPalette);
+  const closePalette = useUIStore((s) => s.closePalette);
+  const togglePalette = useUIStore((s) => s.togglePalette);
+  const lastEventLogId = useUIStore((s) => s.lastEventLogId);
+  const setLastEventLogId = useUIStore((s) => s.setLastEventLogId);
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
+
+  const [query, setQuery] = useState('');
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const [pickedLogId, setPickedLogId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [entities, setEntities] = useState<Load<SearchResult[]>>({ status: 'idle', data: [] });
+  const [dashboardList, setDashboardList] = useState<Load<Dashboard[]>>({ status: 'idle', data: [] });
+  const [sources, setSources] = useState<Load<DataSourceLog[]>>({ status: 'idle', data: [] });
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const session = useRef(0);
+  const dashboardsRequested = useRef(false);
+  const sourcesRequested = useRef(false);
+
+  // ── Target log for analyses ────────────────────────────────────────────
+  const routeLogId = getActiveLogId(location.pathname);
+  const candidateLogId = pickedLogId ?? routeLogId ?? lastEventLogId;
+  const [candidate, setCandidate] = useState<{ id: string; log: EventLog | null; failed: boolean } | null>(null);
+  // Only the log's metadata is needed here (name, mapped columns). This reads
+  // the shared cache but never writes it: useEventLogData treats a cached log
+  // as "preview and summary already loaded", so a write would starve the
+  // process view.
+  useEffect(() => {
+    if (!open || !candidateLogId) return;
+    const cached = getCached<EventLog>(candidateLogId, 'eventLog');
+    if (cached) {
+      setCandidate({ id: candidateLogId, log: cached, failed: false });
+      return;
+    }
+    let cancelled = false;
+    eventLogsApi
+      .get(candidateLogId)
+      .then((log) => {
+        if (!cancelled) setCandidate({ id: candidateLogId, log, failed: false });
+      })
+      .catch(() => {
+        if (!cancelled) setCandidate({ id: candidateLogId, log: null, failed: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, candidateLogId]);
+  const candidateLog = candidate?.id === candidateLogId ? candidate.log : null;
+  const candidateError = candidate?.id === candidateLogId && candidate.failed;
+  // A remembered log that no longer loads (deleted, access revoked) is not a
+  // usable target; the palette asks for a log instead of routing to a 404.
+  const fallbackBroken = !routeLogId && !pickedLogId && candidateError;
+  const targetLogId = fallbackBroken ? null : candidateLogId;
+  const targetLog = candidateLog && candidateLog.id === targetLogId ? candidateLog : null;
+  const hints = useMemo(() => (targetLog ? getAnalysisHints(targetLog) : null), [targetLog]);
+
+  // Remember the active log so analyses have a target after the user moves to
+  // a page without one (Overview, Projects), and tick the onboarding steps.
+  useEffect(() => {
+    if (!routeLogId) return;
+    setLastEventLogId(routeLogId);
+    const seg = location.pathname.split('/').filter(Boolean)[0];
+    if (seg === 'process') markOnboardingStep('map');
+    else markOnboardingStep('analysis');
+  }, [routeLogId, location.pathname, setLastEventLogId]);
+
+  // ── Global shortcuts: "/" opens, Cmd/Ctrl+K toggles ────────────────────
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = isTypingTarget(e.target);
+      const inPalette = !!dialogRef.current && dialogRef.current.contains(e.target as Node);
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+        // Leave Cmd/Ctrl+K alone in other fields (editors bind it too).
+        if (typing && !inPalette) return;
+        e.preventDefault();
+        togglePalette();
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) {
+        if (useUIStore.getState().paletteOpen) return;
+        e.preventDefault();
+        openPalette();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [openPalette, togglePalette]);
+
+  // ── Open / close lifecycle ─────────────────────────────────────────────
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setPicker(null);
+    setPickedLogId(null);
+    setActiveId(null);
+    setDashboardList({ status: 'idle', data: [] });
+    setSources({ status: 'idle', data: [] });
+    session.current++;
+    dashboardsRequested.current = false;
+    sourcesRequested.current = false;
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      session.current++;
+      cancelAnimationFrame(raf);
+      document.body.style.overflow = previousOverflow;
+      if (previouslyFocused && document.body.contains(previouslyFocused)) previouslyFocused.focus();
+    };
+  }, [open]);
+
+  // Entity search, debounced. Stale responses are dropped by the cleanup flag.
+  const trimmed = query.trim();
+  // The picker only needs /search when the log list failed to load.
+  const needEntities = !picker || sources.status === 'error';
+  useEffect(() => {
+    if (!open || !trimmed || !needEntities) {
+      setEntities({ status: 'idle', data: [] });
+      return;
+    }
+    let cancelled = false;
+    setEntities((prev) => ({ status: 'loading', data: prev.data }));
+    const handle = setTimeout(() => {
+      searchApi
+        .query(trimmed)
+        .then((res) => {
+          if (!cancelled) setEntities({ status: 'ok', data: res.results });
+        })
+        .catch(() => {
+          if (!cancelled) setEntities({ status: 'error', data: [] });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [trimmed, open, needEntities]);
+
+  // Dashboards are not in /search. Fetch the list once per open, on the first
+  // query, and filter it here. The session number drops answers that arrive
+  // after the palette closed.
+  useEffect(() => {
+    if (!open || !trimmed || picker || dashboardsRequested.current) return;
+    dashboardsRequested.current = true;
+    const token = session.current;
+    setDashboardList({ status: 'loading', data: [] });
+    dashboardsApi
+      .list()
+      .then((list) => {
+        if (session.current === token) setDashboardList({ status: 'ok', data: list });
+      })
+      .catch(() => {
+        if (session.current === token) setDashboardList({ status: 'error', data: [] });
+      });
+  }, [open, trimmed, picker]);
+
+  // Log list for the picker, also once per open.
+  useEffect(() => {
+    if (!open || !picker || sourcesRequested.current) return;
+    sourcesRequested.current = true;
+    const token = session.current;
+    setSources({ status: 'loading', data: [] });
+    dashboardData
+      .listSources()
+      .then((list) => {
+        if (session.current === token) {
+          setSources({ status: 'ok', data: list.filter((l) => l.log_type !== 'ocel') });
+        }
+      })
+      .catch(() => {
+        if (session.current === token) setSources({ status: 'error', data: [] });
+      });
+  }, [open, picker]);
+
+  // ── Actions ────────────────────────────────────────────────────────────
+  const go = (path: string) => {
+    closePalette();
+    navigate(path);
+  };
+
+  const runAnalysis = (item: AnalysisPaletteItem, logId: string) => {
+    markOnboardingStep('analysis');
+    go(analysisPath(item, logId));
+  };
+
+  const runAsk = (q: string, logId: string) => {
+    markOnboardingStep('analysis');
+    go(`/process/${logId}?tab=analysis&analysis=ask&q=${encodeURIComponent(q)}`);
+  };
+
+  const startPicker = (next: Picker) => {
+    setPicker(next);
+    setQuery('');
+    setActiveId(null);
+  };
+
+  const openAnalysis = (item: AnalysisPaletteItem) => {
+    if (targetLogId) runAnalysis(item, targetLogId);
+    else startPicker({ analysis: item, ask: null });
+  };
+
+  const openAsk = (q: string) => {
+    if (targetLogId) runAsk(q, targetLogId);
+    else startPicker({ analysis: null, ask: q });
+  };
+
+  const chooseLog = (logId: string) => {
+    setLastEventLogId(logId);
+    if (picker?.analysis) return runAnalysis(picker.analysis, logId);
+    if (picker?.ask) return runAsk(picker.ask, logId);
+    setPickedLogId(logId);
+    setPicker(null);
+    setQuery('');
+    setActiveId(null);
+  };
+
+  const leavePicker = () => {
+    setPicker(null);
+    setQuery('');
+    setActiveId(null);
+  };
+
+  // ── Rows ───────────────────────────────────────────────────────────────
+  const q = trimmed.toLowerCase();
+
+  const sections: Section[] = useMemo(() => {
+    const analysisRow = (item: AnalysisPaletteItem, group: string, prefix: string): Row => {
+      const key = analysisHintKey(item);
+      const blocked = hints?.disabledReason(key) ?? null;
+      return {
+        id: `${prefix}analysis-${item.kind}-${item.key}`,
+        label: item.label,
+        detail: blocked ?? item.description,
+        meta: q ? group : undefined,
+        icon: item.icon,
+        tone: 'accent',
+        blocked: !!blocked,
+        recommended: !blocked && !!hints?.isRecommended(key),
+        onSelect: () => openAnalysis(item),
+      };
+    };
+
+    if (picker) {
+      const rows: Row[] =
+        sources.status === 'ok'
+          ? sources.data
+              .filter((l) => !q || includes(q, l.name, l.project_name))
+              .slice(0, LIMIT.sources)
+              .map((l) => ({
+                id: `source-${l.id}`,
+                label: l.name,
+                detail: `${l.project_name} · ${l.total_cases.toLocaleString()} ${l.total_cases === 1 ? 'case' : 'cases'}`,
+                icon: FileText,
+                tone: 'muted' as const,
+                onSelect: () => chooseLog(l.id),
+              }))
+          : sources.status === 'error'
+            ? entities.data
+                .filter((r) => r.type === 'event_log')
+                .map((r) => ({
+                  id: `source-${r.id}`,
+                  label: r.name,
+                  detail: r.parent_name ? `in ${r.parent_name}` : null,
+                  icon: FileText,
+                  tone: 'muted' as const,
+                  onSelect: () => chooseLog(r.id),
+                }))
+            : [];
+      const browse: Row = {
+        id: 'browse-projects',
+        label: 'Browse projects',
+        detail: 'Open a project and pick a log from there',
+        icon: FolderKanban,
+        tone: 'muted',
+        onSelect: () => go('/projects'),
+      };
+      return [
+        { id: 'logs', label: 'Event logs', rows },
+        { id: 'browse', label: 'Browse', rows: [browse] },
+      ].filter((s) => s.rows.length > 0);
+    }
+
+    const out: Section[] = [];
+
+    if (!q) {
+      const isRec = (item: AnalysisPaletteItem) => {
+        const key = analysisHintKey(item);
+        if (hints) return hints.isRecommended(key) && !hints.disabledReason(key);
+        return item.kind === 'hub' && !!HUB_BY_ID[item.id]?.recommended;
+      };
+      const rec = ANALYSIS_PALETTE_GROUPS.flatMap((g) => g.items.filter(isRec).map((i) => analysisRow(i, g.label, 'rec-')));
+      if (rec.length) out.push({ id: 'start', label: 'Start here', rows: rec });
+      for (const g of ANALYSIS_PALETTE_GROUPS) {
+        out.push({ id: `group-${g.label}`, label: g.label, rows: g.items.map((i) => analysisRow(i, g.label, '')) });
+      }
+      return out;
+    }
+
+    const pages: Row[] = NAV_SECTIONS.flatMap((s) =>
+      s.items
+        .filter((i) => !i.adminOnly || isAdmin)
+        .filter((i) => includes(q, i.label, i.hint, ...(i.keywords ?? [])))
+        .map((i) => ({
+          id: `page-${i.path}`,
+          label: i.label,
+          detail: i.hint ?? null,
+          meta: s.label,
+          icon: i.icon,
+          tone: 'muted' as const,
+          onSelect: () => go(i.path),
+        })),
+    ).slice(0, LIMIT.pages);
+    if (pages.length) out.push({ id: 'pages', label: 'Go to', rows: pages });
+
+    const analyses = ANALYSIS_PALETTE_GROUPS.flatMap((g) =>
+      g.items
+        .filter((i) => includes(q, i.label, i.description, ...(i.keywords ?? [])))
+        .map((i) => analysisRow(i, g.label, '')),
+    );
+    if (analyses.length) out.push({ id: 'analyses', label: 'Analyses', rows: analyses });
+
+    const byType = (type: SearchResult['type']) => entities.data.filter((r) => r.type === type);
+    const projects = byType('project').slice(0, LIMIT.projects).map<Row>((r) => ({
+      id: `project-${r.id}`,
+      label: r.name,
+      detail: r.description,
+      icon: FolderKanban,
+      tone: 'muted',
+      onSelect: () => go(`/projects/${r.id}`),
+    }));
+    if (projects.length) out.push({ id: 'projects', label: 'Projects', rows: projects });
+
+    const logs = byType('event_log').slice(0, LIMIT.logs).map<Row>((r) => ({
+      id: `log-${r.id}`,
+      label: r.name,
+      detail: r.parent_name ? `in ${r.parent_name}` : null,
+      icon: FileText,
+      tone: 'muted',
+      onSelect: () => go(`/process/${r.id}`),
+    }));
+    if (logs.length) out.push({ id: 'logs', label: 'Event logs', rows: logs });
+
+    const boards = dashboardList.data
+      .filter((d) => includes(q, d.name, d.description))
+      .slice(0, LIMIT.dashboards)
+      .map<Row>((d) => ({
+        id: `dashboard-${d.id}`,
+        label: d.name,
+        detail: d.description ?? (d.project_id ? 'Project dashboard' : 'Cross-project dashboard'),
+        icon: LayoutDashboard,
+        tone: 'muted',
+        onSelect: () => go(`/dashboards/${d.id}`),
+      }));
+    if (boards.length) out.push({ id: 'dashboards', label: 'Dashboards', rows: boards });
+
+    // Activity ids are "<event log id>::<activity>"; parent_id is the project.
+    const activities = byType('activity').slice(0, LIMIT.activities).map<Row>((r) => {
+      const logId = r.id.split('::')[0];
+      return {
+        id: `activity-${r.id}`,
+        label: r.name,
+        detail: r.parent_name ? `Activity in ${r.parent_name}` : 'Activity',
+        icon: Activity,
+        tone: 'muted',
+        onSelect: () => go(`/process/${logId}`),
+      };
+    });
+    if (activities.length) out.push({ id: 'activities', label: 'Activities', rows: activities });
+
+    out.push({
+      id: 'ask',
+      label: 'Ask AI',
+      rows: [
+        {
+          id: 'ask-ai',
+          label: `Ask AI: "${trimmed}"`,
+          detail: targetLog
+            ? `Get an answer and a chart from ${targetLog.name}`
+            : 'Get an answer and a chart from a log, in plain English',
+          icon: MessageSquare,
+          tone: 'accent',
+          onSelect: () => openAsk(trimmed),
+        },
+      ],
+    });
+    return out;
+    // The row callbacks read the latest state through closures rebuilt here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, isAdmin]);
+
+  const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
+  const foundIdx = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
+  const activeIdx = rows.length ? (foundIdx >= 0 ? foundIdx : 0) : -1;
+  const optionId = (i: number) => `${baseId}-opt-${i}`;
+
+  useEffect(() => {
+    if (!open || activeIdx < 0) return;
+    document.getElementById(optionId(activeIdx))?.scrollIntoView({ block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIdx, open]);
+
+  // ── Keyboard inside the dialog ─────────────────────────────────────────
+  const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (picker) leavePicker();
+      else closePalette();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Keep focus inside the dialog.
+      const focusables = Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !query && picker) {
+      e.preventDefault();
+      leavePicker();
+      return;
+    }
+    if (rows.length === 0) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      const next = (activeIdx + delta + rows.length) % rows.length;
+      setActiveId(rows[next].id);
+    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(rows.length - 1, activeIdx + (e.key === 'PageDown' ? 8 : -8)));
+      setActiveId(rows[next].id);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIdx >= 0) rows[activeIdx].onSelect();
+    }
+  };
+
+  if (!open) return null;
+
+  const searching = !!trimmed && (entities.status === 'loading' || (!picker && dashboardList.status === 'loading'));
+  const pickerTitle = picker?.analysis
+    ? `Choose a log to open ${picker.analysis.label}`
+    : picker?.ask
+      ? 'Choose a log to ask about'
+      : 'Choose the log analyses open in';
+
+  let rowCursor = 0;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center p-4 pt-[12vh]">
+      <div
+        className="absolute inset-0 animate-fade-in bg-black/60 backdrop-blur-sm"
+        onClick={closePalette}
+        aria-hidden="true"
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={onDialogKeyDown}
+        className="relative flex max-h-[76vh] w-full max-w-2xl animate-slide-up flex-col overflow-hidden rounded-2xl border border-line bg-surface-2"
+        style={{ boxShadow: 'var(--shadow-xl)' }}
+      >
+        <h2 id={titleId} className="sr-only">
+          {picker ? pickerTitle : 'Search FlowMiner'}
+        </h2>
+
+        {picker && (
+          <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+            <button
+              type="button"
+              onClick={leavePicker}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
+            >
+              <ArrowLeft size={12} aria-hidden />
+              Back
+            </button>
+            <p className="truncate text-[12px] font-semibold text-fg">{pickerTitle}</p>
+          </div>
+        )}
+
+        {/* Search input */}
+        <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
+          {searching ? (
+            <Loader2 size={15} className="shrink-0 animate-spin text-fg-faint" aria-hidden />
+          ) : (
+            <Search size={15} className="shrink-0 text-fg-faint" aria-hidden />
+          )}
+          <input
+            ref={inputRef}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeIdx >= 0 ? optionId(activeIdx) : undefined}
+            aria-label={picker ? 'Filter event logs' : 'Search projects, logs, dashboards and analyses'}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveId(null);
+            }}
+            onKeyDown={onInputKeyDown}
+            placeholder={picker ? 'Filter logs by name or project…' : 'Search projects, logs, dashboards, analyses…'}
+            className="flex-1 bg-transparent text-[13px] text-fg placeholder:text-fg-faint focus:outline-none"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            onClick={closePalette}
+            aria-label="Close search"
+            className="rounded-lg p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Results */}
+        <div tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <div id={listboxId} role="listbox" aria-label={picker ? 'Event logs' : 'Search results'}>
+            {sections.map((section) => {
+              const headerId = `${baseId}-group-${section.id}`;
+              return (
+                <div key={section.id} role="group" aria-labelledby={headerId} className="mb-1.5 last:mb-0">
+                  <div
+                    id={headerId}
+                    role="presentation"
+                    className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-widest text-fg-faint"
+                  >
+                    {section.label}
+                  </div>
+                  {section.rows.map((row) => {
+                    const idx = rowCursor++;
+                    const active = idx === activeIdx;
+                    return (
+                      <div
+                        key={row.id}
+                        id={optionId(idx)}
+                        role="option"
+                        aria-selected={active}
+                        onClick={row.onSelect}
+                        onMouseMove={() => {
+                          if (!active) setActiveId(row.id);
+                        }}
+                        className={clsx(
+                          'flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors',
+                          active && 'bg-tint',
+                          row.blocked && 'opacity-70',
+                        )}
+                      >
+                        <div
+                          className={clsx(
+                            'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
+                            row.tone === 'accent' ? 'bg-accent/10 text-accent' : 'bg-surface-3 text-fg-muted',
+                          )}
+                          aria-hidden
+                        >
+                          <row.icon size={12} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-1.5 truncate text-[12px] font-semibold leading-tight text-fg">
+                            <span className="truncate">{row.label}</span>
+                            {row.blocked && <Lock size={10} className="shrink-0 text-fg-faint" aria-label="Missing a required column" />}
+                            {row.recommended && (
+                              <Star size={10} className="shrink-0 text-accent" aria-label="Recommended starting point" />
+                            )}
+                          </p>
+                          {row.detail && (
+                            <p
+                              className={clsx(
+                                'mt-0.5 line-clamp-1 text-[11px] leading-tight',
+                                row.blocked ? 'text-warning' : 'text-fg-muted',
+                              )}
+                            >
+                              {row.detail}
+                            </p>
+                          )}
+                        </div>
+                        {row.meta && (
+                          <span className="shrink-0 self-center text-[10px] text-fg-faint">{row.meta}</span>
+                        )}
+                        <CornerDownLeft
+                          size={12}
+                          aria-hidden
+                          className={clsx('shrink-0 self-center text-fg-faint', active ? 'opacity-100' : 'opacity-0')}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Status lines sit outside the listbox so they are never options. */}
+          {searching && (
+            <p className="flex items-center gap-2 px-2.5 py-2 text-[11px] text-fg-muted">
+              <Loader2 size={11} className="animate-spin" aria-hidden />
+              {picker ? 'Searching logs…' : 'Searching projects, logs and dashboards…'}
+            </p>
+          )}
+          {!picker && entities.status === 'error' && (
+            <p className="px-2.5 py-2 text-[11px] text-warning">
+              Couldn't search projects and logs right now. Analyses and pages still work.
+            </p>
+          )}
+          {picker && sources.status === 'loading' && (
+            <p className="flex items-center gap-2 px-2.5 py-2 text-[11px] text-fg-muted">
+              <Loader2 size={11} className="animate-spin" aria-hidden />
+              Loading your event logs…
+            </p>
+          )}
+          {picker && sources.status === 'error' && !trimmed && (
+            <p className="px-2.5 py-2 text-[11px] text-fg-muted">Type part of a log name to find it.</p>
+          )}
+          {picker && sources.status === 'ok' && sources.data.length === 0 && (
+            <p className="px-2.5 py-2 text-[11px] text-fg-muted">
+              No event logs yet. Upload one from a project first.
+            </p>
+          )}
+          {!picker && !!trimmed && !searching && rows.length <= 1 && (
+            <p className="px-2.5 py-2 text-[11px] text-fg-muted">
+              Nothing else matches "{trimmed}".
+            </p>
+          )}
+          <p className="sr-only" aria-live="polite">
+            {rows.length === 1 ? '1 result' : `${rows.length} results`}
+          </p>
+        </div>
+
+        {/* Footer: keys and which log analyses open in */}
+        <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2">
+          <p className="shrink-0 text-[10px] text-fg-faint">
+            <kbd className="rounded border border-line bg-surface-1 px-1 py-px">↑↓</kbd> move{'  '}
+            <kbd className="rounded border border-line bg-surface-1 px-1 py-px">↵</kbd> open{'  '}
+            <kbd className="rounded border border-line bg-surface-1 px-1 py-px">esc</kbd> {picker ? 'back' : 'close'}
+          </p>
+          {!picker && (
+            <p className="flex min-w-0 items-center gap-1.5 text-[10px] text-fg-faint">
+              {targetLogId ? (
+                <span className="truncate">
+                  Analyses open in{' '}
+                  <span className="font-semibold text-fg-muted">{targetLog?.name ?? 'the selected log'}</span>
+                  {!routeLogId && !pickedLogId && ' (last opened)'}
+                </span>
+              ) : (
+                <span className="truncate">No log open. Analyses ask you to pick one.</span>
+              )}
+              <button
+                type="button"
+                onClick={() => startPicker({ analysis: null, ask: null })}
+                className="shrink-0 rounded px-1 font-semibold text-accent hover:bg-accent/10"
+              >
+                {targetLogId ? 'Change' : 'Pick a log'}
+              </button>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
