@@ -15,6 +15,15 @@ const SNA_TYPES: { value: SNAType; label: string }[] = [
   { value: 'subcontracting', label: 'Subcontracting' },
 ];
 
+// What one cell holds, per network type. The handover cells are pm4py's
+// shares, with the diagonal cleared by the backend so they agree with the
+// Social Network page on which pairs are handovers.
+const CELL_MEANING: Record<SNAType, string> = {
+  handover: 'Cell = share of all consecutive steps in a case where work passed from the row resource to the column resource. A step that stays with one person is not a handover.',
+  working_together: 'Cell = how often the two resources worked on the same case.',
+  subcontracting: 'Cell = how often the row resource handed work to the column resource and got it back.',
+};
+
 export default function SNAView({ eventLogId }: Props) {
   const [snaType, setSnaType] = useState<SNAType>('handover');
   const cacheKey = `sna:${snaType}`;
@@ -76,7 +85,7 @@ export default function SNAView({ eventLogId }: Props) {
       ) : (
         <div>
           <p className="mb-3 text-[11px] text-fg-faint">
-            {data.resources.length} resources. Cell value = interaction weight. Darker = stronger relationship.
+            {data.resources.length} resources. {CELL_MEANING[snaType]} Darker = stronger relationship.
           </p>
           <div className="overflow-auto rounded-lg border border-line">
             <table className="min-w-full text-[11px]">

@@ -1500,7 +1500,7 @@ async def get_sna(
 
     cache_params = {"network_type": network_type}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "sna", cache_params)
+    cached = _get_cached(event_log_id, "sna_v2", cache_params)
     if cached is not None:
         return SNAResponse(**cached)
 
@@ -1519,7 +1519,7 @@ async def get_sna(
             detail=f"SNA failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "sna", result, cache_params)
+    _set_cached(event_log_id, "sna_v2", result, cache_params)
     return SNAResponse(**result)
 
 

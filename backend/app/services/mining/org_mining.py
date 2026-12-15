@@ -109,7 +109,7 @@ def get_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     # Rust fast path
     rs_result = _rs_sna(df, network_type)
     if rs_result is not None:
-        return rs_result
+        return _drop_self_handovers(rs_result)
 
     import pm4py
     try:
@@ -165,7 +165,29 @@ def get_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
             for row in sna.values.tolist()
         ]
 
-    return {"resources": resources, "matrix": matrix, "network_type": network_type}
+    return _drop_self_handovers(
+        {"resources": resources, "matrix": matrix, "network_type": network_type}
+    )
+
+
+def _drop_self_handovers(result: dict) -> dict:
+    """One handover definition for every view (A-310).
+
+    pm4py's handover-of-work matrix counts two consecutive steps by the same
+    person (alice -> alice) as a handover. ``get_social_network`` does not,
+    so the two views disagreed on which pairs were handovers. Work that stays
+    with one person is not handed over, so the diagonal is cleared here, on
+    both the Rust and the pm4py path. The other cells keep pm4py's meaning:
+    the share of all consecutive steps in which work passed from the row
+    resource to the column resource.
+    """
+    if result.get("network_type") != "handover":
+        return result
+    matrix = [list(row) for row in result.get("matrix", [])]
+    for i, row in enumerate(matrix):
+        if i < len(row):
+            row[i] = 0.0
+    return {**result, "matrix": matrix}
 
 
 def get_org_roles(df: pd.DataFrame) -> dict:

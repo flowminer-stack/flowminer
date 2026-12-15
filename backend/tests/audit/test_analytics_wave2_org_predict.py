@@ -68,3 +68,37 @@ def test_four_eyes_without_resource_column():
     assert check_four_eyes(df, "Request", "Approve") == {
         "violations": [], "total_cases": 1, "violating_cases": 0,
     }
+
+
+# ─── Handover definition (A-310) ─────────────────────────────────────────────
+
+
+def test_sna_handover_keeps_pm4py_shares_off_the_diagonal():
+    import pm4py
+
+    from app.services.mining.org_mining import get_sna
+
+    df, _ = gt.self_handover_log()
+    frame = df.rename(columns={
+        "case": CASE_COL, "activity": ACTIVITY_COL, "timestamp": TIMESTAMP_COL, "resource": RESOURCE_COL,
+    })
+    frame[TIMESTAMP_COL] = pd.to_datetime(frame[TIMESTAMP_COL], utc=True)
+    got = get_sna(frame, "handover")
+    ref = pm4py.discover_handover_of_work_network(frame).connections
+    idx = {r: i for i, r in enumerate(got["resources"])}
+    # pm4py: 5 alice -> alice and 5 alice -> bob steps, so each is half.
+    assert ref[("alice", "bob")] == pytest.approx(0.5)
+    assert got["matrix"][idx["alice"]][idx["bob"]] == pytest.approx(0.5)
+    assert got["matrix"][idx["alice"]][idx["alice"]] == 0.0
+
+
+def test_sna_handover_clears_the_diagonal_on_the_rust_path(monkeypatch):
+    from app.services.mining import org_mining
+
+    monkeypatch.setattr(org_mining, "_rs_sna", lambda df, nt: {
+        "resources": ["a", "b"], "matrix": [[0.5, 0.5], [0.0, 0.0]], "network_type": nt,
+    })
+    df = _events([("1", "A", 0, "a")])
+    assert org_mining.get_sna(df, "handover")["matrix"] == [[0.0, 0.5], [0.0, 0.0]]
+    # Working together keeps its diagonal: it is not a handover view.
+    assert org_mining.get_sna(df, "working_together")["matrix"] == [[0.5, 0.5], [0.0, 0.0]]

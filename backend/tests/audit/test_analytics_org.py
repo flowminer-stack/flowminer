@@ -100,7 +100,6 @@ async def test_sna_rejects_unknown_network_type(audit):
     await audit.get(f"/mining/sna/{lid}", expect=400, network_type="nope")
 
 
-@pytest.mark.xfail(strict=True, reason="A-310: /sna handover counts alice->alice as a handover, /social-network does not")
 async def test_handover_definition_is_consistent_between_views(audit):
     df, exp = gt.self_handover_log()
     lid = await audit.add_log(df, name="selfhand.csv")
