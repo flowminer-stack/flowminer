@@ -24,6 +24,7 @@ import type {
   OCPMObjectTypeSection,
 } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { downloadHtmlReport } from '@/utils/htmlReport';
 
 // ── Presentation helpers ──────────────────────────────────────────────
 
@@ -376,23 +377,14 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
   const [explainTarget, setExplainTarget] = useState<OCPMImprovementFinding | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
 
-  // Generate the printable HTML report and open it in a noopener
-  // window via a blob URL — same XSS-safe pattern as the standard-log
-  // report export. The new window is in a blob origin and has no
-  // window.opener, so any HTML the LLM narrative emitted can't reach
-  // back into the main app's localStorage.
+  // Save the printable HTML report as a file. Opening it in a blob: URL tab
+  // would give it the app's origin, and the LLM narrative in it could then
+  // read the JWT in localStorage (X-020).
   const handleExportReport = async () => {
     setExportingReport(true);
     try {
       const result = await ocelApi.getReport(ocelId);
-      const blob = new Blob([result.html], { type: 'text/html' });
-      const blobUrl = URL.createObjectURL(blob);
-      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
-      if (!win) {
-        URL.revokeObjectURL(blobUrl);
-      } else {
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-      }
+      downloadHtmlReport(result.html, result.event_log_name || ocelId);
     } finally {
       setExportingReport(false);
     }

@@ -18,7 +18,10 @@ imports this module, so there is no import cycle.
 """
 
 import logging
+import re
+from html import escape
 from uuid import UUID
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -157,7 +160,7 @@ async def conformance_pdf(
     story.append(Paragraph("FlowMiner Conformance Report", h1))
     story.append(
         Paragraph(
-            f"Event log: <b>{event_log.name}</b> · "
+            f"Event log: <b>{xml_escape(event_log.name or '')}</b> · "
             f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
             body,
         )
@@ -361,7 +364,8 @@ async def conformance_pdf(
     doc.build(story)
     buf.seek(0)
 
-    filename = f"conformance_{event_log.name.replace(' ', '_')}_{method}.pdf"
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", event_log.name or "log").strip("._") or "log"
+    filename = f"conformance_{safe_name}_{method}.pdf"
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -413,9 +417,14 @@ async def generate_report(
     Runs statistics, variant analysis, and bottleneck analysis then returns
     a self-contained HTML string with inline CSS. The frontend can open this
     in a new window and call window.print() to produce a PDF.
+
+    Every value that comes from the log (its name, activity names) is
+    HTML-escaped: activity names come from uploads, connectors and streaming
+    ingest, so they are attacker-controlled.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "report")
+    # "report-v2": entries cached under "report" predate the escaping fix.
+    cached = _get_cached(event_log_id, "report-v2")
     if cached is not None:
         return ReportResponse(**cached)
 
@@ -446,6 +455,7 @@ async def generate_report(
         return f"{seconds / 86400:.1f}d"
 
     log_name = event_log.name
+    log_name_html = escape(log_name or "")
     report_date = date.today().isoformat()
 
     # --- Summary stats table ---
@@ -455,7 +465,7 @@ async def generate_report(
     avg_dur = _fmt_duration(stats_raw.get("avg_case_duration"))
 
     stats_rows = "".join(
-        f"<tr><td>{label}</td><td><strong>{value}</strong></td></tr>"
+        f"<tr><td>{escape(label)}</td><td><strong>{escape(value)}</strong></td></tr>"
         for label, value in [
             ("Total Cases", f"{total_cases:,}"),
             ("Total Events", f"{total_events:,}"),
@@ -471,7 +481,7 @@ async def generate_report(
     top_variants = variants_raw.get("variants", [])[:5]
     variant_rows = ""
     for v in top_variants:
-        activities_flow = " &rarr; ".join(v.get("activities", []))
+        activities_flow = " &rarr; ".join(escape(str(a)) for a in v.get("activities", []))
         freq = v.get("frequency", 0)
         pct = v.get("percentage", 0.0)
         avg_v = _fmt_duration(v.get("avg_duration"))
@@ -480,7 +490,7 @@ async def generate_report(
             f"<td style='word-break:break-word;max-width:400px'>{activities_flow}</td>"
             f"<td style='text-align:center'>{freq:,}</td>"
             f"<td style='text-align:center'>{pct:.1f}%</td>"
-            f"<td style='text-align:center'>{avg_v}</td>"
+            f"<td style='text-align:center'>{escape(avg_v)}</td>"
             f"</tr>"
         )
     if not variant_rows:
@@ -500,11 +510,11 @@ async def generate_report(
         flag = " &#9888;" if b.get("is_bottleneck") else ""
         bottleneck_rows += (
             f"<tr>"
-            f"<td>{b.get('activity', '')}{flag}</td>"
-            f"<td style='text-align:center'>{_fmt_duration(b.get('avg_duration'))}</td>"
+            f"<td>{escape(str(b.get('activity', '')))}{flag}</td>"
+            f"<td style='text-align:center'>{escape(_fmt_duration(b.get('avg_duration')))}</td>"
             f"<td style='text-align:center'>{b.get('frequency', 0):,}</td>"
             f"<td style='text-align:center;color:{color};font-weight:bold'>"
-            f"{b.get('severity', '').capitalize()}</td>"
+            f"{escape(str(b.get('severity', '')).capitalize())}</td>"
             f"</tr>"
         )
     if not bottleneck_rows:
@@ -517,7 +527,7 @@ async def generate_report(
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>FlowMiner Report — {log_name}</title>
+<title>FlowMiner Report — {log_name_html}</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{ font-family: 'Segoe UI', Arial, sans-serif; font-size: 13px;
@@ -545,7 +555,7 @@ async def generate_report(
 <body>
 <h1>Process Mining Report</h1>
 <p class="meta">
-  <strong>Event Log:</strong> {log_name} &nbsp;&bull;&nbsp;
+  <strong>Event Log:</strong> {log_name_html} &nbsp;&bull;&nbsp;
   <strong>Generated:</strong> {report_date} &nbsp;&bull;&nbsp;
   <strong>Generated by:</strong> FlowMiner
 </p>
@@ -587,5 +597,5 @@ async def generate_report(
 </html>"""
 
     result = {"html": html, "event_log_name": log_name}
-    _set_cached(event_log_id, "report", result)
+    _set_cached(event_log_id, "report-v2", result)
     return ReportResponse(**result)

