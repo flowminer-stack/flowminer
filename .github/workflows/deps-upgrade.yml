@@ -1,0 +1,140 @@
+name: Backend dependency upgrade
+
+# Once a week, move backend/requirements.lock to the newest versions that
+# backend/requirements.txt allows, run the full backend suite and the
+# migration chain on them, and open (or update) a pull request with the new
+# lock. Nothing merges by itself: a person reviews the version diff.
+#
+# Pull requests opened with GITHUB_TOKEN don't start other workflows, so the
+# CI workflow won't run on this PR by itself. That's why this job runs the
+# suite first; push an empty commit or re-open the PR to get the full CI.
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-upgrade
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    name: Upgrade lock and test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_USER: flowminer
+          POSTGRES_PASSWORD: flowminer
+          POSTGRES_DB: flowminer
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flowminer"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.4"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system deps for pm4py
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz
+
+      - name: Re-resolve the lock with upgrades
+        id: lock
+        run: |
+          cp backend/requirements.lock /tmp/requirements.lock.before
+          make lock-backend upgrade=1
+          make lock-check
+          if git diff --quiet -- backend/requirements.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The lock is already current."
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # Version table for the PR body. Downgrades happen (the resolver
+          # trades one package's newest version for another's), so list both.
+          pins() { grep -E '^[A-Za-z0-9_.-]+==' "$1" | sed 's/ .*//'; }
+          {
+            echo "summary<<EOF"
+            echo '| package | before | after |'
+            echo '|---|---|---|'
+            awk -F'==' '
+              NR == FNR { before[$1] = $2; next }
+              { after[$1] = $2 }
+              END {
+                for (k in before) if (before[k] != after[k])
+                  printf "| %s | %s | %s |\n", k, before[k], ((k in after) ? after[k] : "(removed)")
+                for (k in after) if (!(k in before))
+                  printf "| %s | (new) | %s |\n", k, after[k]
+              }' <(pins /tmp/requirements.lock.before) <(pins backend/requirements.lock) | sort
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install the upgraded lock
+        if: steps.lock.outputs.changed == 'true'
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes --no-deps -r requirements.lock
+          pip check
+
+      - name: Backend tests
+        if: steps.lock.outputs.changed == 'true'
+        working-directory: backend
+        env:
+          ENV: development
+          SECRET_KEY: ci-test-secret-key-long-enough
+          DATABASE_URL: "sqlite+aiosqlite:///:memory:"
+          SYNC_DATABASE_URL: "sqlite:///:memory:"
+        run: python -m pytest -q --tb=short
+
+      - name: Migrations on Postgres, and the app imports
+        if: steps.lock.outputs.changed == 'true'
+        working-directory: backend
+        env:
+          ENV: development
+          SECRET_KEY: ci-test-secret-key-long-enough
+          DATABASE_URL: "postgresql+asyncpg://flowminer:flowminer@localhost:5432/flowminer"
+          SYNC_DATABASE_URL: "postgresql://flowminer:flowminer@localhost:5432/flowminer"
+        run: |
+          alembic upgrade head
+          alembic check
+          python -c "import app.main, app.workers.celery_app, app.mcp.server"
+
+      - name: Open or update the pull request
+        if: steps.lock.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: deps/backend-lock-upgrade
+          delete-branch: true
+          add-paths: backend/requirements.lock
+          commit-message: "chore(deps): upgrade backend lock"
+          title: "chore(deps): upgrade backend lock"
+          body: |
+            `make lock-backend upgrade=1` moved these packages. The backend
+            suite, `alembic upgrade head` + `alembic check` on Postgres 16, and
+            an import of the API, worker and MCP server all passed on them
+            before this PR was opened.
+
+            ${{ steps.lock.outputs.summary }}
+
+            Before merging, build the image and run the end-to-end smoke test
+            (the CI workflow does both once it runs on this PR).

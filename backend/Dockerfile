@@ -35,7 +35,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Rust toolchain (needed to compile flowminer-accel via maturin).
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+# Pinned to the release that built the image the end-to-end tests passed on;
+# a floating "stable" would change the compiler under every rebuild.
+ARG RUST_VERSION=1.100.1
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain ${RUST_VERSION} --profile minimal
 ENV PATH="/root/.cargo/bin:$PATH"
 
 # Isolate the Python environment in /opt/venv so it's easy to
@@ -45,15 +48,21 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Install exactly what requirements.lock pins, checked against its hashes.
+# The lock lists every transitive dependency, so --no-deps stops pip from
+# resolving anything on its own, and `pip check` fails the build if the lock
+# ever misses a dependency. Nothing arrives at whatever version PyPI has
+# today. requirements.txt only feeds `make lock-backend`.
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock \
+    && pip check
 
-# Build and install the Rust acceleration module.
+# Build and install the Rust acceleration module. maturin comes from the lock;
+# --locked makes cargo use rust_accel/Cargo.lock as is.
 COPY rust_accel/ ./rust_accel/
-RUN pip install --no-cache-dir maturin \
-    && cd rust_accel \
-    && maturin build --release --interpreter python \
-    && pip install --no-cache-dir target/wheels/*.whl \
+RUN cd rust_accel \
+    && maturin build --release --locked --interpreter python \
+    && pip install --no-cache-dir --no-deps target/wheels/*.whl \
     && cd .. \
     && rm -rf rust_accel/target
 
