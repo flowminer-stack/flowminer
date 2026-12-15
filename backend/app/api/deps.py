@@ -225,6 +225,24 @@ async def get_owned_project(
     return project
 
 
+async def get_deletable_project(
+    project=Depends(get_owned_project),
+    user: User = Depends(get_current_active_user),
+):
+    """A project only its creator or an admin may delete.
+
+    Team members can read and edit a team project, but deleting it removes
+    every log, dashboard and result the team built in it, so a teammate
+    gets 403 here. Admins can still clean up after a creator who left.
+    """
+    if user.role != UserRole.admin and project.created_by != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the project's creator or an admin can delete it",
+        )
+    return project
+
+
 async def get_accessible_event_log(
     event_log_id: UUID,
     db: AsyncSession = Depends(get_db),

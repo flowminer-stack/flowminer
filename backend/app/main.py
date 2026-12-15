@@ -2,10 +2,11 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from app.api.write_guard import require_write_role
 from app.config import settings
 from app.database import init_db
 from app.services.infra.audit import AuditLogMiddleware
@@ -157,6 +158,11 @@ app.add_middleware(SlowAPIMiddleware)
 # --- Router registration ---
 # Each import is wrapped individually so the application can start even when
 # some modules have not been implemented yet.
+#
+# Every router is mounted with the write-role guard: any method other than
+# GET/HEAD/OPTIONS needs an analyst or admin, except the routes listed in
+# app/api/write_guard.py (sign-in, own account, read-only analyses, public
+# share links). Viewers are read-only (X-004).
 
 _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.auth", "/api/v1/auth", ["auth"]),
@@ -217,7 +223,12 @@ for module_path, prefix, tags in _routers:
         import importlib
 
         module = importlib.import_module(module_path)
-        app.include_router(module.router, prefix=prefix, tags=tags)
+        app.include_router(
+            module.router,
+            prefix=prefix,
+            tags=tags,
+            dependencies=[Depends(require_write_role(prefix))],
+        )
     except (ImportError, AttributeError) as e:
         print(f"Warning: Could not import router from {module_path}: {e}")
 

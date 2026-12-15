@@ -89,7 +89,9 @@ def demo_mode(monkeypatch):
     return holder
 
 
-@pytest.mark.xfail(strict=True, reason="X-033: the demo write guard is a blocklist; most writes stay open to the anonymous demo user")
+# No longer xfail: the demo user is a viewer, and since X-004 the central
+# write guard (app/api/write_guard.py) refuses every write a viewer isn't
+# allowed. The demo middleware's own blocklist (X-033) is unchanged.
 async def test_x033_demo_user_can_write(demo_mode):
     world = await get_world()
     demo_mode["id"] = world.actors["viewer"].id  # the demo user is a viewer in a seeded project

@@ -52,7 +52,7 @@ from app.api.deps import (
     get_current_user,
 )
 from app.database import async_session, get_db
-from app.models import User
+from app.models import User, UserRole
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -520,6 +520,14 @@ async def websocket_endpoint(
             msg_type = msg.get("type")
 
             if msg_type == "event":
+                # Ingesting is a write, like POST /streaming/ingest: viewers
+                # may watch the stream but not add to it (X-004).
+                if user.role not in (UserRole.admin, UserRole.analyst):
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Analyst or admin privileges required to ingest events",
+                    })
+                    continue
                 # Ingest a new event
                 event = {
                     "case_id": msg.get("case_id", ""),

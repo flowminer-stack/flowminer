@@ -158,7 +158,6 @@ async def test_x003_governance_is_not_scoped():
     assert deleted.status_code in (403, 404), "the outsider deleted the owner's governance entry"
 
 
-@pytest.mark.xfail(strict=True, reason="X-004: a viewer can delete the team project")
 async def test_x004_viewer_deletes_team_project():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -167,7 +166,6 @@ async def test_x004_viewer_deletes_team_project():
     assert r.status_code == 403 and after.status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="X-004: a viewer can publish a dashboard to anonymous visitors")
 async def test_x004_viewer_publishes_dashboard():
     world = await get_world()
     async with fresh_client(world) as c:

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import type { Project, ProjectExportManifest } from '@/types';
 import { format } from 'date-fns';
-import { useProjectsStore, useUIStore, useAuthStore } from '@/store';
+import { useProjectsStore, useUIStore, useAuthStore, useCanWrite, useCanDeleteProject } from '@/store';
 import Modal from '@/components/common/Modal';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
@@ -91,6 +91,9 @@ export default function ProjectsPage() {
   const { projects, loading, fetchProjects, createProject, deleteProject } =
     useProjectsStore();
   const demoMode = useAuthStore((s) => s.demoMode);
+  // Viewers (and the demo user, who is one) can't create or delete.
+  const canWrite = useCanWrite();
+  const canDeleteProject = useCanDeleteProject();
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -344,7 +347,7 @@ export default function ProjectsPage() {
           icon={FolderKanban}
           description="Manage your process mining projects"
           actions={
-            demoMode ? null : (
+            !canWrite ? null : (
               <>
                 <button
                   onClick={() => importInputRef.current?.click()}
@@ -410,9 +413,11 @@ export default function ProjectsPage() {
           <p className="mx-auto mt-1.5 max-w-md text-[12px] text-fg-muted">
             {demoMode
               ? 'The demo seeder should preload three sample logs on boot. If this list is empty, the hourly reset is mid-flight — refresh in a moment.'
-              : 'Create your first project or explore with sample data to get started.'}
+              : canWrite
+                ? 'Create your first project or explore with sample data to get started.'
+                : 'No projects have been shared with you yet. Ask an analyst or admin to add you to a team project.'}
           </p>
-          {!demoMode && (
+          {canWrite && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <button onClick={() => setCreateModalOpen(true)} className="btn-primary">
                 <Plus size={15} />
@@ -600,13 +605,15 @@ export default function ProjectsPage() {
                             )}
                             Export
                           </button>
-                          <button
-                            onClick={() => handleDelete(project.id, project.name)}
-                            className="flex w-full items-center gap-2.5 px-3 py-2 text-[12px] text-danger hover:bg-danger/10 transition-colors"
-                          >
-                            <Trash2 size={12} />
-                            Delete
-                          </button>
+                          {canDeleteProject(project) && (
+                            <button
+                              onClick={() => handleDelete(project.id, project.name)}
+                              className="flex w-full items-center gap-2.5 px-3 py-2 text-[12px] text-danger hover:bg-danger/10 transition-colors"
+                            >
+                              <Trash2 size={12} />
+                              Delete
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

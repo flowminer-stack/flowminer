@@ -6,7 +6,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import FeatureGuide from '@/components/common/FeatureGuide';
 import { governance, type GovernanceEntry, type GovernanceStatus } from '@/api/client';
 import ChangeRequestsPanel from '@/components/Governance/ChangeRequestsPanel';
-import { useProjectsStore } from '@/store';
+import { useCanWrite, useProjectsStore } from '@/store';
 import { promptDialog } from '@/components/common/ConfirmDialog';
 
 // ARIS Flows-style governance lifecycle. Backed by ``governance_entries``
@@ -51,6 +51,7 @@ export default function ProcessGovernancePage() {
 
   // Derive the effective project id: prefer currentProject, fall back to picker
   const projectId = currentProject?.id ?? selectedProjectId;
+  const canWrite = useCanWrite();
 
   useEffect(() => {
     fetchProjects();
@@ -184,12 +185,14 @@ export default function ProcessGovernancePage() {
       {/* ── Lifecycle entries tab ─────────────────────────────────────── */}
       {tab === 'entries' && (
         <>
-          <div className="mt-6 flex items-center justify-end">
-            <button onClick={handleAdd} disabled={!projectId} className="btn-primary text-[11px]">
-              <Plus size={11} />
-              New process entry
-            </button>
-          </div>
+          {canWrite && (
+            <div className="mt-6 flex items-center justify-end">
+              <button onClick={handleAdd} disabled={!projectId} className="btn-primary text-[11px]">
+                <Plus size={11} />
+                New process entry
+              </button>
+            </div>
+          )}
 
           {/* Lifecycle legend */}
           <div className="mt-4 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface-0 px-4 py-2.5">
@@ -225,10 +228,12 @@ export default function ProcessGovernancePage() {
               <p className="mt-1 text-[11px] text-fg-muted">
                 Track any process model — a BPMN map, an event log, a standard — through its official approval lifecycle. Every promotion is recorded for compliance.
               </p>
-              <button onClick={handleAdd} className="btn-primary mt-4 text-[11px]">
-                <Plus size={11} />
-                New process entry
-              </button>
+              {canWrite && (
+                <button onClick={handleAdd} className="btn-primary mt-4 text-[11px]">
+                  <Plus size={11} />
+                  New process entry
+                </button>
+              )}
             </div>
           ) : (
             <div className="mt-6 space-y-2">

@@ -45,7 +45,7 @@ import { resolveWidget } from '@/components/Dashboard/registry';
 import { autoArrange, findSlot, newWidgetId } from '@/components/Dashboard/layout';
 import DashboardVersionsPanel from '@/components/Versions/DashboardVersionsPanel';
 import { dashboardData } from '@/api/dashboardData';
-import { useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
+import { useCanWrite, useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
 import type { ProcessFilter, WidgetConfig } from '@/types';
 import type { DashboardFilterOptions, DataSourceLog } from '@/types/dashboardData';
 
@@ -60,6 +60,8 @@ export default function DashboardViewPage() {
   const projects = useProjectsStore((s) => s.projects);
   const fetchProjects = useProjectsStore((s) => s.fetchProjects);
 
+  // Viewers read dashboards; editing, sharing and scheduling are writes.
+  const canWrite = useCanWrite();
   const [editMode, setEditMode] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [settingsWidget, setSettingsWidget] = useState<WidgetConfig | null>(null);
@@ -394,16 +396,18 @@ export default function DashboardViewPage() {
               )}
             </div>
           )}
-          <SharePopover
-            dashboard={dashboard}
-            onToggle={async (shared) => {
-              try {
-                await updateDashboard({ is_shared: shared });
-              } catch {
-                addNotification({ type: 'error', title: 'Could not change sharing' });
-              }
-            }}
-          />
+          {canWrite && (
+            <SharePopover
+              dashboard={dashboard}
+              onToggle={async (shared) => {
+                try {
+                  await updateDashboard({ is_shared: shared });
+                } catch {
+                  addNotification({ type: 'error', title: 'Could not change sharing' });
+                }
+              }}
+            />
+          )}
           <MenuButton
             label="Export"
             icon={<Download className="h-3.5 w-3.5" />}
@@ -424,15 +428,17 @@ export default function DashboardViewPage() {
               },
             ]}
           />
-          <button
-            type="button"
-            onClick={() => setShowSchedule(true)}
-            className="btn-secondary h-8 px-2.5 py-0 text-[12px]"
-            disabled={widgets.length === 0}
-          >
-            <Mail className="h-3.5 w-3.5" />
-            Schedule email
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => setShowSchedule(true)}
+              className="btn-secondary h-8 px-2.5 py-0 text-[12px]"
+              disabled={widgets.length === 0}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Schedule email
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowVersions((v) => !v)}
@@ -443,8 +449,8 @@ export default function DashboardViewPage() {
           >
             <History className="h-3.5 w-3.5" />
           </button>
-          <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          {widgets.length > 0 && (
+          {canWrite && <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />}
+          {canWrite && widgets.length > 0 && (
             <button
               type="button"
               onClick={() => setEditMode((v) => !v)}
@@ -455,14 +461,16 @@ export default function DashboardViewPage() {
               {editMode ? 'Done' : 'Edit layout'}
             </button>
           )}
-          <button
-            type="button"
-            className={clsx('h-8 px-3 py-0 text-[13px]', editMode ? 'btn-secondary' : 'btn-primary')}
-            onClick={() => setShowAdd(true)}
-          >
-            <Plus size={15} />
-            Add widget
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              className={clsx('h-8 px-3 py-0 text-[13px]', editMode ? 'btn-secondary' : 'btn-primary')}
+              onClick={() => setShowAdd(true)}
+            >
+              <Plus size={15} />
+              Add widget
+            </button>
+          )}
         </div>
       </div>
 
@@ -537,15 +545,18 @@ export default function DashboardViewPage() {
                 Add KPIs, trends, tables and a process map. Each widget reads one event log and follows the filters
                 above.
               </p>
-              <button className="btn-primary mt-5" onClick={() => setShowAdd(true)}>
-                <Plus size={16} />
-                Add a widget
-              </button>
+              {canWrite && (
+                <button className="btn-primary mt-5" onClick={() => setShowAdd(true)}>
+                  <Plus size={16} />
+                  Add a widget
+                </button>
+              )}
             </div>
           ) : (
             <WidgetGrid
               widgets={widgets}
               editable={editMode}
+              readOnly={!canWrite}
               onLayoutCommit={(next) => saveWidgets(next, 'Could not save the layout')}
               onEdit={setSettingsWidget}
               onDuplicate={duplicateWidget}
