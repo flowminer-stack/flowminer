@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import _user_can_access_project
 from app.models import EventLog, Project, User
 from app.schemas.mining import ProcessFilter
+from app.services.dashboard_metrics import case_variant_strings
 from app.services.ingestion import ACTIVITY_COL, CASE_COL, TIMESTAMP_COL
 from app.services.mining_engine import mining_engine
 
@@ -286,16 +287,6 @@ def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFr
         keep = last_act[last_act.isin(ends)].index
         filtered = filtered[filtered[CASE_COL].isin(keep)]
 
-    # Variant filter
-    if filters.variants is not None:
-        case_variants = filtered.sort_values(TIMESTAMP_COL).groupby(CASE_COL)[ACTIVITY_COL].apply(
-            lambda x: ' → '.join(x)
-        )
-        variant_list = case_variants.value_counts().index.tolist()
-        selected_variant_strings = {variant_list[i] for i in filters.variants if i < len(variant_list)}
-        keep = case_variants[case_variants.isin(selected_variant_strings)].index
-        filtered = filtered[filtered[CASE_COL].isin(keep)]
-
     # Attribute filters
     if filters.attributes:
         for attr_filter in filters.attributes:
@@ -339,6 +330,17 @@ def _apply_filters(df: pd.DataFrame, filters: ProcessFilter | None) -> pd.DataFr
 
         keep_ids = [cid for cid, p in case_pairs.items() if case_passes(p)]
         filtered = filtered[filtered[CASE_COL].isin(keep_ids)]
+
+    # Variant filter. Runs last so variant indices rank the variants of the
+    # data every other filter left, which is what the dashboard variants
+    # widget lists. case_variant_strings is the one definition of that
+    # ranking: value_counts() order, ties as pandas orders them.
+    if filters.variants is not None:
+        case_variants = case_variant_strings(filtered)
+        variant_list = case_variants.value_counts().index.tolist()
+        selected_variant_strings = {variant_list[i] for i in filters.variants if i < len(variant_list)}
+        keep = case_variants[case_variants.isin(selected_variant_strings)].index
+        filtered = filtered[filtered[CASE_COL].isin(keep)]
 
     return filtered
 
