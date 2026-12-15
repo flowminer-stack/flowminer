@@ -6,11 +6,11 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import EventLog, Project, User
+from app.models import EventLog, Project, User, UserRole
 from app.api.deps import get_current_active_user
 from pydantic import BaseModel
 
@@ -30,6 +30,21 @@ class SearchResult(BaseModel):
     parent_name: str | None = None
 
 
+def _visible_projects(user: User):
+    """WHERE clause limiting results to projects the user can open.
+
+    Same rule as ``_user_can_access_project``: admins see every project,
+    everyone else sees projects they created or that belong to their team.
+    Returns None for admins (no restriction).
+    """
+    if user.role == UserRole.admin:
+        return None
+    conditions = [Project.created_by == user.id]
+    if user.team_id is not None:
+        conditions.append(Project.team_id == user.team_id)
+    return or_(*conditions)
+
+
 class SearchResponse(BaseModel):
     query: str
     results: list[SearchResult]
@@ -40,7 +55,7 @@ class SearchResponse(BaseModel):
 async def search(
     q: str = Query(..., min_length=1, max_length=200),
     db: AsyncSession = Depends(get_db),
-    _current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_active_user),
 ):
     """
     Search across projects (name, description), event logs (name), and
@@ -49,6 +64,9 @@ async def search(
     """
     pattern = f"%{q}%"
     results: list[SearchResult] = []
+    # Every query below is scoped to projects the caller can open, so search
+    # never reveals the names of other users' projects, logs or activities.
+    visible = _visible_projects(current_user)
 
     # --- 1. Projects: search name and description ---
     proj_stmt = (
@@ -59,6 +77,8 @@ async def search(
         .order_by(Project.created_at.desc())
         .limit(RESULT_LIMIT)
     )
+    if visible is not None:
+        proj_stmt = proj_stmt.where(visible)
     proj_rows = (await db.execute(proj_stmt)).scalars().all()
     for p in proj_rows:
         results.append(
@@ -79,11 +99,13 @@ async def search(
     # --- 2. Event logs: search name ---
     log_stmt = (
         select(EventLog, Project.name.label("project_name"))
-        .join(Project, EventLog.project_id == Project.id, isouter=True)
+        .join(Project, EventLog.project_id == Project.id)
         .where(EventLog.name.ilike(pattern))
         .order_by(EventLog.created_at.desc())
         .limit(remaining)
     )
+    if visible is not None:
+        log_stmt = log_stmt.where(visible)
     log_rows = (await db.execute(log_stmt)).all()
     for row in log_rows:
         event_log, project_name = row
@@ -107,10 +129,12 @@ async def search(
     # Load event logs that have a non-empty activities_list and a project name
     act_log_stmt = (
         select(EventLog, Project.name.label("project_name"))
-        .join(Project, EventLog.project_id == Project.id, isouter=True)
+        .join(Project, EventLog.project_id == Project.id)
         .where(EventLog.activities_list.isnot(None))
         .order_by(EventLog.created_at.desc())
     )
+    if visible is not None:
+        act_log_stmt = act_log_stmt.where(visible)
     act_log_rows = (await db.execute(act_log_stmt)).all()
 
     q_lower = q.lower()
