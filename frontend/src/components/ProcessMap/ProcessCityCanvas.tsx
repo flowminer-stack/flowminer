@@ -519,11 +519,11 @@ export default function ProcessCityCanvas({
         <div ref={mountRef} className="absolute inset-0" />
         {hover && !selected && (
           <div
-            className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-white/10 bg-black/80 px-2.5 py-1.5 text-[11px] text-slate-100 shadow-lg"
+            className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-white/10 bg-black/80 px-2.5 py-1.5 text-[11px] text-white/95 shadow-lg"
             style={{ left: hover.x, top: hover.y - 10 }}
           >
             <div className="font-semibold">{hover.node.label}</div>
-            <div className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 text-slate-300">
+            <div className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 text-white/80">
               <span>Runs</span>
               <span className="tabular-nums">{formatNumber(hover.node.frequency)}</span>
               <span>Avg time</span>
@@ -533,7 +533,7 @@ export default function ProcessCityCanvas({
         )}
 
         {!selected && (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-[11px] text-slate-300 backdrop-blur-sm">
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-[11px] text-white/80 backdrop-blur-sm">
             Click a tower to focus its connections · drag to orbit
           </div>
         )}
@@ -541,7 +541,7 @@ export default function ProcessCityCanvas({
         {selected && (
           <div
             data-testid="city-detail-panel"
-            className="absolute right-3 top-3 z-20 max-h-[calc(100%-1.5rem)] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#0d1018]/95 p-4 text-slate-100 shadow-2xl backdrop-blur-sm"
+            className="absolute right-3 top-3 z-20 max-h-[calc(100%-1.5rem)] w-72 overflow-y-auto rounded-xl border border-white/10 bg-[#0d1018]/95 p-4 text-white/95 shadow-2xl backdrop-blur-sm"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -550,7 +550,7 @@ export default function ProcessCityCanvas({
               </div>
               <button
                 onClick={() => selectRef.current(null)}
-                className="shrink-0 rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-slate-300 transition-colors hover:bg-white/10"
+                className="shrink-0 rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-white/80 transition-colors hover:bg-white/10"
                 aria-label="Clear selection"
               >
                 Esc
@@ -559,11 +559,11 @@ export default function ProcessCityCanvas({
 
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-white/5 bg-white/5 px-2.5 py-1.5">
-                <div className="text-[10px] text-slate-400">Runs</div>
+                <div className="text-[10px] text-white/60">Runs</div>
                 <div className="tabular-nums text-sm font-semibold">{formatNumber(selected.node.frequency)}</div>
               </div>
               <div className="rounded-lg border border-white/5 bg-white/5 px-2.5 py-1.5">
-                <div className="text-[10px] text-slate-400">Avg time</div>
+                <div className="text-[10px] text-white/60">Avg time</div>
                 <div className="tabular-nums text-sm font-semibold">
                   {selected.node.avg_duration == null ? '—' : formatDuration(selected.node.avg_duration)}
                 </div>
@@ -574,7 +574,7 @@ export default function ProcessCityCanvas({
             <NeighborList title={`Goes to (${selected.outN.length})`} nodes={selected.outN} onPick={(id) => selectRef.current(id)} />
 
             {selected.inN.length === 0 && selected.outN.length === 0 && (
-              <div className="mt-3 text-[11px] text-slate-400">No dominant connections in the shown traffic.</div>
+              <div className="mt-3 text-[11px] text-white/60">No dominant connections in the shown traffic.</div>
             )}
           </div>
         )}
@@ -595,14 +595,14 @@ function NeighborList({
   if (nodes.length === 0) return null;
   return (
     <div className="mt-3">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{title}</div>
+      <div className="text-[10px] font-medium uppercase tracking-wide text-white/60">{title}</div>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {nodes.map((n) => (
           <button
             key={n.id}
             onClick={() => onPick(n.id)}
             title={`${n.label} · ${formatNumber(n.frequency)} runs`}
-            className="max-w-full truncate rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-200 transition-colors hover:border-accent/50 hover:bg-accent/10"
+            className="max-w-full truncate rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-white/90 transition-colors hover:border-accent/50 hover:bg-accent/10"
           >
             {n.label}
           </button>

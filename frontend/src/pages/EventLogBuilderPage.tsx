@@ -672,7 +672,7 @@ export default function EventLogBuilderPage() {
                 <Info size={11} /> Preview is computed from sample rows; the full join runs when you
                 build.
                 {joinedSample.nonUniqueKeys && (
-                  <span className="ml-1 text-amber-500">
+                  <span className="ml-1 text-warning">
                     · right-key is non-unique in the sample — preview shows first match per key only
                   </span>
                 )}
@@ -1041,10 +1041,10 @@ export default function EventLogBuilderPage() {
 
           <div className="flex items-center justify-end gap-3">
             {!joinsConfigured && (
-              <span className="text-[11px] text-amber-500">Set join keys for every added source</span>
+              <span className="text-[11px] text-warning">Set join keys for every added source</span>
             )}
             {joinsConfigured && isOcel && objectTypeColumns.length === 0 && (
-              <span className="text-[11px] text-amber-500">Select at least one object-type column</span>
+              <span className="text-[11px] text-warning">Select at least one object-type column</span>
             )}
             <button
               onClick={handleBuild}

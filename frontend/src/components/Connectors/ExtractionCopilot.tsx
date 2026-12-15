@@ -96,7 +96,7 @@ function CodeBlock({
               title="Copy SQL"
             >
               {copied === 'sql' ? (
-                <Check size={11} className="text-emerald-500" />
+                <Check size={11} className="text-success" />
               ) : (
                 <Copy size={11} />
               )}
@@ -125,7 +125,7 @@ function CodeBlock({
               title="Copy pandas snippet"
             >
               {copied === 'pandas' ? (
-                <Check size={11} className="text-emerald-500" />
+                <Check size={11} className="text-success" />
               ) : (
                 <Copy size={11} />
               )}

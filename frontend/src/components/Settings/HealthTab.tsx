@@ -104,7 +104,7 @@ export default function HealthTab() {
           )}
 
           {!healthLoading && healthError && !health && (
-            <div className="mt-6 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-[12px] text-red-700 dark:border-red-900/40 dark:bg-red-500/10 dark:text-red-400">
+            <div className="mt-6 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-[12px] text-danger">
               <AlertCircle size={14} className="mt-0.5 shrink-0" />
               <span>{healthError}</span>
             </div>
@@ -143,10 +143,10 @@ export default function HealthTab() {
                         className={clsx(
                           'mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full',
                           !status.ok
-                            ? 'bg-red-500'
+                            ? 'bg-danger'
                             : isYellow
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500',
+                              ? 'bg-warning'
+                              : 'bg-success',
                         )}
                         aria-hidden
                       />

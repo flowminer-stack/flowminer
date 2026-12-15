@@ -392,9 +392,9 @@ export default function ProcessPulsePage() {
             <div ref={containerRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
             <canvas ref={canvasRef} className="pointer-events-none absolute inset-0" />
             <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-white/10 bg-black/40 p-0.5 backdrop-blur-md">
-              <button onClick={() => zoomBy(1.3)} className="p-2 text-slate-300 hover:text-white" title="Zoom in"><ZoomIn size={14} /></button>
-              <button onClick={() => zoomBy(1 / 1.3)} className="p-2 text-slate-300 hover:text-white" title="Zoom out"><ZoomOut size={14} /></button>
-              <button onClick={handleFit} className="p-2 text-slate-300 hover:text-white" title="Fit"><Maximize2 size={14} /></button>
+              <button onClick={() => zoomBy(1.3)} className="p-2 text-white/80 hover:text-white" title="Zoom in"><ZoomIn size={14} /></button>
+              <button onClick={() => zoomBy(1 / 1.3)} className="p-2 text-white/80 hover:text-white" title="Zoom out"><ZoomOut size={14} /></button>
+              <button onClick={handleFit} className="p-2 text-white/80 hover:text-white" title="Fit"><Maximize2 size={14} /></button>
             </div>
           </>
         )}

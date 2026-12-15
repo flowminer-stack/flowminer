@@ -68,7 +68,7 @@ function CopyButton({ value, label }: { value: string; label?: string }) {
       title={`Copy ${label ?? 'value'}`}
       className="ml-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-muted transition-colors hover:bg-tint hover:text-fg"
     >
-      {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+      {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
       {copied ? 'Copied' : 'Copy'}
     </button>
   );
@@ -178,9 +178,9 @@ function ApiKeysPanel() {
     <div className="space-y-4">
       {/* Revealed key — shown once on create */}
       {revealedKey && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+        <div className="rounded-lg border border-warning/30 bg-warning/5 p-4">
           <div className="flex items-start gap-2">
-            <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-500" />
+            <AlertCircle size={16} className="mt-0.5 shrink-0 text-warning" />
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-semibold text-fg">
                 Save this key now — it will never be shown again
