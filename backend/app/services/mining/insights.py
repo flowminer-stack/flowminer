@@ -44,6 +44,16 @@ def _fmt_dur(seconds):
     return f"{seconds/86400:.1f}d"
 
 
+def _cases_with_edge(df: pd.DataFrame, source: str, target: str) -> list:
+    """Ids of the cases where ``target`` directly follows ``source``."""
+    ordered = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values(
+        [CASE_COL, TIMESTAMP_COL], kind="stable"
+    )
+    nxt = ordered.groupby(CASE_COL, sort=False)[ACTIVITY_COL].shift(-1)
+    hit = (ordered[ACTIVITY_COL] == source) & (nxt == target)
+    return ordered.loc[hit, CASE_COL].unique().tolist()
+
+
 def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = None) -> dict:
     """
     Run multiple analyses on the DataFrame and generate plain-language insights.
@@ -101,7 +111,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'bottleneck',
                 'severity': 'critical',
                 'title': f'"{worst["activity"]}" is your biggest bottleneck',
-                'description': f'This activity takes {dur_str} on average, which is {pct_above:.0f}% longer than the median activity duration.',
+                # Two durations side by side read better than a ratio like
+                # "38365% longer" (U-004).
+                'description': f'This activity takes {dur_str} on average, against a median of {_fmt_dur(median_val)} across all activities.',
                 'metric_value': avg_dur,
                 'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Consider automating parts of this step, adding resources, or redesigning the workflow to reduce time spent here.',
                 'related_activities': [worst['activity']],
@@ -128,19 +140,36 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             if waiting_times:
                 top_wait = waiting_times[0]  # already sorted desc by avg_waiting
                 avg_wait = top_wait['avg_waiting']
-                wait_pct = (avg_wait / avg_case_duration * 100) if avg_case_duration > 0 else 0
-                if wait_pct > 25:
+                # Compare the wait with the duration of the cases that contain
+                # this handoff, not the mean of all cases: an edge that only
+                # slow cases take used to read "396% of total case duration"
+                # (U-004, A-022). Waits between consecutive events don't
+                # overlap, so this share can't pass 100%.
+                affected = _cases_with_edge(df, top_wait['source'], top_wait['target'])
+                n_affected = len(affected)
+                total_wait = avg_wait * int(top_wait.get('frequency') or 1)
+                affected_duration = float(case_durations.reindex(affected).sum()) if n_affected else 0.0
+                wait_pct = min(100.0, total_wait / affected_duration * 100) if affected_duration > 0 else 0
+                if wait_pct > 25 and n_affected:
                     sev = 'critical' if wait_pct > 50 else 'warning'
-                    half_wait = avg_wait / 2
+                    cases_word = 'case' if n_affected == 1 else 'cases'
                     insights.append({
                         'category': 'waiting_time',
                         'severity': sev,
                         'title': f'Cases wait longest between "{top_wait["source"]}" and "{top_wait["target"]}"',
-                        'description': f'The handoff between these steps averages {_fmt_dur(avg_wait)} — {wait_pct:.0f}% of total case duration. The worst case waited {_fmt_dur(top_wait["max_waiting"])}.',
+                        'description': (
+                            f'The handoff between these steps averages {_fmt_dur(avg_wait)}, '
+                            f'{wait_pct:.0f}% of total case duration in the {n_affected:,} {cases_word} '
+                            f'of {total_cases:,} that go through it. The worst case waited {_fmt_dur(top_wait["max_waiting"])}.'
+                        ),
                         'metric_value': avg_wait,
                         'recommendation': f'This idle time is not processing — it is waiting. Investigate whether it is queue buildup, email-based handoffs, or a capacity issue on "{top_wait["target"]}".',
                         'related_activities': [top_wait['source'], top_wait['target']],
-                        'impact_estimate': f'Cutting this waiting time by half would reduce avg case duration by ~{_fmt_dur(half_wait)}.',
+                        'impact_estimate': (
+                            f'Cutting this wait in half would shorten each of those {cases_word} by about '
+                            f'{_fmt_dur(total_wait / 2 / n_affected)}, and the average case by about '
+                            f'{_fmt_dur(total_wait / 2 / max(total_cases, 1))}.'
+                        ),
                     })
     except Exception:
         pass

@@ -220,14 +220,19 @@ async def _build_log_context(
     bottlenecks = await _asyncio.to_thread(_safe, mining_engine.run_bottleneck_analysis, df)
     insights = await _asyncio.to_thread(_safe, mining_engine.generate_insights, df)
 
+    from app.services.ai.chat_tools import _fmt_duration as _dur
+
     lines: list[str] = []
     if stats:
         lines.append(f"Total cases: {stats.get('total_cases', '?')}")
         lines.append(f"Total events: {stats.get('total_events', '?')}")
         lines.append(f"Unique activities: {stats.get('total_activities', '?')}")
-        if 'avg_case_duration_seconds' in stats:
-            secs = stats['avg_case_duration_seconds']
-            lines.append(f"Avg case duration: {secs/3600:.1f} hours")
+        # Durations go to the model in readable units, not raw seconds
+        # ("avg 7063079s", U-004).
+        if stats.get('avg_case_duration') is not None:
+            lines.append(f"Average case duration: {_dur(float(stats['avg_case_duration']))}")
+        if stats.get('median_case_duration') is not None:
+            lines.append(f"Median case duration: {_dur(float(stats['median_case_duration']))}")
 
     # Map-level metadata describing the rendered graph the user is
     # looking at, so the narration reflects the chosen algorithm / noise
@@ -253,16 +258,23 @@ async def _build_log_context(
         lines.extend(map_lines)
 
     if variants and variants.get("variants"):
-        lines.append("\nTop variants:")
+        lines.append(f"\nTop variants (of {variants.get('total_variants', '?')}):")
         for v in variants["variants"][:5]:
-            path = " → ".join(v.get("activities", [])[:8])
-            lines.append(f"  - {path} ({v.get('case_count', 0)} cases)")
+            acts = v.get("activities", [])
+            path = " → ".join(acts[:8]) + (f" → … ({len(acts)} steps)" if len(acts) > 8 else "")
+            # Variant results carry "frequency", the number of cases that
+            # follow the path; "case_count" never existed, so every variant
+            # read "(0 cases)" (M-009).
+            n = v.get("frequency", 0)
+            lines.append(
+                f"  - {path} ({n} {'case' if n == 1 else 'cases'}), {v.get('percentage', 0)}% of all cases"
+            )
 
     if bottlenecks and bottlenecks.get("bottlenecks"):
         lines.append("\nTop bottlenecks:")
         for b in bottlenecks["bottlenecks"][:5]:
             lines.append(
-                f"  - {b.get('activity', '?')}: avg {b.get('avg_duration', 0):.0f}s, "
+                f"  - {b.get('activity', '?')}: average {_dur(float(b.get('avg_duration') or 0))}, "
                 f"{b.get('frequency', 0)} occurrences"
             )
 
