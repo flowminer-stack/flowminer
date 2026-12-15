@@ -1,4 +1,4 @@
-import { TrendingDown, TrendingUp } from 'lucide-react';
+import { Minus, TrendingDown, TrendingUp } from 'lucide-react';
 import { type ColumnDef } from '@tanstack/react-table';
 import clsx from 'clsx';
 import DataTable from '@/components/common/DataTable';
@@ -57,14 +57,14 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
     },
     {
       accessorKey: 'originalFreq',
-      header: 'Orig. Freq',
+      header: 'Baseline freq.',
       cell: ({ getValue }) => (
         <span className="text-[12px] tabular-nums text-fg-secondary">{(getValue() as number).toLocaleString()}</span>
       ),
     },
     {
       accessorKey: 'simulatedFreq',
-      header: 'Sim. Freq',
+      header: 'Simulated freq.',
       cell: ({ row }) => {
         const diff = row.original.simulatedFreq - row.original.originalFreq;
         return (
@@ -82,10 +82,29 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
         const sim = row.original.simulatedFreq;
         if (orig === 0) return <span className="text-[11px] text-fg-faint">—</span>;
         const pct = ((sim - orig) / orig) * 100;
-        const improved = pct <= 0;
+        if (pct === 0) return <span className="text-[11px] tabular-nums text-fg-faint">no change</span>;
+        const improved = pct < 0;
         return (
           <span className={clsx('text-[11px] font-semibold tabular-nums', improved ? 'text-success' : 'text-danger')}>
             {formatPct(pct)}
+          </span>
+        );
+      },
+    },
+    {
+      accessorKey: 'originalDuration',
+      header: 'Time to next event',
+      cell: ({ row }) => {
+        const { originalDuration: orig, simulatedDuration: sim } = row.original;
+        const changed = Math.abs(sim - orig) >= 1;
+        return (
+          <span className="text-[12px] tabular-nums text-fg-secondary">
+            {formatDuration(orig)}
+            {changed && (
+              <span className={clsx('ml-1.5 font-medium', sim < orig ? 'text-success' : 'text-danger')}>
+                → {formatDuration(sim)}
+              </span>
+            )}
           </span>
         );
       },
@@ -94,8 +113,15 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
 
   // ── Improvement banner ───────────────────────────────────────────────────────
 
+  // The baseline is the same replayed cases without changes, so a run
+  // with no effective change reads exactly 0 and is shown as neutral.
   const durationChange = result.improvement.avg_duration_change_pct ?? 0;
-  const isImprovement = durationChange < 0;
+  const low = result.improvement.avg_duration_change_pct_low;
+  const high = result.improvement.avg_duration_change_pct_high;
+  const noChange = Math.abs(durationChange) < 0.05;
+  const isImprovement = !noChange && durationChange < 0;
+  const caseChange = result.improvement.case_count_change;
+  const replayed = result.simulated_cases ?? result.original.total_cases;
 
   return (
     <>
@@ -103,32 +129,43 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
       <div
         className={clsx(
           'flex items-center gap-4 rounded-xl border px-5 py-4',
-          isImprovement
-            ? 'border-success/25 bg-success/8'
-            : 'border-danger/25 bg-danger/8',
+          noChange
+            ? 'border-line bg-surface-1'
+            : isImprovement
+              ? 'border-success/25 bg-success/8'
+              : 'border-danger/25 bg-danger/8',
         )}
       >
-        <div className={clsx('rounded-xl p-3', isImprovement ? 'bg-success/15' : 'bg-danger/15')}>
-          {isImprovement
-            ? <TrendingDown size={22} className="text-success" />
-            : <TrendingUp size={22} className="text-danger" />}
+        <div className={clsx('rounded-xl p-3', noChange ? 'bg-surface-2' : isImprovement ? 'bg-success/15' : 'bg-danger/15')}>
+          {noChange
+            ? <Minus size={22} className="text-fg-muted" />
+            : isImprovement
+              ? <TrendingDown size={22} className="text-success" />
+              : <TrendingUp size={22} className="text-danger" />}
         </div>
         <div className="flex-1">
           <p
             className={clsx(
               'text-[28px] font-black leading-none tabular-nums',
-              isImprovement ? 'text-success' : 'text-danger',
+              noChange ? 'text-fg-secondary' : isImprovement ? 'text-success' : 'text-danger',
             )}
           >
-            {formatPct(durationChange)}
+            {noChange ? 'No change' : formatPct(durationChange)}
           </p>
           <p className="mt-0.5 text-[12px] font-medium text-fg-secondary">avg case duration</p>
+          {!noChange && low !== undefined && high !== undefined && (
+            <p className="mt-0.5 text-[11px] text-fg-muted">
+              90% interval {formatPct(low)} to {formatPct(high)} over the replayed cases
+            </p>
+          )}
         </div>
         <div className="text-right">
-          <p className="text-[13px] font-semibold text-fg">
-            {result.improvement.case_count_change >= 0 ? '+' : ''}
-            {result.improvement.case_count_change.toLocaleString()} cases
-          </p>
+          {caseChange !== 0 && (
+            <p className="text-[13px] font-semibold text-fg">
+              {caseChange > 0 ? '+' : ''}
+              {caseChange.toLocaleString()} cases
+            </p>
+          )}
           {result.improvement.activities_removed.length > 0 && (
             <p className="mt-0.5 text-[11px] text-fg-muted">
               {result.improvement.activities_removed.length} activit
@@ -138,12 +175,19 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
         </div>
       </div>
 
+      <p className="text-[11px] text-fg-muted">
+        Baseline: the same {replayed.toLocaleString()} cases without changes
+        {result.sampled && result.log_cases
+          ? `, a random sample of the log's ${result.log_cases.toLocaleString()} cases.`
+          : ', every case in the log.'}
+      </p>
+
       {/* Side-by-side stats */}
       <div className="grid grid-cols-2 gap-3">
         {/* Original */}
         <div className="card p-3.5">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-            Original
+            Baseline
           </p>
           <div className="space-y-0.5">
             {[

@@ -1009,20 +1009,20 @@ async def simulate_process(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Run a what-if process simulation on an event log.
+    Run a what-if simulation by replaying the log's own cases.
 
-    Discovers a Petri net from the original log using the Inductive Miner,
-    generates a synthetic baseline via Petri net playout, applies the requested
-    modifications (duration scaling, activity removal, frequency adjustment), and
-    returns side-by-side statistics for the original and simulated logs together
-    with improvement metrics.
+    Takes the log's cases (a random sample of ``num_traces`` when the log has
+    more), applies the modifications (duration scaling, activity removal,
+    frequency adjustment) to a copy and compares it with the same cases
+    unmodified. The response says how many cases were replayed and whether
+    they are a sample.
     """
     cache_params = {
         "num_traces": body.num_traces,
         "modifications": [m.model_dump() for m in body.modifications],
     }
     await _assert_event_log_access(body.event_log_id, db, current_user)
-    cached = _get_cached(body.event_log_id, "simulate", cache_params)
+    cached = _get_cached(body.event_log_id, "simulate_v2", cache_params)
     if cached is not None:
         return SimulationResponse(**cached)
 
@@ -1046,7 +1046,7 @@ async def simulate_process(
             detail=f"Process simulation failed: {str(e)}",
         )
 
-    _set_cached(body.event_log_id, "simulate", result, cache_params)
+    _set_cached(body.event_log_id, "simulate_v2", result, cache_params)
     return SimulationResponse(**result)
 
 
@@ -1058,73 +1058,28 @@ async def simulate_monte_carlo(
     current_user: User = Depends(get_current_active_user),
 ):
     """Run the simulation ``iterations`` times and return mean + percentile
-    bands for the key KPIs. Used by the frontend to render confidence
-    intervals on the simulation page.
+    bands for the key KPIs.
 
-    Each iteration perturbs the duration scaling and rework rate slightly
-    (normal noise with sigma=0.08) so you get a meaningful spread even
-    when the input spec is deterministic.
+    Each iteration multiplies every duration_scale factor by a normal draw
+    (sigma 0.08) and replays a different sample of cases when the log has
+    more than ``num_traces``. The generator is seeded, so the same request
+    gives the same bands.
     """
-    import random
-    import statistics
+    from app.services.mining.simulation import run_monte_carlo
 
     await _assert_event_log_access(body.event_log_id, db, current_user)
     event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
 
-    base_mods = [m.model_dump() for m in body.modifications]
-    samples = {
-        "avg_case_duration_seconds": [],
-        "rework_rate": [],
-        "variant_count": [],
-        "case_count": [],
-    }
-
-    for i in range(iterations):
-        jittered = []
-        for m in base_mods:
-            mj = dict(m)
-            if mj.get("type") == "duration_scale" and "value" in mj:
-                try:
-                    mj["value"] = float(mj["value"]) * random.gauss(1.0, 0.08)
-                except Exception:
-                    pass
-            jittered.append(mj)
-
-        try:
-            run = await _run_in_thread(
-                mining_engine.run_simulation,
-                df=df,
-                modifications=jittered,
-                num_traces=body.num_traces,
-            )
-        except Exception as e:
-            logger.warning("monte-carlo iteration %s failed: %s", i, e)
-            continue
-
-        sim = run.get("simulated") or {}
-        samples["avg_case_duration_seconds"].append(float(sim.get("avg_case_duration_seconds", 0)))
-        samples["rework_rate"].append(float(sim.get("rework_rate", 0)))
-        samples["variant_count"].append(int(sim.get("variant_count", 0)))
-        samples["case_count"].append(int(sim.get("case_count", 0)))
-
-    def _band(xs: list[float]) -> dict:
-        if not xs:
-            return {"mean": 0, "p05": 0, "p50": 0, "p95": 0, "stdev": 0, "n": 0}
-        xs_sorted = sorted(xs)
-        return {
-            "mean": statistics.mean(xs),
-            "p05": xs_sorted[max(0, int(0.05 * len(xs_sorted)))],
-            "p50": statistics.median(xs_sorted),
-            "p95": xs_sorted[min(len(xs_sorted) - 1, int(0.95 * len(xs_sorted)))],
-            "stdev": statistics.stdev(xs) if len(xs) > 1 else 0.0,
-            "n": len(xs),
-        }
-
-    return {
-        "iterations_attempted": iterations,
-        "iterations_succeeded": len(samples["avg_case_duration_seconds"]),
-        "bands": {k: _band(v) for k, v in samples.items()},
-    }
+    try:
+        return await _run_in_thread(
+            run_monte_carlo,
+            df=df,
+            modifications=[m.model_dump() for m in body.modifications],
+            num_traces=body.num_traces,
+            iterations=iterations,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.get("/simulate/des-params/{event_log_id}")

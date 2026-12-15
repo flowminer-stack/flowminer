@@ -55,7 +55,6 @@ async def test_simulate_duration_scale_halves_the_planted_wait(audit):
     assert body["improvement"]["avg_duration_change_pct"] == pytest.approx(-49.18, abs=0.01)
 
 
-@pytest.mark.xfail(strict=True, reason="A-306: /simulate compares a num_traces sample against the full log, so no change still shows a change")
 async def test_simulate_without_changes_is_zero_when_sampling(audit):
     df, exp = gt.varied_duration_log(40)
     lid = await audit.add_log(df, name="varied.csv")
@@ -64,7 +63,6 @@ async def test_simulate_without_changes_is_zero_when_sampling(audit):
     assert body["improvement"]["case_count_change"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="A-307: remove_activity drops the gap before the activity, duration_scale scales the gap after it")
 async def test_simulate_remove_uses_same_duration_as_scale(audit):
     # duration_scale and the bottleneck view both treat an activity's
     # duration as the gap to the next event. C's is 1 hour, so removing C
@@ -83,7 +81,6 @@ async def test_simulate_remove_uses_same_duration_as_scale(audit):
     assert removed["simulated"]["avg_case_duration"] == pytest.approx(zero["simulated"]["avg_case_duration"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-321: the UI offers up to 10,000 traces but /simulate rejects more than 5,000 with 422")
 async def test_simulate_accepts_the_ui_maximum(audit):
     df, _ = syn.bottleneck_log(5)
     lid = await audit.add_log(df, name="bottleneck.csv")
@@ -93,7 +90,6 @@ async def test_simulate_accepts_the_ui_maximum(audit):
 # ─── Monte Carlo ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-308: monte-carlo reads keys run_simulation never returns, so every band is 0")
 async def test_monte_carlo_bands_are_populated(audit):
     df, exp = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")

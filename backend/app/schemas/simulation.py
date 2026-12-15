@@ -30,8 +30,11 @@ class SimulationRequest(BaseModel):
     num_traces: int = Field(
         default=500,
         ge=1,
-        le=5000,
-        description="Number of synthetic traces to generate via Petri net playout",
+        le=10000,
+        description=(
+            "Most cases to replay. The log's own cases are replayed, a random "
+            "sample of this size when the log has more."
+        ),
     )
     modifications: list[SimulationModification] = Field(
         default=[],
@@ -51,19 +54,32 @@ class SimulationStats(BaseModel):
     avg_events_per_case: float = Field(..., description="Average events per case")
     activities: list[dict] = Field(
         default=[],
-        description="Per-activity stats: [{name, frequency, avg_duration}]",
+        description=(
+            "Per-activity stats: [{name, frequency, avg_duration}]. avg_duration is "
+            "the mean seconds from the activity's event to the next event in the case."
+        ),
     )
 
 
 class SimulationResponse(BaseModel):
-    original: SimulationStats
-    simulated: SimulationStats
+    original: SimulationStats = Field(
+        ..., description="The replayed cases without modifications (the baseline)"
+    )
+    simulated: SimulationStats = Field(
+        ..., description="The same cases with the modifications applied"
+    )
     improvement: dict = Field(
         ...,
         description=(
-            "Comparison metrics: {avg_duration_change_pct, "
-            "case_count_change, activities_removed}"
+            "Comparison metrics: {avg_duration_change_pct, avg_duration_change_pct_low, "
+            "avg_duration_change_pct_high (a 90% bootstrap interval over the replayed "
+            "cases), case_count_change, activities_removed}"
         ),
+    )
+    log_cases: int = Field(0, description="Cases in the whole log")
+    simulated_cases: int = Field(0, description="Cases replayed (the baseline's case count)")
+    sampled: bool = Field(
+        False, description="True when the replayed cases are a random sample of the log"
     )
 
 

@@ -9,6 +9,7 @@ export interface SimulationModification {
 export interface SimulationActivityStats {
   name: string;
   frequency: number;
+  /** Mean seconds from this activity's event to the next event in the case. */
   avg_duration: number;
 }
 
@@ -22,13 +23,23 @@ export interface SimulationStats {
 }
 
 export interface SimulationResponse {
+  /** The replayed cases without modifications (the baseline). */
   original: SimulationStats;
+  /** The same cases with the modifications applied. */
   simulated: SimulationStats;
   improvement: {
     avg_duration_change_pct: number;
+    /** 90% bootstrap interval for the change, over the replayed cases. */
+    avg_duration_change_pct_low?: number;
+    avg_duration_change_pct_high?: number;
     case_count_change: number;
     activities_removed: string[];
   };
+  /** Cases in the whole log. */
+  log_cases?: number;
+  /** Cases replayed (a random sample when `sampled`). */
+  simulated_cases?: number;
+  sampled?: boolean;
 }
 
 // ─── Discrete-Event Simulation (DES) ─────────────────────────────────────────

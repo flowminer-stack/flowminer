@@ -123,3 +123,89 @@ def test_compare_keeps_whole_cases_for_a_first_event_attribute():
     assert {n_["label"]: (n_["frequency_a"], n_["frequency_b"]) for n_ in res["nodes"]} == {
         "Open": (n, n), "Review": (n, n), "Close": (n, n),
     }
+
+
+# ─── What-if simulation (A-306, A-307, A-308, A-321, U-009) ──────────────────
+
+
+def _loaded(df: pd.DataFrame) -> pd.DataFrame:
+    frame = df.rename(columns={
+        "case": CASE_COL, "activity": ACTIVITY_COL, "timestamp": TIMESTAMP_COL, "resource": RESOURCE_COL,
+    })
+    frame[TIMESTAMP_COL] = pd.to_datetime(frame[TIMESTAMP_COL], utc=True)
+    return frame
+
+
+def test_simulate_reports_the_sample_and_a_zero_interval_for_no_change():
+    from app.services.mining.simulation import run_simulation
+
+    df, exp = gt.varied_duration_log(40)
+    res = run_simulation(_loaded(df), [], num_traces=10)
+    assert res["log_cases"] == 40 and res["simulated_cases"] == 10 and res["sampled"] is True
+    imp = res["improvement"]
+    assert imp["avg_duration_change_pct"] == imp["avg_duration_change_pct_low"] == imp["avg_duration_change_pct_high"] == 0
+    full = run_simulation(_loaded(df), [], num_traces=500)
+    assert full["sampled"] is False and full["original"]["avg_case_duration"] == pytest.approx(exp["mean_seconds"])
+
+
+def test_simulate_interval_brackets_a_real_change():
+    from app.services.mining.simulation import run_simulation
+
+    df, _ = gt.varied_duration_log(40)
+    res = run_simulation(_loaded(df), [{"type": "duration_scale", "activity": "Start", "value": 0.5}], 500)
+    imp = res["improvement"]
+    assert imp["avg_duration_change_pct"] == pytest.approx(-50.0)
+    assert imp["avg_duration_change_pct_low"] <= imp["avg_duration_change_pct"] <= imp["avg_duration_change_pct_high"]
+
+
+def test_simulate_activity_duration_is_the_gap_to_the_next_event():
+    from app.services.mining.simulation import run_simulation
+
+    df, exp = syn.bottleneck_log(30)
+    acts = {a["name"]: a["avg_duration"] for a in run_simulation(_loaded(df), [], 500)["original"]["activities"]}
+    assert acts == {"A": HOUR, "B": exp["slowest_edge_seconds"], "C": HOUR, "D": 0.0}
+
+
+def test_simulate_removing_the_last_activity_ends_the_case_at_the_event_before():
+    from app.services.mining.simulation import run_simulation
+
+    df, exp = syn.bottleneck_log(30)
+    res = run_simulation(_loaded(df), [{"type": "remove_activity", "activity": "D", "value": 0}], 500)
+    # D has no next event; the case now ends at C, one hour earlier.
+    assert res["simulated"]["avg_case_duration"] == pytest.approx(exp["case_duration_seconds"] - HOUR)
+    assert res["simulated"]["total_events"] == 90
+
+
+def test_simulate_adjust_frequency_zero_drops_every_case_through_the_activity():
+    from app.services.mining.simulation import run_simulation
+
+    df = _events([("1", "A", 0, "r"), ("1", "B", 1, "r"), ("2", "A", 0, "r"), ("2", "C", 5, "r")])
+    res = run_simulation(df, [{"type": "adjust_frequency", "activity": "B", "value": 0}], 500)
+    assert res["simulated"]["total_cases"] == 1
+    assert res["improvement"]["case_count_change"] == -1
+    keep_all = run_simulation(df, [{"type": "adjust_frequency", "activity": "B", "value": 100}], 500)
+    assert keep_all["improvement"]["case_count_change"] == 0
+
+
+@pytest.mark.asyncio
+async def test_simulate_rejects_bad_modifications(audit):
+    df, _ = syn.bottleneck_log(5)
+    lid = await audit.add_log(df, name="bottleneck.csv")
+    for mod in [{"type": "nope", "activity": "B", "value": 1},
+                {"type": "duration_scale", "activity": "B", "value": -1}]:
+        await audit.post("/mining/simulate", {"event_log_id": lid, "modifications": [mod]}, expect=400)
+    await audit.post("/mining/simulate", {"event_log_id": lid, "num_traces": 10001, "modifications": []}, expect=422)
+
+
+@pytest.mark.asyncio
+async def test_monte_carlo_is_reproducible_and_seeded(audit):
+    df, _ = syn.bottleneck_log(30)
+    lid = await audit.add_log(df, name="bottleneck.csv")
+    req = {"event_log_id": lid, "num_traces": 500,
+           "modifications": [{"type": "duration_scale", "activity": "B", "value": 0.5}]}
+    a = await audit.post("/mining/simulate/monte-carlo", req, iterations=5)
+    b = await audit.post("/mining/simulate/monte-carlo", req, iterations=5)
+    assert a == b
+    band = a["bands"]["avg_case_duration_seconds"]
+    assert band["p05"] < band["mean"] < band["p95"]  # the jitter gives a spread
+    assert a["bands"]["variant_count"]["mean"] == 1 and a["bands"]["rework_rate"]["mean"] == 0

@@ -130,12 +130,19 @@ export default function ModificationCard({ mod, activities, onChange, onDelete }
             <span>{mod.type === 'duration_scale' ? '0.1x' : '0%'}</span>
             <span>{mod.type === 'duration_scale' ? '3.0x' : '100%'}</span>
           </div>
+          <p className="mt-1.5 text-[10px] text-fg-faint">
+            {mod.type === 'duration_scale'
+              ? 'Scales the time from this activity to the next event in each case.'
+              : 'Keeps this share of the cases that go through the activity.'}
+          </p>
         </div>
       )}
 
       {mod.type === 'remove_activity' && (
         <div className="rounded-md bg-danger/10 px-2.5 py-1.5">
-          <p className="text-[11px] text-danger">This activity will be removed from simulated traces.</p>
+          <p className="text-[11px] text-danger">
+            Removes this activity&apos;s events and the time from each one to the next event in the case.
+          </p>
         </div>
       )}
     </div>
