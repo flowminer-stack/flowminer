@@ -83,6 +83,43 @@ const LARGE_EDGE_THRESHOLD = 80;
 // toggle). Smaller logs keep cytoscape + dagre — better layout + minimap/replay.
 const SIGMA_EDGE_THRESHOLD = 600;
 
+const PROCESS_FILTER_KEYS = [
+  'time_start',
+  'time_end',
+  'duration_min',
+  'duration_max',
+  'activities_include',
+  'activities_exclude',
+  'start_activities',
+  'end_activities',
+  'variants',
+  'attributes',
+  'required_edges',
+  'forbidden_edges',
+] as const;
+
+/**
+ * Read a ProcessFilter from the `filters` query param, as sent by dashboard
+ * drill-downs. useFilterUrlSync writes the same param in its own chip format
+ * ({eventLogId, chips, disabled}); that shape, and anything that isn't a JSON
+ * object, returns null and is left to the hook.
+ */
+function filtersFromParam(raw: string | null): ProcessFilter | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || 'chips' in parsed) return null;
+    const out: Record<string, unknown> = {};
+    for (const key of PROCESS_FILTER_KEYS) {
+      const value = (parsed as Record<string, unknown>)[key];
+      if (value !== undefined && value !== null) out[key] = value;
+    }
+    return out as ProcessFilter;
+  } catch {
+    return null;
+  }
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 export default function ProcessViewPage() {
@@ -92,7 +129,24 @@ export default function ProcessViewPage() {
 
   const { eventLog, loading: eventLogLoading } = useEventLogData(eventLogId);
   const [algorithm, setAlgorithm] = useState<Algorithm>('dfg');
-  const [filters, setFilters] = useState<ProcessFilter>({});
+  const [searchParams] = useSearchParams();
+  // `?filters=<url-encoded ProcessFilter JSON>` opens the view pre-filtered,
+  // e.g. from a dashboard drill-down.
+  const [urlFilters] = useState(() => filtersFromParam(searchParams.get('filters')));
+  const [filters, setFilters] = useState<ProcessFilter>(() => urlFilters ?? {});
+  // Once read, drop the param so useFilterUrlSync below doesn't parse it as
+  // a chip blob. The filters reach the URL again as chips, in its format.
+  useEffect(() => {
+    if (!urlFilters) return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('filters');
+    const qs = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+    );
+  }, [urlFilters]);
   const [filterOpen, setFilterOpen] = useState(false);
   const [noiseThreshold, setNoiseThreshold] = useState(0.0);
 
@@ -123,7 +177,6 @@ export default function ProcessViewPage() {
     return discovery.nodes.filter((n) => (inDeg[n.id] ?? 0) > 1 || (outDeg[n.id] ?? 0) > 1).length;
   }, [discovery]);
 
-  const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as Tab | null;
   const initialAnalysisId = searchParams.get('analysis') ?? undefined;
   const [tab, setTab] = useState<Tab>(tabParam ?? 'map');
