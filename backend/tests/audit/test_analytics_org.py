@@ -418,7 +418,6 @@ async def test_digital_twin_python_path_matches_plant(audit):
     assert body["branching"] == []  # no activity has two successors
 
 
-@pytest.mark.xfail(strict=True, reason="A-304: digital-twin 500s whenever the Rust accelerator is present (sorted_df unbound)")
 async def test_digital_twin_with_rust_transitions(audit, monkeypatch):
     """Reproduces the production (Rust) path in a venv without the extension
     by handing digital_twin_parameters a TransitionData built in Python."""
