@@ -16,6 +16,10 @@ const GRAPH_TYPE_OPTIONS = [
   { value: 'object_codeath', label: 'Co-Death' },
 ];
 
+// Descendant and inheritance edges point from the earlier object to the later
+// one. The other graph types are symmetric.
+const DIRECTED_GRAPH_TYPES = new Set(['object_descendants', 'object_inheritance']);
+
 function ObjectGraphVisual({ data }: { data: ObjectsGraphResponse }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const theme = useUIStore((s) => s.theme);
@@ -27,6 +31,7 @@ function ObjectGraphVisual({ data }: { data: ObjectsGraphResponse }) {
     const nodeBg = isDark ? '#2a2a30' : '#ffffff';
     const nodeBorder = isDark ? '#44444c' : '#c8cbd4';
     const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
+    const directed = DIRECTED_GRAPH_TYPES.has(data.graph_type);
 
     // Collect unique types and their total interaction counts
     const typeCounts: Record<string, number> = {};
@@ -80,7 +85,7 @@ function ObjectGraphVisual({ data }: { data: ObjectsGraphResponse }) {
           selector: 'edge',
           style: {
             'width': 'data(width)', 'line-color': '#06b6d4', 'target-arrow-color': '#06b6d4',
-            'target-arrow-shape': 'none', 'curve-style': 'bezier', 'opacity': 0.5,
+            'target-arrow-shape': directed ? 'triangle' : 'none', 'curve-style': 'bezier', 'opacity': 0.5,
             'label': 'data(label)', 'min-zoomed-font-size': 9, 'font-size': '9px', 'font-family': 'JetBrains Mono, monospace',
             'text-rotation': 'autorotate', 'color': isDark ? '#71717a' : '#6c7283',
             'text-background-color': isDark ? '#1e1e22' : '#f7f8fa',
@@ -163,7 +168,9 @@ export default function ObjectGraphPanel({ ocelId }: { ocelId: string }) {
                   <div key={i} className="flex items-center gap-3 rounded-lg border border-line bg-surface-1 px-3.5 py-2.5">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[12px] font-medium text-fg truncate">{e.source_obj}</span>
-                      <span className="text-[10px] text-fg-ghost shrink-0">&harr;</span>
+                      <span className="text-[10px] text-fg-ghost shrink-0">
+                        {DIRECTED_GRAPH_TYPES.has(data.graph_type) ? <>&rarr;</> : <>&harr;</>}
+                      </span>
                       <span className="text-[12px] font-medium text-fg truncate">{e.target_obj}</span>
                     </div>
                     <div

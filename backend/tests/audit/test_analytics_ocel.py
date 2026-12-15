@@ -335,7 +335,6 @@ async def test_state_aware_persist_is_idempotent(planted, mirrored_sync_db):
     assert second == first
 
 
-@pytest.mark.xfail(strict=True, reason="A-409: objects graph reverses direction for descendant/inheritance graphs")
 @pytest.mark.asyncio
 async def test_objects_graph_keeps_direction(planted):
     audit, oid, _ = planted
@@ -344,7 +343,6 @@ async def test_objects_graph_keeps_direction(planted):
     assert body["edges"] == [{"source_obj": "order", "target_obj": "invoice", "count": 1}]
 
 
-@pytest.mark.xfail(strict=True, reason="A-410: connected components count attribute-change records as nodes")
 @pytest.mark.asyncio
 async def test_connected_components_sizes(planted, mirrored_sync_db):
     audit, oid, _ = planted

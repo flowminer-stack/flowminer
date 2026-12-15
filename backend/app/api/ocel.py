@@ -45,9 +45,9 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 # Redis-backed result cache for the read-only OCEL endpoints. Every entry is
 # keyed by ocel_id + endpoint kind + an optional params hash, with the
-# default 12 h TTL from result_cache.py. The OCEL data is immutable for the
-# lifetime of the upload, so the only thing that can stale these entries
-# is a re-upload (which always uses a fresh ocel_id).
+# default 12 h TTL from result_cache.py. An uploaded OCEL never changes.
+# Logs FlowMiner writes itself (conversions, state-aware derived logs) clear
+# their entries with cache_clear_event_log whenever they are rewritten.
 # ---------------------------------------------------------------------------
 
 
@@ -59,12 +59,19 @@ def _ocel_params_hash(params: dict | None) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
+# Bump when an OCEL result changes meaning, so entries cached by an older
+# build (12 h TTL) aren't served after an upgrade. 2: the 2026-12 counting
+# fixes (temporal summary, interactions, averages, OC-DFG edges, objects
+# graph direction, connected components).
+_OCEL_CACHE_VERSION = 2
+
+
 def _ocel_cache_get(ocel_id: str, kind: str, params: dict | None = None):
-    return _raw_cache_get(ocel_id, kind, _ocel_params_hash(params))
+    return _raw_cache_get(ocel_id, f"{kind}@v{_OCEL_CACHE_VERSION}", _ocel_params_hash(params))
 
 
 def _ocel_cache_set(ocel_id: str, kind: str, value: dict, params: dict | None = None) -> None:
-    _raw_cache_set(ocel_id, kind, value, _ocel_params_hash(params))
+    _raw_cache_set(ocel_id, f"{kind}@v{_OCEL_CACHE_VERSION}", value, _ocel_params_hash(params))
 
 # ---------------------------------------------------------------------------
 # In-memory OCEL store + file readers live in the services layer so they can
@@ -1184,6 +1191,7 @@ _VALID_GRAPH_TYPES = {
     "object_cobirth",
     "object_codeath",
 }
+_DIRECTED_GRAPH_TYPES = {"object_descendants", "object_inheritance"}
 
 
 @router.get("/{ocel_id}/objects-graph", response_model=ObjectsGraphResponse)
@@ -1254,11 +1262,16 @@ async def get_objects_graph(
         logger.warning("OCEL objects graph: oid→type index build failed: %s", e)
 
     from collections import Counter as _Counter
+    # Descendant and inheritance edges point from one object to another
+    # (o1 -> inv1: the order came first), so their type pair keeps that
+    # order. Interaction, co-birth and co-death are symmetric, so their
+    # pairs are sorted and (a, b) and (b, a) merge.
+    directed = graph_type in _DIRECTED_GRAPH_TYPES
     type_pair_counts: _Counter = _Counter()
     for src, tgt in all_edges:
         src_type = oid_to_type.get(src, "Unknown")
         tgt_type = oid_to_type.get(tgt, "Unknown")
-        pair = tuple(sorted([src_type, tgt_type]))
+        pair = (src_type, tgt_type) if directed else tuple(sorted([src_type, tgt_type]))
         type_pair_counts[pair] += 1
 
     # Build aggregated edges (type-to-type with counts)
@@ -1447,29 +1460,16 @@ _cc_cache: dict[str, dict] = {}
 
 
 def _build_ocel_graph(ocel):
-    """Build a bipartite event↔object graph from an OCEL, robust to pm4py version.
+    """Build the undirected bipartite event-object graph from ``ocel.relations``.
 
-    Tries ``pm4py.convert_ocel_to_networkx`` first, and falls back to building
-    the graph manually from the ``ocel.relations`` dataframe if that helper is
-    missing or fails. Returns a ``networkx.Graph`` (undirected — connectivity
-    is the same as weakly-connected on the directed version).
+    Nodes are events and objects; an edge links an event to each object it
+    touches. Built from the relations table only: pm4py's
+    ``convert_ocel_to_networkx`` also adds a node per object attribute change
+    (``@@change``), which inflated component sizes (5,136 extra nodes on
+    container_logistics).
     """
     import networkx as nx
 
-    # Prefer pm4py helper if available
-    try:
-        import pm4py
-        helper = getattr(pm4py, "convert_ocel_to_networkx", None)
-        if helper is not None:
-            G = helper(ocel)
-            # pm4py may return a DiGraph; we only need connectivity
-            if G.is_directed():
-                return G.to_undirected(as_view=False)
-            return G
-    except Exception as e:
-        logger.warning("pm4py.convert_ocel_to_networkx unavailable or failed: %s", e)
-
-    # Fallback: build from ocel.relations (event ↔ object) manually
     G = nx.Graph()
     try:
         relations = ocel.relations
@@ -1485,18 +1485,18 @@ def _build_ocel_graph(ocel):
             for eid, oid in zip(relations[eid_col].tolist(), relations[oid_col].tolist()):
                 G.add_edge(f"e::{eid}", f"o::{oid}")
 
-    # Also add any objects that have no relations as isolated nodes, so the
-    # component count reflects truly disconnected objects.
+    # Objects and events without relations are components of their own.
     try:
         objects = ocel.objects
         oid_col = next((c for c in objects.columns if "oid" in c.lower()), None)
         if oid_col:
-            for oid in objects[oid_col].tolist():
-                node = f"o::{oid}"
-                if not G.has_node(node):
-                    G.add_node(node)
+            G.add_nodes_from(f"o::{oid}" for oid in objects[oid_col].tolist())
+        events = ocel.events
+        eid_col = next((c for c in events.columns if "eid" in c.lower()), None)
+        if eid_col:
+            G.add_nodes_from(f"e::{eid}" for eid in events[eid_col].tolist())
     except Exception as e:
-        logger.warning("OCEL connected components: isolated-object node add failed: %s", e)
+        logger.warning("OCEL connected components: isolated node add failed: %s", e)
 
     return G
 
