@@ -107,7 +107,9 @@ async def whatif_bottleneck(
     # Use Rust-cached transition data to avoid DataFrame copy+shift.
     _t = get_transitions(df)
     if _t is not None:
-        df["_dwell"] = _t.duration_secs
+        # A case's last event has no next event, so no dwell: NaN, as in
+        # _add_dwell and the pandas path below (A-502).
+        df["_dwell"] = np.where(_t.is_last, np.nan, _t.duration_secs)
         act_rows = df[df[ACTIVITY_COL] == body.activity]
     else:
         sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
