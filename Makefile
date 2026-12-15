@@ -63,9 +63,10 @@ seed:
 # ── Backups & DR ─────────────────────────────────────────────────────
 # backup        — pg_dump (custom format, pg_restore-able) + tar of the
 #                 uploads volume into ./backups. Stack must be running.
-#                 NOTE: does NOT capture FLOWMINER_ENCRYPTION_KEY — store
+#                 NOTE: does NOT capture FLOWMINER_ENCRYPTION_KEY (only its fingerprint); store
 #                 that (and .env) separately; see docs/BACKUP.md.
-# restore-test  — verify the newest dump restores into a throwaway PG 16.
+# restore-test  — verify the newest dump restores into a throwaway PG 16 and
+#                 that its uploads archive holds every event-log file.
 backup:
 	./scripts/backup.sh
 

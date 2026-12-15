@@ -276,6 +276,69 @@ def cmd_user_deactivate(
         typer.echo(f"Deactivated {user.email}.")
 
 
+# ── Encryption key checks ────────────────────────────────────────────
+
+
+def key_fingerprint() -> str | None:
+    """First 16 hex chars of the SHA-256 of the key secret_box encrypts with
+    (FLOWMINER_ENCRYPTION_KEY, or the SECRET_KEY-derived fallback). Two
+    installs with the same fingerprint can read each other's secrets. It
+    doesn't reveal the key."""
+    import hashlib
+
+    from app.services.infra import secret_box
+
+    if secret_box._KEY is None:
+        return None
+    return hashlib.sha256(secret_box._KEY).hexdigest()[:16]
+
+
+def stored_secret_check(db: Session) -> tuple[int, list[str]]:
+    """Try to decrypt every encrypted value in the database with this key.
+
+    Returns (how many encrypted values there are, labels of the ones this
+    key can't decrypt). A database restored next to a different
+    FLOWMINER_ENCRYPTION_KEY passes every other check, but each stored
+    LLM key and connector password then comes back as ciphertext and gets
+    sent to the provider as if it were the secret (S-010).
+    """
+    from cryptography.fernet import InvalidToken
+
+    from app.models import Connector, SystemSetting
+    from app.services.infra import secret_box
+
+    prefix = secret_box._PREFIX
+    found: list[tuple[str, str]] = []
+    for key, value in db.execute(select(SystemSetting.key, SystemSetting.value_encrypted)):
+        if isinstance(value, str) and value.startswith(prefix):
+            found.append((f"setting {key}", value))
+    for name, config in db.execute(select(Connector.name, Connector.config)):
+        for field, value in (config or {}).items():
+            if isinstance(value, str) and value.startswith(prefix):
+                found.append((f"connector '{name}' {field}", value))
+
+    unreadable: list[str] = []
+    for label, value in found:
+        if secret_box._FERNET is None:
+            unreadable.append(label)
+            continue
+        try:
+            secret_box._FERNET.decrypt(value[len(prefix):].encode())
+        except (InvalidToken, ValueError):
+            unreadable.append(label)
+    return len(found), unreadable
+
+
+@app.command("key-fingerprint")
+def cmd_key_fingerprint() -> None:
+    """Print the encryption key's fingerprint (`make backup` stores it next
+    to each dump, so a restore can be checked against it)."""
+    fp = key_fingerprint()
+    if fp is None:
+        raise _abort("No encryption key: set FLOWMINER_ENCRYPTION_KEY or SECRET_KEY.")
+    typer.echo(fp)
+
+
 # ── Doctor (preflight / health) ──────────────────────────────────────
 
 
@@ -299,6 +362,14 @@ def cmd_doctor() -> None:
 
     check("OK", "version", settings.APP_VERSION)
 
+    if settings.ENV.lower() == "production":
+        check("OK", "ENV", "production")
+    else:
+        check("WARN", "ENV",
+              f"{settings.ENV}: error responses show exception text and password-reset "
+              "tokens go to the log. Set ENV=production in .env unless this is a "
+              "development machine")
+
     # ── Secrets ──
     if settings.SECRET_KEY == _INSECURE_DEFAULTS["SECRET_KEY"]:
         check("FAIL", "SECRET_KEY", "still the insecure default 'change-me-in-production'")
@@ -316,7 +387,7 @@ def cmd_doctor() -> None:
               "explicit key BEFORE rotating SECRET_KEY, or every stored secret "
               "becomes unreadable")
     else:
-        check("OK", "FLOWMINER_ENCRYPTION_KEY", "set")
+        check("OK", "FLOWMINER_ENCRYPTION_KEY", f"set (fingerprint {key_fingerprint()})")
 
     # ── Database connectivity ──
     try:
@@ -329,6 +400,26 @@ def cmd_doctor() -> None:
         check("OK", "database", "reachable")
     except Exception as e:
         check("FAIL", "database", f"{type(e).__name__}: {str(e)[:120]}")
+
+    # ── Stored secrets readable with this key ──
+    try:
+        with SessionLocal() as db:
+            total, unreadable = stored_secret_check(db)
+        if not total:
+            check("OK", "stored secrets", "none stored yet")
+        elif not unreadable:
+            check("OK", "stored secrets", f"all {total} decrypt with this key")
+        else:
+            shown = ", ".join(unreadable[:5]) + (" and more" if len(unreadable) > 5 else "")
+            check("FAIL", "stored secrets",
+                  f"{len(unreadable)} of {total} can't be decrypted with this key ({shown}). "
+                  "The database was encrypted with a different FLOWMINER_ENCRYPTION_KEY "
+                  "(or, without one, a different SECRET_KEY), as happens after restoring a "
+                  "backup next to a fresh .env. Put back the .env that belongs to the backup "
+                  "(make backup writes the key's fingerprint next to each dump). If that key "
+                  "is lost, enter these secrets again in Settings and on each connector")
+    except Exception as e:
+        check("WARN", "stored secrets", f"could not check: {type(e).__name__}: {str(e)[:100]}")
 
     # ── Redis ──
     try:

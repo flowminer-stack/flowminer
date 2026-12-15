@@ -5,9 +5,11 @@
 # `docker compose exec`). Verify a dump restores with `make restore-test`.
 #
 # IMPORTANT: this does NOT capture FLOWMINER_ENCRYPTION_KEY. Store that key
-# (and the rest of .env) separately and securely — without the matching key, a
-# restored DB's connector credentials and stored LLM keys are unreadable, with
-# no error at boot. See docs/BACKUP.md.
+# (and the rest of .env) separately and securely: without the matching key, a
+# restored DB's connector credentials and stored LLM keys are unreadable.
+# Next to each dump it writes the key's fingerprint (not the key), so you can
+# tell which .env a backup needs; `make doctor` shows the running key's
+# fingerprint and fails if stored secrets don't decrypt. See docs/BACKUP.md.
 #
 # Override the output directory with BACKUP_OUTPUT_DIR (default ./backups).
 set -euo pipefail
@@ -34,6 +36,7 @@ mkdir -p "$OUT_DIR"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 DUMP="$OUT_DIR/flowminer-$STAMP.dump"
 UPLOADS="$OUT_DIR/uploads-$STAMP.tar.gz"
+FINGERPRINT="$OUT_DIR/flowminer-$STAMP.key-fingerprint"
 
 echo "==> [1/2] Dumping Postgres -> $DUMP"
 # Dump the DB FIRST so any file referenced by a captured row already exists on
@@ -53,10 +56,19 @@ if ! docker compose exec -T backend tar -czf - -C /data/uploads . > "$UPLOADS"; 
   exit 1
 fi
 
+# Which encryption key this database needs. Older images lack the command.
+if ! docker compose exec -T backend python -m app.cli key-fingerprint > "$FINGERPRINT" 2>/dev/null; then
+  rm -f "$FINGERPRINT"
+  echo "warning: couldn't record the encryption key fingerprint (backend image too old?)" >&2
+fi
+
 echo
 echo "Backup complete:"
 echo "  DB:      $DUMP   ($(du -h "$DUMP" | cut -f1))"
 echo "  uploads: $UPLOADS ($(du -h "$UPLOADS" | cut -f1))"
+if [ -f "$FINGERPRINT" ]; then
+  echo "  key:     fingerprint $(cat "$FINGERPRINT") (the key itself is NOT in the backup)"
+fi
 echo
 echo "REMINDER:"
 echo "  * Store FLOWMINER_ENCRYPTION_KEY (and .env) SEPARATELY and securely."
