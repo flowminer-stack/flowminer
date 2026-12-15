@@ -158,3 +158,94 @@ def test_x003_migration_backfills_projects(tmp_path):
     assert caps[root] == proj, "single child's project"
     assert caps[mixed] is None, "logs in two projects: admin-only"
     assert caps[orphan] is None
+
+
+# ─── X-008: MFA ──────────────────────────────────────────────────────────────
+
+SECRET = "JBSWY3DPEHPK3PXP"
+OTHER_SECRET = "KRSXG5CTMVRXEZLU"
+PASSWORD = "Corr3ct-Horse-Battery!"
+
+
+async def _mfa_user(db_session, secret=SECRET):
+    from app.api.auth import _hash_password
+    from app.models import User, UserRole
+
+    user = User(id=uuid.uuid4(), email=f"mfa-{uuid.uuid4().hex[:8]}@example.com",
+                password_hash=_hash_password(PASSWORD), full_name="MFA user",
+                role=UserRole.analyst, is_active=True, mfa_secret=secret)
+    db_session.add(user)
+    await db_session.commit()
+    return user
+
+
+def _code(secret=SECRET):
+    from app.api.sso import _totp_code
+
+    return _totp_code(secret)
+
+
+async def test_x008_both_login_routes_accept_a_code_once(db_session, client):
+    user = await _mfa_user(db_session)
+    code = _code()
+    first = await client.post("/api/v1/auth/login/json",
+                              json={"email": user.email, "password": PASSWORD, "mfa_code": code})
+    replay_json = await client.post("/api/v1/auth/login/json",
+                                    json={"email": user.email, "password": PASSWORD, "mfa_code": code})
+    replay_form = await client.post("/api/v1/auth/login", data={
+        "username": user.email, "password": PASSWORD, "scope": code})
+    wrong = await client.post("/api/v1/auth/login/json",
+                              json={"email": user.email, "password": PASSWORD, "mfa_code": "000000"})
+    assert first.status_code == 200 and first.json()["access_token"]
+    assert replay_json.status_code == 401
+    assert replay_form.status_code == 401
+    assert wrong.status_code == 401
+
+
+async def test_x008_form_login_still_works_with_a_fresh_code(db_session, client):
+    user = await _mfa_user(db_session)
+    r = await client.post("/api/v1/auth/login", data={
+        "username": user.email, "password": PASSWORD, "scope": _code()})
+    assert r.status_code == 200
+
+
+async def test_x008_disable_needs_a_code_or_the_password(db_session, client):
+    from app.api.deps import create_access_token
+    from tests.conftest import auth_header
+
+    user = await _mfa_user(db_session)
+    h = auth_header(create_access_token({"sub": str(user.id)}))
+    wrong = await client.post("/api/v1/auth/mfa/disable", headers=h, json={"password": "nope"})
+    assert wrong.status_code == 403
+    ok = await client.post("/api/v1/auth/mfa/disable", headers=h, json={"password": PASSWORD})
+    assert ok.status_code == 200
+    await db_session.refresh(user)
+    assert user.mfa_secret is None
+
+    other = await _mfa_user(db_session)
+    h2 = auth_header(create_access_token({"sub": str(other.id)}))
+    by_code = await client.post("/api/v1/auth/mfa/disable", headers=h2, json={"code": _code()})
+    assert by_code.status_code == 200
+
+
+async def test_x008_reenrolment_needs_proof_for_the_old_secret(db_session, client):
+    from app.api.deps import create_access_token
+    from tests.conftest import auth_header
+
+    user = await _mfa_user(db_session)
+    h = auth_header(create_access_token({"sub": str(user.id)}))
+    body = {"secret": OTHER_SECRET, "code": _code(OTHER_SECRET)}
+    no_proof = await client.post("/api/v1/auth/mfa/verify", headers=h, json=body)
+    assert no_proof.status_code == 400
+    await db_session.refresh(user)
+    assert user.mfa_secret == SECRET
+
+    with_proof = await client.post("/api/v1/auth/mfa/verify", headers=h,
+                                   json={**body, "current_code": _code()})
+    assert with_proof.status_code == 200
+    await db_session.refresh(user)
+    assert user.mfa_secret == OTHER_SECRET
+    # The enrolment code is used up: it can't sign in as well.
+    login = await client.post("/api/v1/auth/login/json", json={
+        "email": user.email, "password": PASSWORD, "mfa_code": body["code"]})
+    assert login.status_code == 401

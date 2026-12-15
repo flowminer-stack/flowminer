@@ -1,7 +1,7 @@
 import enum
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, Enum as SQLEnum, ForeignKey, String
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Enum as SQLEnum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -27,6 +27,9 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     # TOTP MFA secret (base32). Null means MFA is disabled for this user.
     mfa_secret = Column(String, nullable=True)
+    # The 30 s TOTP step of the last code accepted. A code from this step or
+    # an earlier one is refused, so each code works once.
+    mfa_last_step = Column(BigInteger, nullable=True)
     # Whether the user has completed email verification. Default True so
     # existing accounts don't get locked out by the new flow.
     email_verified = Column(Boolean, default=True, nullable=False, server_default="true")

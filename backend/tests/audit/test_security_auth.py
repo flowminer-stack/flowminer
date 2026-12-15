@@ -36,7 +36,6 @@ async def _user_with_password(db_session, *, role=UserRole.analyst, mfa_secret=N
 # ─── X-008: MFA ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-008: /auth/login/json issues a token without the TOTP code")
 async def test_x008_login_json_skips_mfa(db_session, client):
     user = await _user_with_password(db_session, mfa_secret="JBSWY3DPEHPK3PXP")
     form = await client.post("/api/v1/auth/login", data={"username": user.email, "password": PASSWORD})
@@ -45,7 +44,6 @@ async def test_x008_login_json_skips_mfa(db_session, client):
     assert js.status_code == 401, f"/login/json returned {js.status_code} and a token, MFA skipped"
 
 
-@pytest.mark.xfail(strict=True, reason="X-008: MFA can be removed without a TOTP code or password")
 async def test_x008_mfa_disable_needs_no_code(db_session, client):
     user = await _user_with_password(db_session, mfa_secret="JBSWY3DPEHPK3PXP")
     token = create_access_token({"sub": str(user.id)})

@@ -1,6 +1,6 @@
-"""security audit fixes: project scope for governance rows
+"""security audit fixes: governance project scope, TOTP replay guard
 
-governance_entries and capabilities gain project_id (FK to projects, ON
+1. governance_entries and capabilities gain project_id (FK to projects, ON
 DELETE CASCADE, indexed). Before this, every governance entry and capability
 was visible to and editable by every user on the instance (X-003).
 
@@ -13,6 +13,9 @@ Backfill:
 Rows that still have no project stay NULL, which the API treats as
 admin-only. Log versions need no column: they always have an event log, and
 the API scopes them through it.
+
+2. users gains mfa_last_step, the TOTP step of the last accepted code, so a
+code can't be replayed inside its 60 s window (X-008).
 
 Idempotent: on a fresh database the baseline already creates the current
 schema through metadata.create_all, so every step checks first.
@@ -125,8 +128,13 @@ def upgrade() -> None:
     )
     _backfill_capabilities(bind)
 
+    user_cols = {c["name"] for c in inspector.get_columns("users")}
+    if "mfa_last_step" not in user_cols:
+        op.add_column("users", sa.Column("mfa_last_step", sa.BigInteger(), nullable=True))
+
 
 def downgrade() -> None:
+    op.drop_column("users", "mfa_last_step")
     for table in reversed(_SCOPED):
         op.drop_index(f"ix_{table}_project_id", table_name=table)
         op.drop_constraint(f"{table}_project_id_fkey", table, type_="foreignkey")
