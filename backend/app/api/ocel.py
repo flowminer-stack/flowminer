@@ -733,7 +733,13 @@ class ObjectLifecycleResponse(BaseModel):
 
 class ActivityObjectType(BaseModel):
     activity: str
-    object_types: dict[str, int]  # {type_name: avg_object_count rounded}
+    object_types: dict[str, float] = Field(
+        ...,
+        description=(
+            "Mean objects of each type per event of this activity, over every event "
+            "(0 where the type is missing). Types with a mean of 0 are left out."
+        ),
+    )
     total_events: int
 
 
@@ -964,10 +970,9 @@ async def get_activity_object_types(
 ):
     """
     Return per-activity statistics: how many objects of each type are involved
-    on average per event execution.  Uses ocel_objects_ot_count.
+    on average per event execution. The average runs over every event of the
+    activity, so an event without an object of that type counts as 0.
     """
-    import pm4py
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "activity_object_types")
@@ -977,70 +982,47 @@ async def get_activity_object_types(
     ocel = _get_ocel_or_404(ocel_id)
 
     try:
-        ot_count: dict = pm4py.ocel_objects_ot_count(ocel)
-        # ot_count: event_id -> {object_type: count}
+        result = _compute_activity_object_types(ocel)
     except Exception as e:
-        logger.error("ocel_objects_ot_count failed: %s", e, exc_info=True)
+        logger.error("activity-object-type counting failed: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Could not compute activity-object-type counts: {e}",
         )
 
-    # We also need event_id -> activity mapping
-    activity_col: str | None = None
-    event_id_col: str | None = None
-    events_df = None
-
-    try:
-        events_df = ocel.events
-        activity_col = next(
-            (c for c in events_df.columns if c.lower() in ("ocel:activity", "concept:name", "activity")),
-            None,
-        )
-        event_id_col = next(
-            (c for c in events_df.columns if c.lower() in ("ocel:eid", "ocel_eid", "eid")),
-            None,
-        )
-    except Exception as e:
-        logger.warning("OCEL activity-object-types: events-df column probe failed: %s", e)
-
-    # Build event_id -> activity map
-    eid_to_activity: dict[str, str] = {}
-    if events_df is not None and activity_col and event_id_col:
-        for _, row in events_df.iterrows():
-            eid_to_activity[str(row[event_id_col])] = str(row[activity_col])
-
-    # Accumulate sums and counts per (activity, object_type)
-    # Structure: activity -> object_type -> list[count]
-    import collections
-
-    act_ot_counts: dict[str, dict[str, list[int]]] = collections.defaultdict(
-        lambda: collections.defaultdict(list)
-    )
-    act_event_counts: dict[str, int] = collections.Counter()
-
-    for eid, ot_counts in ot_count.items():
-        activity = eid_to_activity.get(str(eid), str(eid))
-        act_event_counts[activity] += 1
-        for ot, cnt in ot_counts.items():
-            act_ot_counts[activity][str(ot)].append(int(cnt))
-
-    activities: list[ActivityObjectType] = []
-    for activity in sorted(act_ot_counts.keys()):
-        ot_avgs: dict[str, int] = {}
-        for ot, counts in act_ot_counts[activity].items():
-            ot_avgs[ot] = round(sum(counts) / len(counts)) if counts else 0
-        activities.append(
-            ActivityObjectType(
-                activity=activity,
-                object_types=ot_avgs,
-                total_events=act_event_counts[activity],
-            )
-        )
-
-    response = ActivityObjectTypesResponse(activities=activities)
+    response = ActivityObjectTypesResponse(**result)
     _ocel_cache_set(ocel_id, "activity_object_types", response.model_dump())
     return response
+
+
+def _compute_activity_object_types(ocel) -> dict:
+    """Mean number of objects of each type per event, by activity.
+
+    Every event of the activity is in the denominator, with 0 for a type it
+    doesn't touch. The old version averaged pm4py's per-event counts only
+    over events that had the type, then rounded to an integer, so "Ship"
+    with one 2-item event and one 0-item event showed 2 instead of 1.
+    """
+    events = ocel.events[["ocel:eid", "ocel:activity"]].drop_duplicates("ocel:eid")
+    if events.empty:
+        return {"activities": []}
+    rel = ocel.relations[["ocel:eid", "ocel:oid", "ocel:type"]].drop_duplicates(["ocel:eid", "ocel:oid"])
+    per_event = rel.groupby(["ocel:eid", "ocel:type"]).size().unstack(fill_value=0)
+    per_event = per_event.reindex(events["ocel:eid"].tolist(), fill_value=0)
+    per_event.columns = [str(c) for c in per_event.columns]
+    activity = events["ocel:activity"].astype(str).tolist()
+    means = per_event.groupby(activity).mean()
+    sizes = per_event.groupby(activity).size()
+
+    activities = []
+    for act in sorted(means.index, key=str):
+        row = means.loc[act]
+        activities.append({
+            "activity": str(act),
+            "object_types": {t: round(float(v), 3) for t, v in row.items() if v > 0},
+            "total_events": int(sizes.loc[act]),
+        })
+    return {"activities": activities}
 
 
 # ---------------------------------------------------------------------------

@@ -58,6 +58,7 @@ export interface ObjectLifecycleResponse {
 
 export interface ActivityObjectType {
   activity: string;
+  /** Mean objects of each type per event of the activity (a float). */
   object_types: Record<string, number>;
   total_events: number;
 }

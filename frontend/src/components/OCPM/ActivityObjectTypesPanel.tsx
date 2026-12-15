@@ -77,7 +77,9 @@ export default function ActivityObjectTypesPanel({
                     }}
                   >
                     {val > 0 ? (
-                      <span className="text-[11px] font-medium text-fg">{val}</span>
+                      <span className="text-[11px] font-medium text-fg">
+                        {val.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                      </span>
                     ) : (
                       <span className="text-[10px] text-fg-ghost">—</span>
                     )}
@@ -89,7 +91,8 @@ export default function ActivityObjectTypesPanel({
         </tbody>
       </table>
       <p className="mt-2 text-[10px] text-fg-faint">
-        Cell values show average number of objects of each type per event execution.
+        Each cell is the average number of objects of that type per event of the activity.
+        Events without an object of the type count as 0.
       </p>
     </div>
   );

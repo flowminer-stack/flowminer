@@ -268,7 +268,6 @@ async def test_object_interactions_count_each_pair_once(planted):
     assert body["total_interactions"] == sum(counts.values())
 
 
-@pytest.mark.xfail(strict=True, reason="A-404: activity x object type averages are rounded and skip events without the type")
 @pytest.mark.asyncio
 async def test_activity_object_type_averages(planted):
     audit, oid, _ = planted
