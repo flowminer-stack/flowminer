@@ -699,15 +699,24 @@ class FlattenResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+INTERACTION_UNIT = (
+    "pairs of objects that share an event, counted once per event; "
+    "each pair of types is listed once, with type_a <= type_b"
+)
+
+
 class ObjectInteraction(BaseModel):
     type_a: str
     type_b: str
-    interaction_count: int
+    interaction_count: int = Field(
+        ..., description="Object pairs of these two types that share an event, once per event"
+    )
 
 
 class ObjectInteractionsResponse(BaseModel):
     interactions: list[ObjectInteraction]
     total_interactions: int
+    unit: str = Field(INTERACTION_UNIT, description="What interaction_count counts")
 
 
 class ObjectLifecycle(BaseModel):
@@ -744,11 +753,11 @@ async def get_object_interactions(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Return which object type pairs interact and how often they co-occur across
-    events.  Uses pm4py.ocel_objects_interactions_summary.
+    Return which object type pairs interact and how often: the number of
+    pairs of objects that share an event, counted once per event. Each pair
+    of types appears once (``type_a <= type_b``); same-type pairs count each
+    unordered pair of objects once.
     """
-    import pm4py
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "object_interactions")
@@ -758,51 +767,57 @@ async def get_object_interactions(
     ocel = _get_ocel_or_404(ocel_id)
 
     try:
-        interactions_df = pm4py.ocel_objects_interactions_summary(ocel)
+        pair_counts = _object_type_pair_counts(ocel)
     except Exception as e:
-        logger.error("ocel_objects_interactions_summary failed: %s", e, exc_info=True)
+        logger.error("object interaction counting failed: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Could not compute object interactions: {e}",
         )
 
-    interactions: list[ObjectInteraction] = []
-    total = 0
-
-    if interactions_df is not None and not interactions_df.empty:
-        # Column names differ by pm4py version; try canonical names first
-        type_col_a = next(
-            (c for c in interactions_df.columns if c in ("ocel:type", "ocel:type_1", "type_1")),
-            None,
-        )
-        type_col_b = next(
-            (c for c in interactions_df.columns if c in ("ocel:type_2", "type_2")),
-            None,
-        )
-
-        if type_col_a and type_col_b:
-            grouped = (
-                interactions_df.groupby([type_col_a, type_col_b])
-                .size()
-                .reset_index(name="count")
-            )
-            for _, row in grouped.iterrows():
-                cnt = int(row["count"])
-                total += cnt
-                interactions.append(
-                    ObjectInteraction(
-                        type_a=str(row[type_col_a]),
-                        type_b=str(row[type_col_b]),
-                        interaction_count=cnt,
-                    )
-                )
-
+    interactions = [
+        ObjectInteraction(type_a=a, type_b=b, interaction_count=n)
+        for (a, b), n in sorted(pair_counts.items())
+    ]
     response = ObjectInteractionsResponse(
         interactions=interactions,
-        total_interactions=total,
+        total_interactions=sum(pair_counts.values()),
     )
     _ocel_cache_set(ocel_id, "object_interactions", response.model_dump())
     return response
+
+
+def _object_type_pair_counts(ocel) -> dict[tuple[str, str], int]:
+    """Count object pairs that share an event, per unordered pair of types.
+
+    For each event with ``n_a`` objects of type a and ``n_b`` of type b the
+    event adds ``n_a * n_b`` to (a, b), and ``n_a * (n_a - 1) / 2`` to (a, a).
+    Keys are sorted so (a, b) and (b, a) are one entry. Pairs with no shared
+    event are left out.
+
+    pm4py's ``ocel_objects_interactions_summary`` lists every ordered pair,
+    so grouping it by type counts each cross-type pair twice, once per
+    orientation, and each same-type pair twice in the same row.
+    """
+    rel = ocel.relations
+    if rel is None or rel.empty:
+        return {}
+    links = rel[["ocel:eid", "ocel:oid", "ocel:type"]].drop_duplicates(["ocel:eid", "ocel:oid"])
+    per_event = links.groupby(["ocel:eid", "ocel:type"]).size().unstack(fill_value=0)
+    types = sorted(str(t) for t in per_event.columns)
+    per_event.columns = [str(c) for c in per_event.columns]
+
+    counts: dict[tuple[str, str], int] = {}
+    for i, a in enumerate(types):
+        col_a = per_event[a]
+        same = int((col_a * (col_a - 1) // 2).sum())
+        if same:
+            counts[(a, a)] = same
+        for b in types[i + 1:]:
+            cross = int((col_a * per_event[b]).sum())
+            if cross:
+                counts[(a, b)] = cross
+    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -1794,25 +1809,29 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                 "recommendation": f'The small number of "{smallest}" objects may create bottlenecks or indicate shared resources. Investigate if this is expected.',
             })
 
-    # 2. Object interactions
+    # 2. Object interactions: the strongest pair of DIFFERENT types. A type
+    # paired with itself (containers loaded together) isn't a relationship
+    # between object types.
+    pair_counts: dict[tuple[str, str], int] = {}
+    pairs_ok = False
     try:
-        interactions = pm4py.ocel_objects_interactions_summary(ocel_obj)
-        if len(interactions) > 0:
-            type_col_int = next((c for c in interactions.columns if c == "ocel:type"), None)
-            type2_col = next((c for c in interactions.columns if c == "ocel:type_2"), None)
-            if type_col_int and type2_col:
-                pair_counts = interactions.groupby([type_col_int, type2_col]).size()
-                if len(pair_counts) > 0:
-                    top_pair = pair_counts.idxmax()
-                    top_count = int(pair_counts.max())
-                    insights.append({
-                        "category": "ocel_interaction",
-                        "severity": "info",
-                        "title": f"Strongest interaction: {top_pair[0]} ↔ {top_pair[1]}",
-                        "description": f"These object types interact {top_count:,} times — the most frequent relationship in your data.",
-                        "metric_value": float(top_count),
-                        "recommendation": "This interaction is likely a core part of your process. Monitor it for delays or mismatches.",
-                    })
+        pair_counts = _object_type_pair_counts(ocel_obj)
+        pairs_ok = True
+        cross = {p: n for p, n in pair_counts.items() if p[0] != p[1]}
+        if cross:
+            top_pair = max(cross, key=cross.get)  # type: ignore[arg-type]
+            top_count = cross[top_pair]
+            insights.append({
+                "category": "ocel_interaction",
+                "severity": "info",
+                "title": f"Strongest interaction: {top_pair[0]} ↔ {top_pair[1]}",
+                "description": (
+                    f"{top_count:,} times a {top_pair[0]} and a {top_pair[1]} share an event "
+                    "(each pair of objects counted once per event), more than any other pair of types."
+                ),
+                "metric_value": float(top_count),
+                "recommendation": "This interaction is likely a core part of your process. Monitor it for delays or mismatches.",
+            })
     except Exception as e:
         logger.warning("OCEL insights: interactions summary failed: %s", e)
 
@@ -1901,16 +1920,13 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
     # 6. Missing object linkage — isolated types
     try:
         if type_counts and len(type_counts) > 1:
-            # Build set of types that have at least one interaction
+            # Types that share at least one event with a DIFFERENT type.
             interacting_types: set[str] = set()
-            try:
-                interactions_df = pm4py.ocel_objects_interactions_summary(ocel_obj)
-                type_col_i = next((c for c in interactions_df.columns if c == "ocel:type"), None)
-                type2_col_i = next((c for c in interactions_df.columns if c == "ocel:type_2"), None)
-                if type_col_i and type2_col_i:
-                    interacting_types = set(interactions_df[type_col_i].unique()) | set(interactions_df[type2_col_i].unique())
-            except Exception:
-                interacting_types = set(type_counts.keys())  # can't tell — skip
+            for a, b in pair_counts:
+                if a != b:
+                    interacting_types |= {a, b}
+            if not pairs_ok:
+                interacting_types = set(type_counts.keys())  # can't tell, skip
 
             isolated = [t for t in type_counts if t not in interacting_types]
             if isolated:

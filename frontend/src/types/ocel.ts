@@ -37,8 +37,11 @@ export interface ObjectInteraction {
 }
 
 export interface ObjectInteractionsResponse {
+  /** One entry per pair of types, with type_a <= type_b. */
   interactions: ObjectInteraction[];
   total_interactions: number;
+  /** What interaction_count counts: object pairs that share an event. */
+  unit?: string;
 }
 
 export interface ObjectLifecycle {

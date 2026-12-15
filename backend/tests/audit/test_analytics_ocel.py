@@ -254,7 +254,6 @@ async def test_temporal_activity_timeline_counts_events(planted):
     assert counts == {"Create Order": 2, "Pick Item": 3, "Ship": 2, "Invoice": 1, "Pay": 1}
 
 
-@pytest.mark.xfail(strict=True, reason="A-403: object interactions list each type pair twice and double the total")
 @pytest.mark.asyncio
 async def test_object_interactions_count_each_pair_once(planted):
     audit, oid, _ = planted
