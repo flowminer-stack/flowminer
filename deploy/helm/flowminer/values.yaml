@@ -15,6 +15,13 @@ frontendImage:
   pullPolicy: IfNotPresent
 
 # How many copies of each workload to run.
+#
+# More than one backend replica (or webConcurrency above 1) has two known
+# gaps, because some state still lives in one process: an OCEL converted
+# or uploaded on the OCPM page without a project answers "OCEL not found"
+# when a follow-up request reaches another replica, and dashboard
+# co-editing messages only reach viewers on the same replica. Analysis
+# results, rate limits and logouts are shared through Redis.
 replicas:
   backend: 2
   worker: 2
@@ -82,3 +89,12 @@ connectors:
   allowedNetworks: ""
 
 environment: production
+
+# uvicorn processes per backend pod (WEB_CONCURRENCY). See the note on
+# replicas above before raising it.
+webConcurrency: 1
+
+# Addresses whose X-Forwarded-For the backend believes (uvicorn's
+# FORWARDED_ALLOW_IPS). Must cover the ingress controller's pods, so login
+# rate limits apply per client and not to everyone behind the ingress.
+trustedProxies: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"

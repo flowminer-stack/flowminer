@@ -34,6 +34,17 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: secret-key
+            # The worker decrypts connector credentials for scheduled syncs.
+            # Without the same key as the backend it would derive one from
+            # SECRET_KEY and hand connectors ciphertext instead of passwords.
+            - name: FLOWMINER_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: encryption-key
+                  optional: true
+            - name: ENV
+              value: {{ .Values.environment }}
             - name: UPLOAD_DIR
               value: /data/uploads
             - name: FLOWMINER_CONNECTOR_ALLOWED_NETWORKS
