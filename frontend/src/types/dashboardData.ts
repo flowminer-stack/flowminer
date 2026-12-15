@@ -231,7 +231,9 @@ export interface OverviewMetricsResponse {
     logs_measured: number;
     cases: number;
     typical_cycle_time_s: number | null;
-    // Same weighting, over cases that ended in each log's previous period.
+    // Same weighting, over cases that ended in each log's latest / previous
+    // period. typical_cycle_time_s covers all cases.
+    typical_cycle_time_current_s: number | null;
     typical_cycle_time_previous_s: number | null;
     cycle_time_change_pct: number | null;
     sla_breach_rate: number | null;

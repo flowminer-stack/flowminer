@@ -614,8 +614,11 @@ function CycleTimeTile({ metrics, loading }: { metrics: OverviewMetricsResponse 
                 <>
                   {/* Shorter cycle times are better. */}
                   <ChangeBadge pct={metrics.rollup.cycle_time_change_pct} higherIsBetter={false} />
+                  {/* The headline covers all cases; this compares the latest
+                      period with the one before, so name both values. */}
                   <span className="tabular-nums">
-                    vs {formatSeconds(metrics.rollup.typical_cycle_time_previous_s)} in the period before
+                    Latest period {formatSeconds(metrics.rollup.typical_cycle_time_current_s)}, vs{' '}
+                    {formatSeconds(metrics.rollup.typical_cycle_time_previous_s)} the period before
                   </span>
                 </>
               ) : (

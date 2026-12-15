@@ -76,6 +76,7 @@ async def test_overview_metrics(client, db_session, make_user, tmp_path):
     prev = sum(v * w for v, w in prev_pairs) / sum(w for _, w in prev_pairs)
     cur = sum(v * w for v, w in cur_pairs) / sum(w for _, w in cur_pairs)
     assert rollup["typical_cycle_time_previous_s"] == pytest.approx(prev)
+    assert rollup["typical_cycle_time_current_s"] == pytest.approx(cur)
     assert rollup["cycle_time_change_pct"] == round((cur - prev) / prev * 100, 1)
     assert rollup["health_score"] == pytest.approx(
         round((a["health_score"] * 5 + b["health_score"] * 2) / 7, 1)

@@ -160,6 +160,7 @@ function metricsPayload(slaDays: number): Json {
       logs_measured: logs.length,
       cases,
       typical_cycle_time_s: weighted((l) => l.median_cycle_time_s ?? 0),
+      typical_cycle_time_current_s: weighted((l) => l.median_cycle_time_current_s ?? 0),
       typical_cycle_time_previous_s: weighted((l) => l.median_cycle_time_previous_s ?? 0),
       cycle_time_change_pct: -8,
       sla_breach_rate: weighted((l) => l.sla_breach_rate ?? 0),

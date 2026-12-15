@@ -361,6 +361,7 @@ async def get_overview_metrics(
             "logs_measured": len(entries),
             "cases": sum(e["cases"] for e in entries),
             "typical_cycle_time_s": _case_weighted(entries, "median_cycle_time_s"),
+            "typical_cycle_time_current_s": cycle_current,
             "typical_cycle_time_previous_s": cycle_previous,
             "cycle_time_change_pct": change_pct(cycle_current, cycle_previous),
             "sla_breach_rate": _case_weighted(entries, "sla_breach_rate"),
