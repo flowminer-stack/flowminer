@@ -134,6 +134,58 @@ def test_dcr_rules_match_a_per_case_reference(seed):
     assert got["total_responses"] == len(exp_resp)
 
 
+# ─── LTL (A-119) ─────────────────────────────────────────────────────────────
+
+
+async def _ltl(audit, log_id, formula, expect=200):
+    r = await call(audit, "POST", f"/mining/ltl-check/{log_id}", params={"formula": formula})
+    assert r.status_code == expect, r.text
+    return r.json()
+
+
+@pytest.mark.asyncio
+async def test_ltl_operators_and_precedence(audit):
+    df, _ = syn.four_eyes_log()  # Request -> Approve -> Pay, 10 cases
+    log_id = await audit.add_log(df, name="fe.csv")
+    cases = {
+        "Request BEFORE Approve": 1.0,
+        "Approve BEFORE Request": 0.0,
+        "Pay AFTER Approve": 1.0,
+        "Pay EXACTLY_ONCE": 1.0,
+        "Request ALWAYS_WITH Pay": 1.0,
+        "Request NEVER_WITH Pay": 0.0,
+        "NOT Refund": 1.0,
+        "not Refund and pay at_least_once": 0.0,  # 'pay' is not 'Pay'
+        "NOT Refund AND Pay AT_LEAST_ONCE": 1.0,
+        # AND binds tighter than OR: Refund OR (Request AND Pay).
+        "Refund OR Request AND Pay": 1.0,
+        "(Refund OR Request) AND Refund": 0.0,
+    }
+    for formula, rate in cases.items():
+        assert (await _ltl(audit, log_id, formula))["compliance_rate"] == rate, formula
+
+
+@pytest.mark.asyncio
+async def test_ltl_names_with_spaces_quotes_and_operator_words(audit):
+    df = _trace_log({"c1": ["Order intake", "Pay and close", "Archive"],
+                     "c2": ["Order intake", "Archive"]})
+    log_id = await audit.add_log(df, name="quoted.csv")
+    assert (await _ltl(audit, log_id, "Order intake BEFORE Archive"))["compliance_rate"] == 1.0
+    assert (await _ltl(audit, log_id, '"Pay and close" BEFORE Archive'))["compliance_rate"] == 0.5
+    assert (await _ltl(audit, log_id, "'Pay and close' AT_LEAST_ONCE"))["compliance_rate"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_ltl_reports_unknown_activities_and_rejects_bad_formulas(audit):
+    df, _ = syn.four_eyes_log()
+    log_id = await audit.add_log(df, name="fe.csv")
+    body = await _ltl(audit, log_id, "Request BEFORE Refund")
+    assert body["unknown_activities"] == ["Refund"]
+    assert (await _ltl(audit, log_id, "Request BEFORE Pay"))["unknown_activities"] == []
+    for bad in ("Request BEFORE", "(Request", "Request Pay)", '"Request', "AND Pay", ""):
+        await _ltl(audit, log_id, bad, expect=400)
+
+
 # ─── Log skeleton (A-114) ────────────────────────────────────────────────────
 
 

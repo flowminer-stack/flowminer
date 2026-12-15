@@ -365,7 +365,6 @@ async def test_ltl_bare_activity_presence(audit):
     assert (await ltl(audit, log_id, "Refund"))["compliance_rate"] == 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-119: the LTL tokenizer swallows operators into activity names, so every operator scores 0%")
 @pytest.mark.asyncio
 async def test_ltl_operators(audit):
     df, _ = syn.four_eyes_log()  # Request -> Approve -> Pay, 10 cases
@@ -375,7 +374,6 @@ async def test_ltl_operators(audit):
     assert (await ltl(audit, log_id, "Request OR Refund"))["compliance_rate"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-119: activity names starting with 'or', 'and' or 'not' are split into operator tokens")
 @pytest.mark.asyncio
 async def test_ltl_activity_starting_with_operator_word(audit):
     df = _trace_log({"c1": ["Order", "Ship"], "c2": ["Order", "Ship"]})

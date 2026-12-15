@@ -110,120 +110,189 @@ def discover_dcr_rules(df: pd.DataFrame) -> dict:
     }
 
 
+_LTL_BINARY = ("BEFORE", "AFTER", "ALWAYS_WITH", "NEVER_WITH")
+_LTL_UNARY = ("AT_LEAST_ONCE", "EXACTLY_ONCE")
+_LTL_OPERATORS = frozenset(("AND", "OR", "NOT") + _LTL_BINARY + _LTL_UNARY)
+
+
 def check_ltl(df: pd.DataFrame, formula: str) -> dict:
     """Evaluate a small LTL-f dialect against every case in the log.
 
-    This is a lightweight, custom evaluator tailored to the most
-    common compliance patterns. Full LTL is not supported — users
-    who need that should use the log skeleton endpoint.
+    This is a lightweight evaluator for the most common compliance
+    patterns, not full LTL.
 
-    Supported operators (case-insensitive):
-      - ``ACTIVITY BEFORE ACTIVITY`` : first must appear before second
-      - ``ACTIVITY AFTER ACTIVITY``  : first must appear after second
-      - ``ACTIVITY ALWAYS_WITH ACTIVITY`` : presence implies presence
-      - ``ACTIVITY NEVER_WITH ACTIVITY``  : mutually exclusive
-      - ``ACTIVITY AT_LEAST_ONCE``
-      - ``ACTIVITY EXACTLY_ONCE``
-      - ``NOT <expr>``, ``<expr> AND <expr>``, ``<expr> OR <expr>``
-    Parentheses group expressions.
+    Operators (whole words, any letter case):
+      - ``A BEFORE B``: the first A comes before the first B (both occur)
+      - ``A AFTER B``: the first A comes after the first B (both occur)
+      - ``A ALWAYS_WITH B``: if A occurs, B occurs too
+      - ``A NEVER_WITH B``: A and B never occur in the same case
+      - ``A AT_LEAST_ONCE``, ``A EXACTLY_ONCE``
+      - ``NOT x``, ``x AND y``, ``x OR y``; AND binds tighter than OR, and
+        parentheses group.
+    A bare activity name means "occurs at least once". Names are matched
+    exactly. A name that contains an operator word or a parenthesis needs
+    quotes: ``"Pay and close" BEFORE Archive``.
 
-    Case IDs and activity names are matched against the literal
-    string in the formula.
+    Raises ValueError for a malformed formula. Names that do not occur in
+    the log are listed in ``unknown_activities``.
     """
-    import re
-
-    compiled = _compile_ltl(formula)
+    compiled, names = _compile_ltl(formula)
 
     compliant = 0
     total = 0
     violations: list[dict] = []
-    for case_id, grp in df.sort_values(TIMESTAMP_COL).groupby(CASE_COL, sort=False):
-        acts = grp[ACTIVITY_COL].tolist()
+    for case_id, grp in df.sort_values(TIMESTAMP_COL, kind="stable").groupby(CASE_COL, sort=False):
+        acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
         total += 1
         if compiled(acts):
             compliant += 1
-        else:
-            if len(violations) < 200:
-                violations.append({"case_id": str(case_id), "activities": [str(a) for a in acts]})
+        elif len(violations) < 200:
+            violations.append({"case_id": str(case_id), "activities": acts})
 
+    known = set(df[ACTIVITY_COL].astype(str).unique())
     return {
         "formula": formula,
         "total_cases": total,
         "compliant_cases": compliant,
         "compliance_rate": round(compliant / total, 3) if total else 0.0,
         "sample_violations": violations,
+        "unknown_activities": sorted(n for n in names if n not in known),
     }
 
 
-def _compile_ltl(formula: str):
-    """Compile a subset of LTL-f into a callable (acts: list[str]) -> bool."""
-    import re
+def _tokenize_ltl(formula: str) -> list[tuple[str, str]]:
+    """Split a formula into ("(", ")", "op" or "name", text) tokens.
 
-    tokens = re.findall(
-        r"\(|\)|AND|OR|NOT|BEFORE|AFTER|ALWAYS_WITH|NEVER_WITH|AT_LEAST_ONCE|EXACTLY_ONCE|[A-Za-z_][\w\-\s]*",
-        formula,
-        flags=re.IGNORECASE,
-    )
-    # Normalize: strip whitespace from activity tokens
-    tokens = [t.strip() for t in tokens if t.strip()]
+    Operators are whole words, so "Order" is a name and not OR followed by
+    "der". Consecutive bare words form one activity name, taken verbatim
+    from the formula. Quoted text is always a name.
+    """
+    tokens: list[tuple[str, str]] = []
+    words: list[tuple[int, int]] = []
 
-    def parse(idx=0):
-        # simple recursive-descent: expr := atom ( (AND|OR) atom )*
-        def atom(i):
-            if i >= len(tokens):
-                return (lambda _a: True), i
-            t = tokens[i]
-            up = t.upper()
-            if up == "(":
-                fn, i2 = parse(i + 1)
-                # Expect close paren
-                if i2 < len(tokens) and tokens[i2] == ")":
-                    return fn, i2 + 1
-                return fn, i2
-            if up == "NOT":
-                sub, i2 = atom(i + 1)
-                return (lambda a, sub=sub: not sub(a)), i2
-            # Otherwise treat t as an activity name, then look ahead for
-            # a binary operator.
-            if i + 1 >= len(tokens):
-                name = t
-                return (lambda a, n=name: n in a), i + 1
-            op = tokens[i + 1].upper()
-            if op in ("BEFORE", "AFTER", "ALWAYS_WITH", "NEVER_WITH"):
-                if i + 2 >= len(tokens):
-                    return (lambda _a: True), i + 2
-                lhs, rhs = t, tokens[i + 2]
-                if op == "BEFORE":
-                    fn = lambda a, l=lhs, r=rhs: (l in a and r in a and a.index(l) < a.index(r))
-                elif op == "AFTER":
-                    fn = lambda a, l=lhs, r=rhs: (l in a and r in a and a.index(l) > a.index(r))
-                elif op == "ALWAYS_WITH":
-                    fn = lambda a, l=lhs, r=rhs: (l not in a) or (r in a)
-                else:  # NEVER_WITH
-                    fn = lambda a, l=lhs, r=rhs: not (l in a and r in a)
-                return fn, i + 3
-            if op in ("AT_LEAST_ONCE", "EXACTLY_ONCE"):
-                name = t
-                if op == "AT_LEAST_ONCE":
-                    fn = lambda a, n=name: a.count(n) >= 1
-                else:
-                    fn = lambda a, n=name: a.count(n) == 1
-                return fn, i + 2
-            # No binary operator — just activity presence
-            return (lambda a, n=t: n in a), i + 1
+    def flush():
+        if words:
+            tokens.append(("name", formula[words[0][0]:words[-1][1]]))
+            words.clear()
 
-        fn, i = atom(idx)
-        while i < len(tokens) and tokens[i].upper() in ("AND", "OR"):
-            op = tokens[i].upper()
-            rhs, i = atom(i + 1)
-            if op == "AND":
-                fn = (lambda a, l=fn, r=rhs: l(a) and r(a))
+    i, n = 0, len(formula)
+    while i < n:
+        c = formula[i]
+        if c.isspace():
+            i += 1
+        elif c in "()":
+            flush()
+            tokens.append((c, c))
+            i += 1
+        elif c in "\"'":
+            end = formula.find(c, i + 1)
+            if end < 0:
+                raise ValueError(f"Unclosed quote at position {i + 1}")
+            flush()
+            tokens.append(("name", formula[i + 1:end]))
+            i = end + 1
+        else:
+            j = i
+            while j < n and not formula[j].isspace() and formula[j] not in "()":
+                j += 1
+            word = formula[i:j]
+            if word.upper() in _LTL_OPERATORS:
+                flush()
+                tokens.append(("op", word.upper()))
             else:
-                fn = (lambda a, l=fn, r=rhs: l(a) or r(a))
-        return fn, i
+                words.append((i, j))
+            i = j
+    flush()
+    return tokens
 
-    fn, _ = parse()
-    return fn
+
+def _compile_ltl(formula: str):
+    """Compile the dialect described in ``check_ltl``.
+
+    Returns ``(predicate, names)``: a callable ``(acts: list[str]) -> bool``
+    and the set of activity names the formula mentions.
+    """
+    tokens = _tokenize_ltl(formula)
+    if not tokens:
+        raise ValueError("The formula is empty")
+    names: set[str] = set()
+    pos = 0
+
+    def peek(kind: str, value: str | None = None) -> bool:
+        if pos >= len(tokens):
+            return False
+        k, v = tokens[pos]
+        return k == kind and (value is None or v == value)
+
+    def describe(i: int) -> str:
+        return f"'{tokens[i][1]}'" if i < len(tokens) else "the end of the formula"
+
+    def name_at(after: str) -> str:
+        nonlocal pos
+        if not peek("name"):
+            raise ValueError(f"Expected an activity name after {after}, found {describe(pos)}")
+        name = tokens[pos][1]
+        names.add(name)
+        pos += 1
+        return name
+
+    def atom():
+        nonlocal pos
+        if peek("op", "NOT"):
+            pos += 1
+            sub = atom()
+            return lambda a: not sub(a)
+        if peek("("):
+            pos += 1
+            inner = disjunction()
+            if not peek(")"):
+                raise ValueError(f"Expected ')', found {describe(pos)}")
+            pos += 1
+            return inner
+        if not peek("name"):
+            raise ValueError(f"Expected an activity name, '(' or NOT, found {describe(pos)}")
+        lhs = name_at("the start")
+        if pos < len(tokens) and tokens[pos][0] == "op" and tokens[pos][1] in _LTL_BINARY:
+            op = tokens[pos][1]
+            pos += 1
+            rhs = name_at(op)
+            if op == "BEFORE":
+                return lambda a: lhs in a and rhs in a and a.index(lhs) < a.index(rhs)
+            if op == "AFTER":
+                return lambda a: lhs in a and rhs in a and a.index(lhs) > a.index(rhs)
+            if op == "ALWAYS_WITH":
+                return lambda a: lhs not in a or rhs in a
+            return lambda a: not (lhs in a and rhs in a)  # NEVER_WITH
+        if peek("op", "AT_LEAST_ONCE"):
+            pos += 1
+            return lambda a: lhs in a
+        if peek("op", "EXACTLY_ONCE"):
+            pos += 1
+            return lambda a: a.count(lhs) == 1
+        return lambda a: lhs in a
+
+    def conjunction():
+        nonlocal pos
+        fn = atom()
+        while peek("op", "AND"):
+            pos += 1
+            left, right = fn, atom()
+            fn = lambda a, left=left, right=right: left(a) and right(a)
+        return fn
+
+    def disjunction():
+        nonlocal pos
+        fn = conjunction()
+        while peek("op", "OR"):
+            pos += 1
+            left, right = fn, conjunction()
+            fn = lambda a, left=left, right=right: left(a) or right(a)
+        return fn
+
+    predicate = disjunction()
+    if pos < len(tokens):
+        raise ValueError(f"Unexpected {describe(pos)} at token {pos + 1}")
+    return predicate, names
 
 
 def get_log_skeleton(df: pd.DataFrame) -> dict:
