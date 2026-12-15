@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import json
 import logging
 import os
@@ -311,6 +312,30 @@ def _openrouter_extra_body() -> dict:
     return {"provider": dict(_OPENROUTER_PROVIDER_PREFS)}
 
 
+# ─── Timeouts ─────────────────────────────────────────────────────────────
+#
+# The SDK defaults are a 600 s timeout and 2 retries, so one unreachable or
+# overloaded provider held a request for up to 30 minutes (S-015). Every
+# client below gets this timeout (per attempt) and a single retry.
+_DEFAULT_TIMEOUT_S = 60.0
+
+
+def _timeout() -> float:
+    """Seconds to wait for one provider call: FLOWMINER_LLM_TIMEOUT_SECONDS,
+    default 60."""
+    raw = os.getenv("FLOWMINER_LLM_TIMEOUT_SECONDS", "").strip()
+    try:
+        value = float(raw) if raw else _DEFAULT_TIMEOUT_S
+    except ValueError:
+        value = _DEFAULT_TIMEOUT_S
+    return value if value > 0 else _DEFAULT_TIMEOUT_S
+
+
+def _client_kwargs() -> dict:
+    """Timeout and retry settings for the anthropic and openai SDK clients."""
+    return {"timeout": _timeout(), "max_retries": 1}
+
+
 def is_llm_configured() -> bool:
     """Return True if a real LLM provider is wired up."""
     p = _provider()
@@ -368,6 +393,21 @@ def complete(
     return _null_complete(system, user)
 
 
+async def acomplete(
+    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+) -> str:
+    """:func:`complete` for ``async def`` callers.
+
+    ``complete`` waits on the network synchronously; called straight from an
+    async route it stopped the event loop, so one slow provider stalled
+    every request on the worker, /health included (S-015). This runs it in
+    a worker thread. Context variables (``usage_context``) carry over.
+    """
+    return await asyncio.to_thread(
+        functools.partial(complete, system, user, temperature=temperature, model=model)
+    )
+
+
 def _anthropic_complete(
     system: str, user: str, temperature: float, model: str | None = None
 ) -> str:
@@ -377,7 +417,7 @@ def _anthropic_complete(
         raise LLMError("anthropic SDK not installed") from e
 
     model = model or _model("anthropic")
-    client = anthropic.Anthropic(api_key=_api_key("anthropic"))
+    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs())
     msg = client.messages.create(
         model=model,
         max_tokens=2048,
@@ -405,7 +445,7 @@ def _openai_complete(
         raise LLMError("openai SDK not installed") from e
 
     model = model or _model("openai")
-    client = OpenAI(api_key=_api_key("openai"))
+    client = OpenAI(api_key=_api_key("openai"), **_client_kwargs())
     resp = client.chat.completions.create(
         model=model,
         temperature=temperature,
@@ -436,6 +476,7 @@ def _openrouter_complete(
         api_key=_api_key("openrouter"),
         base_url="https://openrouter.ai/api/v1",
         default_headers=_openrouter_default_headers() or None,
+        **_client_kwargs(),
     )
     resp = client.chat.completions.create(
         model=model,
@@ -455,7 +496,7 @@ def _ollama_complete(
 ) -> str:
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     model = model or os.getenv("OLLAMA_MODEL", "llama3.1")
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=_timeout()) as client:
         resp = client.post(
             f"{host}/api/chat",
             json={
@@ -540,7 +581,7 @@ async def _anthropic_stream(
         yield _null_complete(system, user)
         return
     model = model or _model("anthropic")
-    client = anthropic.AsyncAnthropic(api_key=_api_key("anthropic"))
+    client = anthropic.AsyncAnthropic(api_key=_api_key("anthropic"), **_client_kwargs())
     async with client.messages.stream(
         model=model,
         max_tokens=2048,
@@ -566,7 +607,7 @@ async def _openai_stream(
         yield _null_complete(system, user)
         return
     model = model or _model("openai")
-    client = AsyncOpenAI(api_key=_api_key("openai"))
+    client = AsyncOpenAI(api_key=_api_key("openai"), **_client_kwargs())
     stream = await client.chat.completions.create(
         model=model,
         temperature=temperature,
@@ -601,6 +642,7 @@ async def _openrouter_stream(
         api_key=_api_key("openrouter"),
         base_url="https://openrouter.ai/api/v1",
         default_headers=_openrouter_default_headers() or None,
+        **_client_kwargs(),
     )
     stream = await client.chat.completions.create(
         model=model,
@@ -626,7 +668,7 @@ async def _ollama_stream(
 ) -> AsyncIterator[str]:
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     model = model or os.getenv("OLLAMA_MODEL", "llama3.1")
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with httpx.AsyncClient(timeout=_timeout()) as client:
         async with client.stream(
             "POST",
             f"{host}/api/chat",
@@ -766,7 +808,7 @@ def _anthropic_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     model = model or _model("anthropic")
-    client = anthropic.Anthropic(api_key=_api_key("anthropic"))
+    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs())
 
     messages = [{"role": "user", "content": user}]
     tool_calls: list[dict] = []
@@ -849,7 +891,7 @@ def _openai_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     if p == "openai":
-        client = OpenAI(api_key=_api_key("openai"))
+        client = OpenAI(api_key=_api_key("openai"), **_client_kwargs())
         model = model or _model("openai")
         extra_body = None
     else:  # openrouter
@@ -857,6 +899,7 @@ def _openai_call_with_tools(
             api_key=_api_key("openrouter"),
             base_url="https://openrouter.ai/api/v1",
             default_headers=_openrouter_default_headers() or None,
+            **_client_kwargs(),
         )
         model = model or _model("openrouter")
         extra_body = _openrouter_extra_body()
@@ -1013,7 +1056,7 @@ async def stream_with_tools(
         return
 
     if p == "openai":
-        client = AsyncOpenAI(api_key=_api_key("openai"))
+        client = AsyncOpenAI(api_key=_api_key("openai"), **_client_kwargs())
         model = model or _model("openai")
         extra_body = None
     else:  # openrouter
@@ -1021,6 +1064,7 @@ async def stream_with_tools(
             api_key=_api_key("openrouter"),
             base_url="https://openrouter.ai/api/v1",
             default_headers=_openrouter_default_headers() or None,
+            **_client_kwargs(),
         )
         model = model or _model("openrouter")
         extra_body = _openrouter_extra_body()
@@ -1129,7 +1173,8 @@ async def stream_with_tools(
             }
 
             try:
-                result = tool_runner(tc_name, tc_args)
+                # Tools run mining analyses; keep them off the event loop.
+                result = await asyncio.to_thread(tool_runner, tc_name, tc_args)
             except Exception as e:
                 result = {
                     "error": f"{type(e).__name__}: {str(e)[:180]}",

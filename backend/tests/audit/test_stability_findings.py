@@ -72,7 +72,6 @@ def test_interactive_tasks_have_their_own_queue():
     assert "app.workers.tasks.compute_event_log_stats" in routes
 
 
-@pytest.mark.xfail(strict=True, reason="S-015: llm.complete() blocks the event loop inside async handlers")
 async def test_slow_llm_does_not_block_the_event_loop(client, make_user, db_session, tmp_path, monkeypatch):
     """While /ai/narrate waits 2 s on the LLM, the event loop must keep running.
 

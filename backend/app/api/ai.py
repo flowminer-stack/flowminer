@@ -327,7 +327,7 @@ async def ai_chat(
             resource_id=str(body.event_log_id),
             resource_type="event_log",
         ):
-            text = llm.complete(_SYSTEM_PROMPT, user_prompt, model=chat_model)
+            text = await llm.acomplete(_SYSTEM_PROMPT, user_prompt, model=chat_model)
         return {"answer": text, "llm_configured": llm.is_llm_configured()}
 
     # For tool use the user prompt stays the same, but we beef up the
@@ -728,7 +728,7 @@ async def ai_narrate(
         resource_type="event_log",
     ):
         # Report narration is grounded writing (workload D).
-        text = llm.complete(system, user_prompt, model=llm.model_for("writing"))
+        text = await llm.acomplete(system, user_prompt, model=llm.model_for("writing"))
     return {"markdown": text, "llm_configured": llm.is_llm_configured()}
 
 
@@ -791,7 +791,7 @@ async def ai_suggest_best_practice(
         resource_type="event_log",
     ):
         # Best-practice ranking returns structured JSON (workload B): chat model.
-        text = llm.complete(
+        text = await llm.acomplete(
             system, user_prompt, temperature=0.1, model=llm.model_for("chat")
         )
     try:

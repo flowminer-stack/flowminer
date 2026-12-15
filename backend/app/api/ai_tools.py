@@ -75,7 +75,7 @@ async def ai_text_to_bpmn(
     )
     with llm.usage_context(user=_current_user, resource_type=None):
         # Code-gen workload (C): route to the configured code model if set.
-        xml = llm.complete(
+        xml = await llm.acomplete(
             sys_prompt, body.description, temperature=0.1,
             model=llm.model_for("code"),
         )
