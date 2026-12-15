@@ -491,10 +491,24 @@ class CallResult:
         return CANARY in self.text
 
 
+@contextlib.contextmanager
+def _no_redis():
+    """There is no Redis in the test world. Say so up front instead of letting
+    every request retry the connection and log a warning."""
+    from app.services.infra import token_revocation
+
+    real = token_revocation._get_redis
+    token_revocation._get_redis = lambda: None
+    try:
+        yield
+    finally:
+        token_revocation._get_redis = real
+
+
 @contextlib.asynccontextmanager
 async def bound_client(world: World):
     """Yield an AsyncClient bound to the world (no restore)."""
-    with _AppBinding(world), patched_side_effects(), no_outbound_network():
+    with _AppBinding(world), patched_side_effects(), no_outbound_network(), _no_redis():
         async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as c:
             yield c
 
