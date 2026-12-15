@@ -106,7 +106,6 @@ async def test_whatif_dwell_ignores_last_events_python_path(audit):
     assert body["activity_avg_dwell_seconds"] == pytest.approx(2 * HOUR)
 
 
-@pytest.mark.xfail(strict=True, reason="A-502: accelerated what-if averages last events as 0 s dwell")
 async def test_whatif_dwell_ignores_last_events_accelerated_path(audit, monkeypatch):
     enable_fake_accel(monkeypatch)
     lid = await audit.add_log(_rows(_PARTIAL_LAST))
@@ -151,8 +150,9 @@ def test_transition_cache_survives_address_reuse(monkeypatch):
 
 async def test_accelerated_path_parity_running_example(audit, monkeypatch):
     """Competitive endpoints that use the transition cache return the same
-    numbers on both code paths (cache cleared between calls so A-501 cannot
-    interfere)."""
+    numbers on both code paths. The transition cache and the result cache
+    are cleared before every call, so each path computes its own answer."""
+    from app.api._mining_deps import _clear_cache_for_event_log
     from app.services import transition_cache
 
     lid = await audit.add_running_example()
@@ -167,6 +167,7 @@ async def test_accelerated_path_parity_running_example(audit, monkeypatch):
         out = []
         for method, path, body, params in calls:
             transition_cache.clear_cache()
+            _clear_cache_for_event_log(lid)
             r = await audit.raw(method, path, body, **params)
             assert r.status_code == 200, r.text
             out.append(r.json())
@@ -200,7 +201,6 @@ async def test_automation_candidates_formula(audit):
     assert "D" not in {c["activity"] for c in body["candidates"]}
 
 
-@pytest.mark.xfail(strict=True, reason="A-504: readiness score ignores the rework rate it is given")
 def test_readiness_score_penalises_rework():
     from app.api.process_analytics import _compute_readiness_score
 
@@ -347,7 +347,6 @@ async def test_cohort_significance_rework_matches_scipy(audit):
     assert rw["p_value"] == pytest.approx(chi2_contingency([[5, 5], [0, 10]])[1])
 
 
-@pytest.mark.xfail(strict=True, reason="A-505: unknown case ids dilute the cohort rework rate")
 async def test_cohort_significance_ignores_unknown_case_ids(audit):
     df, _ = syn.rework_log(n_cases=20, n_rework=5)
     lid = await audit.add_log(df)
@@ -370,7 +369,6 @@ async def test_inter_app_graph_counts_switches(audit):
     assert got == dict(ref.handovers(running_example_df()))
 
 
-@pytest.mark.xfail(strict=True, reason="A-506: inter-app 'avg dwell' is only the last gap, not time on the source app")
 async def test_inter_app_graph_dwell_is_time_on_source_app(audit):
     df = _rows({"c1": [("open", 0, "Excel"), ("edit", 1, "Excel"), ("save", 2, "Excel"), ("send", 3, "Outlook")]})
     df["application"] = df["resource"]

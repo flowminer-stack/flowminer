@@ -8,6 +8,7 @@ behaviour, the new inputs and fields, and the paths the proofs don't reach.
 from __future__ import annotations
 
 import gc
+import threading
 
 import numpy as np
 import pandas as pd
@@ -89,3 +90,132 @@ async def test_filter_expression_resource_contains_and_equality(audit):
     # Equality still means the whole name.
     assert await run('resource = "Su"') == (set(), [])
     assert await run('activity = "examine"') == (set(), [])
+
+
+# ─── Competitive handlers: off the event loop and cached (A-001, A-018) ─────
+
+
+def _competitive_calls(lid: str, case_ids: list[str], activity: str = "Check") -> list[tuple]:
+    return [
+        ("POST", "/competitive/whatif-bottleneck", {"event_log_id": lid, "activity": activity, "speedup_pct": 30}, {}),
+        ("GET", f"/competitive/automation-candidates/{lid}", None, {}),
+        ("GET", f"/competitive/variant-evolution/{lid}", None, {"granularity": "week"}),
+        ("GET", f"/competitive/attribute-histogram/{lid}", None, {"attribute": "org:resource"}),
+        ("GET", f"/competitive/activity-treemap/{lid}", None, {"activity": activity}),
+        ("GET", f"/competitive/case-gantt/{lid}", None, {}),
+        ("POST", "/competitive/cohort-significance",
+         {"event_log_id": lid, "cohort_a_cases": case_ids[:500], "cohort_b_cases": case_ids[500:1000]}, {}),
+        ("GET", f"/competitive/compliance-matrix/{lid}", None, {"segment_by": "org:resource"}),
+        ("GET", f"/competitive/inter-app-graph/{lid}", None, {"app_column": "org:resource"}),
+        ("GET", f"/competitive/app-team-heatmap/{lid}", None, {"app_column": "concept:name"}),
+        ("POST", "/competitive/filter-expression", {"event_log_id": lid, "expression": "case.duration > 1h"}, {}),
+        ("POST", "/competitive/bpmn-q", {"event_log_id": lid, "pattern": f"{activity} -> ?"}, {}),
+        ("POST", "/competitive/hierarchy", {"event_log_id": lid, "rules": [{"pattern": "^(Check|Approve)", "bucket": "Review"}]}, {}),
+    ]
+
+
+class _ThreadCheckedFrame(pd.DataFrame):
+    """A frame that records which threads touch it. Frames derived from it
+    are plain DataFrames, so only the handler's first steps are seen, which
+    is where inline work would start."""
+
+    touched: list = []
+
+    @property
+    def _constructor(self):
+        return pd.DataFrame
+
+    def _seen(self):
+        type(self).touched.append(threading.get_ident())
+
+    def __getitem__(self, key):
+        self._seen()
+        return super().__getitem__(key)
+
+    def groupby(self, *a, **k):
+        self._seen()
+        return super().groupby(*a, **k)
+
+    def sort_values(self, *a, **k):
+        self._seen()
+        return super().sort_values(*a, **k)
+
+    def copy(self, *a, **k):
+        self._seen()
+        return super().copy(*a, **k)
+
+    def dropna(self, *a, **k):
+        self._seen()
+        return super().dropna(*a, **k)
+
+
+def check_frames_stay_off_the_loop(monkeypatch, router_module) -> list:
+    """Hand the router thread-checked frames; return the list of thread ids."""
+    original = router_module._load_event_log_and_df
+    _ThreadCheckedFrame.touched = []
+
+    async def load(*a, **k):
+        event_log, df = await original(*a, **k)
+        return event_log, _ThreadCheckedFrame(df)
+
+    monkeypatch.setattr(router_module, "_load_event_log_and_df", load)
+    return _ThreadCheckedFrame.touched
+
+
+@pytest.mark.asyncio
+async def test_competitive_handlers_compute_off_the_event_loop(audit, monkeypatch):
+    from app.api import process_analytics
+    from tests.audit.analytics_support import running_example_df
+
+    lid = await audit.add_running_example()
+    case_ids = sorted(running_example_df()["case"].unique())
+    touched = check_frames_stay_off_the_loop(monkeypatch, process_analytics)
+    loop_thread = threading.get_ident()
+    for method, path, body, params in _competitive_calls(lid, case_ids, activity="decide"):
+        before = len(touched)
+        r = await audit.raw(method, path, body, **params)
+        assert r.status_code == 200, f"{path}: {r.text[:300]}"
+        assert len(touched) > before, f"{path}: the check saw no work"
+        assert loop_thread not in touched[before:], f"{path}: pandas ran on the event loop"
+
+
+@pytest.mark.asyncio
+async def test_competitive_handlers_keep_the_event_loop_responsive(audit):
+    from tests.audit.test_analytics_eventloop import STALL_BUDGET_S, _max_stall, _warm_df, _wide_log
+
+    df = _wide_log()
+    lid = await audit.add_log(df, name="wide.csv")
+    await _warm_df(audit, lid)
+    case_ids = sorted(df["case"].unique())
+    for method, path, body, params in _competitive_calls(lid, case_ids):
+        stall, r = await _max_stall(audit.raw(method, path, body, **params))
+        assert r.status_code == 200, f"{path}: {r.text[:300]}"
+        assert stall < STALL_BUDGET_S, f"{path}: event loop blocked for {stall:.3f}s"
+
+
+@pytest.mark.asyncio
+async def test_competitive_results_are_cached_until_the_log_changes(audit, monkeypatch):
+    from app.api import process_analytics
+    from app.api._mining_deps import _clear_cache_for_event_log
+    from tests.audit.analytics_support import running_example_df
+
+    lid = await audit.add_running_example()
+    case_ids = sorted(running_example_df()["case"].unique())
+    calls = _competitive_calls(lid, case_ids, activity="decide")
+    first = []
+    for method, path, body, params in calls:
+        r = await audit.raw(method, path, body, **params)
+        first.append((r.status_code, r.json()))
+
+    async def no_load(*_a, **_k):
+        raise AssertionError("recomputed instead of using the cache")
+
+    monkeypatch.setattr(process_analytics, "_load_event_log_and_df", no_load)
+    for (method, path, body, params), (status, payload) in zip(calls, first):
+        r = await audit.raw(method, path, body, **params)
+        assert (r.status_code, r.json()) == (status, payload), path
+
+    # A mapping change or a new file clears the log's results.
+    _clear_cache_for_event_log(lid)
+    with pytest.raises(AssertionError, match="recomputed"):
+        await audit.raw("GET", f"/competitive/case-gantt/{lid}")
