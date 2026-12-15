@@ -1,6 +1,12 @@
 fastapi
 uvicorn[standard]
-sqlalchemy[asyncio]
+# PINNED below 2.1. SQLAlchemy 2.1 changed the default driver for bare
+# postgresql:// URLs from psycopg2 to psycopg (v3). Compose passes
+# SYNC_DATABASE_URL=postgresql://..., and the DB connectors build the same
+# bare URLs, so on 2.1 the backend dies at import with "No module named
+# 'psycopg'". Lift the pin only together with switching every sync URL to
+# an explicit +psycopg2 driver.
+sqlalchemy[asyncio]>=2.0,<2.1
 asyncpg
 psycopg2-binary
 alembic
