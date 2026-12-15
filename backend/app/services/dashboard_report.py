@@ -12,8 +12,8 @@ dashboard's stored filters, under the same rules as a public share link:
 each widget may only read a log the dashboard may read, and the project's
 privacy config is applied with the viewer role's rules.
 
-There is no public base URL setting, so the link is the relative path
-``/dashboards/<id>``.
+The link is absolute when ``FLOWMINER_PUBLIC_URL`` is set and the relative
+path ``/dashboards/<id>`` otherwise.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import logging
 import uuid
 from html import escape
 
+from app.config import settings
 from app.services.dashboard_access import dashboard_may_read_log, redact_for_public
 from app.services.dashboard_metrics import compute_widget_data, widget_to_request
 
@@ -44,6 +45,13 @@ _FILTER_LABELS = {
     "required_edges": "Required transitions",
     "forbidden_edges": "Forbidden transitions",
 }
+
+
+def dashboard_link(dashboard_id) -> str:
+    """Link to a dashboard, absolute when FLOWMINER_PUBLIC_URL is set."""
+    path = f"/dashboards/{dashboard_id}"
+    base = (settings.PUBLIC_URL or "").strip().rstrip("/")
+    return f"{base}{path}" if base else path
 
 
 def format_duration(seconds) -> str:
@@ -271,7 +279,7 @@ def render_dashboard_report(session, dashboard, report=None) -> dict:
         else:
             tables.append(_table_html(title, kind, data))
 
-    link = f"/dashboards/{dashboard.id}"
+    link = dashboard_link(dashboard.id)
     heading = getattr(report, "name", None) or dashboard.name
     kpi_html = (
         "<table style='border-collapse:collapse;font-size:14px'>" + "".join(kpi_rows) + "</table>"

@@ -74,6 +74,9 @@ x-app-env: &app_env
   # Seed sample data without the demo lock-down — see backend
   # config.py for the difference between this flag and DEMO_MODE.
   SEED_SAMPLE_DATA_ON_FIRST_BOOT: ${SEED_SAMPLE_DATA_ON_FIRST_BOOT:-0}
+  # Public address of the UI, for absolute links in emails (dashboard
+  # reports). Leave empty if you don't send report emails.
+  FLOWMINER_PUBLIC_URL: ${FLOWMINER_PUBLIC_URL:-}
 
 # Bounded logging — applies to every service. Without this, Docker's
 # default json-file driver writes unbounded log files on the host

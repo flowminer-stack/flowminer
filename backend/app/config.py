@@ -105,6 +105,11 @@ class Settings(BaseSettings):
     # and a middleware blocks writes (POST/PUT/PATCH/DELETE) for the demo
     # user outside an analytics allowlist. Designed for demo.flowminer.io.
     DEMO_MODE: bool = False
+
+    # Public address of the web UI, e.g. https://flowminer.example.com. Used
+    # to build absolute links in emails (dashboard reports). Empty means the
+    # email shows a relative path, which mail clients can't open.
+    PUBLIC_URL: str = Field(default="", validation_alias="FLOWMINER_PUBLIC_URL")
     DEMO_USER_EMAIL: str = "demo@demo.flowminer.io"
     DEMO_USER_NAME: str = "Demo Visitor"
 

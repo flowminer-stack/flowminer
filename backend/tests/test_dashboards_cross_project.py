@@ -314,3 +314,15 @@ def test_dashboard_report_renders(tmp_path):
     assert f"/dashboards/{dashboard.id}" in html
     session.close()
     engine.dispose()
+
+
+def test_dashboard_link_uses_public_url(monkeypatch):
+    """Report emails link to the full address when FLOWMINER_PUBLIC_URL is set."""
+    from app.config import settings
+    from app.services.dashboard_report import dashboard_link
+
+    dashboard_id = uuid.uuid4()
+    monkeypatch.setattr(settings, "PUBLIC_URL", "")
+    assert dashboard_link(dashboard_id) == f"/dashboards/{dashboard_id}"
+    monkeypatch.setattr(settings, "PUBLIC_URL", "https://flowminer.example.com/")
+    assert dashboard_link(dashboard_id) == f"https://flowminer.example.com/dashboards/{dashboard_id}"
