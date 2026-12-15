@@ -139,7 +139,6 @@ async def test_dev_mode_logs_reset_tokens(make_user, client, caplog, monkeypatch
 # ─── X-035: the SPA is served without browser security headers ───────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-035: nginx serves index.html without CSP or X-Frame-Options")
 def test_x035_nginx_sets_security_headers_for_the_spa():
     conf = (REPO / "frontend" / "nginx.conf").read_text()
     for header in ("Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options"):
