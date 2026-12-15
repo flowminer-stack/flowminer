@@ -238,8 +238,10 @@ async def verify_email(
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=400, detail="Account no longer exists")
-    # Email verification is represented by User.is_active remaining True.
-    # A more elaborate implementation would add a separate email_verified column.
-    user.is_active = True
+    # Verifying an address proves control of the mailbox and nothing else.
+    # It must never touch is_active: an admin deactivates a leaver, and the
+    # leaver still receives mail, so setting is_active here re-opened the
+    # account (X-009).
+    user.email_verified = True
     await db.commit()
     return {"detail": "Email verified"}

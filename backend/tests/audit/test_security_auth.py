@@ -56,7 +56,6 @@ async def test_x008_mfa_disable_needs_no_code(db_session, client):
 # ─── X-009: account lifecycle ────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-009: verify-email re-activates an account an admin deactivated")
 async def test_x009_verify_email_reactivates_deactivated_user(db_session, make_user, client):
     user, token = await make_user()
     db_user = await db_session.get(User, user.id)
