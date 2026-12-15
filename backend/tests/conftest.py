@@ -69,12 +69,23 @@ async def client(test_engine) -> AsyncClient:
         async with Session() as session:
             yield session
 
+    # The slowapi limiter stores its counters in REDIS_URL (default
+    # redis://redis:6379), which doesn't exist in CI or a bare `make test`,
+    # so any rate-limited route (/auth/activate, /auth/login, ...) would fail
+    # with a Redis ConnectionError. Every test also shares one client IP, so
+    # even in-memory counters would trip limits like /activate's 5/minute
+    # across tests. Rate limiting isn't under test here: switch it off.
+    from app.services.infra.rate_limit import limiter
+
+    limiter_was_enabled = limiter.enabled
+    limiter.enabled = False
     app.dependency_overrides[get_db] = _get_test_db
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             yield ac
     finally:
         app.dependency_overrides.pop(get_db, None)
+        limiter.enabled = limiter_was_enabled
 
 
 # ─── User factories ─────────────────────────────────────────────────────────
