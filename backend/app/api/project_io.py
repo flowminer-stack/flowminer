@@ -115,7 +115,6 @@ async def export_project(
             {
                 "id": str(a.id),
                 "name": a.name,
-                "description": a.description,
                 "condition": a.condition.value if hasattr(a.condition, "value") else str(a.condition),
                 "metric": getattr(a, "metric", None),
                 "threshold": getattr(a, "threshold", None),
