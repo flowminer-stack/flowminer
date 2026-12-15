@@ -1,0 +1,209 @@
+// Dashboard-wide state that every widget reads: the filters, the refresh
+// counter, whether this is the live or the shared view, and the drill-down
+// handler. Also the hook that fetches one widget's data.
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { dashboardData } from '@/api/dashboardData';
+import type { ProcessFilter } from '@/types';
+import type { DataSourceLog, WidgetDataEnvelope } from '@/types/dashboardData';
+import type { ResolvedWidget } from './registry';
+
+export interface DrillTarget {
+  eventLogId: string;
+  /** Narrowing added on top of the dashboard filters. */
+  filters: ProcessFilter;
+  /** Process view tab to open. */
+  tab?: 'cases';
+}
+
+export interface EnvelopeSummary {
+  eventLogId: string;
+  eventLogName: string;
+  totalCases: number;
+  filteredCases: number;
+  at: number;
+}
+
+export interface DashboardRuntimeValue {
+  mode: 'live' | 'shared';
+  shareToken?: string;
+  /** null for a cross-project dashboard. */
+  projectId: string | null;
+  filters: ProcessFilter | null;
+  /** Bumped by manual and automatic refresh. */
+  refreshNonce: number;
+  /** Logs by id, from /dashboard-data/sources. Used for project names. */
+  sources: Map<string, DataSourceLog>;
+  showProjectNames: boolean;
+  onDrill?: (target: DrillTarget) => void;
+  onEnvelope?: (widgetId: string, summary: EnvelopeSummary) => void;
+}
+
+const DashboardRuntimeContext = createContext<DashboardRuntimeValue>({
+  mode: 'live',
+  projectId: null,
+  filters: null,
+  refreshNonce: 0,
+  sources: new Map(),
+  showProjectNames: false,
+});
+
+export function DashboardRuntimeProvider({
+  value,
+  children,
+}: {
+  value: DashboardRuntimeValue;
+  children: ReactNode;
+}) {
+  return (
+    <DashboardRuntimeContext.Provider value={value}>{children}</DashboardRuntimeContext.Provider>
+  );
+}
+
+export function useDashboardRuntime(): DashboardRuntimeValue {
+  return useContext(DashboardRuntimeContext);
+}
+
+/** Drop empty keys so `{}` and `null` mean the same thing. */
+export function normalizeFilters(f: ProcessFilter | null | undefined): ProcessFilter | null {
+  if (!f) return null;
+  const out: ProcessFilter = {};
+  if (f.time_start) out.time_start = f.time_start;
+  if (f.time_end) out.time_end = f.time_end;
+  if (f.duration_min != null) out.duration_min = f.duration_min;
+  if (f.duration_max != null) out.duration_max = f.duration_max;
+  if (f.activities_include?.length) out.activities_include = f.activities_include;
+  if (f.activities_exclude?.length) out.activities_exclude = f.activities_exclude;
+  if (f.start_activities?.length) out.start_activities = f.start_activities;
+  if (f.end_activities?.length) out.end_activities = f.end_activities;
+  if (f.variants?.length) out.variants = f.variants;
+  const attrs = (f.attributes ?? []).filter((a) => a.column && a.values.length > 0);
+  if (attrs.length) out.attributes = attrs;
+  if (f.required_edges?.length) out.required_edges = f.required_edges;
+  if (f.forbidden_edges?.length) out.forbidden_edges = f.forbidden_edges;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Combine the dashboard filters with a drill-down narrowing. */
+export function mergeFilters(base: ProcessFilter | null, extra: ProcessFilter): ProcessFilter {
+  const out: ProcessFilter = { ...(base ?? {}) };
+  if (extra.activities_include?.length) {
+    out.activities_include = Array.from(
+      new Set([...(out.activities_include ?? []), ...extra.activities_include]),
+    );
+  }
+  if (extra.variants) out.variants = extra.variants;
+  if (extra.attributes?.length) {
+    out.attributes = [...(out.attributes ?? []), ...extra.attributes];
+  }
+  if (extra.time_start) out.time_start = extra.time_start;
+  if (extra.time_end) out.time_end = extra.time_end;
+  return out;
+}
+
+export function errorMessage(err: unknown): string {
+  const anyErr = err as { response?: { status?: number; data?: { detail?: unknown } } };
+  const detail = anyErr?.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail[0] && typeof detail[0].msg === 'string') return detail[0].msg;
+  const status = anyErr?.response?.status;
+  if (status === 404) return 'The event log was not found or you no longer have access to it.';
+  if (status && status >= 500) return 'The server could not compute this widget.';
+  if (err instanceof Error && err.message) return err.message;
+  return 'Could not load data.';
+}
+
+export interface WidgetDataState<T> {
+  envelope: WidgetDataEnvelope<T> | null;
+  /** True on first load and when the request changes. */
+  loading: boolean;
+  /** True while a refresh runs and older data is still on screen. */
+  refreshing: boolean;
+  error: string | null;
+  /** The widget has no event log bound. */
+  unbound: boolean;
+  retry: () => void;
+}
+
+/**
+ * Fetch one widget's data. The live view posts the request built from the
+ * widget config plus the dashboard filters. The shared view only names the
+ * widget; the server reads everything else from the stored dashboard.
+ */
+export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): WidgetDataState<T> {
+  const runtime = useDashboardRuntime();
+  const { mode, shareToken, filters, refreshNonce, onEnvelope } = runtime;
+  const { kind, params, eventLogId } = resolved;
+  const [retryTick, setRetryTick] = useState(0);
+
+  const key = useMemo(
+    () =>
+      mode === 'shared'
+        ? JSON.stringify(['shared', shareToken, widgetId, kind, params, eventLogId])
+        : JSON.stringify(['live', eventLogId, kind, params, filters]),
+    [mode, shareToken, widgetId, kind, params, eventLogId, filters],
+  );
+
+  const unbound = mode === 'live' && !eventLogId;
+  const [state, setState] = useState<{
+    key: string | null;
+    envelope: WidgetDataEnvelope<T> | null;
+    loading: boolean;
+    error: string | null;
+  }>({ key: null, envelope: null, loading: !unbound && !!kind, error: null });
+
+  const onEnvelopeRef = useRef(onEnvelope);
+  onEnvelopeRef.current = onEnvelope;
+
+  useEffect(() => {
+    if (!kind || unbound) return;
+    let cancelled = false;
+    setState((s) => ({
+      key,
+      envelope: s.key === key ? s.envelope : null,
+      loading: true,
+      error: null,
+    }));
+    const request =
+      mode === 'shared' && shareToken
+        ? dashboardData.getSharedWidget<T>(shareToken, widgetId)
+        : dashboardData.getWidget<T>({
+            event_log_id: eventLogId as string,
+            kind,
+            filters: filters ?? null,
+            params,
+          });
+    request
+      .then((envelope) => {
+        if (cancelled) return;
+        setState({ key, envelope, loading: false, error: null });
+        onEnvelopeRef.current?.(widgetId, {
+          eventLogId: envelope.event_log_id,
+          eventLogName: envelope.event_log_name,
+          totalCases: envelope.total_cases,
+          filteredCases: envelope.filtered_cases,
+          at: Date.now(),
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setState((s) => ({ ...s, key, loading: false, error: errorMessage(err) }));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `key` covers kind, params, filters and the log id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, refreshNonce, retryTick, unbound]);
+
+  const sameRequest = state.key === key;
+  return {
+    envelope: sameRequest ? state.envelope : null,
+    loading: !unbound && !!kind && (!sameRequest || (state.loading && !state.envelope)),
+    refreshing: sameRequest && state.loading && !!state.envelope,
+    error: sameRequest ? state.error : null,
+    unbound,
+    retry: () => setRetryTick((t) => t + 1),
+  };
+}

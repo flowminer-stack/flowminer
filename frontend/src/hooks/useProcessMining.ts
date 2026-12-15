@@ -207,6 +207,12 @@ interface DashboardState {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  // Refetch without flipping `loading`, so the page keeps rendering. Used
+  // when a collaborator changes the dashboard.
+  reload: () => Promise<void>;
+  // Applies the change locally first, then saves it. On failure the local
+  // copy is rolled back and the error is rethrown for the caller to report.
+  // A failed save never sets `error`, which is reserved for the initial load.
   updateDashboard: (data: Partial<Dashboard>) => Promise<void>;
 }
 
@@ -214,6 +220,11 @@ export function useDashboard(dashboardId: string | undefined): DashboardState {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dashboardRef = useRef<Dashboard | null>(null);
+  dashboardRef.current = dashboard;
+  // Only the newest save may write its server response back, so a slow
+  // earlier save can't undo a later local change.
+  const saveSeq = useRef(0);
 
   const fetchDashboard = useCallback(async () => {
     if (!dashboardId) return;
@@ -233,17 +244,32 @@ export function useDashboard(dashboardId: string | undefined): DashboardState {
     }
   }, [dashboardId]);
 
+  const reload = useCallback(async () => {
+    if (!dashboardId) return;
+    try {
+      const d = await dashboards.get(dashboardId);
+      setDashboard(d);
+    } catch {
+      // Keep showing the copy we have.
+    }
+  }, [dashboardId]);
+
   const updateDashboard = useCallback(
     async (data: Partial<Dashboard>) => {
       if (!dashboardId) return;
-
+      const previous = dashboardRef.current;
+      if (previous) {
+        const next = { ...previous, ...data };
+        dashboardRef.current = next;
+        setDashboard(next);
+      }
+      const seq = ++saveSeq.current;
       try {
         const updated = await dashboards.update(dashboardId, data);
-        setDashboard(updated);
+        if (seq === saveSeq.current) setDashboard(updated);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to update dashboard';
-        setError(message);
+        if (previous && seq === saveSeq.current) setDashboard(previous);
+        throw err;
       }
     },
     [dashboardId],
@@ -258,6 +284,7 @@ export function useDashboard(dashboardId: string | undefined): DashboardState {
     loading,
     error,
     refresh: fetchDashboard,
+    reload,
     updateDashboard,
   };
 }
