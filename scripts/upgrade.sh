@@ -71,7 +71,7 @@ EOF
     published=$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{$p}} {{end}}' "$frontend_id")
     if [[ -n "$published" ]]; then
         compose_file="$LOCALHOST_FILES"
-        why="the frontend publishes a host port ($published)"
+        why="the frontend publishes a host port (${published% })"
     else
         compose_file="docker-compose.yml"
         why="the frontend publishes no host port (reverse proxy install)"

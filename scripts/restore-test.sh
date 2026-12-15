@@ -102,7 +102,7 @@ elif ! tar -tzf "$UPLOADS" > "$WORK/archive.txt" 2>"$WORK/tar.err"; then
 else
   # event_logs.file_path is absolute inside the containers (/data/uploads/...);
   # the archive holds the same files relative to /data/uploads (./...).
-  sed -e 's|^\./||' -e '/\/$/d' "$WORK/archive.txt" | sort -u > "$WORK/archived.txt"
+  sed -e 's|^\./||' -e '/\/$/d' -e '/^$/d' "$WORK/archive.txt" | sort -u > "$WORK/archived.txt"
   if [ "$fail" = 0 ]; then
     sql "SELECT file_path FROM event_logs WHERE file_path IS NOT NULL ORDER BY 1" > "$WORK/paths.txt"
   else
