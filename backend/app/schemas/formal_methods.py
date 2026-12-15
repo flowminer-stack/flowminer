@@ -31,13 +31,22 @@ class DeclareRule(BaseModel):
     template: str
     activity_a: str
     activity_b: str | None = None
-    support: float
-    confidence: float | None = None
+    support: float = Field(
+        ..., description="Cases where the rule applies and holds, over all cases (0-1)",
+    )
+    confidence: float | None = Field(
+        default=None,
+        description="Cases where the rule applies and holds, over the cases where it applies (0-1)",
+    )
     narrative: str | None = None
 
 
 class DeclareResponse(BaseModel):
     rules: list[DeclareRule]
+    total_cases: int | None = Field(default=None, description="Cases the rules were mined from")
+    support_threshold: float | None = Field(
+        default=None, description="Rules with support below this value were left out",
+    )
 
 
 # --- SLA-aware Timed-Declare conformance ---

@@ -38,6 +38,102 @@ def _random_log(seed: int, n_cases: int = 150, alphabet: str = "ABCDE") -> pd.Da
                        for i in range(n_cases)})
 
 
+# ─── DECLARE (A-116, A-117) ──────────────────────────────────────────────────
+
+# pm4py template name -> the name /mining/declare uses.
+PM4PY_TEMPLATES = {
+    "responded_existence": "RespondedExistence",
+    "response": "Response",
+    "precedence": "Precedence",
+    "succession": "Succession",
+    "altresponse": "AlternateResponse",
+    "altprecedence": "AlternatePrecedence",
+    "altsuccession": "AlternateSuccession",
+    "chainresponse": "ChainResponse",
+    "chainprecedence": "ChainPrecedence",
+    "chainsuccession": "ChainSuccession",
+}
+
+
+@pytest.mark.parametrize("log", ["running", "random"])
+def test_declare_pair_templates_match_pm4py(log):
+    """Support = pm4py's satisfied cases / all cases; confidence = satisfied /
+    activated cases, for every ordered pair and every pair template."""
+    from app.services.mining.formal_methods import get_declare
+
+    df = running_example_df() if log == "running" else _random_log(7)
+    frame = pm4py_frame(df)
+    pm = pm4py.discover_declare(frame, min_support_ratio=0.0, min_confidence_ratio=0.0, **PM4PY_KEYS)
+    ours = get_declare(frame, support_threshold=0.0)
+    n = ours["total_cases"]
+    assert n == frame["case:concept:name"].nunique()
+    by_key = {(r["template"], r["activity_a"], r["activity_b"]): r for r in ours["rules"]}
+    checked = 0
+    for pm_name, name in PM4PY_TEMPLATES.items():
+        for (a, b), counts in pm[pm_name].items():
+            satisfied, activated = counts["confidence"], counts["support"]
+            rule = by_key.get((name, a, b))
+            if satisfied == 0:
+                assert rule is None, (name, a, b)
+                continue
+            assert rule is not None, (name, a, b)
+            assert rule["support"] == pytest.approx(satisfied / n, abs=1e-4), (name, a, b)
+            assert rule["confidence"] == pytest.approx(satisfied / activated, abs=1e-4), (name, a, b)
+            checked += 1
+    assert checked > 50
+
+
+def test_declare_succession_counts_cases_where_both_halves_hold():
+    """Response holds in c1 and c2, Precedence in c1 and c3. Succession holds
+    only in c1, so its support is 1/3, not min(2, 2)/3."""
+    from app.services.mining.formal_methods import get_declare
+
+    frame = pm4py_frame(_trace_log({"c1": "AB", "c2": "BAB", "c3": "ABA"}))
+    rules = get_declare(frame, support_threshold=0.0)["rules"]
+    by_key = {(r["template"], r["activity_a"], r["activity_b"]): r for r in rules}
+    assert by_key[("Response", "A", "B")]["support"] == pytest.approx(2 / 3, abs=1e-4)
+    assert by_key[("Precedence", "A", "B")]["support"] == pytest.approx(2 / 3, abs=1e-4)
+    assert by_key[("Succession", "A", "B")]["support"] == pytest.approx(1 / 3, abs=1e-4)
+
+
+@pytest.mark.asyncio
+async def test_declare_response_reports_threshold_and_respects_it(audit):
+    log_id = await audit.add_running_example()
+    body = await get_json(audit, f"/mining/declare/{log_id}", {"support_threshold": 0.5})
+    assert body["total_cases"] == 6
+    assert body["support_threshold"] == 0.5
+    assert body["rules"] and all(r["support"] >= 0.5 for r in body["rules"])
+    assert all(r["narrative"] for r in body["rules"])
+
+
+# ─── DCR (A-118) ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_dcr_rules_match_a_per_case_reference(seed):
+    from app.services.mining.formal_methods import discover_dcr_rules
+
+    df = _random_log(seed, n_cases=60, alphabet="ABCD")
+    traces = list(ref.traces(df).values())
+    acts = sorted({a for t in traces for a in t})
+    exp_cond, exp_resp = set(), set()
+    for a in acts:
+        for b in acts:
+            if a == b:
+                continue
+            with_b = [t for t in traces if b in t]
+            if with_b and all(all(a in t[:i] for i, x in enumerate(t) if x == b) for t in with_b):
+                exp_cond.add((b, a))
+            with_a = [t for t in traces if a in t]
+            if with_a and all(all(b in t[i + 1:] for i, x in enumerate(t) if x == a) for t in with_a):
+                exp_resp.add((a, b))
+    got = discover_dcr_rules(pm4py_frame(df))
+    assert {(c["trigger"], c["condition"]) for c in got["conditions"]} == exp_cond
+    assert {(r["trigger"], r["response"]) for r in got["responses"]} == exp_resp
+    assert got["total_conditions"] == len(exp_cond)
+    assert got["total_responses"] == len(exp_resp)
+
+
 # ─── Log skeleton (A-114) ────────────────────────────────────────────────────
 
 

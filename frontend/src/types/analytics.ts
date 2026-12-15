@@ -81,7 +81,9 @@ export interface LogSkeletonResponse {
 
 // DECLARE
 export interface DeclareRule { template: string; activity_a: string; activity_b: string | null; support: number; confidence?: number | null; narrative?: string | null; }
-export interface DeclareResponse { rules: DeclareRule[]; }
+// support: cases where the rule applies and holds, over all cases (0-1).
+// confidence: the same cases over the cases where the rule applies (0-1).
+export interface DeclareResponse { rules: DeclareRule[]; total_cases?: number; support_threshold?: number; }
 
 // Four-Eyes
 export interface FourEyesResponse { violations: Array<{ case_id: string; resource: string }>; total_cases: number; violating_cases: number; }

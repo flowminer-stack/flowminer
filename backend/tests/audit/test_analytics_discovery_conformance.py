@@ -288,7 +288,6 @@ async def test_declare_custom_templates_on_planted_log(audit):
     assert by_key[("ExactlyOne", "Approve", None)]["support"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-116: DECLARE mixes in pm4py rules whose 'support' is a case count (6.0 shows as 600%)")
 @pytest.mark.asyncio
 async def test_declare_supports_are_ratios(audit):
     log_id = await audit.add_running_example()
@@ -297,7 +296,6 @@ async def test_declare_supports_are_ratios(audit):
     assert all(r["confidence"] is None or 0.0 <= r["confidence"] <= 1.0 for r in rules)
 
 
-@pytest.mark.xfail(strict=True, reason="A-116: DECLARE returns the same rule twice under 'Response' and 'response' with different supports")
 @pytest.mark.asyncio
 async def test_declare_has_one_rule_per_template_and_pair(audit):
     log_id = await audit.add_running_example()
@@ -306,7 +304,6 @@ async def test_declare_has_one_rule_per_template_and_pair(audit):
     assert len(keys) == len(set(keys))
 
 
-@pytest.mark.xfail(strict=True, reason="A-117: Precedence and Succession are only computed for alphabetically ordered pairs")
 @pytest.mark.asyncio
 async def test_declare_precedence_in_both_directions(audit):
     df, _ = syn.four_eyes_log()  # Request -> Approve -> Pay in every case
@@ -322,7 +319,6 @@ async def test_declare_precedence_in_both_directions(audit):
 # ─── DCR ─────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-118: DCR compares event-pair counts with trace counts, so it reports false conditions")
 @pytest.mark.asyncio
 async def test_dcr_condition_false_positive(audit):
     # c1 has two A before B; c2 has B with no A. "B requires A" is false.
@@ -333,7 +329,6 @@ async def test_dcr_condition_false_positive(audit):
     assert not any(c["trigger"] == "B" and c["condition"] == "A" for c in body["conditions"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-118: DCR misses true conditions when activities repeat")
 @pytest.mark.asyncio
 async def test_dcr_condition_missing_when_activities_repeat(audit):
     log_id = await audit.add_running_example()

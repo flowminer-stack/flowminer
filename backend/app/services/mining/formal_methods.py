@@ -26,43 +26,87 @@ from app.services.rust_accel import (
 logger = logging.getLogger(__name__)
 
 
+def _variant_items(df: pd.DataFrame) -> list[tuple[list[str], int]]:
+    """Distinct traces with their case counts, in timestamp order.
+
+    Every declarative counter in this module counts cases, so scanning the
+    distinct variants weighted by their frequency gives the same numbers as
+    scanning every case, with memory bounded by the number of variants
+    (BPIC 2019 has 250k cases but about 12k variants).
+    """
+    from app.services.variant_analysis import VariantAnalysisService
+
+    variants = VariantAnalysisService().analyze_variants(df).get("variants", [])
+    return [
+        ([str(a) for a in v["activities"]], int(v["frequency"]))
+        for v in variants
+        if v.get("activities")
+    ]
+
+
+def _positions(seq: list[str]) -> dict[str, list[int]]:
+    """Activity -> ascending list of its positions in the trace."""
+    pos: dict[str, list[int]] = {}
+    for i, a in enumerate(seq):
+        pos.setdefault(a, []).append(i)
+    return pos
+
+
+_DCR_RULE_CAP = 100
+
+
 def discover_dcr_rules(df: pd.DataFrame) -> dict:
     """Discover a minimal DCR graph (conditions + responses) from the log.
 
-    - Condition(A, B): every trace containing B also contains A strictly
-      before it. "B requires A."
-    - Response(A, B): every trace containing A also contains B strictly
-      after it. "A obliges B."
+    - Condition(A, B): in every case that contains B, every B has an A
+      somewhere before it (the first A comes before the first B).
+      "B requires A."
+    - Response(A, B): in every case that contains A, every A has a B
+      somewhere after it (the last A comes before the last B).
+      "A obliges B."
+
+    Both are counted once per case and compared with the number of cases
+    that contain the activity, so repeated activities can neither invent a
+    rule nor hide one.
     """
-    trace_count = 0
-    trace_contains: dict[str, int] = {}
-    pair_count: dict[tuple[str, str], int] = {}
+    variant_items = _variant_items(df)
+    trace_count = sum(f for _, f in variant_items)
+    cases_with: dict[str, int] = {}
+    condition_cases: dict[tuple[str, str], int] = {}  # (A, B): every B preceded by A
+    response_cases: dict[tuple[str, str], int] = {}   # (A, B): every A followed by B
 
-    for _, grp in df.sort_values(TIMESTAMP_COL).groupby(CASE_COL, sort=False):
-        trace_count += 1
-        acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
-        for a in set(acts):
-            trace_contains[a] = trace_contains.get(a, 0) + 1
-        for i, a in enumerate(acts):
-            for b in acts[i + 1:]:
-                if a != b:
-                    pair_count[(a, b)] = pair_count.get((a, b), 0) + 1
+    for seq, freq in variant_items:
+        pos = _positions(seq)
+        for a, pa in pos.items():
+            cases_with[a] = cases_with.get(a, 0) + freq
+        for a, pa in pos.items():
+            for b, pb in pos.items():
+                if a == b:
+                    continue
+                if pa[0] < pb[0]:
+                    condition_cases[(a, b)] = condition_cases.get((a, b), 0) + freq
+                if pa[-1] < pb[-1]:
+                    response_cases[(a, b)] = response_cases.get((a, b), 0) + freq
 
-    conditions = []
-    responses = []
-    for (a, b), count in pair_count.items():
-        if trace_contains.get(b, 0) > 0 and count == trace_contains[b]:
-            conditions.append({"trigger": b, "condition": a, "trace_support": count})
-        if trace_contains.get(a, 0) > 0 and count == trace_contains[a]:
-            responses.append({"trigger": a, "response": b, "trace_support": count})
-
-    conditions.sort(key=lambda r: -r["trace_support"])
-    responses.sort(key=lambda r: -r["trace_support"])
+    conditions = [
+        {"trigger": b, "condition": a, "trace_support": n}
+        for (a, b), n in condition_cases.items()
+        if n == cases_with[b]
+    ]
+    responses = [
+        {"trigger": a, "response": b, "trace_support": n}
+        for (a, b), n in response_cases.items()
+        if n == cases_with[a]
+    ]
+    conditions.sort(key=lambda r: (-r["trace_support"], r["trigger"], r["condition"]))
+    responses.sort(key=lambda r: (-r["trace_support"], r["trigger"], r["response"]))
 
     return {
         "total_cases": trace_count,
-        "conditions": conditions[:100],
-        "responses": responses[:100],
+        "conditions": conditions[:_DCR_RULE_CAP],
+        "responses": responses[:_DCR_RULE_CAP],
+        "total_conditions": len(conditions),
+        "total_responses": len(responses),
     }
 
 
@@ -343,283 +387,220 @@ def get_log_skeleton(df: pd.DataFrame) -> dict:
     return {"constraints": constraints}
 
 
+_DECLARE_NARRATIVES = {
+    "Existence":           lambda a, _: f"'{a}' occurs at least once in the case.",
+    "Absence":             lambda a, _: f"'{a}' never occurs in the case.",
+    "ExactlyOne":          lambda a, _: f"'{a}' occurs exactly once per case.",
+    "Init":                lambda a, _: f"'{a}' is always the first activity in the case.",
+    "End":                 lambda a, _: f"'{a}' is always the last activity in the case.",
+    "RespondedExistence":  lambda a, b: f"If '{a}' occurs, '{b}' also occurs in the same case, before or after it.",
+    "Response":            lambda a, b: f"Whenever '{a}' occurs, '{b}' eventually follows in the same case.",
+    "Precedence":          lambda a, b: f"'{b}' only occurs after '{a}' has occurred.",
+    "Succession":          lambda a, b: f"Every '{a}' is eventually followed by '{b}', and every '{b}' comes after an '{a}'.",
+    "AlternateResponse":   lambda a, b: f"Each '{a}' is followed by '{b}' before the next '{a}'.",
+    "AlternatePrecedence": lambda a, b: f"Each '{b}' comes after an '{a}' that follows the previous '{b}'.",
+    "AlternateSuccession": lambda a, b: f"'{a}' and '{b}' alternate: '{a}', then '{b}', then '{a}' again, and so on.",
+    "ChainResponse":       lambda a, b: f"Each '{a}' is immediately followed by '{b}'.",
+    "ChainPrecedence":     lambda a, b: f"Each '{b}' is immediately preceded by '{a}'.",
+    "ChainSuccession":     lambda a, b: f"'{a}' and '{b}' only occur as a pair, '{a}' immediately followed by '{b}'.",
+    "CoExistence":         lambda a, b: f"If '{a}' occurs, '{b}' also occurs (and vice versa).",
+    "NotCoExistence":      lambda a, b: f"'{a}' and '{b}' never both appear in the same case.",
+    "Choice":              lambda a, b: f"At least one of '{a}' or '{b}' occurs in every case.",
+    "ExclusiveChoice":     lambda a, b: f"Exactly one of '{a}' or '{b}' occurs in every case, never both and never neither.",
+}
+
+
+def _alternate_response_ok(a_pos: list[int], b_pos: list[int]) -> bool:
+    """Every A has a B after it and before the next A."""
+    j = 0
+    for i, a in enumerate(a_pos):
+        next_a = a_pos[i + 1] if i + 1 < len(a_pos) else None
+        while j < len(b_pos) and b_pos[j] <= a:
+            j += 1
+        if j >= len(b_pos) or (next_a is not None and b_pos[j] >= next_a):
+            return False
+    return True
+
+
+def _alternate_precedence_ok(a_pos: list[int], b_pos: list[int]) -> bool:
+    """Every B has an A before it and after the previous B."""
+    j = 0
+    prev_b = -1
+    for b in b_pos:
+        while j < len(a_pos) and a_pos[j] <= prev_b:
+            j += 1
+        if j >= len(a_pos) or a_pos[j] >= b:
+            return False
+        prev_b = b
+    return True
+
+
 def get_declare(df: pd.DataFrame, support_threshold: float = 0.7) -> dict:
     """
     Discover DECLARE constraints from the event log.
 
-    Runs a two-phase approach:
-    1. pm4py.discover_declare for the standard pm4py templates (Response,
-       Precedence, etc.) normalised into a flat rules list.
-    2. A custom O(n) scan over case sequences that computes the richer
-       template set from MINERful / SIESTA literature with proper
-       support, confidence, and a plain-language narrative.
+    One scan over the distinct variants (weighted by case count) evaluates
+    every template for every activity and every ordered activity pair.
+    The template semantics match pm4py's ``discover_declare`` (2.7), which
+    the audit tests compare against.
 
-    Template coverage (custom scan):
-        Existence, Absence, Exactly-one (unary cardinality)
-        Init, End (position)
-        Response, Precedence, Succession (ordering)
-        Co-existence, Not-Co-existence, Choice, Exclusive-choice (relational)
+    Templates:
+        Existence, Absence, ExactlyOne, Init, End (one activity)
+        RespondedExistence, Response, Precedence, Succession,
+        AlternateResponse, AlternatePrecedence, AlternateSuccession,
+        ChainResponse, ChainPrecedence, ChainSuccession (ordered pair,
+        evaluated in both directions)
+        CoExistence, NotCoExistence, Choice, ExclusiveChoice (unordered pair)
+
+    Support and confidence are ratios in [0, 1]:
+        support     cases where the rule applies and holds, over all cases
+        confidence  the same cases over the cases where the rule applies
+                    (the activation: A for Response-like templates, B for
+                    Precedence-like ones, A or B for Succession-like ones)
 
     Args:
         support_threshold: only return rules where support >= this value
-            (default 0.7 — 70% of cases must satisfy the rule).
+            (default 0.7, so 70% of cases must satisfy the rule).
 
     Returns:
-        dict with key: rules (list of {template, activity_a, activity_b,
-            support, confidence, narrative})
+        dict with rules (list of {template, activity_a, activity_b,
+        support, confidence, narrative}), total_cases and support_threshold.
     """
     from collections import defaultdict as _dd
 
-    # ── Phase 1: pm4py discover_declare ─────────────────────────────────
-    import pm4py as _pm4py
-
-    pm4py_rules: list[dict] = []
-    try:
-        if len(df) > 50_000:
-            # pm4py.discover_declare materialises multi-GB on large logs; the
-            # custom variant scan below covers the same templates (with richer
-            # narratives), so skip the pm4py phase here.
-            raise RuntimeError("large log — skipping pm4py declare phase")
-        declare_model = _pm4py.discover_declare(
-            df,
-            activity_key=ACTIVITY_COL,
-            case_id_key=CASE_COL,
-            timestamp_key=TIMESTAMP_COL,
-        )
-        for template_name, pairs in declare_model.items():
-            if isinstance(pairs, dict):
-                for pair_key, support in pairs.items():
-                    if isinstance(pair_key, (tuple, list)) and len(pair_key) == 2:
-                        act_a, act_b = str(pair_key[0]), str(pair_key[1])
-                    else:
-                        act_a = str(pair_key)
-                        act_b = None
-                    if isinstance(support, dict):
-                        sup_val = support.get("support", support.get("confidence", 0))
-                    else:
-                        sup_val = support
-                    try:
-                        sup_val = float(sup_val)
-                    except (TypeError, ValueError):
-                        sup_val = 0.0
-                    pm4py_rules.append({
-                        "template": str(template_name),
-                        "activity_a": act_a,
-                        "activity_b": act_b,
-                        "support": sup_val,
-                        "confidence": sup_val,
-                        "narrative": None,
-                    })
-            elif isinstance(pairs, (int, float)):
-                pm4py_rules.append({
-                    "template": str(template_name),
-                    "activity_a": "",
-                    "activity_b": None,
-                    "support": float(pairs),
-                    "confidence": float(pairs),
-                    "narrative": None,
-                })
-    except Exception as exc:
-        logger.warning(f"pm4py.discover_declare failed, skipping pm4py phase: {exc}")
-
-    # ── Phase 2: custom scan over UNIQUE VARIANTS (frequency-weighted) ────
-    # Working per-case would materialise one Python list per case (250k+ on
-    # BPIC ⇒ multi-GB RAM). Every Declare counter below is a case-count, so we
-    # instead iterate the far smaller set of distinct variant sequences and add
-    # each variant's frequency — mathematically identical, O(#variants) memory.
-    from app.services.variant_analysis import VariantAnalysisService
-    _var = VariantAnalysisService().analyze_variants(df)
-    variant_items: list[tuple[list[str], int]] = [
-        ([str(a) for a in v["activities"]], int(v["frequency"]))
-        for v in _var.get("variants", [])
-        if v.get("activities")
-    ]
+    variant_items = _variant_items(df)
     total_cases = sum(f for _, f in variant_items)
+    result = {"rules": [], "total_cases": total_cases, "support_threshold": support_threshold}
     if total_cases == 0:
-        return {"rules": pm4py_rules}
+        return result
 
     all_activities: set[str] = {a for seq, _ in variant_items for a in seq}
 
-    # Per-activity counters
-    act_cases: dict[str, int] = _dd(int)       # cases containing A
+    # Per-activity case counts
+    act_cases: dict[str, int] = _dd(int)        # cases containing A
     act_exactly_one: dict[str, int] = _dd(int)  # cases with exactly one A
     act_init: dict[str, int] = _dd(int)         # cases starting with A
     act_end: dict[str, int] = _dd(int)          # cases ending with A
 
-    # Pair counters  (A, B) ordered
-    pair_both: dict[tuple, int] = _dd(int)       # cases containing both A and B
-    pair_a_before_b: dict[tuple, int] = _dd(int) # cases where A appears before any B
-    pair_response: dict[tuple, int] = _dd(int)   # cases where after every A, B eventually follows
-    pair_precedence: dict[tuple, int] = _dd(int) # cases where every B is preceded by A
+    # Ordered-pair case counts: cases that contain both A and B and satisfy
+    # the template for (A, B). A template can only hold non-vacuously when
+    # both occur, so pairs that never co-occur stay at zero.
+    pair_both: dict[tuple, int] = _dd(int)
+    holds: dict[str, dict[tuple, int]] = {
+        t: _dd(int) for t in (
+            "Response", "Precedence", "Succession",
+            "AlternateResponse", "AlternatePrecedence", "AlternateSuccession",
+            "ChainResponse", "ChainPrecedence", "ChainSuccession",
+        )
+    }
 
     for seq, freq in variant_items:
-        # One left-to-right pass per UNIQUE variant; counters are incremented by
-        # the variant's case frequency (identical to per-case counting). Records
-        # the first/last position of each activity, collapsing the former
-        # O(k²·n²) per-pair work into O(n) scan + O(k²) pair enumeration.
-        act_counts = _dd(int)
-        first_pos: dict[str, int] = {}
-        last_pos: dict[str, int] = {}
-        for i, a in enumerate(seq):
-            act_counts[a] += 1
-            if a not in first_pos:
-                first_pos[a] = i
-            last_pos[a] = i
+        pos = _positions(seq)
+        n = len(seq)
+        # The activities right after / right before each activity's
+        # occurrences (None for the trace end / start).
+        nxt = {a: {seq[i + 1] if i + 1 < n else None for i in p} for a, p in pos.items()}
+        prv = {a: {seq[i - 1] if i > 0 else None for i in p} for a, p in pos.items()}
 
-        act_set = first_pos.keys()  # unique activities in the variant
-
-        for a in act_set:
+        for a, pa in pos.items():
             act_cases[a] += freq
-            if act_counts[a] == 1:
+            if len(pa) == 1:
                 act_exactly_one[a] += freq
-            if seq[0] == a:
-                act_init[a] += freq
-            if seq[-1] == a:
-                act_end[a] += freq
+        act_init[seq[0]] += freq
+        act_end[seq[-1]] += freq
 
-        for a in act_set:
-            fa, la = first_pos[a], last_pos[a]
-            for b in act_set:
+        for a, pa in pos.items():
+            for b, pb in pos.items():
                 if a == b:
                     continue
                 ab = (a, b)
                 pair_both[ab] += freq
-
-                # A before B: some occurrence of A precedes some occurrence of
-                # B ⟺ first(A) < last(B).
-                if fa < last_pos[b]:
-                    pair_a_before_b[ab] += freq
-
-                # Response(A,B): every A is eventually followed by B ⟺ the last
-                # A has a B strictly after it ⟺ last(A) < last(B).
-                if la < last_pos[b]:
-                    pair_response[ab] += freq
-
-                # Precedence(A,B): every B is preceded by A ⟺ the first B has an
-                # A strictly before it ⟺ first(A) < first(B).
-                if fa < first_pos[b]:
-                    pair_precedence[ab] += freq
-
-    _NARRATIVES = {
-        "Existence":         lambda a, _: f"'{a}' occurs at least once in the case.",
-        "Absence":           lambda a, _: f"'{a}' never occurs in the case.",
-        "ExactlyOne":        lambda a, _: f"'{a}' occurs exactly once per case.",
-        "Init":              lambda a, _: f"'{a}' is always the first activity in the case.",
-        "End":               lambda a, _: f"'{a}' is always the last activity in the case.",
-        "Response":          lambda a, b: f"Whenever '{a}' occurs, '{b}' eventually follows in the same case.",
-        "Precedence":        lambda a, b: f"'{b}' only occurs after '{a}' has occurred.",
-        "Succession":        lambda a, b: f"'{a}' and '{b}' always occur together with '{a}' before '{b}'.",
-        "CoExistence":       lambda a, b: f"If '{a}' occurs, '{b}' also occurs (and vice versa).",
-        "NotCoExistence":    lambda a, b: f"'{a}' and '{b}' never both appear in the same case.",
-        "Choice":            lambda a, b: f"At least one of '{a}' or '{b}' occurs in every case.",
-        "ExclusiveChoice":   lambda a, b: f"Exactly one of '{a}' or '{b}' occurs — never both, never neither.",
-    }
+                # Response(A,B): the last A has a B after it.
+                response = pa[-1] < pb[-1]
+                # Precedence(A,B): the first B has an A before it.
+                precedence = pa[0] < pb[0]
+                alt_response = response and _alternate_response_ok(pa, pb)
+                alt_precedence = precedence and _alternate_precedence_ok(pa, pb)
+                chain_response = nxt[a] == {b}
+                chain_precedence = prv[b] == {a}
+                for template, ok in (
+                    ("Response", response),
+                    ("Precedence", precedence),
+                    ("Succession", response and precedence),
+                    ("AlternateResponse", alt_response),
+                    ("AlternatePrecedence", alt_precedence),
+                    ("AlternateSuccession", alt_response and alt_precedence),
+                    ("ChainResponse", chain_response),
+                    ("ChainPrecedence", chain_precedence),
+                    ("ChainSuccession", chain_response and chain_precedence),
+                ):
+                    if ok:
+                        holds[template][ab] += freq
 
     def _narrative(template: str, a: str, b: str | None) -> str:
-        fn = _NARRATIVES.get(template)
+        fn = _DECLARE_NARRATIVES.get(template)
         if fn:
             return fn(a, b or "")
-        return f"{template}: {a}" + (f" → {b}" if b else "")
+        return f"{template}: {a}" + (f", {b}" if b else "")
 
-    custom_rules: list[dict] = []
+    rules: list[dict] = []
 
-    def _add(template, act_a, act_b, support, confidence):
-        if support < support_threshold:
+    def _add(template, act_a, act_b, satisfied, activated):
+        support = satisfied / total_cases
+        if support < support_threshold or support == 0:
             return
-        custom_rules.append({
+        rules.append({
             "template": template,
             "activity_a": act_a,
             "activity_b": act_b,
             "support": round(support, 4),
-            "confidence": round(confidence, 4),
+            "confidence": round(satisfied / activated, 4) if activated else 0.0,
             "narrative": _narrative(template, act_a, act_b),
         })
 
-    # Unary templates
-    for a in sorted(all_activities):
-        n_a = act_cases[a]
-        sup_exist = n_a / total_cases
-        _add("Existence", a, None, sup_exist, sup_exist)
-        _add("Absence", a, None, 1.0 - sup_exist, 1.0 - sup_exist)
-        _add("ExactlyOne", a, None, act_exactly_one[a] / total_cases,
-             act_exactly_one[a] / n_a if n_a else 0.0)
-        _add("Init", a, None, act_init[a] / total_cases,
-             act_init[a] / n_a if n_a else 0.0)
-        _add("End", a, None, act_end[a] / total_cases,
-             act_end[a] / n_a if n_a else 0.0)
+    activities = sorted(all_activities)
 
-    # Binary templates
-    for a in sorted(all_activities):
-        for b in sorted(all_activities):
-            if a >= b:
+    # One activity
+    for a in activities:
+        n_a = act_cases[a]
+        _add("Existence", a, None, n_a, total_cases)
+        _add("Absence", a, None, total_cases - n_a, total_cases)
+        _add("ExactlyOne", a, None, act_exactly_one[a], n_a)
+        _add("Init", a, None, act_init[a], n_a)
+        _add("End", a, None, act_end[a], n_a)
+
+    # Ordered pairs, both directions
+    for a in activities:
+        for b in activities:
+            if a == b:
                 continue
             ab = (a, b)
-            ba = (b, a)
-            n_both = pair_both.get(ab, 0) or pair_both.get(ba, 0)
-            n_a = act_cases[a]
-            n_b = act_cases[b]
+            n_a, n_b = act_cases[a], act_cases[b]
+            n_either = n_a + n_b - pair_both[ab]
+            _add("RespondedExistence", a, b, pair_both[ab], n_a)
+            _add("Response", a, b, holds["Response"][ab], n_a)
+            _add("Precedence", a, b, holds["Precedence"][ab], n_b)
+            _add("Succession", a, b, holds["Succession"][ab], n_either)
+            _add("AlternateResponse", a, b, holds["AlternateResponse"][ab], n_a)
+            _add("AlternatePrecedence", a, b, holds["AlternatePrecedence"][ab], n_b)
+            _add("AlternateSuccession", a, b, holds["AlternateSuccession"][ab], n_either)
+            _add("ChainResponse", a, b, holds["ChainResponse"][ab], n_a)
+            _add("ChainPrecedence", a, b, holds["ChainPrecedence"][ab], n_b)
+            _add("ChainSuccession", a, b, holds["ChainSuccession"][ab], n_either)
 
-            # Response(A→B)
-            if n_a > 0:
-                resp_sup = pair_response.get(ab, 0) / total_cases
-                resp_conf = pair_response.get(ab, 0) / n_a
-                _add("Response", a, b, resp_sup, resp_conf)
+    # Unordered pairs
+    for i, a in enumerate(activities):
+        for b in activities[i + 1:]:
+            n_a, n_b = act_cases[a], act_cases[b]
+            n_both = pair_both[(a, b)]
+            # Confidence is the weaker direction, min(n_both/n_a, n_both/n_b).
+            _add("CoExistence", a, b, n_both, max(n_a, n_b))
+            _add("NotCoExistence", a, b, total_cases - n_both, total_cases)
+            _add("Choice", a, b, n_a + n_b - n_both, total_cases)
+            _add("ExclusiveChoice", a, b, n_a + n_b - 2 * n_both, total_cases)
 
-            # Response(B→A)
-            if n_b > 0:
-                resp_sup_ba = pair_response.get(ba, 0) / total_cases
-                resp_conf_ba = pair_response.get(ba, 0) / n_b
-                _add("Response", b, a, resp_sup_ba, resp_conf_ba)
-
-            # Precedence(A before B)
-            if n_b > 0:
-                prec_sup = pair_precedence.get(ab, 0) / total_cases
-                prec_conf = pair_precedence.get(ab, 0) / n_b
-                _add("Precedence", a, b, prec_sup, prec_conf)
-
-            # Succession(A,B) = Response(A,B) AND Precedence(A,B)
-            succ_cases = min(pair_response.get(ab, 0), pair_precedence.get(ab, 0))
-            if total_cases > 0:
-                _add("Succession", a, b, succ_cases / total_cases,
-                     succ_cases / n_a if n_a else 0.0)
-
-            # CoExistence
-            if n_both > 0:
-                coex_sup = n_both / total_cases
-                coex_conf_a = n_both / n_a if n_a else 0.0
-                _add("CoExistence", a, b, coex_sup, min(coex_conf_a, n_both / n_b if n_b else 0.0))
-
-            # NotCoExistence
-            n_neither = total_cases - n_both
-            if total_cases > 0:
-                _add("NotCoExistence", a, b, n_neither / total_cases, n_neither / total_cases)
-
-            # Choice: at least one occurs
-            n_at_least_one = n_a + n_b - n_both
-            if total_cases > 0:
-                _add("Choice", a, b, n_at_least_one / total_cases, n_at_least_one / total_cases)
-
-            # ExclusiveChoice: exactly one occurs
-            n_exactly_one = n_a + n_b - 2 * n_both
-            if total_cases > 0:
-                _add("ExclusiveChoice", a, b, n_exactly_one / total_cases, n_exactly_one / total_cases)
-
-    # Merge: pm4py rules first, then custom (they complement each other).
-    # Deduplicate on (template, activity_a, activity_b) keeping the custom
-    # version when both exist (it carries confidence + narrative).
-    seen: set[tuple] = set()
-    merged: list[dict] = []
-    for r in custom_rules + pm4py_rules:
-        key = (r["template"], r.get("activity_a", ""), r.get("activity_b") or "")
-        if key not in seen:
-            seen.add(key)
-            # Ensure all rules carry confidence and narrative fields
-            r.setdefault("confidence", r.get("support", 0.0))
-            if not r.get("narrative"):
-                r["narrative"] = _narrative(r["template"], r.get("activity_a", ""), r.get("activity_b"))
-            merged.append(r)
-
-    return {"rules": merged}
+    result["rules"] = rules
+    return result
 
 
 # ─────────────────────────────────────────────────────────────────────────
