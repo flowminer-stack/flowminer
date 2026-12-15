@@ -435,3 +435,32 @@ async def test_resource_workload_histogram_and_trend_widgets(audit, log):
     assert sum(p["value"] for p in events["series"]) == len(df)
     done = await widget(audit, log_id, "trend", {"metric": "cases_completed"})
     assert sum(p["value"] for p in done["series"]) == df["case"].nunique()
+
+
+# ─── Numbers the AI assistant is given ───────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, reason="A-021: AI context and chat variant chart read case_count, so every variant shows 0 cases")
+async def test_ai_context_and_chat_chart_report_variant_case_counts(audit, log):
+    """The chat's context block and its show_variants chart must carry the
+    same case counts as /mining/variants (4, 3, 2, 2, 1 here)."""
+    import uuid
+
+    from app.api.ai import _build_log_context
+    from app.services.ai.chat_tools import _run_show_variants
+    from app.services.mining_engine import mining_engine
+
+    log_id, _df = log
+    rest = (await audit.get(f"/mining/variants/{log_id}"))["variants"]
+    context = await _build_log_context(uuid.UUID(log_id), audit.db_session, audit.user)
+    top = rest[0]
+    assert f"({top['frequency']} cases)" in context, context
+
+    frame = mining_engine.load_event_log(
+        file_path=str(next(audit.tmp_path.glob("*consistency.csv"))),
+        case_id_col="case", activity_col="activity", timestamp_col="timestamp",
+        resource_col="resource", cost_col="cost",
+    )
+    chart = _run_show_variants(frame, {"top_n": 5})
+    assert [row["case_count"] for row in chart["data"]] == [v["frequency"] for v in rest[:5]]

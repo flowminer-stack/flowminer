@@ -205,3 +205,41 @@ async def test_export_features(audit):
     lid = await audit.add_running_example()
     r = await audit.raw("GET", f"/mining/export/{lid}/csv", analysis="features")
     assert r.status_code == 200
+
+
+# ─── A-022: share of case duration above 100% (added by the parent track) ────
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, reason="A-022: handoff insight divides one edge's wait by the mean duration of all cases")
+async def test_handoff_share_of_case_duration_is_at_most_100_percent(audit):
+    """Nine cases go A -> C in 1 hour; one case goes A -> X -> C and waits
+    10 days between X and C. The X -> C wait is about 95% of that case's
+    duration, but the insight divides it by the mean duration of all ten
+    cases (about 1 day) and reports roughly 900%."""
+    import re
+    from datetime import datetime, timedelta, timezone
+
+    import pandas as pd
+
+    t0 = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    for i in range(9):
+        start = t0 + timedelta(days=i)
+        rows += [{"case": f"c{i}", "activity": "A", "timestamp": start, "resource": "r"},
+                 {"case": f"c{i}", "activity": "C", "timestamp": start + timedelta(hours=1), "resource": "r"}]
+    start = t0 + timedelta(days=20)
+    rows += [{"case": "slow", "activity": "A", "timestamp": start, "resource": "r"},
+             {"case": "slow", "activity": "X", "timestamp": start + timedelta(hours=12), "resource": "r"},
+             {"case": "slow", "activity": "C", "timestamp": start + timedelta(days=10, hours=12), "resource": "r"}]
+    df = pd.DataFrame(rows)
+    df["timestamp"] = df["timestamp"].map(lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    log_id = await audit.add_log(df, name="handoff.csv")
+    body = await audit.get(f"/mining/insights/{log_id}")
+    shares = [
+        float(m.group(1))
+        for ins in body["insights"] if ins.get("category") == "waiting_time"
+        for m in [re.search(r"(\d+)% of total case duration", ins.get("description", ""))] if m
+    ]
+    assert shares, body["insights"]
+    assert max(shares) <= 100, shares
