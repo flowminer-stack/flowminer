@@ -106,6 +106,7 @@ from app.api._conformance_deps import (  # noqa: E402
     conformance_result,
     normalize_method,
     parse_reference_model,
+    with_model,
 )
 
 
@@ -331,11 +332,14 @@ async def check_conformance(
     method: str = Query(
         default="auto",
         description=(
-            "Conformance method: 'auto' or 'token_replay' (fast, the default), "
-            "'footprints' (cheapest, structural only) or 'jsd' (stochastic). "
-            "'alignment' and 'decomposed' return the result of the background "
-            "alignment job (POST /mining/conformance/{id}/alignment) and answer "
-            "409 until it has one. The response's 'method' says which ran."
+            "Conformance method. 'auto' (the default) aligns logs small enough to "
+            "finish in a few seconds and uses token replay otherwise. "
+            "'token_replay' (fast), 'footprints' (structural only) or 'jsd' "
+            "(stochastic). 'alignment' (or its alias 'decomposed') runs inline on "
+            "small logs; on larger ones it returns the background job's result "
+            "(POST /mining/conformance/{id}/alignment) and answers 409 until there "
+            "is one. The response's 'method' says which ran and 'model_source' "
+            "what the log was checked against."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -420,7 +424,9 @@ def _alignment_job_response(
     if cached is not None:
         view["method"] = cached.get("method") or view["method"]
         view["error"] = None
-        return AlignmentJobResponse(status="done", result=ConformanceResponse(**cached), **view)
+        return AlignmentJobResponse(
+            status="done", result=ConformanceResponse(**with_model(cached, ref_model_dict)), **view
+        )
     message = _alignment_unavailable_message(event_log)
     if message:
         return AlignmentJobResponse(status="unavailable", message=message)

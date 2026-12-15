@@ -10,14 +10,10 @@ export function conformanceMethodLabel(method: string | null | undefined): strin
   switch (method) {
     case 'alignment':
       return 'alignment';
-    case 'decomposed':
-      return 'decomposed alignment';
     case 'footprints':
       return 'footprints';
     case 'jsd':
       return 'stochastic (JSD)';
-    case 'decomposed_fallback_token_replay':
-      return 'token replay (decomposed alignment failed)';
     case 'jsd_fallback_token_replay':
       return 'token replay (JSD was not available)';
     default:
@@ -35,19 +31,21 @@ function pct(v: number): string {
 
 /**
  * Says which method produced the numbers on screen and runs alignment as a
- * background job on request. Token replay is what the page loads; alignment
- * is exact but can take many minutes, so the worker runs it and this panel
+ * background job on request. The page loads alignment for logs small enough
+ * to align in a few seconds and token replay for the rest. For those, a full
+ * alignment can take many minutes, so the worker runs it and this panel
  * polls until it is done. Once it is, the user can switch the page to it.
  */
 export default function AlignmentPanel({
   eventLogId,
-  tokenReplay,
+  pageResult,
   view,
   onViewChange,
   onAlignmentResult,
 }: {
   eventLogId: string;
-  tokenReplay: ConformanceResponse;
+  /** What GET /mining/conformance returned for the page. */
+  pageResult: ConformanceResponse;
   view: ConformanceView;
   onViewChange: (view: ConformanceView) => void;
   onAlignmentResult: (result: ConformanceResponse | null) => void;
@@ -65,11 +63,15 @@ export default function AlignmentPanel({
     [onAlignmentResult],
   );
 
+  // The page result is already an alignment: nothing to run.
+  const pageAligned = pageResult.method === 'alignment';
+
   // Load the current state once per log.
   useEffect(() => {
     let cancelled = false;
     setJob(null);
     setRequestError(null);
+    if (pageAligned) return;
     miningApi
       .getAlignmentJob(eventLogId)
       .then((s) => {
@@ -81,7 +83,7 @@ export default function AlignmentPanel({
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, apply]);
+  }, [eventLogId, apply, pageAligned]);
 
   // Poll while the job is queued or running.
   const active = job?.status === 'queued' || job?.status === 'running';
@@ -119,9 +121,9 @@ export default function AlignmentPanel({
     }
   };
 
-  const shown = view === 'alignment' && job?.result ? job.result : tokenReplay;
+  const shown = view === 'alignment' && job?.result ? job.result : pageResult;
 
-  let status: string;
+  let status = '';
   let action: ReactNode = null;
   const runButton = (label: string, Icon: typeof Play) =>
     canWrite ? (
@@ -136,7 +138,11 @@ export default function AlignmentPanel({
       </button>
     ) : null;
 
-  switch (job?.status) {
+  switch (pageAligned ? 'page_aligned' : job?.status) {
+    case 'page_aligned':
+      status =
+        'This log is small enough to align while the page loads, so these are exact alignment numbers.';
+      break;
     case undefined:
       status = requestError ?? 'Checking whether an alignment result exists…';
       break;
@@ -148,6 +154,7 @@ export default function AlignmentPanel({
       break;
     case 'queued':
     case 'running':
+      if (!job) break;
       status = `Alignment is ${job.status === 'queued' ? 'waiting for a worker' : 'running'} in the background, started ${formatRelativeTime(
         (job.started_at ?? job.queued_at) as string,
       )}. You can leave this page; the result is kept for 12 hours.`;
@@ -159,9 +166,10 @@ export default function AlignmentPanel({
       );
       break;
     case 'done': {
+      if (!job) break;
       const r = job.result;
       status = r
-        ? `Alignment finished${job.finished_at ? ` ${formatRelativeTime(job.finished_at)}` : ''}: fitness ${pct(r.fitness)} against ${pct(tokenReplay.fitness)} with token replay.`
+        ? `Alignment finished${job.finished_at ? ` ${formatRelativeTime(job.finished_at)}` : ''}: fitness ${pct(r.fitness)} against ${pct(pageResult.fitness)} with ${conformanceMethodLabel(pageResult.method)}.`
         : 'Alignment finished.';
       action = (
         <div className="segment-group" role="group" aria-label="Conformance method shown">
@@ -186,11 +194,11 @@ export default function AlignmentPanel({
       break;
     }
     case 'failed':
-      status = `Alignment did not finish. ${job.error ?? ''}`.trim();
+      status = `Alignment did not finish. ${job?.error ?? ''}`.trim();
       action = runButton('Try again', RotateCcw);
       break;
     case 'unavailable':
-      status = job.message ?? 'Alignment is not available for this log.';
+      status = job?.message ?? 'Alignment is not available for this log.';
       break;
   }
   if (requestError && job) status = `${status} ${requestError}`;

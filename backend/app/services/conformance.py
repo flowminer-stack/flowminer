@@ -32,25 +32,58 @@ TIMESTAMP_COL = "time:timestamp"
 # and JSD samples a fixed number of model traces.
 INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
 
-# Alignment-based methods are exact, but their cost grows with the number of
-# distinct variants: sepsis (15k events, 846 variants) takes about 8 minutes
-# of pure Python. They only run as a background job
-# (app.workers.conformance_tasks), never inside an API request.
+# Alignment is exact, but its cost grows with the number of distinct
+# variants: sepsis (15k events, 846 variants) takes about 8 minutes of pure
+# Python, and pm4py holds the GIL the whole time (U-001, A-023). A request
+# only aligns a log that is small enough (INLINE_ALIGNMENT_*) and stops after
+# INLINE_ALIGNMENT_TIME_S; anything bigger runs as a background job
+# (app.workers.conformance_tasks) with ALIGNMENT_TIME_S.
+#
+# "decomposed" is accepted as a name for alignment: pm4py 2.7.22.4 has no
+# decomposed alignment, and the old code silently returned token replay for
+# it (A-110).
 ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
 
-# From this many events the job uses decomposed alignment. At
-# ALIGNMENT_MAX_EVENTS and above even decomposed alignment runs out of memory
-# or recursion (BPIC 2019, 1.6M events), so alignment is not offered there.
-DECOMPOSED_FROM_EVENTS = 50_000
+INLINE_ALIGNMENT_MAX_EVENTS = 20_000
+INLINE_ALIGNMENT_MAX_VARIANTS = 50
+INLINE_ALIGNMENT_TIME_S = 5
+
+# Background job budget, and the size above which alignment isn't offered at
+# all: BPIC 2019 (1.6M events) runs out of memory.
+ALIGNMENT_TIME_S = 600
 ALIGNMENT_MAX_EVENTS = 150_000
 
 
 def alignment_method_for(event_count: int) -> str | None:
-    """The alignment variant a background job runs for a log of this size,
-    or None when the log is too large for any alignment."""
-    if event_count >= ALIGNMENT_MAX_EVENTS:
-        return None
-    return "decomposed" if event_count >= DECOMPOSED_FROM_EVENTS else "alignment"
+    """The method a background job runs for a log of this size, or None when
+    the log is too large to align."""
+    return None if event_count >= ALIGNMENT_MAX_EVENTS else "alignment"
+
+
+def fits_inline_alignment(df: pd.DataFrame) -> bool:
+    """True when a request may align this log itself: few enough events and
+    distinct variants to finish in a few seconds."""
+    if df.empty or len(df) > INLINE_ALIGNMENT_MAX_EVENTS:
+        return False
+    counter, ok = ConformanceService._build_log_variant_counter(df)
+    return ok and len(counter) <= INLINE_ALIGNMENT_MAX_VARIANTS
+
+
+def describe_model(has_reference_model: bool) -> tuple[str, str]:
+    """(model_source, sentence) for the model a result was checked against.
+
+    Without a stored reference model the log is checked against a model mined
+    from itself, which fits by construction; saying "the reference model"
+    presented that as a compliance finding (A-108).
+    """
+    if has_reference_model:
+        return "reference_model", "Reference model stored with this event log, checked as stored."
+    return (
+        "discovered_from_log",
+        "No reference model is stored with this log, so it was checked against a model "
+        "the Inductive Miner discovered from the same log. Fitness near 100% is expected "
+        "by construction and is no evidence of compliance.",
+    )
 
 
 def _to_event_log(df: pd.DataFrame):
@@ -155,6 +188,7 @@ class ConformanceService:
         df: pd.DataFrame,
         reference_model: dict = None,
         method: str = "token_replay",
+        align_time_s: float = ALIGNMENT_TIME_S,
     ) -> dict:
         """
         Check conformance of the event log against a reference model.
@@ -163,9 +197,10 @@ class ConformanceService:
             df: event log DataFrame (pm4py column names)
             reference_model: optional serialized Petri net; discovered via
                 Inductive Miner if omitted
-            method: "token_replay" (default), "alignment", "decomposed",
-                "footprints" or "jsd". Alignment and decomposed can run for
-                many minutes; only the background job should ask for them.
+            method: "token_replay" (default), "alignment" (or its alias
+                "decomposed"), "footprints" or "jsd". Alignment can run for
+                many minutes; requests pass a short ``align_time_s``.
+            align_time_s: time budget for alignment, in seconds.
 
         Alignment-based conformance is strictly more accurate than token
         replay on logs with invisible transitions, skipped activities, or
@@ -199,10 +234,14 @@ class ConformanceService:
             else:
                 net, im, fm = self._discover_reference_model(df)
 
-            if method == "alignment":
-                return self._alignment_conformance(df, net, im, fm)
-            if method == "decomposed":
-                return self._decomposed_alignment_conformance(df, net, im, fm)
+            if method in ALIGNMENT_METHODS:
+                result = self._alignment_conformance(df, net, im, fm, max_time_total=align_time_s)
+                if method == "decomposed":
+                    result["note"] = " ".join(filter(None, [
+                        "Decomposed alignment is not available in this version, so this is full alignment.",
+                        result.get("note"),
+                    ]))
+                return result
             if method == "footprints":
                 return self._footprints_conformance(df, net, im, fm)
             if method == "jsd":
@@ -219,8 +258,8 @@ class ConformanceService:
     def _token_replay_conformance(self, df, net, im, fm) -> dict:
         """Token-replay fitness/precision/generalization + deviations, all via
         the Rust accelerators where available. Bounded RAM and fast even on
-        million-event logs, so it is the safe fallback when alignment /
-        decomposed alignment are too heavy (or recurse to death)."""
+        million-event logs, so it is the safe fallback when alignment is too
+        heavy."""
         pm4py_kw = {
             "case_id_key": CASE_COL,
             "activity_key": ACTIVITY_COL,
@@ -280,7 +319,9 @@ class ConformanceService:
             "method": "token_replay",
         }
 
-    def _alignment_conformance(self, df, net, im, fm) -> dict:
+    def _alignment_conformance(
+        self, df, net, im, fm, max_time_total: float = ALIGNMENT_TIME_S
+    ) -> dict:
         """Alignment-based conformance via pm4py.
 
         Returns the same shape as ``check_conformance`` — fitness,
@@ -289,63 +330,15 @@ class ConformanceService:
         per-case cost and a readable diagnostic of which moves are
         model-only, log-only, or synchronous.
 
-        A* state-pruning is enabled per REACH (Information Systems 2023) —
-        pm4py 2.7+ enables this by default in its A* alignment engine.
-        If VARIANT_DIJKSTRA_LESS_MEMORY is available in the pm4py alignment
-        Variants enum it is preferred for memory-constrained logs; otherwise
-        we fall through to the standard A* variant, which already incorporates
-        the REACH-style reachability pruning.
-
-        Safety bounds (no effect on normal/small logs):
-          * Very large logs (cases > ``_ALIGN_MAX_CASES`` OR distinct variant
-            count > ``_ALIGN_MAX_VARIANTS``) are routed to the decomposed
-            aligner, which scales to 100k+ events where full A* alignment OOMs
-            or times out. This branch is gated behind high thresholds and logs
-            a warning, so default behavior is unchanged.
-          * A generous per-trace / overall alignment time limit is passed to
-            the pm4py diagnostics call so a single pathological trace cannot
-            wedge the worker. The limit is high enough that no normal trace
-            reaches it, so output stays byte-identical for normal logs.
+        ``max_time_total`` bounds the whole run: pm4py gives each remaining
+        variant part of what is left and returns None for a trace that runs
+        out, counted in ``unaligned_cases``. Requests pass a few seconds, the
+        background job ten minutes. Large logs used to be routed to a
+        decomposed aligner that pm4py 2.7.22.4 doesn't have, which silently
+        meant token replay (A-110).
         """
-        # Conservative routing thresholds — chosen well above any "normal"
-        # interactive log so default behavior is never altered. Above either
-        # bound, full A* alignment is too heavy and we fall back to the
-        # (already-present) decomposed aligner.
-        _ALIGN_MAX_CASES = 5000
-        _ALIGN_MAX_VARIANTS = 1000
-        # Generous alignment time guards (seconds). These bound a runaway
-        # trace without changing results: normal traces finish in well under a
-        # second, so the limit is never reached on small/normal logs.
-        _ALIGN_MAX_TIME_TRACE = 30
-        _ALIGN_MAX_TIME_TOTAL = 600
-
-        n_cases = int(df[CASE_COL].nunique())
-        if n_cases > _ALIGN_MAX_CASES:
-            logger.warning(
-                "Alignment requested on a large log (%d cases > %d) — routing to "
-                "decomposed alignment to bound CPU/memory.",
-                n_cases,
-                _ALIGN_MAX_CASES,
-            )
-            return self._decomposed_alignment_conformance(df, net, im, fm)
-
-        # Variant count is the real driver of A* cost (alignments are computed
-        # per distinct variant). Count variants cheaply via the existing helper;
-        # if it is unavailable for any reason, skip this guard rather than risk
-        # changing the normal path.
-        try:
-            _variant_counter, _vc_ok = self._build_log_variant_counter(df)
-            n_variants = len(_variant_counter) if _vc_ok else 0
-        except Exception:
-            n_variants = 0
-        if n_variants > _ALIGN_MAX_VARIANTS:
-            logger.warning(
-                "Alignment requested on a high-variant log (%d distinct variants "
-                "> %d) — routing to decomposed alignment to bound CPU/memory.",
-                n_variants,
-                _ALIGN_MAX_VARIANTS,
-            )
-            return self._decomposed_alignment_conformance(df, net, im, fm)
+        _ALIGN_MAX_TIME_TRACE = min(30, max(1, max_time_total))
+        _ALIGN_MAX_TIME_TOTAL = max_time_total
 
         # Per-trace / overall alignment time guards. Passed through pm4py's
         # high-level diagnostics wrapper (which forwards **kwargs into the
@@ -457,106 +450,9 @@ class ConformanceService:
             result["unaligned_cases"] = unaligned
             result["note"] = (
                 f"{unaligned} of {len(aligned)} cases could not be aligned within the "
-                f"{_ALIGN_MAX_TIME_TOTAL // 60}-minute limit. Fitness covers the other cases."
+                f"{_ALIGN_MAX_TIME_TOTAL:g}-second limit. Fitness covers the other cases."
             )
         return result
-
-    def _decomposed_alignment_conformance(self, df, net, im, fm) -> dict:
-        """Decomposed alignment conformance via pm4py's SESE decomposition.
-
-        Splits the Petri net into Single-Entry-Single-Exit regions and
-        aligns each fragment independently. Scales to logs with 100k+
-        events where plain alignment OOMs or times out. Returns the same
-        shape as ``_alignment_conformance`` but with ``method`` set to
-        ``"decomposed"`` so callers can tell them apart.
-
-        On pm4py versions where the decomposed API isn't available, we
-        degrade gracefully to full alignment so the caller still gets
-        an answer (with a logged warning).
-        """
-        try:
-            from pm4py.algo.conformance.decomp_alignments import algorithm as decomp_algo
-        except Exception as e:
-            logger.warning(
-                "Decomposed alignment unavailable (%s), falling back to full alignment",
-                e,
-            )
-            # Fall back to token replay (bounded, Rust) — NOT _alignment_conformance,
-            # which on a large log routes back here and causes infinite mutual
-            # recursion (RecursionError).
-            result = self._token_replay_conformance(df, net, im, fm)
-            result["method"] = "decomposed_fallback_token_replay"
-            return result
-
-        try:
-            params = {
-                decomp_algo.Variants.RECOMPOS_MAXIMAL.value.Parameters.PARAM_THRESHOLD_BORDER_AGREEMENT: 2,
-                decomp_algo.Variants.RECOMPOS_MAXIMAL.value.Parameters.PARAM_MAX_ALIGN_TIME: 600,
-                decomp_algo.Variants.RECOMPOS_MAXIMAL.value.Parameters.PARAM_MAX_ALIGN_TIME_TRACE: 10,
-            }
-        except Exception:
-            params = None
-
-        try:
-            # Align the converted log so results carry the right case ids.
-            log, case_ids = _to_event_log(df)
-            aligned = decomp_algo.apply(log, net, im, fm, parameters=params)
-        except Exception as e:
-            logger.warning(
-                "Decomposed alignment raised %s — falling back to full alignment",
-                e,
-            )
-            # Fall back to token replay (bounded, Rust) — NOT _alignment_conformance,
-            # which on a large log routes back here and causes infinite mutual
-            # recursion (RecursionError).
-            result = self._token_replay_conformance(df, net, im, fm)
-            result["method"] = "decomposed_fallback_token_replay"
-            return result
-
-        # Decomposed output is a list of dicts with "cost" (0 = conformant).
-        # Deviations are harder to reconstruct than full alignment, so we
-        # report per-case cost rather than per-move diagnostics.
-        conformant = 0
-        deviations = []
-        total_cost = 0.0
-        for i, a in enumerate(aligned or []):
-            if a is None:
-                continue
-            cost = a.get("cost", 0) if isinstance(a, dict) else 0
-            total_cost += float(cost or 0)
-            case_id = case_ids[i] if i < len(case_ids) else f"case_{i}"
-            if cost == 0:
-                conformant += 1
-                continue
-            deviations.append({
-                "case_id": str(case_id),
-                "deviation_type": "alignment_cost",
-                "expected": None,
-                "actual": None,
-                "activity": None,
-                "cost": float(cost),
-            })
-
-        total_cases = len(aligned or [])
-        # Fitness approximation: 1 - normalized_cost. Decomposed alignments
-        # return move costs; we normalize by the max observed cost so
-        # the metric stays in [0, 1] and is roughly comparable to plain
-        # alignment fitness for reporting purposes.
-        avg_cost = total_cost / max(total_cases, 1)
-        max_cost = max((d.get("cost", 0) for d in deviations), default=0)
-        fitness = 1.0 - (avg_cost / max_cost) if max_cost > 0 else (
-            1.0 if conformant == total_cases else 0.0
-        )
-
-        return {
-            "fitness": max(0.0, min(1.0, float(fitness))),
-            "precision": None,
-            "generalization": None,
-            "deviations": deviations[:500],
-            "conformant_cases": conformant,
-            "total_cases": total_cases,
-            "method": "decomposed",
-        }
 
     @staticmethod
     def _build_log_variant_counter(df: pd.DataFrame):
@@ -713,14 +609,16 @@ class ConformanceService:
             jsd_divergence = 0.5 * _kl(p, m) + 0.5 * _kl(q, m)
             jsd = math.sqrt(max(0.0, jsd_divergence))
 
-        # JSD is already in [0, 1]. Convert to a fitness-like score where
-        # 1.0 = perfect overlap and 0.0 = completely disjoint languages.
-        fitness_equivalent = max(0.0, min(1.0, 1.0 - jsd))
-
         # Conformant cases = how many log cases hit traces the model also
         # reached during playout. This is a proxy but lines up with the
         # way users interpret "conformant" in the standard report.
         conformant = sum(log_variants[v] for v in log_variants if v in model_variants)
+        total_cases = int(df[CASE_COL].nunique())
+        # "fitness" is the share of cases whose path the model produced, as
+        # for the other methods. 1 - JSD used to be reported as fitness: it
+        # read 0.246 on a log where all 6 cases conform (A-112). The distance
+        # itself is returned as "jsd".
+        fitness = conformant / total_cases if total_cases else 0.0
 
         # Deviations = variants present in the log but not in the model's
         # sampled language, ranked by how much they contributed to drift.
@@ -740,68 +638,79 @@ class ConformanceService:
             })
 
         return {
-            "fitness": fitness_equivalent,
+            "fitness": fitness,
             "precision": None,
             "generalization": None,
             "deviations": deviations,
             "conformant_cases": int(conformant),
-            "total_cases": int(df[CASE_COL].nunique()),
+            "total_cases": total_cases,
             "method": "jsd",
-            "jsd": jsd,  # raw metric for callers that want to show it
+            "jsd": jsd,
+            "note": (
+                f"Fitness is the share of cases whose path the model produced in {sample_size:,} "
+                f"simulated runs. jsd is the Jensen-Shannon distance between the two path "
+                "distributions: 0 means the same distribution, 1 means no overlap."
+            ),
         }
 
     def _footprints_conformance(self, df, net, im, fm) -> dict:
-        """Footprint-based conformance — cheapest option, structural only.
+        """Footprint-based conformance: cheapest option, structural only.
 
-        Useful as a quick-pass conformance smoke test before committing to
-        a full alignment run on a large log.
+        Compares the directly-follows relations of each trace with the ones
+        the model allows. Fitness is pm4py's footprints fitness; a case
+        conforms when its own footprints fit. Used to answer 500 on every
+        call because it asked pm4py for a ``PETRI_NET`` variant that doesn't
+        exist, and it counted conformant cases as cases minus violating
+        activity pairs (A-111).
         """
-        from pm4py.algo.discovery.footprints import algorithm as fp_discovery
         from pm4py.algo.conformance.footprints import algorithm as fp_conformance
+        from pm4py.algo.conformance.footprints.util import evaluation as fp_evaluation
+        from pm4py.algo.discovery.footprints import algorithm as fp_discovery
 
-        fp_log = fp_discovery.apply(df, variant=fp_discovery.Variants.ENTIRE_EVENT_LOG)
-        fp_model = fp_discovery.apply(net, im, fm, variant=fp_discovery.Variants.PETRI_NET)
-
-        conf_result = fp_conformance.apply(fp_log, fp_model)
-
-        # conf_result is a dict with keys like 'footprints_on_log', 'footprints_on_model',
-        # 'both_logs_footprints', 'model_violations', 'log_violations'. We fold those
-        # into a simple fitness number and a list of deviations.
-        model_violations = conf_result.get("model_violations", set()) if isinstance(conf_result, dict) else set()
-        log_violations = conf_result.get("log_violations", set()) if isinstance(conf_result, dict) else set()
-
-        total_pairs = max(
-            len(conf_result.get("footprints_on_log", set())) if isinstance(conf_result, dict) else 1,
-            1,
+        log, case_ids = _to_event_log(df)
+        fp_traces = fp_discovery.apply(log, variant=fp_discovery.Variants.TRACE_BY_TRACE)
+        fp_model = fp_discovery.apply(net, im, fm, variant=fp_discovery.Variants.PETRI_REACH_GRAPH)
+        per_trace = fp_conformance.apply(
+            fp_traces, fp_model, variant=fp_conformance.Variants.TRACE_EXTENSIVE
         )
-        mismatched = len(model_violations) + len(log_violations)
-        fitness = 1.0 - (mismatched / total_pairs) if total_pairs > 0 else 0.0
+        fitness = fp_evaluation.fp_fitness(fp_traces, fp_model, per_trace)
+        if isinstance(fitness, dict):
+            fitness = fitness.get("log_fitness", fitness.get("fitness", 0.0))
 
         deviations = []
-        for a, b in list(model_violations)[:200]:
-            deviations.append({
-                "case_id": None,
-                "deviation_type": "model_violation",
-                "expected": None,
-                "actual": f"{a} -> {b}",
-                "activity": None,
-            })
-        for a, b in list(log_violations)[:200]:
-            deviations.append({
-                "case_id": None,
-                "deviation_type": "log_violation",
-                "expected": None,
-                "actual": f"{a} -> {b}",
-                "activity": None,
-            })
+        conformant = 0
+        for case_id, res in zip(case_ids, per_trace):
+            if res.get("is_footprints_fit") and res.get("min_length_fit", True) and not (
+                res.get("start_activities") or res.get("end_activities")
+            ):
+                conformant += 1
+                continue
+            for a, b in sorted(res.get("footprints") or ()):
+                deviations.append({
+                    "case_id": case_id,
+                    "deviation_type": "footprint_violation",
+                    "expected": None,
+                    "actual": f"{a} -> {b}",
+                    "activity": None,
+                })
+            for act in sorted(res.get("start_activities") or ()):
+                deviations.append({
+                    "case_id": case_id, "deviation_type": "unexpected_start",
+                    "expected": None, "actual": act, "activity": act,
+                })
+            for act in sorted(res.get("end_activities") or ()):
+                deviations.append({
+                    "case_id": case_id, "deviation_type": "unexpected_end",
+                    "expected": None, "actual": act, "activity": act,
+                })
 
         return {
-            "fitness": max(0.0, min(1.0, float(fitness))),
+            "fitness": max(0.0, min(1.0, float(fitness or 0.0))),
             "precision": None,
             "generalization": None,
-            "deviations": deviations,
-            "conformant_cases": int(df[CASE_COL].nunique() - len(log_violations)),
-            "total_cases": int(df[CASE_COL].nunique()),
+            "deviations": deviations[:500],
+            "conformant_cases": int(conformant),
+            "total_cases": len(case_ids),
             "method": "footprints",
         }
 

@@ -119,13 +119,23 @@ export default function ProcessHealthPage() {
         ? Math.max(0, Math.min(1, stats.median_case_duration / stats.avg_case_duration))
         : null;
     return [
-      {
-        key: 'conformance',
-        label: 'Conformance',
-        weight: 0.3,
-        value: conf ? clamp01(conf.fitness) : null,
-        detail: conf ? `fitness by ${conformanceMethodLabel(conf.method)}` : undefined,
-      },
+      // A model mined from the same log fits it by construction, so its
+      // fitness is left out of the score rather than counted as health.
+      conf?.model_source === 'discovered_from_log'
+        ? {
+            key: 'conformance',
+            label: 'Conformance',
+            weight: 0.3,
+            value: null,
+            detail: 'left out: no reference model, and a model discovered from the log always fits',
+          }
+        : {
+            key: 'conformance',
+            label: 'Conformance',
+            weight: 0.3,
+            value: conf ? clamp01(conf.fitness) : null,
+            detail: conf ? `fitness by ${conformanceMethodLabel(conf.method)}` : undefined,
+          },
       { key: 'sla', label: 'SLA adherence', weight: 0.3, value: stats?.sla_compliance != null ? clamp01(stats.sla_compliance) : null },
       { key: 'flow', label: 'Flow consistency', weight: 0.2, value: flowConsistency },
       // overall_rework_rate is a PERCENTAGE (0-100) from the backend.
@@ -150,7 +160,7 @@ export default function ProcessHealthPage() {
       const lastThroughput = throughput.length ? throughput[throughput.length - 1] : 0;
       t.push({ label: 'Throughput', value: `${formatNumber(lastThroughput)}/period`, icon: TrendingUp, spark: throughput });
     }
-    if (conf) {
+    if (conf && conf.model_source !== 'discovered_from_log') {
       const pct = Math.round(conf.fitness * 100);
       t.push({ label: 'Conformance', value: `${pct}%`, icon: ShieldCheck, band: band(pct) });
     }
@@ -285,7 +295,7 @@ export default function ProcessHealthPage() {
                   <p className="mt-1 text-[10px] text-fg-faint">
                     weight {Math.round(d.weight * 100)}%
                     {d.detail && <> · {d.detail}</>}
-                    {d.key === 'conformance' && d.value != null && eventLogId && (
+                    {d.key === 'conformance' && d.value != null && eventLogId && conf?.method !== 'alignment' && (
                       <>
                         {' · '}
                         <Link to={`/conformance/${eventLogId}`} className="text-accent hover:underline">

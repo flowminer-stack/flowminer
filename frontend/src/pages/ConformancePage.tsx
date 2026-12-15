@@ -181,9 +181,10 @@ export default function ConformancePage() {
     if (!eventLogId) return;
     setExportingPdf(true);
     try {
+      // The PDF reports the same result as the one on screen.
       await miningApi.downloadConformancePdf(
         eventLogId,
-        showingAlignment ? 'alignment' : 'token_replay',
+        showingAlignment ? 'alignment' : 'auto',
       );
     } catch (err) {
       addNotification({
@@ -251,7 +252,11 @@ export default function ConformancePage() {
         icon={ShieldCheck}
         backTo={-1}
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
-        subtitle={`${eventLog?.name ?? 'Event Log'} — comparing actual behavior against the reference model`}
+        subtitle={`${eventLog?.name ?? 'Event Log'}: ${
+          tokenReplay?.model_source === 'discovered_from_log'
+            ? 'checked against a model discovered from the same log'
+            : 'comparing actual behavior against the reference model'
+        }`}
         actions={
           conformance ? (
             <div className="flex items-center gap-2">
@@ -316,10 +321,26 @@ export default function ConformancePage() {
         </div>
       )}
 
+      {activeTab === 'token_replay' && tokenReplay?.model_source === 'discovered_from_log' && (
+        <div
+          role="note"
+          className="mt-6 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-[12px] leading-relaxed text-fg-secondary"
+        >
+          <AlertCircle size={14} className="mt-0.5 shrink-0 text-warning" />
+          <p>
+            <span className="font-semibold text-fg">No reference model is stored with this log.</span>{' '}
+            It was checked against a model the Inductive Miner discovered from the same cases, so
+            fitness near 100% is expected and says nothing about compliance with your target
+            process. Deviations here are cases the discovered model could not fit, not breaches of
+            a rule. Logs built from a process recipe carry a reference model.
+          </p>
+        </div>
+      )}
+
       {activeTab === 'token_replay' && eventLogId && tokenReplay && (
         <AlignmentPanel
           eventLogId={eventLogId}
-          tokenReplay={tokenReplay}
+          pageResult={tokenReplay}
           view={view}
           onViewChange={setView}
           onAlignmentResult={setAlignmentResult}

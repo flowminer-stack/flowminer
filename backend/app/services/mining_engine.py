@@ -225,20 +225,40 @@ class MiningEngine:
                 - "alignment": alignment-based conformance via pm4py
                   (more accurate on skipped activities / invisible
                   transitions; strictly more expensive)
-                - "decomposed": decomposed alignment-based conformance,
-                  splits the net into SESE regions for tractable scaling
-                  on large logs (>50k events)
+                - "decomposed": accepted as a name for alignment; pm4py
+                  2.7.22.4 has no decomposed aligner (A-110)
                 - "footprints": footprint-based conformance (cheapest,
                   structural-only)
-                - "auto": token replay. It used to pick alignment for logs
-                  under 50k events, which kept the API busy for many
-                  minutes on mid-size logs (U-001). Alignment and
-                  decomposed now only run when asked for by name, and the
-                  API asks for them only from the background job in
-                  app.workers.conformance_tasks.
+                - "auto": alignment when the log is small enough to align in a
+                  few seconds (see conformance.fits_inline_alignment), with an
+                  INLINE_ALIGNMENT_TIME_S budget and token replay if it runs
+                  out; token replay otherwise. It used to pick unbounded
+                  alignment for every log under 50k events, which kept the
+                  API busy for many minutes on mid-size logs (U-001, A-023).
+                  The full alignment of a larger log runs as a background job
+                  (app.workers.conformance_tasks).
         """
+        from app.services import conformance as _conf
+
         if method == "auto":
-            method = "token_replay"
+            if not _conf.fits_inline_alignment(df):
+                method = "token_replay"
+            else:
+                result = self.conformance_service.check_conformance(
+                    df=df, reference_model=reference_model, method="alignment",
+                    align_time_s=_conf.INLINE_ALIGNMENT_TIME_S,
+                )
+                if not result.get("unaligned_cases"):
+                    return result
+                fallback = self.conformance_service.check_conformance(
+                    df=df, reference_model=reference_model, method="token_replay",
+                )
+                fallback["note"] = (
+                    f"Alignment did not finish within {_conf.INLINE_ALIGNMENT_TIME_S} seconds, "
+                    "so these are token-replay numbers. The full alignment can run in the "
+                    "background from the conformance page."
+                )
+                return fallback
 
         return self.conformance_service.check_conformance(
             df=df, reference_model=reference_model, method=method,

@@ -198,13 +198,14 @@ TOOLS: list[types.Tool] = [
     ),
     _tool(
         "get_conformance",
-        "Token-replay conformance: fitness (0-1, share of the log's behaviour the model can replay), precision "
-        "(0-1, how little extra behaviour the model allows), generalization, conformant cases and deviations. "
-        "The log is checked against the reference model stored with it if there is one; otherwise against a "
-        "model discovered from the same log, where fitness is about 1 by construction and is no evidence of "
-        "compliance. reference_model says which. The web UI's conformance page shows the same token-replay "
-        "result. If someone ran the slower, exact alignment check in the UI, 'alignment' carries its numbers "
-        "too; method says which method produced each set.",
+        "Conformance, the same result as the web UI's conformance page: fitness (0-1, share of the log's "
+        "behaviour the model can replay), precision (0-1, how little extra behaviour the model allows; token "
+        "replay only), generalization, conformant cases and deviations. Logs small enough to align in a few "
+        "seconds are checked by alignment (exact), larger ones by token replay; method says which. The log is "
+        "checked against the reference model stored with it if there is one; otherwise against a model "
+        "discovered from the same log, where fitness is about 1 by construction and is no evidence of "
+        "compliance. reference_model says which. If someone ran the full alignment of a larger log in the UI, "
+        "'alignment' carries its numbers too.",
         {"event_log_id": _LOG_ID},
         ["event_log_id"],
         _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}, method={"type": "string"},
@@ -943,7 +944,9 @@ async def _tool_get_conformance(args: dict) -> dict:
     # Same model choice as GET /mining/conformance: a reference model stored
     # next to the log wins over discovery from the log itself.
     reference = read_reference_model_sidecar(event_log.file_path)
-    result = await conformance_result(event_log.id, df, reference, "token_replay")
+    # "auto", like the conformance page and the dashboard widget, so all three
+    # report the same number (M-011, A-003).
+    result = await conformance_result(event_log.id, df, reference, "auto")
     devs = result.get("deviations") or []
     out = {
         **env,
@@ -964,10 +967,10 @@ async def _tool_get_conformance(args: dict) -> dict:
         ),
         "ui_url": _ui_url(f"/conformance/{event_log.id}"),
     }
-    notes = []
+    notes = [result["note"]] if result.get("note") else []
     if len(devs) > 20:
         notes.append(f"deviations lists 20 of {len(devs)}.")
-    aligned = cached_alignment(event_log.id, reference)
+    aligned = cached_alignment(event_log.id, reference) if result.get("method") != "alignment" else None
     if aligned is not None:
         out["alignment"] = {
             "method": aligned.get("method"),
@@ -976,7 +979,7 @@ async def _tool_get_conformance(args: dict) -> dict:
             "total_cases": aligned.get("total_cases"),
         }
         notes.append(
-            "alignment holds the result of the exact alignment check someone ran in the web UI; "
+            "alignment holds the result of the full alignment someone ran in the web UI; "
             "the top-level numbers are token replay."
         )
     if notes:

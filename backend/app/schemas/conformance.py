@@ -38,6 +38,8 @@ class Deviation(BaseModel):
     activity: str | None = Field(
         default=None, description="Activity involved in the deviation"
     )
+    cost: float | None = Field(default=None, description="Alignment cost of the case, where reported")
+    count: int | None = Field(default=None, description="Cases on this path (jsd deviations)")
 
 
 class ConformanceResponse(BaseModel):
@@ -56,8 +58,8 @@ class ConformanceResponse(BaseModel):
     method: str | None = Field(
         default=None,
         description=(
-            "Method that produced these numbers: token_replay, alignment, decomposed, "
-            "footprints, jsd, or a fallback such as decomposed_fallback_token_replay"
+            "Method that produced these numbers: token_replay, alignment, footprints, jsd, "
+            "or jsd_fallback_token_replay"
         ),
     )
     unaligned_cases: int | None = Field(
@@ -65,15 +67,24 @@ class ConformanceResponse(BaseModel):
         description="Alignment only: cases that could not be aligned within the time limit",
     )
     note: str | None = Field(default=None, description="Caveat about this result, in plain words")
+    model_source: Literal["reference_model", "discovered_from_log"] | None = Field(
+        default=None,
+        description=(
+            "What the log was checked against: the reference model stored with it, or a model "
+            "discovered from the same log (which fits by construction)"
+        ),
+    )
+    model: str | None = Field(default=None, description="The model_source in a sentence")
+    jsd: float | None = Field(
+        default=None, description="jsd only: Jensen-Shannon distance between log and model paths"
+    )
 
 
 class AlignmentJobResponse(BaseModel):
     """State of the background alignment job for one log."""
 
     status: Literal["not_started", "queued", "running", "done", "failed", "unavailable"]
-    method: str | None = Field(
-        default=None, description="alignment, or decomposed for logs of 50,000 events or more"
-    )
+    method: str | None = Field(default=None, description="alignment")
     queued_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None

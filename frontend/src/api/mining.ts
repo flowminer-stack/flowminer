@@ -124,7 +124,7 @@ export const mining = {
 
   downloadConformancePdf: async (
     eventLogId: string,
-    method: 'token_replay' | 'alignment' | 'footprints' = 'token_replay',
+    method: 'auto' | 'token_replay' | 'alignment' | 'footprints' = 'auto',
   ): Promise<void> => {
     const response = await api.get(`/mining/conformance/${eventLogId}/pdf`, {
       params: { method },
