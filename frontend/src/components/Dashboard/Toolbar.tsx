@@ -100,6 +100,18 @@ export function RefreshControl({
 }
 
 /** A button with a small dropdown menu. */
+/**
+ * Which edge of the trigger a popover should line up with. The toolbar wraps
+ * under long dashboard titles, so a trigger can sit near either edge of the
+ * page; a popover anchored to the wrong edge slides under the sidebar or off
+ * screen.
+ */
+export function popoverAlign(anchor: HTMLElement | null, width: number): 'left' | 'right' {
+  if (!anchor) return 'right';
+  const rect = anchor.getBoundingClientRect();
+  return rect.left + width <= window.innerWidth - 8 ? 'left' : 'right';
+}
+
 export function MenuButton({
   label,
   icon,
@@ -110,9 +122,11 @@ export function MenuButton({
   items: Array<{ label: string; hint?: string; icon: ReactNode; onSelect: () => void; disabled?: boolean }>;
 }) {
   const [open, setOpen] = useState(false);
+  const [align, setAlign] = useState<'left' | 'right'>('right');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
+    setAlign(popoverAlign(ref.current, 240));
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -140,7 +154,7 @@ export function MenuButton({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-line bg-surface-2 p-1"
+          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-60 rounded-xl border border-line bg-surface-2 p-1`}
           style={{ boxShadow: 'var(--shadow-lg)' }}
         >
           {items.map((it) => (

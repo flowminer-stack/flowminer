@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Share2 } from 'lucide-react';
 import type { Dashboard } from '@/types';
+import { popoverAlign } from './Toolbar';
 
 /** Turn the public link on or off and copy it. */
 export default function SharePopover({
@@ -14,9 +15,11 @@ export default function SharePopover({
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const [align, setAlign] = useState<'left' | 'right'>('right');
 
   useEffect(() => {
     if (!open) return;
+    setAlign(popoverAlign(ref.current, 320));
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -67,7 +70,7 @@ export default function SharePopover({
       </button>
       {open && (
         <div
-          className="absolute right-0 top-full z-40 mt-1.5 w-80 rounded-xl border border-line bg-surface-2 p-3"
+          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-80 rounded-xl border border-line bg-surface-2 p-3`}
           style={{ boxShadow: 'var(--shadow-lg)' }}
           role="dialog"
           aria-label="Share dashboard"
