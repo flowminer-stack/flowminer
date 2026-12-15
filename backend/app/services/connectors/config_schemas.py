@@ -20,6 +20,8 @@ model follows the backend, and Phase 3 regenerates the form to match.
 
 from __future__ import annotations
 
+import typing
+from functools import lru_cache
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -265,6 +267,31 @@ CONFIG_MODELS: dict[str, type[BaseModel]] = {
     "oracle_fusion": OracleFusionConfig,
     "shopify": ShopifyConfig,
 }
+
+
+def _is_secret_annotation(annotation) -> bool:
+    if annotation is SecretStr:
+        return True
+    return any(_is_secret_annotation(a) for a in typing.get_args(annotation))
+
+
+@lru_cache(maxsize=None)
+def _secret_fields_cached(type_id: str) -> frozenset[str]:
+    model = CONFIG_MODELS.get(type_id)
+    if model is None:
+        return frozenset()
+    names: set[str] = set()
+    for name, field in model.model_fields.items():
+        if _is_secret_annotation(field.annotation):
+            names.add(name)
+            if field.alias:
+                names.add(field.alias)
+    return frozenset(names)
+
+
+def secret_fields(type_id: str) -> set[str]:
+    """Config keys the connector's schema declares secret (``SecretStr``)."""
+    return set(_secret_fields_cached(type_id))
 
 
 def get_config_model(type_id: str) -> Optional[type[BaseModel]]:

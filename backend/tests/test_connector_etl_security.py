@@ -406,6 +406,92 @@ async def test_etl_legacy_right_source_never_reaches_pandas(internal, tmp_path, 
     assert internal.hits == []
 
 
+# ─── Secrets ─────────────────────────────────────────────────────────────────
+
+
+def _stored_config(world, connector_id: str) -> str:
+    import sqlite3
+
+    con = sqlite3.connect(world.db_path)
+    try:
+        row = con.execute("SELECT config FROM connectors WHERE id = ?",
+                          (connector_id.replace("-", ""),)).fetchone()
+        if row is None:
+            row = con.execute("SELECT config FROM connectors WHERE id = ?", (connector_id,)).fetchone()
+    finally:
+        con.close()
+    return row[0]
+
+
+async def test_masked_secret_round_trip_keeps_the_stored_value():
+    from app.services.infra.secret_box import decrypt_connector_config
+
+    world = await get_world()
+    token = f"jira-token-{uuid.uuid4().hex}"
+    async with fresh_client(world) as c:
+        r = await c.post("/api/v1/connectors", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "jira", "connector_type": "jira",
+            "config": {"url": "https://acme.atlassian.net", "email": "a@b.c",
+                       "api_token": token, "project_key": "OPS"}})
+        assert r.status_code == 201, r.text
+        shown = r.json()["config"]
+        assert shown["api_token"] == "***" + token[-4:]
+        # The UI sends back what it was shown, with one field changed.
+        u = await c.put(f"/api/v1/connectors/{r.json()['id']}", headers=_h(world),
+                        json={"config": {**shown, "project_key": "NEW"}})
+        assert u.status_code == 200, u.text
+        assert token not in u.text
+    import json
+
+    stored = json.loads(_stored_config(world, r.json()["id"]))
+    assert token not in json.dumps(stored)
+    plain = decrypt_connector_config(stored, "jira")
+    assert plain["api_token"] == token and plain["project_key"] == "NEW"
+
+
+async def test_headers_and_credentials_are_encrypted_and_masked():
+    world = await get_world()
+    bearer = f"Bearer {uuid.uuid4().hex}"
+    async with fresh_client(world) as c:
+        r = await c.post("/api/v1/connectors", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "api",
+            "connector_type": "api_endpoint",
+            "config": {"url": "https://api.example.com/events", "headers": {"Authorization": bearer},
+                       "auth_type": "bearer", "token": "tok-123456789012"}})
+        assert r.status_code == 201, r.text
+        listed = await c.get("/api/v1/connectors", headers=_h(world),
+                             params={"project_id": world.outsider_ids["project_id"]})
+    assert bearer not in listed.text and "tok-123456789012" not in listed.text
+    assert bearer not in _stored_config(world, r.json()["id"])
+
+
+async def test_plaintext_secret_from_before_the_fix_is_encrypted_on_read():
+    from tests.audit.test_security_ssrf import _plant_connector
+
+    world = await get_world()
+    token = f"legacy-{uuid.uuid4().hex}"
+    async with fresh_client(world) as c:
+        cid = await _plant_connector(world, "zendesk", {
+            "subdomain": "acme", "email": "a@b.c", "api_token": token})
+        assert token in _stored_config(world, cid)
+        got = await c.get(f"/api/v1/connectors/{cid}", headers=_h(world))
+    assert got.status_code == 200 and token not in got.text
+    assert token not in _stored_config(world, cid)
+
+
+async def test_ciphertext_cannot_be_planted_in_a_config():
+    from app.services.infra.secret_box import encrypt_value
+
+    world = await get_world()
+    async with fresh_client(world) as c:
+        r = await c.post("/api/v1/connectors", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "x",
+            "connector_type": "jira",
+            "config": {"url": "https://acme.atlassian.net", "email": "a@b.c",
+                       "api_token": encrypt_value("someone-elses-token"), "project_key": "X"}})
+    assert r.status_code == 422, r.text
+
+
 # ─── Write-back and schema bodies ────────────────────────────────────────────
 
 

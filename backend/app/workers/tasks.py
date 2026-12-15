@@ -473,7 +473,9 @@ def sync_connector(self, connector_id: str):
         from app.services.infra.secret_box import decrypt_connector_config
         from app.services.connectors.incremental import compute_since, next_sync_state
 
-        decrypted_config = decrypt_connector_config(connector.config)
+        decrypted_config = decrypt_connector_config(
+            connector.config, connector.connector_type.value
+        )
         # Same checks as the API runs before a manual sync: allowed network
         # targets only, and file connectors stay inside their project folder.
         try:
