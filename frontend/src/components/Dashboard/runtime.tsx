@@ -15,6 +15,8 @@ export interface DrillTarget {
   filters: ProcessFilter;
   /** Process view tab to open. */
   tab?: 'cases';
+  /** Case to open in the Cases tab. */
+  caseId?: string;
 }
 
 export interface EnvelopeSummary {

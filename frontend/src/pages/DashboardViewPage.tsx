@@ -199,6 +199,7 @@ export default function DashboardViewPage() {
       const qs = new URLSearchParams();
       qs.set('filters', JSON.stringify(merged));
       if (target.tab) qs.set('tab', target.tab);
+      if (target.caseId) qs.set('case', target.caseId);
       navigate(`/process/${target.eventLogId}?${qs.toString()}`);
     },
     [filters, navigate],

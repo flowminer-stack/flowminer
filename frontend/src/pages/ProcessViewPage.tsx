@@ -179,6 +179,7 @@ export default function ProcessViewPage() {
 
   const tabParam = searchParams.get('tab') as Tab | null;
   const initialAnalysisId = searchParams.get('analysis') ?? undefined;
+  const initialCaseId = searchParams.get('case') ?? undefined;
   const [tab, setTab] = useState<Tab>(tabParam ?? 'map');
 
   // Only force the tab from the URL when a `?tab=` param is actually present.
@@ -658,6 +659,7 @@ export default function ProcessViewPage() {
             isOpen={true}
             onClose={() => setTab('map')}
             embedded
+            initialCaseId={initialCaseId}
           />
         </div>
       )}

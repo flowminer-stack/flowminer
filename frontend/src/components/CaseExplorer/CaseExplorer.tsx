@@ -185,6 +185,8 @@ interface CaseExplorerProps {
   isOpen: boolean;
   onClose: () => void;
   embedded?: boolean;
+  /** Case to open once the list has loaded (e.g. a dashboard drill-down). */
+  initialCaseId?: string;
 }
 
 const CaseExplorer: React.FC<CaseExplorerProps> = ({
@@ -192,6 +194,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
   isOpen,
   onClose,
   embedded = false,
+  initialCaseId,
 }) => {
   const [cases, setCases] = useState<CaseInfo[]>([]);
   const [totalCases, setTotalCases] = useState(0);
@@ -210,12 +213,15 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
       .then((data) => {
         setCases(data.cases);
         setTotalCases(data.total_cases);
+        if (initialCaseId) setSelectedCaseId(initialCaseId);
         setLoading(false);
       })
       .catch(() => {
         setError('Failed to load cases.');
         setLoading(false);
       });
+    // initialCaseId only seeds the first load; later selection is the user's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventLogId, isOpen]);
 
   const handleRowClick = useCallback((caseInfo: CaseInfo) => {

@@ -612,6 +612,7 @@ function CasesWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Res
                         eventLogId: env.event_log_id,
                         filters: { attributes: [{ column: 'case:concept:name', values: [c.case_id] }] },
                         tab: 'cases',
+                        caseId: c.case_id,
                       })
                   : undefined;
                 const p = rowProps(go, `Case ${c.case_id}${go ? '\nClick to open this case in the process view' : ''}`);
