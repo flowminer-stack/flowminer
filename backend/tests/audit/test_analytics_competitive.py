@@ -129,7 +129,6 @@ def _frame(gap_hours: float, n_cases: int = 4) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-@pytest.mark.xfail(strict=True, reason="A-501: transition cache keyed by id(df) serves another frame's data")
 def test_transition_cache_survives_address_reuse(monkeypatch):
     """``get_transitions`` caches by ``id(df)`` and never checks that the
     cached entry belongs to the frame it is handed. CPython reuses the address

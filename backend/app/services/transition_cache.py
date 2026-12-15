@@ -8,8 +8,13 @@ that touches discovery + bottleneck + competitive endpoints, this adds
 up to 8x the original DataFrame in temporary memory.
 
 This module computes the transition data ONCE via Rust (zero-copy,
-streaming) and caches it per DataFrame identity. All callers share
+streaming) and caches it per DataFrame object. All callers share
 the same numpy arrays without any DataFrame copies.
+
+Each entry holds a weak reference to the frame it was computed for. A
+lookup only hits when that reference still points at the frame it is
+handed: CPython reuses the address of a freed object, so ``id(df)`` alone
+can match a newer frame and return a dead frame's durations and labels.
 
 Usage:
     from app.services.transition_cache import get_transitions
@@ -22,7 +27,9 @@ Usage:
 """
 
 import logging
+import threading
 import weakref
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import numpy as np
@@ -53,25 +60,45 @@ class TransitionData:
     act_labels: list            # activity label list (code → label)
 
 
-# LRU-style cache keyed by DataFrame id. We keep at most 4 entries
-# (typical: 1 main log + maybe 1-2 filtered views + 1 OCEL flatten).
-_cache: dict[int, TransitionData] = {}
+# LRU cache of at most 4 entries (typical: 1 main log + maybe 1-2 filtered
+# views + 1 OCEL flatten). The key is id(df); the value keeps a weak
+# reference to that frame so a reused address can't hit (A-501). Handlers
+# run in the thread pool, so a lock guards the dict.
+_cache: "OrderedDict[int, tuple[weakref.ref, TransitionData]]" = OrderedDict()
 _MAX_CACHE = 4
+_lock = threading.Lock()
+
+
+def _lookup(df: pd.DataFrame) -> TransitionData | None:
+    """The cached entry for this exact frame object, or None."""
+    key = id(df)
+    with _lock:
+        entry = _cache.get(key)
+        if entry is None:
+            return None
+        ref, td = entry
+        if ref() is df and len(td.is_last) == len(df):
+            _cache.move_to_end(key)
+            return td
+        # Another frame owned this address, or the frame changed length.
+        del _cache[key]
+        return None
 
 
 def get_transitions(df: pd.DataFrame) -> TransitionData | None:
     """Get cached transition data for a DataFrame.
 
     Returns None if Rust is unavailable (callers fall back to pandas).
-    The result is cached by DataFrame identity (id()) so repeated calls
-    within the same request are free.
+    The result is cached per frame object, so repeated calls with the same
+    frame within a request are free, and a different frame never gets
+    another frame's entry.
     """
     if not _RUST_OK or df.empty:
         return None
 
-    key = id(df)
-    if key in _cache:
-        return _cache[key]
+    cached = _lookup(df)
+    if cached is not None:
+        return cached
 
     # Encode
     case_cat = df[CASE_COL].astype("category")
@@ -97,20 +124,29 @@ def get_transitions(df: pd.DataFrame) -> TransitionData | None:
         act_labels=act_cat.cat.categories.tolist(),
     )
 
-    # Evict oldest if cache full
-    if len(_cache) >= _MAX_CACHE:
-        oldest = next(iter(_cache))
-        del _cache[oldest]
-    _cache[key] = td
+    try:
+        ref = weakref.ref(df)
+    except TypeError:
+        return td  # not weak-referenceable: skip the cache rather than risk a stale hit
+
+    with _lock:
+        _cache[id(df)] = (ref, td)
+        _cache.move_to_end(id(df))
+        while len(_cache) > _MAX_CACHE:
+            _cache.popitem(last=False)
 
     return td
 
 
 def invalidate(df: pd.DataFrame) -> None:
     """Remove a DataFrame's cached transitions (e.g. after mutation)."""
-    _cache.pop(id(df), None)
+    with _lock:
+        entry = _cache.get(id(df))
+        if entry is not None and entry[0]() is df:
+            del _cache[id(df)]
 
 
 def clear_cache() -> None:
     """Clear all cached transitions."""
-    _cache.clear()
+    with _lock:
+        _cache.clear()
