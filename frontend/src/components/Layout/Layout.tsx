@@ -11,8 +11,11 @@ import ShortcutsModal from '@/components/common/ShortcutsModal';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { ProductTour } from '@/components/Onboarding/ProductTour';
 import FloatingAIChat from '@/components/AI/FloatingAIChat';
-import AnalysisPalette from '@/components/ProcessMap/AnalysisPalette';
+import CommandPalette from './CommandPalette';
 import ConfirmDialogHost from '@/components/common/ConfirmDialog';
+// Dev-only API mock. It installs nothing unless the dev server runs with
+// VITE_OVERVIEW_MOCK=1, and production builds drop it.
+import '@/dev/overviewMock';
 
 const notificationIcons = {
   success: CheckCircle,
@@ -76,9 +79,10 @@ export default function Layout() {
       <ShortcutsModal />
       <ProductTour />
       <FloatingAIChat />
-      {/* One global analysis palette (⌘K) — opened from the sidebar trigger,
-          the process-view toolbar, and the active-log quick links. */}
-      <AnalysisPalette />
+      {/* The one search: entities, pages and analyses. Opened from the header
+          trigger, "/", Cmd/Ctrl+K, the process-view toolbar and the
+          active-log quick links. */}
+      <CommandPalette />
       {/* Styled confirm/prompt dialogs (window.confirm replacement) — host for
           the imperative confirmDialog()/promptDialog() API. */}
       <ConfirmDialogHost />
