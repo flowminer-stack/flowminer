@@ -160,6 +160,24 @@ export interface WidgetDataState<T> {
  * widget config plus the dashboard filters. The shared view only names the
  * widget; the server reads everything else from the stored dashboard.
  */
+// Recent widget responses, keyed by request key and refresh count. A widget
+// remounts when the grid switches between its stacked and grid layouts (the
+// container width crossing 720px, even for a moment) or when the user comes
+// back to the dashboard; without this, every remount refetched every widget.
+// A manual or automatic refresh bumps the refresh count, so it still fetches.
+const RESPONSE_TTL_MS = 60_000;
+const responseCache = new Map<string, { envelope: WidgetDataEnvelope<unknown>; at: number }>();
+
+function cachedResponse<T>(cacheKey: string): { envelope: WidgetDataEnvelope<T>; at: number } | null {
+  const hit = responseCache.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() - hit.at > RESPONSE_TTL_MS) {
+    responseCache.delete(cacheKey);
+    return null;
+  }
+  return hit as { envelope: WidgetDataEnvelope<T>; at: number };
+}
+
 export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): WidgetDataState<T> {
   const runtime = useDashboardRuntime();
   const { mode, shareToken, filters, refreshNonce, onEnvelope } = runtime;
@@ -175,18 +193,37 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
   );
 
   const unbound = mode === 'live' && !eventLogId;
+  const cacheKey = `${key}#${refreshNonce}`;
   const [state, setState] = useState<{
     key: string | null;
     envelope: WidgetDataEnvelope<T> | null;
     loading: boolean;
     error: string | null;
-  }>({ key: null, envelope: null, loading: !unbound && !!kind, error: null });
+  }>(() => {
+    // Start from a recent response for the same request, if there is one.
+    const hit = !unbound && kind ? cachedResponse<T>(cacheKey) : null;
+    return hit
+      ? { key, envelope: hit.envelope, loading: false, error: null }
+      : { key: null, envelope: null, loading: !unbound && !!kind, error: null };
+  });
 
   const onEnvelopeRef = useRef(onEnvelope);
   onEnvelopeRef.current = onEnvelope;
 
   useEffect(() => {
     if (!kind || unbound) return;
+    const hit = cachedResponse<T>(cacheKey);
+    if (hit) {
+      setState({ key, envelope: hit.envelope, loading: false, error: null });
+      onEnvelopeRef.current?.(widgetId, {
+        eventLogId: hit.envelope.event_log_id,
+        eventLogName: hit.envelope.event_log_name,
+        totalCases: hit.envelope.total_cases,
+        filteredCases: hit.envelope.filtered_cases,
+        at: hit.at,
+      });
+      return;
+    }
     let cancelled = false;
     const controller = new AbortController();
     setState((s) => ({
@@ -210,6 +247,7 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
     request
       .then((envelope) => {
         if (cancelled) return;
+        responseCache.set(cacheKey, { envelope: envelope as WidgetDataEnvelope<unknown>, at: Date.now() });
         setState({ key, envelope, loading: false, error: null });
         onEnvelopeRef.current?.(widgetId, {
           eventLogId: envelope.event_log_id,
