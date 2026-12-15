@@ -141,6 +141,12 @@ export interface DriftResponse {
   windows: DriftWindow[];
   drifts: DriftPoint[];
   summary: DriftSummary;
+  /** JSD between window i-1 and window i, for i = 1..n-1 (every comparison). */
+  jsd_series?: number[];
+  /** The window the detector used: 'day', 'week', 'month' or '<N>cases' ('auto' resolved). */
+  window_used?: string | null;
+  /** Why there is nothing to compare when fewer than two windows were built. */
+  note?: string | null;
 }
 
 // ─── Queue Mining (M/M/c) ────────────────────────────────────────────────────

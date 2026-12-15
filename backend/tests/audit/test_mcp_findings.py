@@ -35,7 +35,6 @@ def test_time_filter_accepts_a_date_only_bound():
     assert len(_apply_filters(df, ProcessFilter(time_start="2020-01-01"))) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="M-008: drift detection returns no windows for window='month' (pandas rejects 'ME' in to_period)")
 def test_monthly_drift_windows_are_built():
     from app.services.mining_engine import mining_engine
 

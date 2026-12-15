@@ -39,7 +39,6 @@ async def test_drift_finds_planted_change_with_day_week_and_case_windows(audit, 
     assert {tuple(e) for e in top["added_edges"]} >= {("A", "X"), ("X", "Y"), ("Y", "C")}
 
 
-@pytest.mark.xfail(strict=True, reason="A-201: month windows call to_period('ME'), which pandas rejects; drift returns nothing")
 @pytest.mark.parametrize("window", ["auto", "month"])
 async def test_drift_month_and_auto_windows(audit, window):
     # 240 days: "auto" resolves to month windows.
@@ -50,7 +49,6 @@ async def test_drift_month_and_auto_windows(audit, window):
     assert body["summary"]["total_drifts"] >= 1
 
 
-@pytest.mark.xfail(strict=True, reason="A-201: drift on the sepsis sample (575 days, auto -> month) returns zero windows")
 async def test_drift_auto_on_sepsis_has_windows(audit):
     lid = await audit.add_log(
         None, name="sepsis.csv", csv_path=EXAMPLES / "sepsis.csv",

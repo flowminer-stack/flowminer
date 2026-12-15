@@ -30,7 +30,6 @@ def _two_regime_log(months: int = 14) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-@pytest.mark.xfail(strict=True, reason="S-013: monthly drift windows use Period freq 'ME', which pandas 2.x rejects")
 def test_drift_monthly_windows_are_built():
     from app.services.drift import DriftDetector
 
@@ -38,7 +37,6 @@ def test_drift_monthly_windows_are_built():
     assert result["summary"]["total_windows"] >= 12
 
 
-@pytest.mark.xfail(strict=True, reason="S-013: auto picks monthly windows for logs over a few months, so drift is never found")
 def test_drift_auto_window_finds_the_planted_change_on_a_long_log():
     from app.services.drift import DriftDetector
 

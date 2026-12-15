@@ -1830,10 +1830,15 @@ async def get_drift(
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
 
+    from app.services.drift import InvalidWindowError
+
     try:
         result = await _run_in_thread(
             mining_engine.detect_drifts, df, window, sensitivity
         )
+    except InvalidWindowError as e:
+        # An unknown window spec is the caller's mistake, not a server error.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Drift detection failed: {e}", exc_info=True)
         raise HTTPException(
