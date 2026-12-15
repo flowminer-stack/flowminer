@@ -12,6 +12,7 @@ export * from './competitive';
 export * from './governance';
 export * from './ocel';
 export * from './dashboards';
+export * from './dashboardData';
 export * from './alerts';
 export * from './connectors';
 export * from './templates';

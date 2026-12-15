@@ -2,7 +2,9 @@
 
 export interface Dashboard {
   id: string;
-  project_id: string;
+  // null = cross-project dashboard (widgets may read logs from any
+  // project the viewer can access).
+  project_id: string | null;
   name: string;
   description: string | null;
   layout: Record<string, unknown>;
@@ -23,7 +25,7 @@ export interface WidgetConfig {
 }
 
 export interface DashboardCreate {
-  project_id: string;
+  project_id: string | null;
   name: string;
   description?: string;
 }

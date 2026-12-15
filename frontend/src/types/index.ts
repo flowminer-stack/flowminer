@@ -11,6 +11,7 @@ export * from './ocel';
 export * from './governance';
 export * from './simulation';
 export * from './dashboard';
+export * from './dashboardData';
 export * from './alert';
 export * from './connector';
 export * from './ai';

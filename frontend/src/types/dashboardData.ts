@@ -1,0 +1,241 @@
+// Types for the dashboard widget-data API (POST /dashboard-data/widget) and the
+// overview metrics API (GET /overview/metrics). Shapes match the backend
+// payloads one to one; see backend/app/api/dashboard_data.py.
+
+import type { ProcessFilter } from './mining';
+
+export type WidgetDataKind =
+  | 'kpi'
+  | 'trend'
+  | 'activity_frequency'
+  | 'resource_workload'
+  | 'case_duration_histogram'
+  | 'rework'
+  | 'bottlenecks'
+  | 'variants'
+  | 'cases'
+  | 'conformance'
+  | 'process_map';
+
+export type KpiMetric =
+  | 'total_cases'
+  | 'total_events'
+  | 'total_activities'
+  | 'avg_case_duration'
+  | 'median_case_duration'
+  | 'avg_events_per_case'
+  | 'throughput'
+  | 'rework_rate'
+  | 'sla_breach_rate'
+  | 'total_cost'
+  | 'cost_per_case';
+
+export type TrendMetric =
+  | 'cases_started'
+  | 'cases_completed'
+  | 'events'
+  | 'throughput'
+  | 'avg_cycle_time'
+  | 'median_cycle_time'
+  | 'wip'
+  | 'sla_breach_rate'
+  | 'rework_rate';
+
+export type MetricUnit = 'count' | 'seconds' | 'ratio' | 'currency' | 'number';
+export type BucketUnit = 'day' | 'week' | 'month';
+
+export interface SeriesPoint {
+  t: string;
+  value: number | null;
+}
+
+export interface WidgetDataRequest {
+  event_log_id: string;
+  kind: WidgetDataKind;
+  filters?: ProcessFilter | null;
+  params?: Record<string, unknown>;
+}
+
+export interface WidgetDataEnvelope<T> {
+  kind: WidgetDataKind;
+  event_log_id: string;
+  event_log_name: string;
+  total_cases: number;
+  filtered_cases: number;
+  time_range: { start: string; end: string } | null;
+  data: T;
+}
+
+export interface KpiData {
+  metric: KpiMetric;
+  label: string;
+  value: number | null;
+  unit: MetricUnit;
+  previous_value: number | null;
+  current_value: number | null;
+  change_pct: number | null;
+  lower_is_better: boolean;
+  period: {
+    days: number;
+    current_start: string;
+    current_end: string;
+    previous_start: string;
+    previous_end: string;
+  } | null;
+  sparkline: SeriesPoint[];
+  available: boolean;
+  reason: string | null;
+}
+
+export interface TrendData {
+  metric: TrendMetric;
+  label: string;
+  unit: MetricUnit;
+  bucket: BucketUnit;
+  series: SeriesPoint[];
+}
+
+export interface ActivityFrequencyData {
+  items: Array<{ label: string; value: number }>;
+  other: number;
+  by: 'events' | 'cases';
+}
+
+export interface ResourceWorkloadData {
+  available: boolean;
+  reason: string | null;
+  items: Array<{ label: string; events: number; cases: number; share: number }>;
+}
+
+export interface DurationHistogramData {
+  bins: Array<{ start: number; end: number; count: number }>;
+  median: number | null;
+  p90: number | null;
+  mean: number | null;
+}
+
+export interface ReworkData {
+  rework_rate: number;
+  rework_cases: number;
+  total_cases: number;
+  items: Array<{ activity: string; cases: number; repeats: number }>;
+}
+
+export interface BottlenecksData {
+  items: Array<{
+    activity: string;
+    avg_duration: number;
+    median_duration: number | null;
+    frequency: number;
+    severity: 'low' | 'medium' | 'high' | 'critical' | string;
+  }>;
+}
+
+export interface VariantsData {
+  total_cases: number;
+  total_variants: number;
+  items: Array<{ index: number; activities: string[]; count: number; share: number }>;
+}
+
+export interface CasesData {
+  total: number;
+  items: Array<{
+    case_id: string;
+    start: string;
+    end: string;
+    duration: number;
+    events: number;
+    last_activity: string;
+  }>;
+}
+
+export interface ConformanceData {
+  fitness: number | null;
+  precision: number | null;
+  precision_reason: string | null;
+  method: string;
+  model: string;
+}
+
+export interface ProcessMapData {
+  nodes: Array<{ id: string; label: string; count: number; is_start: boolean; is_end: boolean }>;
+  edges: Array<{ source: string; target: string; count: number; avg_duration: number | null }>;
+  truncated: boolean;
+}
+
+export interface DataSourceLog {
+  id: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+  total_cases: number;
+  log_type: string;
+}
+
+export interface DashboardFilterOptions {
+  activities: string[];
+  resources: string[];
+  time_range: { start: string; end: string } | null;
+  attributes: Array<{ column: string; values: string[] }>;
+}
+
+export interface DashboardTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  widgets: Array<{
+    type: string;
+    title: string;
+    config: Record<string, unknown>;
+    position: { x: number; y: number; w: number; h: number };
+  }>;
+}
+
+export interface DashboardLayoutSettings {
+  filters?: ProcessFilter | null;
+  refresh_interval_s?: 0 | 60 | 300 | 900;
+}
+
+// ── Overview metrics (GET /overview/metrics) ────────────────────────────────
+
+export interface OverviewLogMetrics {
+  event_log_id: string;
+  name: string;
+  project_id: string;
+  project_name: string | null;
+  cases: number;
+  median_cycle_time_s: number | null;
+  avg_cycle_time_s: number | null;
+  throughput_current: number;
+  throughput_previous: number;
+  throughput_change_pct: number | null;
+  period_days: number | null;
+  sla_breach_rate: number | null;
+  rework_rate: number | null;
+  total_cost: number | null;
+  cost_per_case: number | null;
+  health_score: number | null;
+  sparkline: SeriesPoint[];
+}
+
+export interface OverviewMetricsResponse {
+  generated_at: string;
+  sla_days: number;
+  health_formula: string;
+  rollup: {
+    logs_measured: number;
+    cases: number;
+    typical_cycle_time_s: number | null;
+    sla_breach_rate: number | null;
+    rework_rate: number | null;
+    total_cost: number | null;
+    cost_per_case: number | null;
+    throughput_current: number;
+    throughput_previous: number;
+    throughput_change_pct: number | null;
+    health_score: number | null;
+  };
+  logs: OverviewLogMetrics[];
+  skipped: Array<{ event_log_id: string; name: string; reason: string }>;
+}

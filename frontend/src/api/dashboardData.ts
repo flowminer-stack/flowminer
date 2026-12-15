@@ -1,0 +1,72 @@
+import api from './http';
+import type { Dashboard } from '@/types';
+import type {
+  DashboardFilterOptions,
+  DashboardTemplate,
+  DataSourceLog,
+  OverviewMetricsResponse,
+  WidgetDataEnvelope,
+  WidgetDataRequest,
+} from '@/types/dashboardData';
+
+// ─── Dashboard widget data ───────────────────────────────────────────────────
+
+export const dashboardData = {
+  // Data for one widget. Filters are the dashboard-wide filters.
+  getWidget: async <T>(req: WidgetDataRequest): Promise<WidgetDataEnvelope<T>> => {
+    const response = await api.post<WidgetDataEnvelope<T>>('/dashboard-data/widget', req);
+    return response.data;
+  },
+
+  // Public variant for shared dashboards. The server takes the log, kind,
+  // params and filters from the stored dashboard, never from the caller.
+  getSharedWidget: async <T>(
+    shareToken: string,
+    widgetId: string,
+  ): Promise<WidgetDataEnvelope<T>> => {
+    const response = await api.post<WidgetDataEnvelope<T>>(
+      `/dashboard-data/shared/${encodeURIComponent(shareToken)}/widgets/${encodeURIComponent(widgetId)}`,
+      {},
+    );
+    return response.data;
+  },
+
+  // Every event log the user can read, across projects.
+  listSources: async (): Promise<DataSourceLog[]> => {
+    const response = await api.get<DataSourceLog[]>('/dashboard-data/sources');
+    return response.data;
+  },
+
+  getFilterOptions: async (eventLogIds: string[]): Promise<DashboardFilterOptions> => {
+    const response = await api.get<DashboardFilterOptions>('/dashboard-data/filter-options', {
+      params: { event_log_ids: eventLogIds.join(',') },
+    });
+    return response.data;
+  },
+
+  listTemplates: async (): Promise<DashboardTemplate[]> => {
+    const response = await api.get<DashboardTemplate[]>('/dashboards/templates');
+    return response.data;
+  },
+
+  createFromTemplate: async (body: {
+    template_id: string;
+    name?: string;
+    project_id: string | null;
+    event_log_id: string;
+  }): Promise<Dashboard> => {
+    const response = await api.post<Dashboard>('/dashboards/from-template', body);
+    return response.data;
+  },
+};
+
+// ─── Overview metrics ────────────────────────────────────────────────────────
+
+export const overviewMetrics = {
+  get: async (slaDays = 7): Promise<OverviewMetricsResponse> => {
+    const response = await api.get<OverviewMetricsResponse>('/overview/metrics', {
+      params: { sla_days: slaDays },
+    });
+    return response.data;
+  },
+};
