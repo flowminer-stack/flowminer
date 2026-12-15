@@ -33,7 +33,7 @@ from app.schemas.ocel import (
     OCELSummary,
     OCELUploadResponse,
 )
-from app.api.deps import get_current_active_user
+from app.api.deps import assert_event_log_access, get_current_active_user
 from app.services.mining_engine import mining_engine
 from app.services.infra.result_cache import cache_get as _raw_cache_get, cache_set as _raw_cache_set
 
@@ -240,10 +240,7 @@ async def convert_event_log_to_ocel(
     The caller specifies which columns in the log represent object types.
     The resulting OCEL is cached in memory.
     """
-    result = await db.execute(select(EventLog).where(EventLog.id == event_log_id))
-    event_log = result.scalar_one_or_none()
-    if event_log is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event log not found")
+    event_log = await assert_event_log_access(event_log_id, db, current_user)
 
     if not event_log.case_id_column:
         raise HTTPException(

@@ -18,7 +18,6 @@ def _h(world, actor):
     return world.actors[actor].headers
 
 
-@pytest.mark.xfail(strict=True, reason="X-001: OCEL convert has no access check; any user reads any log")
 async def test_x001_outsider_reads_owner_log_through_ocel_convert():
     world = await get_world()
     log_id = world.ids["event_log_id"]

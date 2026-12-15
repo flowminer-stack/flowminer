@@ -55,7 +55,6 @@ FINDINGS_OWNER: dict[str, str] = {
     "POST /api/v1/governance/log-versions": "X-003: log versions accept another tenant's log",
     "DELETE /api/v1/governance/log-versions/{version_id}": "X-003: log versions are not scoped",
     "GET /api/v1/governance/entries/{entry_id}/history": "X-003: governance history is not scoped",
-    "POST /api/v1/ocel/convert/{event_log_id}": "X-001: OCEL convert has no access check",
 }
 
 FINDINGS_MIXED: dict[str, str] = {
