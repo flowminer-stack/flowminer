@@ -434,7 +434,6 @@ async def test_filter_expression_typo_warns(audit):
     assert any("Unknown metric" in w for w in body["warnings"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-507: 'activity contains' is evaluated as exact equality")
 async def test_filter_expression_activity_contains(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/competitive/filter-expression",

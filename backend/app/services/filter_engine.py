@@ -125,28 +125,30 @@ def _evaluate_filter(
     case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
 
     # Lazy holders — computed at most once, on first use.
-    _acts_mask_cache: "dict[str, pd.Series]" = {}  # value -> bool Series indexed by case
-    _res_mask_cache: "dict[str, pd.Series]" = {}
+    # (value, contains) -> bool Series indexed by case
+    _acts_mask_cache: "dict[tuple[str, bool], pd.Series]" = {}
+    _res_mask_cache: "dict[tuple[str, bool], pd.Series]" = {}
 
-    def _acts_any(value: str) -> "pd.Series":
-        """Return bool Series (index = case id) — True if value appears in that case."""
-        if value not in _acts_mask_cache:
-            _acts_mask_cache[value] = (
-                (df[ACTIVITY_COL] == value)
-                .groupby(df[CASE_COL])
-                .any()
+    def _any_in_case(col: str, value: str, contains: bool, cache: dict) -> "pd.Series":
+        """Bool Series (index = case id): True if some event in the case has
+        ``value`` in ``col``, or a value containing it when ``contains``
+        (case-sensitive substring, like ``attr.<column> contains``)."""
+        key = (value, contains)
+        if key not in cache:
+            values = df[col]
+            hit = (
+                values.astype(str).str.contains(value, na=False, regex=False)
+                if contains
+                else values == value
             )
-        return _acts_mask_cache[value]
+            cache[key] = hit.groupby(df[CASE_COL]).any()
+        return cache[key]
 
-    def _res_any(value: str) -> "pd.Series":
-        """Return bool Series (index = case id) — True if value appears in that case."""
-        if value not in _res_mask_cache:
-            _res_mask_cache[value] = (
-                (df[RESOURCE_COL] == value)
-                .groupby(df[CASE_COL])
-                .any()
-            )
-        return _res_mask_cache[value]
+    def _acts_any(value: str, contains: bool = False) -> "pd.Series":
+        return _any_in_case(ACTIVITY_COL, value, contains, _acts_mask_cache)
+
+    def _res_any(value: str, contains: bool = False) -> "pd.Series":
+        return _any_in_case(RESOURCE_COL, value, contains, _res_mask_cache)
 
     def peek() -> tuple[str, str] | None:
         return tokens[pos[0]] if pos[0] < len(tokens) else None
@@ -229,7 +231,7 @@ def _evaluate_filter(
 
         if metric == "activity":
             if op in ("=", "contains"):
-                mask = _acts_any(raw_val)
+                mask = _acts_any(raw_val, contains=op == "contains")
                 return set(str(c) for c in mask[mask].index)
             if op == "!=":
                 mask = _acts_any(raw_val)
@@ -241,8 +243,8 @@ def _evaluate_filter(
             if RESOURCE_COL not in df.columns:
                 warnings.append("No resource column in this log")
                 return set(all_case_ids)
-            if op == "=":
-                mask = _res_any(raw_val)
+            if op in ("=", "contains"):
+                mask = _res_any(raw_val, contains=op == "contains")
                 return set(str(c) for c in mask[mask].index)
             if op == "!=":
                 mask = _res_any(raw_val)
