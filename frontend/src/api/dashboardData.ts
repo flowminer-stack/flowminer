@@ -14,8 +14,15 @@ import type {
 
 export const dashboardData = {
   // Data for one widget. Filters are the dashboard-wide filters.
-  getWidget: async <T>(req: WidgetDataRequest): Promise<WidgetDataEnvelope<T>> => {
-    const response = await api.post<WidgetDataEnvelope<T>>('/dashboard-data/widget', req);
+  // Pass a signal so a superseded request is cancelled instead of
+  // finishing in the background.
+  getWidget: async <T>(
+    req: WidgetDataRequest,
+    signal?: AbortSignal,
+  ): Promise<WidgetDataEnvelope<T>> => {
+    const response = await api.post<WidgetDataEnvelope<T>>('/dashboard-data/widget', req, {
+      signal,
+    });
     return response.data;
   },
 
@@ -24,10 +31,12 @@ export const dashboardData = {
   getSharedWidget: async <T>(
     shareToken: string,
     widgetId: string,
+    signal?: AbortSignal,
   ): Promise<WidgetDataEnvelope<T>> => {
     const response = await api.post<WidgetDataEnvelope<T>>(
       `/dashboard-data/shared/${encodeURIComponent(shareToken)}/widgets/${encodeURIComponent(widgetId)}`,
       {},
+      { signal },
     );
     return response.data;
   },

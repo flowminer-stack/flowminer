@@ -68,6 +68,29 @@ export function useDashboardRuntime(): DashboardRuntimeValue {
 }
 
 /** Drop empty keys so `{}` and `null` mean the same thing. */
+/**
+ * JSON with object keys sorted and null/undefined dropped, so two filter or
+ * param objects that mean the same thing give the same string. Used for
+ * request keys: the server returns stored filters with a different key order
+ * and with defaults filled in, and a plain JSON.stringify would treat that
+ * as a new request and refetch every widget.
+ */
+export function stableKey(value: unknown): string {
+  const canonical = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(canonical);
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+        const item = (v as Record<string, unknown>)[k];
+        if (item !== undefined && item !== null) out[k] = canonical(item);
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(canonical(value) ?? null);
+}
+
 export function normalizeFilters(f: ProcessFilter | null | undefined): ProcessFilter | null {
   if (!f) return null;
   const out: ProcessFilter = {};
@@ -80,7 +103,11 @@ export function normalizeFilters(f: ProcessFilter | null | undefined): ProcessFi
   if (f.start_activities?.length) out.start_activities = f.start_activities;
   if (f.end_activities?.length) out.end_activities = f.end_activities;
   if (f.variants?.length) out.variants = f.variants;
-  const attrs = (f.attributes ?? []).filter((a) => a.column && a.values.length > 0);
+  // One shape for attribute filters whether they come from the filter bar or
+  // back from the server (which fills in exclude: false).
+  const attrs = (f.attributes ?? [])
+    .filter((a) => a.column && a.values.length > 0)
+    .map((a) => ({ column: a.column, values: a.values, exclude: !!a.exclude }));
   if (attrs.length) out.attributes = attrs;
   if (f.required_edges?.length) out.required_edges = f.required_edges;
   if (f.forbidden_edges?.length) out.forbidden_edges = f.forbidden_edges;
@@ -142,8 +169,8 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
   const key = useMemo(
     () =>
       mode === 'shared'
-        ? JSON.stringify(['shared', shareToken, widgetId, kind, params, eventLogId])
-        : JSON.stringify(['live', eventLogId, kind, params, filters]),
+        ? stableKey(['shared', shareToken, widgetId, kind, params, eventLogId])
+        : stableKey(['live', eventLogId, kind, params, filters]),
     [mode, shareToken, widgetId, kind, params, eventLogId, filters],
   );
 
@@ -161,6 +188,7 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
   useEffect(() => {
     if (!kind || unbound) return;
     let cancelled = false;
+    const controller = new AbortController();
     setState((s) => ({
       key,
       envelope: s.key === key ? s.envelope : null,
@@ -169,13 +197,16 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
     }));
     const request =
       mode === 'shared' && shareToken
-        ? dashboardData.getSharedWidget<T>(shareToken, widgetId)
-        : dashboardData.getWidget<T>({
-            event_log_id: eventLogId as string,
-            kind,
-            filters: filters ?? null,
-            params,
-          });
+        ? dashboardData.getSharedWidget<T>(shareToken, widgetId, controller.signal)
+        : dashboardData.getWidget<T>(
+            {
+              event_log_id: eventLogId as string,
+              kind,
+              filters: filters ?? null,
+              params,
+            },
+            controller.signal,
+          );
     request
       .then((envelope) => {
         if (cancelled) return;
@@ -194,6 +225,7 @@ export function useWidgetData<T>(widgetId: string, resolved: ResolvedWidget): Wi
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // `key` covers kind, params, filters and the log id.
     // eslint-disable-next-line react-hooks/exhaustive-deps

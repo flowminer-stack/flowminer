@@ -38,6 +38,7 @@ import {
   DashboardRuntimeProvider,
   mergeFilters,
   normalizeFilters,
+  stableKey,
 } from '@/components/Dashboard/runtime';
 import type { DrillTarget, EnvelopeSummary } from '@/components/Dashboard/runtime';
 import { resolveWidget } from '@/components/Dashboard/registry';
@@ -77,7 +78,7 @@ export default function DashboardViewPage() {
   const filters = useMemo(
     () => normalizeFilters(layoutSettings.filters as ProcessFilter | null | undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(layoutSettings.filters ?? null)],
+    [stableKey(normalizeFilters(layoutSettings.filters as ProcessFilter | null | undefined))],
   );
   const refreshInterval = asRefreshInterval(layoutSettings.refresh_interval_s);
   const widgets = useMemo(() => dashboard?.widgets ?? [], [dashboard?.widgets]);
