@@ -409,7 +409,6 @@ async def test_ocpm_page_upload_survives_restart(audit, ocel_upload_dir, monkeyp
     assert r.status_code == 200, r.text
 
 
-@pytest.mark.xfail(strict=True, reason="A-415: POST /ocel/convert skips the project access check")
 @pytest.mark.asyncio
 async def test_convert_requires_access_to_the_source_log(audit, make_user, ocel_upload_dir):
     import pandas as pd

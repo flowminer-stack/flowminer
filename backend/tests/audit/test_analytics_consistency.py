@@ -128,10 +128,11 @@ async def test_counts_and_durations_agree_everywhere(audit, mcp, log):
                    kpi["avg_case_duration"], kpi["median_case_duration"]),
         "overview": (over["cases"], expected["events"], expected["activities"],
                      over["avg_cycle_time_s"], over["median_cycle_time_s"]),
-        "mcp_summary": (m_sum["total_cases"], m_sum["total_events"], m_sum["total_activities"],
-                        m_sum["avg_case_duration_seconds"], m_sum["median_case_duration_seconds"]),
+        "mcp_summary": (m_sum["cases"], m_sum["events"], m_sum["distinct_activities"],
+                        m_sum["case_duration_seconds"]["average"],
+                        m_sum["case_duration_seconds"]["median"]),
         "mcp_kpis": (m_kpi["cases"], m_kpi["events"], expected["activities"],
-                     m_kpi["avg_cycle_time_s"], m_kpi["median_cycle_time_s"]),
+                     m_kpi["avg_cycle_time_seconds"], m_kpi["median_cycle_time_seconds"]),
     }
     want = (expected["cases"], expected["events"], expected["activities"],
             expected["avg"], expected["median"])
@@ -198,8 +199,10 @@ async def test_rework_rate_agrees_after_unit_conversion(audit, mcp, log):
     assert rest["cases_with_rework"] == w["rework_cases"] == m_rw["cases_with_rework"] == expected_cases
     pct = 100.0 * expected_cases / n
     assert rest["overall_rework_rate"] == pytest.approx(pct, abs=0.01)
-    assert m_rw["overall_rework_rate"] == pytest.approx(pct, abs=0.01)
-    for ratio in (w["rework_rate"], k["value"], over["rework_rate"], m_kpi["rework_rate"]):
+    # MCP reports percentages, rounded to two decimals.
+    assert m_rw["overall_rework_pct"] == pytest.approx(pct, abs=0.01)
+    assert m_kpi["rework_pct"] == pytest.approx(pct, abs=0.01)
+    for ratio in (w["rework_rate"], k["value"], over["rework_rate"]):
         assert ratio == pytest.approx(expected_cases / n)
 
 
@@ -220,7 +223,7 @@ async def test_variant_counts_agree(audit, mcp, log):
 
     rest_v = _variant_counts(rest["variants"])
     widget_v = _variant_counts(w["items"], count_key="count")
-    mcp_v = _variant_counts(m["variants"])
+    mcp_v = _variant_counts(m["variants"], count_key="cases")
     assert dict(rest_v) == dict(expected)
     assert dict(widget_v) == dict(expected)
     assert dict(mcp_v) == dict(expected)
@@ -274,12 +277,19 @@ async def test_bottleneck_lists_agree(audit, mcp, log):
     rest = (await audit.get(f"/mining/bottlenecks/{log_id}"))["bottlenecks"]
     summary = (await audit.get(f"/mining/summary/{log_id}"))["bottlenecks"]
     w = (await widget(audit, log_id, "bottlenecks", {"limit": 20}))["items"]
-    m = (await mcp("get_bottlenecks", {"event_log_id": log_id, "top_n": 20}))["bottlenecks"]
+    m = [
+        {"activity": a["activity"], "avg_duration": a["avg_seconds"], "frequency": a["events"]}
+        for a in (await mcp("get_bottlenecks", {"event_log_id": log_id, "top_n": 20}))["activities"]
+    ]
 
     def key(items):
         return [(b["activity"], round(b["avg_duration"], 6), b["frequency"]) for b in items]
 
-    assert key(m) == key(rest)
+    # MCP rounds seconds to one decimal.
+    def key1(items):
+        return [(b["activity"], round(b["avg_duration"], 1), b["frequency"]) for b in items]
+
+    assert key1(m) == key1(rest)
     assert key(w) == key(rest)[: len(w)]
     # The summary embeds only rows flagged as bottlenecks; each must match REST.
     rest_by_act = {b["activity"]: b for b in rest}
@@ -360,7 +370,7 @@ async def test_tied_timestamps_keep_file_order_in_rest_mcp_and_maps(audit, mcp):
     case = await audit.get(f"/mining/cases/{log_id}/c5")
 
     assert dict(_variant_counts(rest["variants"])) == want
-    assert dict(_variant_counts(m["variants"])) == want
+    assert dict(_variant_counts(m["variants"], count_key="cases")) == want
     assert {(label[e["source"]], label[e["target"]]) for e in disc["edges"]} == {("A", "B"), ("B", "C")}
     assert {(e["source"], e["target"]) for e in pm["edges"]} == {("A", "B"), ("B", "C")}
     assert [e["activity"] for e in case["events"]] == ["A", "B", "C"]

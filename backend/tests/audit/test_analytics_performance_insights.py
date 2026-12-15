@@ -152,7 +152,6 @@ async def test_report_numbers_match_statistics(audit):
     assert body["event_log_name"] == "running-example.csv"
 
 
-@pytest.mark.xfail(strict=True, reason="A-214: report HTML inserts activity and log names without escaping")
 async def test_report_escapes_activity_names(audit):
     df, exp = perf.special_chars_log()
     lid = await audit.add_log(df, name="special.csv")
