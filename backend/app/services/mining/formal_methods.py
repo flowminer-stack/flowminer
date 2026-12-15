@@ -324,16 +324,23 @@ def get_log_skeleton(df: pd.DataFrame) -> dict:
         "activ_freq": activ_freq_out,
     }
 
-    def _convert(obj):
-        if isinstance(obj, dict):
-            return {str(k): _convert(v) for k, v in obj.items()}
-        if isinstance(obj, (set, frozenset)):
-            return [_convert(i) for i in sorted(str(x) for x in obj)]
-        if isinstance(obj, (tuple, list)):
-            return [_convert(i) for i in obj]
-        return obj
+    # JSON shape: every relation is a sorted list of [a, b] pairs (pm4py's
+    # tuples), and activ_freq maps each activity to a sorted list of
+    # per-case counts. Pairs used to be stringified tuples such as
+    # "('a', 'b')", which no client could split back into two names.
+    def _pairs(pairs: set) -> list[list[str]]:
+        return sorted([str(a), str(b)] for a, b in pairs)
 
-    return {"constraints": _convert(skeleton)}
+    constraints = {
+        key: _pairs(skeleton[key])
+        for key in ("equivalence", "always_after", "always_before",
+                    "never_together", "directly_follows")
+    }
+    constraints["activ_freq"] = {
+        str(act): sorted(int(n) for n in counts)
+        for act, counts in skeleton["activ_freq"].items()
+    }
+    return {"constraints": constraints}
 
 
 def get_declare(df: pd.DataFrame, support_threshold: float = 0.7) -> dict:

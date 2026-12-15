@@ -265,7 +265,6 @@ async def test_log_skeleton_direction_semantics(audit):
             assert trace.index("decide") < trace.index("pay compensation")
 
 
-@pytest.mark.xfail(strict=True, reason="A-114: log skeleton pairs come back as Python tuple strings, which the UI renders with 'undefined'")
 @pytest.mark.asyncio
 async def test_log_skeleton_pairs_are_json_arrays(audit):
     log_id = await audit.add_running_example()

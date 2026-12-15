@@ -65,7 +65,19 @@ export interface CaseCluster { cluster_id: number; case_count: number; avg_durat
 export interface ClusterResponse { clusters: CaseCluster[]; }
 
 // Log Skeleton
-export interface LogSkeletonResponse { constraints: Record<string, unknown>; }
+// Relations are [a, b] pairs (pm4py semantics): always_after [a, b] means b
+// occurs later whenever a occurs; always_before [a, b] means b occurred
+// earlier. activ_freq maps an activity to its per-case occurrence counts.
+export interface LogSkeletonResponse {
+  constraints: {
+    equivalence?: Array<[string, string]>;
+    always_after?: Array<[string, string]>;
+    always_before?: Array<[string, string]>;
+    never_together?: Array<[string, string]>;
+    directly_follows?: Array<[string, string]>;
+    activ_freq?: Record<string, number[]>;
+  };
+}
 
 // DECLARE
 export interface DeclareRule { template: string; activity_a: string; activity_b: string | null; support: number; confidence?: number | null; narrative?: string | null; }

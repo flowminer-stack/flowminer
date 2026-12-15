@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 
 
 class LogSkeletonResponse(BaseModel):
-    constraints: dict
+    constraints: dict = Field(
+        ...,
+        description=(
+            "pm4py log-skeleton relations. equivalence, always_after, always_before, "
+            "never_together and directly_follows are lists of [a, b] pairs. "
+            "always_after [a, b]: whenever a occurs, b occurs later. "
+            "always_before [a, b]: whenever a occurs, b occurred earlier. "
+            "activ_freq maps each activity to the per-case occurrence counts seen."
+        ),
+    )
 
 
 # --- DECLARE ---
