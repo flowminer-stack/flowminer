@@ -88,3 +88,44 @@ test-backend:
 # (vitest) needs a network install; tsc + the vite build are the offline gate.
 test-frontend:
 	cd frontend && npm test
+
+# ── Backend dependency lock ──────────────────────────────────────────
+# backend/requirements.txt names the direct dependencies with loose ranges.
+# backend/requirements.lock pins every package to one version with hashes,
+# and the Dockerfile and CI install only from it. Needs uv
+# (https://docs.astral.sh/uv/).
+#
+#   make lock-backend                  re-resolve after editing requirements.txt;
+#                                      pins that still satisfy it don't move
+#   make lock-backend upgrade=1        move every package to its newest allowed version
+#   make lock-backend package=fastapi  move one package
+#   make lock-check                    fail if the lock is stale, or if arm64
+#                                      would resolve differently from amd64
+#
+# The lock targets Python 3.11.10 on manylinux, the same as the base image in
+# backend/Dockerfile. Bump LOCK_PYTHON together with that image. maturin (the
+# build tool for backend/rust_accel) is fed in on stdin so it is locked too.
+LOCK_PYTHON ?= 3.11.10
+LOCK_FLAGS = --python-version $(LOCK_PYTHON) --generate-hashes --quiet \
+	--custom-compile-command "make lock-backend"
+
+.PHONY: lock-backend lock-check
+lock-backend:
+	cd backend && printf 'maturin\n' | uv pip compile requirements.txt - $(LOCK_FLAGS) \
+		--python-platform x86_64-manylinux_2_28 \
+		$(if $(upgrade),--upgrade,) $(if $(package),--upgrade-package $(package),) \
+		-o requirements.lock
+
+lock-check:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	cd backend; \
+	for plat in x86_64-manylinux_2_28 aarch64-manylinux_2_28; do \
+		cp requirements.lock "$$tmp/$$plat.lock"; \
+		printf 'maturin\n' | uv pip compile requirements.txt - $(LOCK_FLAGS) \
+			--python-platform $$plat -o "$$tmp/$$plat.lock" || exit 1; \
+		if ! diff -u requirements.lock "$$tmp/$$plat.lock"; then \
+			echo "requirements.lock is out of date for $$plat. Run 'make lock-backend' and commit it."; \
+			exit 1; \
+		fi; \
+	done; \
+	echo "requirements.lock is up to date for amd64 and arm64."

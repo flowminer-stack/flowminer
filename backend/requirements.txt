@@ -1,3 +1,14 @@
+# Direct dependencies, with the loosest ranges that are known to work.
+#
+# The Dockerfile and CI install requirements.lock instead. It pins every
+# package (direct and transitive) to an exact version with hashes. For a
+# local venv, use `pip install -r requirements.lock` too.
+#
+# After editing this file, run `make lock-backend` from the repo root and
+# commit both files. `make lock-backend upgrade=1` moves every package to the
+# newest version these ranges allow, `make lock-backend package=<name>` moves
+# one, and `make lock-check` fails when the lock is out of date.
+#
 fastapi
 uvicorn[standard]
 # PINNED below 2.1. SQLAlchemy 2.1 changed the default driver for bare
