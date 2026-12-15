@@ -38,7 +38,10 @@ RUN npm run build
 
 
 # ─── Stage 2: runtime ──────────────────────────────────────────────
-FROM nginx:1.27-alpine AS runtime
+# Exact version: nginx.conf uses `server ... resolve` in an upstream
+# block, which open-source nginx has only since 1.27.3. A floating
+# 1.27 tag could be satisfied by an older image cached on the build host.
+FROM nginx:1.27.5-alpine AS runtime
 
 # Drop the default nginx config and ship our own.
 RUN rm /etc/nginx/conf.d/default.conf
