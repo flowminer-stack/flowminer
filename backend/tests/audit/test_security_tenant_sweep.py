@@ -63,7 +63,6 @@ FINDINGS_MIXED: dict[str, str] = {
     "POST /api/v1/action-rules": "X-002: action rule in own project can read another tenant's log",
     "POST /api/v1/initiatives": "X-002: initiative in own project can measure another tenant's log",
     "POST /api/v1/tasks": "X-002: task in own project can point at another tenant's log",
-    "POST /api/v1/etl": "X-002: ETL pipeline stores another tenant's log as its source",
     "POST /api/v1/change-requests": "X-002: change request can target another tenant's dashboard",
 }
 

@@ -11,15 +11,18 @@ Supported step types:
     - deduplicate: {"type": "deduplicate", "columns": list[str]}  # drop duplicate rows by columns
     - sort: {"type": "sort", "column": str, "ascending": bool}
     - limit_rows: {"type": "limit_rows", "limit": int}
-    - join_table: {"type": "join_table", "right_source": str, "left_on": list[str],
-                   "right_on": list[str], "how": "left"|"inner"|"right"|"outer",
-                   "suffixes": [str, str]}
-                   # merge another table (header+line+status ERP joins) onto the
-                   # working DataFrame. ``right_source`` is a staging/file path.
+    - join_table: {"type": "join_table", "right_event_log_id": str (UUID),
+                   "left_on": list[str], "right_on": list[str],
+                   "how": "left"|"inner"|"right"|"outer", "suffixes": [str, str]}
+                   # merge another event log of the same project (header+line+
+                   # status ERP joins) onto the working DataFrame. The API checks
+                   # access to the log and loads it; this module never opens a
+                   # path or URL taken from a step.
 """
 
 import logging
-from pathlib import Path
+import uuid
+from collections.abc import Mapping
 
 import pandas as pd
 
@@ -30,27 +33,65 @@ logger = logging.getLogger(__name__)
 _VALID_JOIN_HOW = {"left", "inner", "right", "outer"}
 
 
-def _load_right_dataframe(file_path: str) -> pd.DataFrame:
-    """Load the right-hand DataFrame for a join step from a file path.
+def join_right_log_ids(steps: list[dict] | None, *, strict: bool = True) -> list[str]:
+    """The event log ids the pipeline's ``join_table`` steps read, in order.
 
-    Mirrors the loaders in log_builder/etl: supports CSV (with latin-1
-    fallback), Parquet, and Excel.
+    With ``strict`` (before a run), raises ValueError for a join step that
+    still names a ``right_source`` (paths and URLs are no longer accepted) or
+    has no ``right_event_log_id``. Without it (when a pipeline is saved), such
+    steps are skipped: they are inert and fail when the pipeline runs. A
+    ``right_event_log_id`` that is not a UUID raises either way.
     """
-    ext = Path(file_path).suffix.lower()
-    if ext == ".csv":
+    ids: list[str] = []
+    for i, step in enumerate(steps or []):
+        if not isinstance(step, dict) or step.get("type") != "join_table":
+            continue
+        if not strict and step.get("right_event_log_id") in (None, ""):
+            continue
+        if "right_source" in step and strict:
+            raise ValueError(
+                f"ETL step {i} (join_table): 'right_source' is no longer supported. "
+                "Pick the table to join as an event log of this project with "
+                "'right_event_log_id'."
+            )
+        raw = step.get("right_event_log_id")
         try:
-            return pd.read_csv(file_path, encoding="utf-8")
-        except UnicodeDecodeError:
-            return pd.read_csv(file_path, encoding="latin-1")
-    if ext == ".parquet":
-        return pd.read_parquet(file_path)
-    if ext in (".xlsx", ".xls"):
-        return pd.read_excel(file_path)
-    raise ValueError(f"Unsupported file type for join_table: {ext}")
+            log_id = str(uuid.UUID(str(raw)))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError(
+                f"ETL step {i} (join_table) needs 'right_event_log_id' (an event log id)"
+            ) from None
+        if log_id not in ids:
+            ids.append(log_id)
+    return ids
 
 
-def execute_pipeline(df: pd.DataFrame, steps: list[dict]) -> pd.DataFrame:
+def _right_table(step: dict, right_tables: Mapping[str, pd.DataFrame] | None) -> pd.DataFrame:
+    if "right_source" in step:
+        raise ValueError(
+            "'right_source' is no longer supported; use 'right_event_log_id'"
+        )
+    raw = step.get("right_event_log_id")
+    try:
+        key = str(uuid.UUID(str(raw)))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("join_table requires a 'right_event_log_id'") from None
+    table = (right_tables or {}).get(key)
+    if table is None:
+        raise ValueError(f"join_table event log {key} was not loaded")
+    return table
+
+
+def execute_pipeline(
+    df: pd.DataFrame,
+    steps: list[dict],
+    right_tables: Mapping[str, pd.DataFrame] | None = None,
+) -> pd.DataFrame:
     """Apply a sequence of transformation steps to a DataFrame.
+
+    ``right_tables`` maps each ``right_event_log_id`` named by a ``join_table``
+    step (see ``join_right_log_ids``) to that log's DataFrame. The caller loads
+    them after checking access.
 
     Returns a new DataFrame (does not modify the input).
     Raises ValueError on invalid step configuration.
@@ -103,7 +144,7 @@ def execute_pipeline(df: pd.DataFrame, steps: list[dict]) -> pd.DataFrame:
                 limit = step.get("limit", 10000)
                 result = result.head(limit)
             elif step_type == "join_table":
-                result = _join_table(result, step)
+                result = _join_table(result, step, _right_table(step, right_tables))
             else:
                 logger.warning(f"Unknown ETL step type '{step_type}' at index {i}, skipping")
         except Exception as e:
@@ -136,16 +177,16 @@ def _filter_rows(df: pd.DataFrame, step: dict) -> pd.DataFrame:
         raise ValueError(f"Unknown filter operator: {op}")
 
 
-def _join_table(df: pd.DataFrame, step: dict) -> pd.DataFrame:
-    """Merge another table onto the working DataFrame (header+line+status joins).
+def _join_table(df: pd.DataFrame, step: dict, right_df: pd.DataFrame) -> pd.DataFrame:
+    """Merge ``right_df`` onto the working DataFrame (header+line+status joins).
 
-    Loads the right-hand DataFrame from ``step['right_source']`` (a file/staging
-    path), validates that the join keys exist on both sides, and performs a
-    pandas merge. Raises ValueError with a clear message on any misconfiguration.
+    Does no I/O: the caller loads ``right_df`` (the ETL API from an event log
+    it checked access to, the log builder from a validated staging file).
+    Validates that the join keys exist on both sides and performs a pandas
+    merge. Raises ValueError with a clear message on any misconfiguration.
     """
-    right_source = step.get("right_source")
-    if not right_source:
-        raise ValueError("join_table requires a 'right_source' (path to the table to join)")
+    if not isinstance(right_df, pd.DataFrame):
+        raise ValueError("join_table needs the table to join")
 
     how = step.get("how", "left")
     if how not in _VALID_JOIN_HOW:
@@ -171,11 +212,6 @@ def _join_table(df: pd.DataFrame, step: dict) -> pd.DataFrame:
     if missing_left:
         raise ValueError(f"join_table left keys not found in source table: {missing_left}")
 
-    try:
-        right_df = _load_right_dataframe(right_source)
-    except FileNotFoundError as e:
-        raise ValueError(f"join_table right_source could not be loaded: {e}") from e
-
     missing_right = [c for c in right_on if c not in right_df.columns]
     if missing_right:
         raise ValueError(f"join_table right keys not found in joined table: {missing_right}")
@@ -196,7 +232,7 @@ def _join_table(df: pd.DataFrame, step: dict) -> pd.DataFrame:
     dup_count = right_df.duplicated(subset=right_on).sum()
     if dup_count:
         raise ValueError(
-            f"join_table right_source has {int(dup_count)} duplicate row(s) for join "
+            f"join_table: the joined table has {int(dup_count)} duplicate row(s) for join "
             f"key(s) {right_on}; a non-unique right key would multiply rows "
             "(many-to-many fan-out). Deduplicate or aggregate the joined table "
             "on its key first."

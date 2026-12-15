@@ -181,7 +181,6 @@ async def test_x030_jira_writeback_ssrf_echoes_body(internal):
 # ─── X-031: ETL join fetches URLs ────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-031: ETL join_table downloads any http(s) URL as a table")
 async def test_x031_etl_join_fetches_internal_url(internal):
     world = await get_world()
     port = internal.server_address[1]

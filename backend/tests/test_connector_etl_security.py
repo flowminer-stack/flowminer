@@ -306,6 +306,106 @@ def test_bigquery_credentials_must_be_key_contents():
             {"project_id": "p", "credentials_json": "/proc/self/environ", "query": "SELECT 1"})
 
 
+# ─── ETL joins ───────────────────────────────────────────────────────────────
+
+
+async def _raw_table_log(world, project_key: str = "outsider") -> str:
+    """A small table (one row per case) registered as an unmapped event log."""
+    from app.database import async_session
+    from app.models import EventLog
+    from app.models.event_log import EventLogStatus
+
+    pid = world.outsider_ids["project_id"] if project_key == "outsider" else world.ids["project_id"]
+    d = world.upload_dir / pid
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"orders-{uuid.uuid4().hex}.csv"
+    pd.DataFrame({"case_ref": [f"outsider-{i}" for i in range(1, 7)],
+                  "order_value": [100 * i for i in range(1, 7)]}).to_csv(path, index=False)
+    lid = uuid.uuid4()
+    async with async_session() as s:
+        s.add(EventLog(id=lid, project_id=uuid.UUID(pid), name="orders table",
+                       file_path=str(path), status=EventLogStatus.ready))
+        await s.commit()
+    return str(lid)
+
+
+async def test_etl_join_reads_another_log_of_the_project():
+    world = await get_world()
+    async with fresh_client(world) as c:
+        right = await _raw_table_log(world)
+        p = await c.post("/api/v1/etl", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "enrich",
+            "steps": [{"type": "join_table", "right_event_log_id": right,
+                       "left_on": ["case:concept:name"], "right_on": ["case_ref"], "how": "left"}]})
+        assert p.status_code == 201, p.text
+        prev = await c.post(f"/api/v1/etl/{p.json()['id']}/preview", headers=_h(world),
+                            params={"event_log_id": world.outsider_ids["event_log_id"]})
+    assert prev.status_code == 200, prev.text
+    assert "order_value" in prev.json()["columns"]
+    assert prev.json()["transformed_rows"] == prev.json()["original_rows"]
+
+
+async def test_etl_refuses_logs_from_other_tenants_and_projects():
+    world = await get_world()
+    async with fresh_client(world) as c:
+        base = {"project_id": world.outsider_ids["project_id"], "name": "x"}
+        # Another tenant's log as the join table or the source: same 404 as a missing log.
+        r1 = await c.post("/api/v1/etl", headers=_h(world), json={**base, "steps": [
+            {"type": "join_table", "right_event_log_id": world.ids["event_log_id"],
+             "left_on": ["case:concept:name"]}]})
+        r2 = await c.post("/api/v1/etl", headers=_h(world), json={
+            **base, "source_event_log_id": world.ids["event_log_id"]})
+        # A log the caller can read, but from another of their projects.
+        other = await c.post("/api/v1/projects", headers=_h(world), json={"name": "second"})
+        assert other.status_code in (200, 201), other.text
+        r3 = await c.post("/api/v1/etl", headers=_h(world), json={
+            "project_id": other.json()["id"], "name": "x",
+            "source_event_log_id": world.outsider_ids["event_log_id"]})
+        r5 = await c.post("/api/v1/etl", headers=_h(world), json={
+            "project_id": other.json()["id"], "name": "x", "steps": [
+                {"type": "join_table", "right_event_log_id": world.outsider_ids["event_log_id"],
+                 "left_on": ["case:concept:name"]}]})
+        r4 = await c.post("/api/v1/etl", headers=_h(world), json={**base, "steps": [
+            {"type": "join_table", "right_event_log_id": "not-a-uuid", "left_on": ["k"]}]})
+    assert r1.status_code == 404, r1.text
+    assert r2.status_code == 404, r2.text
+    assert r3.status_code == 422, r3.text
+    assert r4.status_code == 422, r4.text
+    assert r5.status_code == 422, r5.text
+
+
+async def test_etl_update_checks_join_logs():
+    world = await get_world()
+    async with fresh_client(world) as c:
+        p = await c.post("/api/v1/etl", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "x", "steps": []})
+        u = await c.put(f"/api/v1/etl/{p.json()['id']}", headers=_h(world), json={"steps": [
+            {"type": "join_table", "right_event_log_id": world.ids["event_log_id"],
+             "left_on": ["case:concept:name"]}]})
+    assert u.status_code == 404, u.text
+
+
+async def test_etl_legacy_right_source_never_reaches_pandas(internal, tmp_path, monkeypatch):
+    import app.services.etl_executor as ex
+
+    def boom(*a, **k):
+        raise AssertionError("pandas reader called with a step value")
+
+    for name in ("read_csv", "read_parquet", "read_excel"):
+        monkeypatch.setattr(ex.pd, name, boom)
+    world = await get_world()
+    port = internal.server_address[1]
+    async with fresh_client(world) as c:
+        p = await c.post("/api/v1/etl", headers=_h(world), json={
+            "project_id": world.outsider_ids["project_id"], "name": "legacy",
+            "steps": [{"type": "join_table", "right_source": f"http://127.0.0.1:{port}/x.csv",
+                       "left_on": ["case:concept:name"]}]})
+        run = await c.post(f"/api/v1/etl/{p.json()['id']}/execute", headers=_h(world),
+                           params={"event_log_id": world.outsider_ids["event_log_id"]})
+    assert run.status_code == 422 and "right_event_log_id" in run.text
+    assert internal.hits == []
+
+
 # ─── Write-back and schema bodies ────────────────────────────────────────────
 
 
