@@ -1,0 +1,12 @@
+{
+  "name": "flowminer-stability-e2e",
+  "private": true,
+  "description": "Browser smoke test run by CI against a docker compose stack. See e2e_smoke.mjs.",
+  "type": "module",
+  "scripts": {
+    "smoke": "node e2e_smoke.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}
