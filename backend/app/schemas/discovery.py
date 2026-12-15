@@ -300,7 +300,8 @@ class TimelineResponse(BaseModel):
     events: list[TimelineEvent]
     start_time: str
     end_time: str
-    total_events: int
+    total_events: int = Field(..., description="Events in the log (after filters)")
+    truncated: bool = Field(default=False, description="True when events holds only the first part of the log")
 
 
 # --- Dotted Chart ---
@@ -318,8 +319,14 @@ class DottedChartResponse(BaseModel):
     events: list[DottedChartEvent]
     activities: list[str]
     resources: list[str]
-    case_count: int
+    case_count: int = Field(..., description="Cases in the log (after filters)")
     time_range: dict  # {start: str, end: str}
+    total_events: int | None = Field(default=None, description="Events in the log (after filters)")
+    shown_cases: int | None = Field(default=None, description="Cases whose events are in events")
+    truncated: bool = Field(
+        default=False,
+        description="True when events is a sample: whole cases spread over the log, capped at 10,000 events",
+    )
 
 
 # --- Social Network ---

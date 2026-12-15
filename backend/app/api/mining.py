@@ -1891,17 +1891,21 @@ import io
 import csv
 
 
-@router.get("/export/{event_log_id}/csv")
-async def export_csv(
-    event_log_id: UUID,
-    analysis: str = Query(description="Analysis type: variants, bottlenecks, cases, statistics, features"),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    """Export analysis results as CSV."""
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+# Analyses both export formats accept (A-216: one list for CSV and Excel).
+EXPORT_ANALYSES = ("variants", "bottlenecks", "cases", "statistics", "features", "insights")
 
-    rows: list[dict] = []
+
+def _export_cell(value):
+    """A flat cell value. Variant paths become "A → B → C" (A-212); other
+    lists and dicts become JSON instead of being dropped."""
+    if isinstance(value, list) and all(not isinstance(v, (dict, list)) for v in value):
+        return " → ".join(str(v) for v in value)
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, default=str, ensure_ascii=False)
+    return value
+
+
+async def _export_rows(analysis: str, df: pd.DataFrame) -> list[dict]:
     if analysis == "variants":
         result = await _run_in_thread(mining_engine.run_variant_analysis, df)
         rows = result.get("variants", [])
@@ -1916,22 +1920,42 @@ async def export_csv(
         # Flatten the stats dict into rows
         rows = [{"metric": k, "value": v} for k, v in result.items() if not isinstance(v, (dict, list))]
     elif analysis == "features":
-        result = await _run_in_thread(mining_engine.extract_features, df)
+        # get_features is the engine's feature table (A-213 called a method
+        # that doesn't exist, so this export returned 500).
+        result = await _run_in_thread(mining_engine.get_features, df)
         rows = result.get("rows", [])
     elif analysis == "insights":
         result = await _run_in_thread(mining_engine.generate_insights, df)
         rows = result.get("insights", [])
     else:
-        raise HTTPException(status_code=400, detail=f"Unknown analysis type: {analysis}")
-
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown analysis type: {analysis}. Use one of: {', '.join(EXPORT_ANALYSES)}",
+        )
     if not rows:
         raise HTTPException(status_code=404, detail="No data to export")
+    return [{k: _export_cell(v) for k, v in row.items()} for row in rows]
 
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=rows[0].keys(), extrasaction='ignore')
-    writer.writeheader()
+
+@router.get("/export/{event_log_id}/csv")
+async def export_csv(
+    event_log_id: UUID,
+    analysis: str = Query(description="Analysis type: " + ", ".join(EXPORT_ANALYSES)),
+    filters: ProcessFilter | None = Depends(process_filter_query),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Export analysis results as CSV. With ``filters``, only the matching cases."""
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    rows = await _export_rows(analysis, df)
+
+    fieldnames: list[str] = []
     for row in rows:
-        writer.writerow({k: v for k, v in row.items() if not isinstance(v, (dict, list))})
+        fieldnames.extend(k for k in row if k not in fieldnames)
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(rows)
 
     buf.seek(0)
     return StreamingResponse(
@@ -1944,40 +1968,18 @@ async def export_csv(
 @router.get("/export/{event_log_id}/excel")
 async def export_excel(
     event_log_id: UUID,
-    analysis: str = Query(description="Analysis type: variants, bottlenecks, cases, features"),
+    analysis: str = Query(description="Analysis type: " + ", ".join(EXPORT_ANALYSES)),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Export analysis results as Excel (.xlsx)."""
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    rows: list[dict] = []
-    if analysis == "variants":
-        result = await _run_in_thread(mining_engine.run_variant_analysis, df)
-        rows = result.get("variants", [])
-    elif analysis == "bottlenecks":
-        result = await _run_in_thread(mining_engine.run_bottleneck_analysis, df)
-        rows = result.get("bottlenecks", [])
-    elif analysis == "cases":
-        result = await _run_in_thread(mining_engine.get_cases, df, limit=10000)
-        rows = result.get("cases", [])
-    elif analysis == "features":
-        result = await _run_in_thread(mining_engine.extract_features, df)
-        rows = result.get("rows", [])
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown analysis type: {analysis}")
-
-    if not rows:
-        raise HTTPException(status_code=404, detail="No data to export")
+    """Export analysis results as Excel (.xlsx). With ``filters``, only the matching cases."""
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    rows = await _export_rows(analysis, df)
 
     export_df = pd.DataFrame(rows)
-    # Drop complex columns
-    for col in export_df.columns:
-        if export_df[col].apply(lambda x: isinstance(x, (dict, list))).any():
-            export_df[col] = export_df[col].astype(str)
-
     buf = io.BytesIO()
-    export_df.to_excel(buf, index=False, engine="openpyxl")
+    await _run_in_thread(export_df.to_excel, buf, index=False, engine="openpyxl")
     buf.seek(0)
 
     return StreamingResponse(

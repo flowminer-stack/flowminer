@@ -256,3 +256,64 @@ async def test_analysis_filtered_to_zero_cases_says_so(audit, drift_pair):
     r = await audit.raw("GET", f"/mining/statistics/{full}", filters=json.dumps({"activities_include": ["nope"]}))
     assert r.status_code == 422
     assert r.json()["detail"].startswith("No cases match the active filters")
+
+
+@pytest.mark.asyncio
+async def test_csv_export_follows_the_filter(audit, drift_pair):
+    full, _ = drift_pair
+    r = await audit.raw("GET", f"/mining/export/{full}/csv", analysis="cases",
+                        filters=json.dumps({"activities_include": ["X"]}))
+    assert r.status_code == 200
+    assert r.text.count("\n") - 1 == 120
+
+
+# ─── Exports, truncation and node ids (A-209, A-216, A-107) ──────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("analysis", ["statistics", "insights", "features", "variants"])
+async def test_excel_export_takes_the_same_analyses_as_csv(audit, analysis):
+    lid = await audit.add_running_example()
+    for fmt in ("csv", "excel"):
+        r = await audit.raw("GET", f"/mining/export/{lid}/{fmt}", analysis=analysis)
+        assert r.status_code == 200, (fmt, r.text[:200])
+
+
+@pytest.mark.asyncio
+async def test_truncated_views_span_the_whole_log(audit):
+    from tests.audit.ground_truth import performance as perf
+
+    df, exp = perf.many_cases_log(2600)  # 10,400 events
+    lid = await audit.add_log(df, name="big.csv")
+    first, last = pd.to_datetime(df["timestamp"], utc=True).min(), pd.to_datetime(df["timestamp"], utc=True).max()
+    span = last - first
+
+    dots = await audit.get(f"/mining/dotted-chart/{lid}")
+    assert dots["truncated"] and dots["total_events"] == exp["n_events"] and len(dots["events"]) <= 10_000
+    shown = pd.to_datetime([e["timestamp"] for e in dots["events"]], utc=True)
+    assert shown.max() - shown.min() > 0.9 * span  # a spread sample, not the first 10,000 events
+
+    spec = await audit.get(f"/mining/performance-spectrum/{lid}")
+    assert spec["truncated"] and spec["total_cases"] == exp["n_cases"] and len(spec["cases"]) == 100
+    starts = pd.to_datetime([c["events"][0]["timestamp"] for c in spec["cases"]], utc=True)
+    assert starts.max() - starts.min() > 0.9 * span
+
+    tl = await audit.get(f"/mining/timeline/{lid}")
+    assert tl["truncated"] and tl["total_events"] == exp["n_events"]
+
+
+@pytest.mark.asyncio
+async def test_edge_stats_accept_names_and_map_ids_without_merging_case_variants(audit):
+    from app.services.discovery import _sanitize_id
+
+    rows = []
+    for i in range(3):
+        for j, act in enumerate(["Start", "Approve", "approve", "End"]):
+            rows.append({"case": f"c{i}", "activity": act, "resource": "r1",
+                         "timestamp": f"2024-01-0{i + 1}T0{j + 1}:00:00Z"})
+    lid = await audit.add_log(pd.DataFrame(rows), name="ids.csv")
+    by_name = await audit.get(f"/mining/edges/{lid}", source="Start", target="Approve")
+    by_id = await audit.get(f"/mining/edges/{lid}", source=_sanitize_id("Start"), target=_sanitize_id("Approve"))
+    assert by_name["frequency"] == by_id["frequency"] == 3
+    missing = await audit.get(f"/mining/edges/{lid}", source="Start", target="approve")
+    assert missing["frequency"] == 0 or missing.get("is_eventually_follows")

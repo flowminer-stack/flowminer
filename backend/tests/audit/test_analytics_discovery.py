@@ -118,7 +118,6 @@ async def test_dfg_non_ascii_labels_round_trip(audit):
     assert sorted(n["label"] for n in body["nodes"]) == sorted(exp["activities"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-107: node ids collide for names that differ only by case, space, '_' or '/'")
 @pytest.mark.asyncio
 async def test_dfg_node_ids_are_unique(audit):
     rows = []

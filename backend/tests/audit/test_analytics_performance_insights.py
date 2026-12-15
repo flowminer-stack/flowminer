@@ -189,7 +189,6 @@ async def test_csv_export_cases_and_statistics_match_rest(audit):
     assert r.status_code == 400
 
 
-@pytest.mark.xfail(strict=True, reason="A-212: CSV export of variants writes an empty 'activities' column")
 async def test_csv_export_variants_includes_the_path(audit):
     lid = await audit.add_running_example()
     r = await audit.raw("GET", f"/mining/export/{lid}/csv", analysis="variants")
@@ -198,8 +197,6 @@ async def test_csv_export_variants_includes_the_path(audit):
     assert all("register request" in row["activities"] for row in rows)
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError,
-                   reason="A-213: export with analysis=features calls a missing engine method (500)")
 async def test_export_features(audit):
     lid = await audit.add_running_example()
     r = await audit.raw("GET", f"/mining/export/{lid}/csv", analysis="features")
