@@ -13,6 +13,9 @@ import { ProductTour } from '@/components/Onboarding/ProductTour';
 import FloatingAIChat from '@/components/AI/FloatingAIChat';
 import AnalysisPalette from '@/components/ProcessMap/AnalysisPalette';
 import ConfirmDialogHost from '@/components/common/ConfirmDialog';
+// Dev-only API mock. It installs nothing unless the dev server runs with
+// VITE_OVERVIEW_MOCK=1, and production builds drop it.
+import '@/dev/overviewMock';
 
 const notificationIcons = {
   success: CheckCircle,
