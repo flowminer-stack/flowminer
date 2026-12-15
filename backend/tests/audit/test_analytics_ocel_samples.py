@@ -155,7 +155,6 @@ async def test_ocdfg_edges_match_flattened_map(audit, ocel_upload_dir):
         assert oc_edges == flat_edges, ot
 
 
-@pytest.mark.xfail(strict=True, reason="A-401: temporal summary counts distinct timestamps, not events")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 async def test_temporal_summary_totals_equal_event_count(audit, ocel_upload_dir, path):
@@ -166,7 +165,6 @@ async def test_temporal_summary_totals_equal_event_count(audit, ocel_upload_dir,
     assert sum(b["count"] for b in body["events_by_day"]) == up["event_count"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-402: temporal activity timeline counts event-object links, not events")
 @pytest.mark.asyncio
 async def test_temporal_activity_counts_match_events(audit, ocel_upload_dir):
     up = await upload_ocel(audit, ORDERS)

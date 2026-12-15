@@ -235,7 +235,6 @@ async def test_narrate_and_explain_without_llm_fail_cleanly(planted):
 # ─── Wrong results ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-401: temporal summary counts distinct timestamps, not events")
 @pytest.mark.asyncio
 async def test_temporal_summary_counts_every_event(planted):
     audit, oid, _ = planted
@@ -247,7 +246,6 @@ async def test_temporal_summary_counts_every_event(planted):
     assert by_day["2024-01-01"] == 4  # e1, e2, e3, e4
 
 
-@pytest.mark.xfail(strict=True, reason="A-402: temporal activity timeline counts event-object links, not events")
 @pytest.mark.asyncio
 async def test_temporal_activity_timeline_counts_events(planted):
     audit, oid, _ = planted

@@ -1375,11 +1375,9 @@ async def get_temporal_summary(
 ):
     """
     Compute a temporal summary of the OCEL: events by hour of day, events by
-    calendar date, and per-activity first/last seen + event count.
+    calendar date (both UTC), and per-activity first/last seen + event count.
+    Every count is a number of events (rows of ``ocel.events``).
     """
-    import pm4py
-    from collections import Counter, defaultdict
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "temporal_summary")
@@ -1387,112 +1385,58 @@ async def get_temporal_summary(
         return OCELTemporalResponse(**cached)
 
     ocel = _get_ocel_or_404(ocel_id)
-
-    try:
-        temporal = pm4py.ocel_temporal_summary(ocel)
-    except Exception as e:
-        logger.error("ocel_temporal_summary failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Temporal summary failed: {e}",
-        )
-
-    if temporal is None or temporal.empty:
-        empty = OCELTemporalResponse(
-            events_by_hour=[],
-            events_by_day=[],
-            activity_timeline=[],
-        )
-        _ocel_cache_set(ocel_id, "temporal_summary", empty.model_dump())
-        return empty
-
-    # Find timestamp and activity columns
-    ts_col = next(
-        (c for c in temporal.columns if "time" in c.lower() or "timestamp" in c.lower()),
-        None,
-    )
-    act_col = next(
-        (c for c in temporal.columns if "activity" in c.lower() or c == "ocel:activity"),
-        None,
-    )
-
-    if ts_col is None:
-        empty = OCELTemporalResponse(
-            events_by_hour=[],
-            events_by_day=[],
-            activity_timeline=[],
-        )
-        _ocel_cache_set(ocel_id, "temporal_summary", empty.model_dump())
-        return empty
-
-    import pandas as pd
-
-    temporal[ts_col] = pd.to_datetime(temporal[ts_col], errors="coerce", utc=True)
-    temporal = temporal.dropna(subset=[ts_col])
-
-    # Events by hour
-    hour_counter: Counter = Counter()
-    for ts in temporal[ts_col]:
-        hour_counter[ts.hour] += 1
-
-    events_by_hour = [
-        TemporalHourBucket(hour=h, count=hour_counter.get(h, 0))
-        for h in range(24)
-    ]
-
-    # Events by day
-    day_counter: Counter = Counter()
-    for ts in temporal[ts_col]:
-        day_counter[ts.date().isoformat()] += 1
-
-    events_by_day = [
-        TemporalDayBucket(date=d, count=c)
-        for d, c in sorted(day_counter.items())
-    ]
-
-    # Activity timeline
-    activity_timeline: list[ActivityTimeline] = []
-    if act_col:
-        act_first: dict[str, object] = {}
-        act_last: dict[str, object] = {}
-        act_count: Counter = Counter()
-        for _, row in temporal.iterrows():
-            raw_act = row[act_col]
-            ts = row[ts_col]
-            # OCEL activity column may contain a list of activities per event
-            if isinstance(raw_act, (list, set, tuple)):
-                activities = [str(a) for a in raw_act]
-            elif isinstance(raw_act, str) and raw_act.startswith('['):
-                # String repr of list — shouldn't happen but guard against it
-                activities = [raw_act]
-            else:
-                activities = [str(raw_act)]
-            for act in activities:
-                act_count[act] += 1
-                if act not in act_first or ts < act_first[act]:
-                    act_first[act] = ts
-                if act not in act_last or ts > act_last[act]:
-                    act_last[act] = ts
-
-        for act in sorted(act_count.keys()):
-            first = act_first.get(act)
-            last = act_last.get(act)
-            activity_timeline.append(
-                ActivityTimeline(
-                    activity=act,
-                    first_seen=first.isoformat() if hasattr(first, "isoformat") else str(first),
-                    last_seen=last.isoformat() if hasattr(last, "isoformat") else str(last),
-                    event_count=act_count[act],
-                )
-            )
-
-    response = OCELTemporalResponse(
-        events_by_hour=events_by_hour,
-        events_by_day=events_by_day,
-        activity_timeline=activity_timeline,
-    )
+    response = OCELTemporalResponse(**_compute_temporal_summary(ocel))
     _ocel_cache_set(ocel_id, "temporal_summary", response.model_dump())
     return response
+
+
+def _compute_temporal_summary(ocel) -> dict:
+    """Count events per UTC hour, per UTC day and per activity.
+
+    Reads ``ocel.events`` directly: one row per event. pm4py's
+    ``ocel_temporal_summary`` has one row per distinct timestamp (so events
+    that share a timestamp collapse into one), and its activity column lists
+    one entry per event-object link, so neither count is an event count.
+    """
+    import pandas as pd
+
+    events = ocel.events
+    ts_col = "ocel:timestamp" if "ocel:timestamp" in events.columns else next(
+        (c for c in events.columns if "time" in str(c).lower()), None
+    )
+    act_col = "ocel:activity" if "ocel:activity" in events.columns else next(
+        (c for c in events.columns if "activity" in str(c).lower()), None
+    )
+    if ts_col is None or events.empty:
+        return {"events_by_hour": [], "events_by_day": [], "activity_timeline": []}
+
+    frame = pd.DataFrame({
+        "ts": pd.to_datetime(events[ts_col], errors="coerce", utc=True),
+        "act": events[act_col].astype(str) if act_col else "",
+    }).dropna(subset=["ts"])
+
+    by_hour = frame["ts"].dt.hour.value_counts()
+    events_by_hour = [{"hour": h, "count": int(by_hour.get(h, 0))} for h in range(24)]
+
+    by_day = frame["ts"].dt.strftime("%Y-%m-%d").value_counts().sort_index()
+    events_by_day = [{"date": d, "count": int(c)} for d, c in by_day.items()]
+
+    activity_timeline: list[dict] = []
+    if act_col:
+        grouped = frame.groupby("act")["ts"].agg(["min", "max", "size"])
+        for act, row in grouped.sort_index().iterrows():
+            activity_timeline.append({
+                "activity": str(act),
+                "first_seen": row["min"].isoformat(),
+                "last_seen": row["max"].isoformat(),
+                "event_count": int(row["size"]),
+            })
+
+    return {
+        "events_by_hour": events_by_hour,
+        "events_by_day": events_by_day,
+        "activity_timeline": activity_timeline,
+    }
 
 
 # ---------------------------------------------------------------------------
