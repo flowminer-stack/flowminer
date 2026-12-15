@@ -146,7 +146,8 @@ export default function DashboardViewPage() {
   }, [refreshInterval]);
 
   // Collaboration: presence, and a reload when a peer saves a change.
-  const { viewers, connected, broadcast, subscribe } = useDashboardCollab(dashboardId);
+  const { viewers, connected, reconnecting, broadcast, subscribe } =
+    useDashboardCollab(dashboardId);
   useEffect(
     () =>
       subscribe((msg) => {
@@ -369,6 +370,15 @@ export default function DashboardViewPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {reconnecting && (
+            <span
+              className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-fg-muted"
+              title="Changes from other viewers will appear once the connection is back."
+              role="status"
+            >
+              Live updates paused
+            </span>
+          )}
           {connected && viewers.length > 1 && (
             <div className="flex -space-x-1.5" title={`${viewers.length} people viewing`}>
               {viewers.slice(0, 5).map((email, i) => {
