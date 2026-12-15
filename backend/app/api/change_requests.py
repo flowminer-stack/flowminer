@@ -14,9 +14,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import assert_project_access, get_current_active_user, get_owned_project
+from app.api.deps import (
+    assert_dashboard_access,
+    assert_event_log_in_project,
+    assert_project_access,
+    get_current_active_user,
+    get_owned_project,
+)
 from app.database import get_db
-from app.models import ChangeRequest, Project, User
+from app.models import ChangeRequest, Dashboard, GovernanceEntry, Project, User
 
 router = APIRouter()
 
@@ -39,6 +45,42 @@ class ChangeRequestUpdate(BaseModel):
     after_payload: dict | None = None
     status: str | None = None
     rejection_reason: str | None = None
+
+
+# Entity types the UI offers. A "process_model" is a free label with no row
+# behind it; every other type names a row that must sit in the request's
+# project and be visible to the caller (X-002).
+ENTITY_TYPES = ("dashboard", "event_log", "governance_entry", "process_model")
+
+
+def _parse_uuid(value: str, what: str) -> UUID:
+    try:
+        return UUID(str(value))
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"{what} not found")
+
+
+async def _assert_entity_in_project(
+    entity_type: str, entity_id: str, project_id: UUID, db: AsyncSession, user: User
+) -> None:
+    if entity_type not in ENTITY_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported entity_type '{entity_type}'. Use one of: {', '.join(ENTITY_TYPES)}",
+        )
+    if entity_type == "event_log":
+        await assert_event_log_in_project(_parse_uuid(entity_id, "Event log"), project_id, db, user)
+    elif entity_type == "dashboard":
+        dashboard = await db.get(Dashboard, _parse_uuid(entity_id, "Dashboard"))
+        if dashboard is None:
+            raise HTTPException(status_code=404, detail="Dashboard not found")
+        await assert_dashboard_access(dashboard, db, user)
+        if dashboard.project_id != project_id:
+            raise HTTPException(status_code=400, detail="The dashboard belongs to a different project")
+    elif entity_type == "governance_entry":
+        entry = await db.get(GovernanceEntry, _parse_uuid(entity_id, "Governance entry"))
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Governance entry not found")
 
 
 def _to_dict(cr: ChangeRequest) -> dict:
@@ -85,6 +127,7 @@ async def create_change_request(
     current_user: User = Depends(get_current_active_user),
 ):
     await assert_project_access(body.project_id, db, current_user)
+    await _assert_entity_in_project(body.entity_type, body.entity_id, body.project_id, db, current_user)
     cr = ChangeRequest(
         project_id=body.project_id,
         entity_type=body.entity_type,

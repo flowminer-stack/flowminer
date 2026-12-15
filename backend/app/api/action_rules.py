@@ -9,9 +9,9 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user, assert_project_access
+from app.api.deps import assert_event_log_in_project, assert_project_access, get_current_active_user
 from app.database import get_db
-from app.models import EventLog, User
+from app.models import User
 from app.models.action_rule import ActionRule, ActionRuleExecution
 from app.services.action_engine import dispatch_action, evaluate_rule
 from app.services.mining_engine import mining_engine
@@ -81,6 +81,8 @@ async def create_rule(
     current_user: User = Depends(get_current_active_user),
 ):
     await assert_project_access(body.project_id, db, current_user)
+    if body.event_log_id is not None:
+        await assert_event_log_in_project(body.event_log_id, body.project_id, db, current_user)
     rule = ActionRule(
         project_id=body.project_id,
         event_log_id=body.event_log_id,
@@ -148,9 +150,10 @@ async def evaluate_rule_endpoint(
     if not rule.event_log_id:
         raise HTTPException(status_code=400, detail="Rule has no linked event log")
 
-    el_result = await db.execute(select(EventLog).where(EventLog.id == rule.event_log_id))
-    event_log = el_result.scalar_one_or_none()
-    if not event_log or not event_log.file_path or not os.path.exists(event_log.file_path):
+    # Re-check the stored log: rules saved before create validated it may
+    # still point at another tenant's log.
+    event_log = await assert_event_log_in_project(rule.event_log_id, rule.project_id, db, current_user)
+    if not event_log.file_path or not os.path.exists(event_log.file_path):
         raise HTTPException(status_code=404, detail="Event log not found")
 
     df = mining_engine.load_event_log(

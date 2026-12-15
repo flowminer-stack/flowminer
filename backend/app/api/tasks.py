@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import assert_project_access, get_current_active_user
+from app.api.deps import assert_event_log_in_project, assert_project_access, get_current_active_user
 from app.database import get_db
 from app.models.project import Project
 from app.models.task import TASK_PRIORITIES, TASK_STATUSES, Task
@@ -183,6 +183,17 @@ async def create_task(
     """Create a new task. The caller must have access to the project."""
     await assert_project_access(body.project_id, db, current_user)
     _validate_priority(body.priority)
+    # Every id in the body must live in the task's own project (X-002).
+    if body.event_log_id is not None:
+        await assert_event_log_in_project(body.event_log_id, body.project_id, db, current_user)
+    if body.source_rule_id is not None:
+        from app.models.action_rule import ActionRule
+
+        rule = await db.get(ActionRule, body.source_rule_id)
+        if rule is None or rule.project_id != body.project_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Action rule not found"
+            )
 
     task = Task(
         project_id=body.project_id,
