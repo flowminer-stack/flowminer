@@ -192,17 +192,24 @@ def get_org_roles(df: pd.DataFrame) -> dict:
             case_id_key=CASE_COL,
         )
     except Exception:
+        logger.warning("Organizational role discovery failed", exc_info=True)
         return {"roles": []}
 
     roles = []
     for item in roles_raw:
-        # pm4py returns list of (set_of_activities, set_of_resources)
-        if isinstance(item, (tuple, list)) and len(item) == 2:
+        # pm4py 2.7 returns Role objects (activities, originator_importance);
+        # older releases returned (activities, resources) pairs. Reading only
+        # the pairs dropped every role (A-302).
+        if hasattr(item, "activities") and hasattr(item, "originator_importance"):
+            acts, res = item.activities, item.originator_importance
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
             acts, res = item
-            roles.append({
-                "activities": sorted(str(a) for a in acts),
-                "resources": sorted(str(r) for r in res),
-            })
+        else:
+            continue
+        roles.append({
+            "activities": sorted(str(a) for a in acts),
+            "resources": sorted(str(r) for r in res),
+        })
 
     return {"roles": roles}
 
@@ -261,55 +268,48 @@ def check_four_eyes(df: pd.DataFrame, activity1: str, activity2: str
     Find cases that violate the four-eyes principle: cases where the same
     resource performs both activity1 and activity2.
 
+    Each case's resources for the two activities are intersected directly.
+    ``pm4py.filter_four_eyes_principle`` is not used: with its default
+    ``keep_violations=False`` it returns the compliant cases, which this
+    function used to report as the violations (A-301). When both names are
+    the same activity, a violation is one resource doing it twice in a case.
+
     Returns:
         dict with keys: violations (list of {case_id, resource}),
         total_cases (int), violating_cases (int)
     """
-    import pm4py
-
-    if RESOURCE_COL not in df.columns:
-        total_cases = int(df[CASE_COL].nunique())
-        return {
-            "violations": [],
-            "total_cases": total_cases,
-            "violating_cases": 0,
-        }
-
     total_cases = int(df[CASE_COL].nunique())
+    empty = {"violations": [], "total_cases": total_cases, "violating_cases": 0}
+    if RESOURCE_COL not in df.columns:
+        return empty
 
-    try:
-        filtered = pm4py.filter_four_eyes_principle(
-            df,
-            activity1,
-            activity2,
-            activity_key=ACTIVITY_COL,
-            resource_key=RESOURCE_COL,
-            case_id_key=CASE_COL,
+    events = df.loc[
+        df[ACTIVITY_COL].isin([activity1, activity2]) & df[RESOURCE_COL].notna(),
+        [CASE_COL, ACTIVITY_COL, RESOURCE_COL],
+    ]
+    if events.empty:
+        return empty
+    events = events.assign(
+        **{CASE_COL: events[CASE_COL].astype(str), RESOURCE_COL: events[RESOURCE_COL].astype(str)}
+    )
+
+    if activity1 == activity2:
+        counts = events.groupby([CASE_COL, RESOURCE_COL], sort=True).size()
+        both = counts[counts > 1].reset_index()[[CASE_COL, RESOURCE_COL]]
+    else:
+        pairs = events[[CASE_COL, RESOURCE_COL]]
+        first = pairs[events[ACTIVITY_COL] == activity1].drop_duplicates()
+        second = pairs[events[ACTIVITY_COL] == activity2].drop_duplicates()
+        both = first.merge(second, on=[CASE_COL, RESOURCE_COL]).sort_values(
+            [CASE_COL, RESOURCE_COL], kind="stable"
         )
-    except Exception:
-        return {
-            "violations": [],
-            "total_cases": total_cases,
-            "violating_cases": 0,
-        }
 
-    violations = []
-    if not filtered.empty:
-        for case_id, group in filtered.groupby(CASE_COL, sort=False):
-            # Collect resources that appear in both activities for this case
-            res_a = set(
-                group[group[ACTIVITY_COL] == activity1][RESOURCE_COL]
-                .dropna().astype(str)
-            )
-            res_b = set(
-                group[group[ACTIVITY_COL] == activity2][RESOURCE_COL]
-                .dropna().astype(str)
-            )
-            for res in res_a & res_b:
-                violations.append({"case_id": str(case_id), "resource": res})
-
+    violations = [
+        {"case_id": case_id, "resource": resource}
+        for case_id, resource in zip(both[CASE_COL], both[RESOURCE_COL])
+    ]
     return {
         "violations": violations,
         "total_cases": total_cases,
-        "violating_cases": int(filtered[CASE_COL].nunique()) if not filtered.empty else 0,
+        "violating_cases": int(both[CASE_COL].nunique()),
     }

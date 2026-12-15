@@ -19,6 +19,7 @@ export default function FourEyes({ eventLogId }: Props) {
     return acts.length >= 2 ? acts[1] : '';
   });
   const [result, setResult] = useState<FourEyesResponse | null>(null);
+  const [checkedPair, setCheckedPair] = useState<[string, string]>(['', '']);
   const [loading, setLoading] = useState(!cachedLog);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +53,10 @@ export default function FourEyes({ eventLogId }: Props) {
     setError(null);
     setResult(null);
     miningApi.checkFourEyes(eventLogId, act1, act2)
-      .then(setResult)
+      .then((r) => {
+        setCheckedPair([act1, act2]);
+        setResult(r);
+      })
       .catch(() => setError('Failed to check four-eyes constraint'))
       .finally(() => setChecking(false));
   };
@@ -133,8 +137,9 @@ export default function FourEyes({ eventLogId }: Props) {
             ))}
           </div>
 
-          {/* Violations table */}
-          {result.violations.length > 0 ? (
+          {/* Violations table. The count drives the verdict, so the card can
+              never say "no violations" next to a non-zero rate. */}
+          {result.violating_cases > 0 ? (
             <div>
               <p className="mb-2 text-[11px] text-fg-faint">Cases where the same resource performed both activities:</p>
               <div className="overflow-auto rounded-lg border border-line">
@@ -159,7 +164,9 @@ export default function FourEyes({ eventLogId }: Props) {
           ) : (
             <div className="flex items-center gap-2 rounded-lg border border-success/20 bg-success/5 px-3 py-2.5">
               <span className="text-[18px]">✓</span>
-              <p className="text-[11px] text-success">No violations found. The four-eyes constraint is satisfied.</p>
+              <p className="text-[11px] text-success">
+                No violations found. No case has the same resource doing both &quot;{checkedPair[0]}&quot; and &quot;{checkedPair[1]}&quot;.
+              </p>
             </div>
           )}
         </div>

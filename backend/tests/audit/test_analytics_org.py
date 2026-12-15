@@ -115,7 +115,6 @@ async def test_handover_definition_is_consistent_between_views(audit):
 # ─── Org roles ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-302: org-roles is always empty; pm4py 2.7 returns Role objects, the parser expects tuples")
 async def test_org_roles_match_pm4py(audit):
     df, _ = syn.handover_log()
     lid = await audit.add_log(df, name="handover.csv")
@@ -133,7 +132,6 @@ async def test_org_roles_match_pm4py(audit):
 # ─── Four eyes ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-301: four-eyes reports the compliant cases as violating (pm4py keep_violations=False)")
 async def test_four_eyes_finds_planted_violations(audit):
     df, exp = syn.four_eyes_log()
     lid = await audit.add_log(df, name="foureyes.csv")
@@ -144,7 +142,6 @@ async def test_four_eyes_finds_planted_violations(audit):
     assert got == exp["violating_resources"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-301: four-eyes reports all 6 running-example cases as violating; none are")
 async def test_four_eyes_running_example_has_no_violations(audit):
     # Hand check: "register request" is done by Pete, Mike or Ellen and
     # "decide" always by Sara, so nobody does both in any case.
@@ -155,13 +152,13 @@ async def test_four_eyes_running_example_has_no_violations(audit):
     assert body["violations"] == []
 
 
-async def test_four_eyes_counts_are_internally_inconsistent(audit):
-    """Documents A-301 as it behaves today: the count and the list disagree."""
+async def test_four_eyes_count_matches_the_list(audit):
+    """Before the A-301 fix the count was 7 (the compliant cases) while the
+    list was empty. The count must be the number of cases in the list."""
     df, _ = syn.four_eyes_log()
     lid = await audit.add_log(df, name="foureyes.csv")
     body = await audit.post(f"/mining/four-eyes/{lid}", {"activity1": "Request", "activity2": "Approve"})
-    assert body["violating_cases"] == 7  # the 7 compliant cases
-    assert body["violations"] == []      # while the list of violations is empty
+    assert body["violating_cases"] == len({v["case_id"] for v in body["violations"]}) == 3
 
 
 # ─── Staff assignment ────────────────────────────────────────────────────────

@@ -1454,7 +1454,7 @@ async def get_org_roles(
     is mapped.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "org_roles")
+    cached = _get_cached(event_log_id, "org_roles_v2")
     if cached is not None:
         return OrgRolesResponse(**cached)
 
@@ -1469,7 +1469,7 @@ async def get_org_roles(
             detail=f"Organizational roles failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "org_roles", result)
+    _set_cached(event_log_id, "org_roles_v2", result)
     return OrgRolesResponse(**result)
 
 
@@ -1661,7 +1661,7 @@ async def check_four_eyes(
     """
     cache_params = {"activity1": body.activity1, "activity2": body.activity2}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "four_eyes", cache_params)
+    cached = _get_cached(event_log_id, "four_eyes_v2", cache_params)
     if cached is not None:
         return FourEyesResponse(**cached)
 
@@ -1676,7 +1676,7 @@ async def check_four_eyes(
             detail=f"Four-eyes check failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "four_eyes", result, cache_params)
+    _set_cached(event_log_id, "four_eyes_v2", result, cache_params)
     return FourEyesResponse(**result)
 
 
