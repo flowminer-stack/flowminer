@@ -277,7 +277,7 @@ export default function BottlenecksPage() {
       {/* Queue Analysis (M/M/c) */}
       <div className="mt-8">
         <h2 className="text-[14px] font-semibold text-fg">
-          <HintTooltip text="Queue mining fits an M/M/c queueing model per activity to estimate waiting-time components. (Senderovich et al., 2015)">
+          <HintTooltip text="Queue mining fits an M/M/c queueing model per activity to estimate waiting-time components. It needs start timestamps to tell waiting from working. (Senderovich et al., 2015)">
             Queue Analysis
           </HintTooltip>
         </h2>
@@ -291,20 +291,31 @@ export default function BottlenecksPage() {
 
         {!queueLoading && queueData && queueData.per_activity.length > 0 && (
           <div className="mt-4 space-y-3">
+            {queueData.summary.note && (
+              <p className="rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-muted">
+                {queueData.summary.note}
+              </p>
+            )}
             {queueData.per_activity.slice(0, 8).map((qa) => {
-              const pct = Math.round(qa.utilization * 100);
+              const pct = qa.utilization === null ? null : Math.round(qa.utilization * 100);
+              const isBound = qa.utilization_is_upper_bound === true;
+              const split = qa.wait_decomposition.processing_measured !== false;
               const healthColor =
                 qa.queue_health === 'saturated'
                   ? 'bg-danger'
                   : qa.queue_health === 'strained'
                   ? 'bg-warning'
-                  : 'bg-success';
+                  : qa.queue_health === 'healthy'
+                  ? 'bg-success'
+                  : 'bg-tint-strong';
               const healthText =
                 qa.queue_health === 'saturated'
                   ? 'text-danger'
                   : qa.queue_health === 'strained'
                   ? 'text-warning'
-                  : 'text-success';
+                  : qa.queue_health === 'healthy'
+                  ? 'text-success'
+                  : 'text-fg-muted';
 
               const decomp = qa.wait_decomposition;
               const totalDecomp =
@@ -337,11 +348,17 @@ export default function BottlenecksPage() {
                             qa.queue_health === 'saturated' && 'bg-danger/10 text-danger',
                             qa.queue_health === 'strained' && 'bg-warning/10 text-warning',
                             qa.queue_health === 'healthy' && 'bg-success/10 text-success',
+                            qa.queue_health === 'unknown' && 'bg-tint text-fg-muted',
                           )}
+                          title={
+                            qa.queue_health === 'unknown'
+                              ? 'Without start timestamps the data can only prove a queue is healthy, not that it is strained'
+                              : undefined
+                          }
                         >
                           {qa.queue_health}
                         </span>
-                        {!qa.stability && (
+                        {qa.stability === false && (
                           <span className="shrink-0 rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-medium text-danger">
                             unstable
                           </span>
@@ -353,19 +370,26 @@ export default function BottlenecksPage() {
                         <div className="flex-1 overflow-hidden rounded-full bg-tint" style={{ height: 6 }}>
                           <div
                             className={clsx('h-full rounded-full transition-all', healthColor)}
-                            style={{ width: `${Math.min(pct, 100)}%` }}
+                            style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
                           />
                         </div>
                         <span className={clsx('shrink-0 text-[11px] font-medium tabular-nums', healthText)}>
-                          {pct}%
+                          {pct === null ? 'n/a' : `${isBound ? '≤ ' : ''}${pct}%`}
                         </span>
                         <span className="shrink-0 text-[10px] text-fg-faint">
-                          utilization ({qa.estimated_servers}c)
+                          {isBound ? 'utilization at most' : 'utilization'} ({qa.estimated_servers}c)
                         </span>
                       </div>
 
+                      {!split && (
+                        <p className="mt-2 text-[11px] text-fg-muted">
+                          Wait and work together: {formatDuration(qa.actual_avg_wait_time_s)}. Can't be split without
+                          start timestamps.
+                        </p>
+                      )}
+
                       {/* Wait decomposition stacked bar */}
-                      {totalDecomp > 0 && (
+                      {split && totalDecomp > 0 && (
                         <div className="mt-2">
                           <div className="flex overflow-hidden rounded-sm" style={{ height: 8 }}>
                             <HintTooltip text={`Resource contention: ${formatDuration(decomp.resource_contention_s)}`}>
@@ -418,7 +442,7 @@ export default function BottlenecksPage() {
                     {/* Right column: metrics */}
                     <div className="shrink-0 space-y-1 text-right text-[11px]">
                       <div className="text-fg-muted">
-                        Actual wait:{' '}
+                        {split ? 'Actual wait' : 'Time before'}:{' '}
                         <span className="font-medium text-fg-secondary">
                           {formatDuration(qa.actual_avg_wait_time_s)}
                         </span>
@@ -450,7 +474,8 @@ export default function BottlenecksPage() {
 
             {/* Legend note */}
             <p className="text-[11px] text-fg-faint">
-              M/M/c Erlang-C model per activity. Utilization = lambda / (c * mu). (Senderovich et al., 2015)
+              M/M/c Erlang-C model per activity. Utilization = lambda / (c * mu), with mu from measured processing
+              time. (Senderovich et al., 2015)
             </p>
           </div>
         )}

@@ -155,25 +155,33 @@ export interface WaitDecomposition {
   resource_contention_s: number;
   inter_batch_wait_s: number;
   external_dependency_s: number;
+  /** Mean complete - start. 0 when processing_measured is false. */
   processing_s: number;
+  /** False without start timestamps: the wait then includes the work and isn't split. */
+  processing_measured?: boolean;
 }
 
 export interface QueueActivity {
   activity: string;
   arrival_rate_per_hour: number;
-  service_rate_per_hour: number;
+  service_rate_per_hour: number | null;
   estimated_servers: number;
-  utilization: number;
+  /** rho; an upper bound when utilization_is_upper_bound. Null when unknown. */
+  utilization: number | null;
+  utilization_is_upper_bound?: boolean;
   expected_wait_time_s: number | null;
+  /** Wait before the activity; without start timestamps, the whole gap from the previous event. */
   actual_avg_wait_time_s: number;
   wait_decomposition: WaitDecomposition;
-  queue_health: 'healthy' | 'strained' | 'saturated';
-  stability: boolean;
+  queue_health: 'healthy' | 'strained' | 'saturated' | 'unknown';
+  stability: boolean | null;
 }
 
 export interface QueueSummary {
   max_utilization_activity: string | null;
   system_throughput_cases_per_hour: number;
+  timing_basis?: 'start_and_complete' | 'complete_only';
+  note?: string | null;
 }
 
 export interface QueueMiningResponse {

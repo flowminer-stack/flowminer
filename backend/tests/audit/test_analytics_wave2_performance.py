@@ -155,3 +155,60 @@ async def _engine_frame(log_id: str, audit) -> pd.DataFrame:
         file_path=log.file_path, case_id_col=log.case_id_column, activity_col=log.activity_column,
         timestamp_col=log.timestamp_column, resource_col=log.resource_column, cost_col=log.cost_column,
     )
+
+
+# ─── queue mining (A-203) ────────────────────────────────────────────────────
+
+
+async def test_queue_mining_without_start_times_reports_a_bound_not_a_split(audit):
+    """bottleneck_log: one event a day per activity, cases spend 5 days before C.
+
+    B: lambda = 30 / 818 h, gap 1 h, so rho <= 0.037 and B is provably healthy.
+    C: the 5-day gap gives a bound of 4.4, which proves nothing.
+    """
+    df, exp = syn.bottleneck_log()
+    lid = await audit.add_log(df, name="bn.csv")
+    body = await audit.get(f"/mining/queue-mining/{lid}")
+    acts = {a["activity"]: a for a in body["per_activity"]}
+    assert body["summary"]["timing_basis"] == "complete_only" and body["summary"]["note"]
+    assert body["summary"]["max_utilization_activity"] is None
+    for a in acts.values():
+        assert a["utilization_is_upper_bound"] is True
+        assert a["wait_decomposition"]["processing_measured"] is False
+        assert a["wait_decomposition"]["processing_s"] == 0.0
+        assert a["service_rate_per_hour"] is None and a["expected_wait_time_s"] is None
+    span_h = (29 * DAY + exp["case_duration_seconds"]) / HOUR
+    assert acts["B"]["utilization"] == pytest.approx(30 / span_h * 1.0, rel=1e-3)
+    assert acts["B"]["queue_health"] == "healthy"
+    assert acts["C"]["queue_health"] == "unknown" and acts["C"]["stability"] is None
+    # A starts every case: no gap, so no bound and no claim.
+    assert acts["A"]["utilization"] is None and acts["A"]["queue_health"] == "unknown"
+    # Ranked by the time cases spend getting to each activity.
+    assert body["per_activity"][0]["activity"] == "C"
+
+
+async def test_queue_mining_with_start_times_splits_wait_and_work(audit):
+    """A -> B. B is enabled when A completes, starts 2 h later and takes 1 h.
+
+    Ten cases, one a day, one resource: lambda = 10 / (9 days + 3 h) per hour
+    and mu = 1 per hour, so rho = lambda.
+    """
+    rows = []
+    for i in range(10):
+        t = syn.T0 + timedelta(days=i)
+        rows.append({"case": f"c{i}", "activity": "A", "timestamp": syn._iso(t),
+                     "start_timestamp": syn._iso(t), "resource": "ann"})
+        rows.append({"case": f"c{i}", "activity": "B", "timestamp": syn._iso(t + timedelta(hours=3)),
+                     "start_timestamp": syn._iso(t + timedelta(hours=2)), "resource": "bob"})
+    lid = await audit.add_log(pd.DataFrame(rows), name="start.csv")
+    body = await audit.get(f"/mining/queue-mining/{lid}")
+    assert body["summary"]["timing_basis"] == "start_and_complete" and body["summary"]["note"] is None
+    b = {a["activity"]: a for a in body["per_activity"]}["B"]
+    assert b["actual_avg_wait_time_s"] == 2 * HOUR
+    assert b["wait_decomposition"]["processing_s"] == HOUR
+    assert b["wait_decomposition"]["processing_measured"] is True
+    assert b["service_rate_per_hour"] == 1.0
+    lam = 10 / ((9 * DAY + 3 * HOUR) / HOUR)
+    assert b["utilization"] == pytest.approx(lam, rel=1e-3)
+    assert b["utilization_is_upper_bound"] is False and b["queue_health"] == "healthy"
+    assert body["summary"]["max_utilization_activity"] == "B"

@@ -162,25 +162,52 @@ class WaitDecomposition(BaseModel):
     resource_contention_s: float = Field(..., description="Estimated wait due to resource contention (M/M/c Erlang-C model)")
     inter_batch_wait_s: float = Field(..., description="Estimated wait due to inter-batch arrival clustering")
     external_dependency_s: float = Field(..., description="Residual wait (external dependencies / other)")
-    processing_s: float = Field(..., description="Mean activity service/processing time")
+    processing_s: float = Field(
+        ..., description="Mean processing time (complete - start). 0 when processing_measured is false"
+    )
+    processing_measured: bool = Field(
+        default=True,
+        description="False when the log has no start timestamps: the wait then includes the work and isn't split",
+    )
 
 
 class QueueActivity(BaseModel):
     activity: str = Field(..., description="Activity name")
     arrival_rate_per_hour: float = Field(..., description="Arrival rate lambda (arrivals/hour)")
-    service_rate_per_hour: float = Field(..., description="Service rate mu (completions/hour per server)")
+    service_rate_per_hour: float | None = Field(
+        default=None, description="Service rate mu (completions/hour per server); null without start timestamps"
+    )
     estimated_servers: int = Field(..., description="Estimated server count c (distinct resources)")
-    utilization: float = Field(..., description="Traffic intensity rho = lambda / (c * mu), clamped to 0.999")
-    expected_wait_time_s: float | None = Field(default=None, description="E[Wq] from M/M/c Erlang-C formula (seconds); null if unstable")
-    actual_avg_wait_time_s: float = Field(..., description="Observed average waiting time before this activity (seconds)")
+    utilization: float | None = Field(
+        default=None,
+        description="Traffic intensity rho = lambda / (c * mu), clamped to 0.999; an upper bound when utilization_is_upper_bound",
+    )
+    utilization_is_upper_bound: bool = Field(
+        default=False,
+        description="True without start timestamps: rho is computed from the whole gap before the activity",
+    )
+    expected_wait_time_s: float | None = Field(default=None, description="E[Wq] from M/M/c Erlang-C formula (seconds); null if unknown or unstable")
+    actual_avg_wait_time_s: float = Field(
+        ...,
+        description=(
+            "Observed average wait before this activity (seconds): start minus the previous event's completion, "
+            "or, without start timestamps, the whole gap from the previous event (wait plus work)"
+        ),
+    )
     wait_decomposition: WaitDecomposition
-    queue_health: str = Field(..., description="healthy (rho<0.7) | strained (0.7-0.9) | saturated (>0.9)")
-    stability: bool = Field(..., description="True if rho < 1 (system is stable)")
+    queue_health: str = Field(
+        ..., description="healthy (rho<0.7) | strained (0.7-0.9) | saturated (>0.9) | unknown (no evidence either way)"
+    )
+    stability: bool | None = Field(default=None, description="True if rho < 1 (system is stable); null if unknown")
 
 
 class QueueSummary(BaseModel):
-    max_utilization_activity: str | None = Field(default=None, description="Activity with highest utilization")
+    max_utilization_activity: str | None = Field(default=None, description="Activity with the highest measured utilization")
     system_throughput_cases_per_hour: float = Field(..., description="Overall case throughput (cases/hour)")
+    timing_basis: str = Field(
+        default="complete_only", description="'start_and_complete' when the log has start timestamps, else 'complete_only'"
+    )
+    note: str | None = Field(default=None, description="What the numbers can and can't show for this log")
 
 
 class QueueMiningResponse(BaseModel):

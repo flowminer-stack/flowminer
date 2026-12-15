@@ -224,7 +224,6 @@ async def test_bottleneck_activity_is_the_one_that_waits(audit):
     assert titles == ['"C" is your biggest bottleneck']
 
 
-@pytest.mark.xfail(strict=True, reason="A-203: queue mining counts each gap twice (processing of A and wait of B) and invents 60 s")
 async def test_queue_mining_does_not_double_count_gaps(audit):
     df, exp = syn.bottleneck_log()
     lid = await audit.add_log(df, name="bn.csv")
