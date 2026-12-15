@@ -1,7 +1,13 @@
 name: Release
 
 # Triggered when a version tag is pushed (e.g. v0.1.0, v1.2.3).
-# Builds multi-arch Docker images and pushes them to GHCR.
+# Builds linux/amd64 Docker images and pushes them to GHCR.
+#
+# arm64 is off for now. GitHub's amd64 runners built it under QEMU
+# emulation, and compiling the Rust module plus the scientific wheels that
+# way took most of the release time. To bring it back without the slowdown,
+# build arm64 natively on an ubuntu-24.04-arm runner in a matrix and merge
+# the two digests with `docker buildx imagetools create`.
 on:
   push:
     tags:
@@ -63,9 +69,6 @@ jobs:
             echo "frontend_tags<<EOF"; emit_tags flowminer-frontend; echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU (multi-arch emulation)
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -84,7 +87,7 @@ jobs:
           file: ./backend/Dockerfile
           build-contexts: |
             examples=./docs/examples
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.version.outputs.backend_tags }}
           build-args: |
@@ -103,7 +106,7 @@ jobs:
         with:
           context: ./frontend
           file: ./frontend/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.version.outputs.frontend_tags }}
           build-args: |

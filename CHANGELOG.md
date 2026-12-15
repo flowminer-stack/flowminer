@@ -33,6 +33,9 @@ Use this release instead of 0.1.0. The 0.1.0 backend image crashes on boot.
 
 - `docker-compose.yml`, `.env.example` and the Helm chart now default to the
   `v0.1.1` images.
+- Release images are `linux/amd64` only for now. The arm64 build ran under
+  QEMU emulation and made each release take most of an hour. On arm64 hosts,
+  build from source with `docker compose up -d --build`.
 
 ---
 
