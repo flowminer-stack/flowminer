@@ -102,3 +102,24 @@ def test_sna_handover_clears_the_diagonal_on_the_rust_path(monkeypatch):
     assert org_mining.get_sna(df, "handover")["matrix"] == [[0.0, 0.5], [0.0, 0.0]]
     # Working together keeps its diagonal: it is not a handover view.
     assert org_mining.get_sna(df, "working_together")["matrix"] == [[0.5, 0.5], [0.0, 0.0]]
+
+
+# ─── Compare splits cases (A-303) ────────────────────────────────────────────
+
+
+def test_compare_keeps_whole_cases_for_a_first_event_attribute():
+    from app.services.mining_engine import mining_engine
+
+    df, exp = gt.first_event_attribute_log()
+    frame = df.rename(columns={
+        "case": CASE_COL, "activity": ACTIVITY_COL, "timestamp": TIMESTAMP_COL, "resource": RESOURCE_COL,
+    })
+    frame[TIMESTAMP_COL] = pd.to_datetime(frame[TIMESTAMP_COL], utc=True)
+    res = mining_engine.compare_process(frame, "region", "south", "north")
+    n = exp["n_per_group"]
+    assert res["stats_a"] == {"total_cases": n, "total_events": 3 * n, "avg_duration": exp["south_seconds"]}
+    assert res["stats_b"] == {"total_cases": n, "total_events": 3 * n, "avg_duration": exp["north_seconds"]}
+    assert all(e["frequency_a"] == e["frequency_b"] == n for e in res["edges"])
+    assert {n_["label"]: (n_["frequency_a"], n_["frequency_b"]) for n_ in res["nodes"]} == {
+        "Open": (n, n), "Review": (n, n), "Close": (n, n),
+    }

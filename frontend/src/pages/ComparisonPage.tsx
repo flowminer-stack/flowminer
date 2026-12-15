@@ -254,6 +254,10 @@ export default function ComparisonPage() {
             )}
           </button>
         </div>
+        <p className="mt-3 text-[11px] text-fg-faint">
+          A group holds every case with at least one event where the attribute has that value, with all of the
+          case&apos;s events. A case can be in both groups.
+        </p>
       </div>
 
       {/* Error */}
