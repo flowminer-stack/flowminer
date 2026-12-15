@@ -69,6 +69,7 @@ import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
 import { useUIStore } from '@/store';
 import { formatDuration } from '@/utils/format';
 import { simplifyGraph } from '@/utils/simplifyGraph';
+import { downloadHtmlReport } from '@/utils/htmlReport';
 import { isWebGLAvailable } from '@/utils/webgl';
 import type { ProcessFilter } from '@/types';
 
@@ -306,27 +307,9 @@ export default function ProcessViewPage() {
     setExportingReport(true);
     try {
       const result = await miningApi.getReport(eventLogId);
-      // Render via blob URL + noopener window so any HTML the server
-      // built from user-supplied activity names / log names cannot
-      // reach back into the main app origin (which holds the JWT in
-      // localStorage). Previously we used `document.write` on a
-      // same-origin new window, which let crafted event-log data XSS
-      // the report viewer and exfiltrate the token.
-      const blob = new Blob([result.html], { type: 'text/html' });
-      const blobUrl = URL.createObjectURL(blob);
-      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
-      if (!win) {
-        URL.revokeObjectURL(blobUrl);
-        addNotification({
-          type: 'error',
-          title: 'Pop-up blocked — enable pop-ups to export the report',
-        });
-      } else {
-        // Clean up the blob URL after a grace period so it doesn't
-        // linger indefinitely. 60 s is long enough for the window
-        // to finish loading and trigger print.
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-      }
+      // Saved as a file, not opened in a blob: URL tab. A blob document has
+      // the app's origin and could read the JWT in localStorage (X-020).
+      downloadHtmlReport(result.html, result.event_log_name || eventLogId);
     } catch {
       addNotification({ type: 'error', title: 'Failed to generate report' });
     } finally {
@@ -551,7 +534,7 @@ export default function ProcessViewPage() {
               'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors',
               exportMenuOpen ? 'bg-accent/10 text-accent' : 'btn-secondary',
             )}
-            title="Export: PDF report, workflow code, decision rules"
+            title="Export: HTML report, workflow code, decision rules"
           >
             {exportingReport || downloadingDmn ? (
               <div className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
@@ -568,8 +551,8 @@ export default function ProcessViewPage() {
                 {[
                   {
                     icon: FileCode2,
-                    label: 'PDF report',
-                    detail: 'Full analysis report of this log',
+                    label: 'HTML report',
+                    detail: 'Printable analysis report, saved as a file',
                     busy: exportingReport,
                     run: handleExportReport,
                   },

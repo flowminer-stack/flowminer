@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
-import EChart, { useChartColors } from '@/components/common/EChart';
+import EChart, { safeHtml, useChartColors } from '@/components/common/EChart';
 import type { ExplainResponse, FeatureContribution } from '@/types/predictive';
 import { formatDuration } from '@/utils/format';
 
@@ -151,28 +151,20 @@ export default function ShapWaterfall({ data }: ShapWaterfallProps) {
           const s = steps[idx];
           if (!s) return '';
           if (s.kind === 'base') {
-            return `<strong>Base value</strong><br/>Model average: ${fmtAnchor(
-              s.end,
-            )}`;
+            return safeHtml`<strong>Base value</strong><br/>Model average: ${fmtAnchor(s.end)}`;
           }
           if (s.kind === 'pred') {
-            return `<strong>Prediction</strong><br/>This case: ${fmtAnchor(
-              s.end,
-            )}`;
+            return safeHtml`<strong>Prediction</strong><br/>This case: ${fmtAnchor(s.end)}`;
           }
           const signed = `${s.delta >= 0 ? '+' : ''}${s.delta.toFixed(3)}`;
           const dir = s.delta >= 0 ? 'increases risk' : 'decreases risk';
           const featLine = s.contribution
-            ? `${s.contribution.feature} = ${formatFeatureValue(
-                s.contribution.value,
-              )}`
+            ? `${s.contribution.feature} = ${formatFeatureValue(s.contribution.value)}`
             : 'Other features';
           return [
-            `<strong>${featLine}</strong>`,
-            `Contribution: <span style="color:${colorFor(
-              s.kind,
-            )}">${signed}</span> (${dir})`,
-            `Running total: ${fmtAnchor(s.end)}`,
+            safeHtml`<strong>${featLine}</strong>`,
+            safeHtml`Contribution: <span style="color:${colorFor(s.kind)}">${signed}</span> (${dir})`,
+            safeHtml`Running total: ${fmtAnchor(s.end)}`,
           ].join('<br/>');
         },
       },
