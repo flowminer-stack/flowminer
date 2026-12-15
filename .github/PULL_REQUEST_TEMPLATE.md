@@ -24,6 +24,6 @@
 - [ ] New code has docstrings / JSDoc where public
 - [ ] Type hints (Python) / strict types (TS) on new functions
 - [ ] No new hardcoded secrets, keys, or credentials
-- [ ] New dependencies pinned in `requirements.txt` / `package.json`
+- [ ] New backend dependencies added to `backend/requirements.txt` and `backend/requirements.lock` regenerated with `make lock-backend`; frontend ones in `package.json` and `package-lock.json`
 - [ ] New env vars documented in `.env.example`
 - [ ] New endpoints gated by the correct `Depends(...)` authorization
