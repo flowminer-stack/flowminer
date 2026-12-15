@@ -292,10 +292,15 @@ export default function CommandPalette() {
     go(`/process/${logId}?tab=analysis&analysis=ask&q=${encodeURIComponent(q)}`);
   };
 
+  // The trigger of a mode switch (the footer "Change" button) unmounts, so
+  // focus goes back to the input after every switch.
+  const focusInput = () => requestAnimationFrame(() => inputRef.current?.focus());
+
   const startPicker = (next: Picker) => {
     setPicker(next);
     setQuery('');
     setActiveId(null);
+    focusInput();
   };
 
   const openAnalysis = (item: AnalysisPaletteItem) => {
@@ -313,15 +318,14 @@ export default function CommandPalette() {
     if (picker?.analysis) return runAnalysis(picker.analysis, logId);
     if (picker?.ask) return runAsk(picker.ask, logId);
     setPickedLogId(logId);
-    setPicker(null);
-    setQuery('');
-    setActiveId(null);
+    leavePicker();
   };
 
   const leavePicker = () => {
     setPicker(null);
     setQuery('');
     setActiveId(null);
+    focusInput();
   };
 
   // ── Rows ───────────────────────────────────────────────────────────────
@@ -504,14 +508,22 @@ export default function CommandPalette() {
   }, [activeIdx, open]);
 
   // ── Keyboard inside the dialog ─────────────────────────────────────────
-  const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
+  // Escape listens on the document so it works wherever focus is: it leaves
+  // the log picker first, then closes.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
       e.preventDefault();
-      e.stopPropagation();
       if (picker) leavePicker();
       else closePalette();
-      return;
-    }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, picker, closePalette]);
+
+  const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Tab') {
       // Keep focus inside the dialog.
       const focusables = Array.from(
