@@ -53,14 +53,23 @@ class OCDFGNode(BaseModel):
     id: str = Field(..., description="Unique node identifier (sanitised activity name)")
     label: str = Field(..., description="Human-readable activity label")
     object_type: str = Field(..., description="Object type this node belongs to")
-    frequency: int = Field(..., description="Number of times this activity occurs")
+    frequency: int = Field(..., description="Number of events of this activity")
 
 
 class OCDFGEdge(BaseModel):
     source: str = Field(..., description="Source node ID")
     target: str = Field(..., description="Target node ID")
     object_type: str = Field(..., description="Object type this edge belongs to")
-    frequency: int = Field(..., description="Number of times this transition occurs")
+    frequency: int = Field(
+        ...,
+        description=(
+            "How often an object of this type went directly from source to target: "
+            "one count per object per traversal, the same number the flattened map shows"
+        ),
+    )
+    object_count: int = Field(
+        0, description="Distinct objects of this type that made the transition at least once"
+    )
 
 
 class OCDFGResponse(BaseModel):

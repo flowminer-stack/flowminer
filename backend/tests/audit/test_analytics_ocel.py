@@ -77,9 +77,14 @@ async def test_ocdfg_matches_planted_and_pm4py(planted):
         ("item", "Pick Item", "Ship"): 2,
         ("invoice", "Invoice", "Pay"): 1,
     }
-    ref = pm4py.discover_ocdfg(read_pm4py(PLANTED))["edges"]["unique_objects"]
-    ref_edges = {(ot, a, b): len(objs) for ot, d in ref.items() for (a, b), objs in d.items()}
-    assert edges == ref_edges
+    # frequency counts object traversals (pm4py "total_objects", A-418);
+    # object_count counts distinct objects (pm4py "unique_objects"). On
+    # this log no object repeats a transition, so the two agree.
+    ref = pm4py.discover_ocdfg(read_pm4py(PLANTED))["edges"]
+    for field, kind in (("frequency", "total_objects"), ("object_count", "unique_objects")):
+        got = {(e["object_type"], label[e["source"]], label[e["target"]]): e[field] for e in g["edges"]}
+        want = {(ot, a, b): len(s) for ot, d in ref[kind].items() for (a, b), s in d.items()}
+        assert got == want, field
 
 
 @pytest.mark.asyncio

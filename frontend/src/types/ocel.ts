@@ -13,6 +13,7 @@ export interface OCDFGNode {
   id: string;
   label: string;
   object_type: string;
+  /** Number of events of this activity. */
   frequency: number;
 }
 
@@ -20,7 +21,10 @@ export interface OCDFGEdge {
   source: string;
   target: string;
   object_type: string;
+  /** Object traversals: one per object per direct step, as on the flattened map. */
   frequency: number;
+  /** Distinct objects of this type that made the step at least once. */
+  object_count?: number;
 }
 
 export interface OCDFGResponse {

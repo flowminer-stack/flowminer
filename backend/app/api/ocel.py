@@ -568,29 +568,11 @@ async def discover_ocdfg(
             detail=f"OC-DFG discovery failed: {e}",
         )
 
-    # ------------------------------------------------------------------
-    # The pm4py OC-DFG result is a dict with this rough structure:
-    #
-    #   {
-    #     "activities":      { activity_name: { "count": int, ... }, ... },
-    #     "activities_ot":   { object_type: { activity_name: int, ... }, ... },
-    #     "start_activities":{ object_type: { activity_name: int } },
-    #     "end_activities":  { object_type: { activity_name: int } },
-    #     "edges":           { object_type: { (act_a, act_b): int, ... }, ... },
-    #     ...
-    #   }
-    #
-    # Keys vary across pm4py minor versions, so we inspect defensively.
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # pm4py discover_ocdfg returns:
+    # pm4py's discover_ocdfg returns (pm4py 2.7.22.4):
     #   "activities": set of activity names
-    #   "activities_indep": {"events": {act: set_of_event_ids}}
-    #   "activities_ot": {ot: {act: set_of_event_ids}}
-    #   "edges": {ot: {(act_a, act_b): {set_of_event_ids}}}
-    # Frequencies = len(set_of_event_ids)
-    # ------------------------------------------------------------------
+    #   "activities_indep": {"events": {act: set of event ids}}
+    #   "edges": see below
+    # Node frequency = number of events of the activity.
 
     # Activity names
     all_activities: set[str] = set()
@@ -613,42 +595,32 @@ async def discover_ocdfg(
                     act_freq_global[str(act)] = int(val)
                 all_activities.add(str(act))
 
-    # Edges per object type
-    # pm4py OC-DFG edges structure: {"event_couples": {ot: {(a,b): set}}, "unique_objects": {ot: {(a,b): set}}}
-    # We use "unique_objects" for cleaner counts (unique object transitions)
-    edges_by_type: dict[str, dict[tuple[str, str], int]] = {}
+    # Edges per object type. pm4py keeps three views of each edge:
+    #   event_couples:  {ot: {(a, b): {(e1, e2), ...}}}
+    #   unique_objects: {ot: {(a, b): {oid, ...}}}
+    #   total_objects:  {ot: {(a, b): {(e1, e2, oid), ...}}}
+    # ``frequency`` is total_objects: every time one object went from a to
+    # b. That is what the node counts (events) and the flattened map for the
+    # same type show. ``object_count`` is unique_objects. Before, frequency
+    # was unique_objects, so order "Pick Items -> Pack Items" read 20 here
+    # and 32 on the flattened order map.
     raw_edges = ocdfg.get("edges") or {}
-
-    # Try "unique_objects" first, fall back to "event_couples", then raw
-    edge_source = raw_edges.get("unique_objects") or raw_edges.get("event_couples") or raw_edges
-    if isinstance(edge_source, dict):
-        for ot, edge_dict in edge_source.items():
-            # Skip non-object-type keys
-            if ot in ("event_couples", "unique_objects"):
+    traversals = raw_edges.get("total_objects") or {}
+    unique_objs = raw_edges.get("unique_objects") or {}
+    edges_by_type: dict[str, dict[tuple[str, str], tuple[int, int]]] = {}
+    for ot in set(traversals) | set(unique_objs):
+        ot_str = str(ot)
+        edges_by_type[ot_str] = {}
+        for key in set(traversals.get(ot, {})) | set(unique_objs.get(ot, {})):
+            if not (isinstance(key, tuple) and len(key) == 2):
                 continue
-            ot_str = str(ot)
-            edges_by_type[ot_str] = {}
-            if isinstance(edge_dict, dict):
-                for edge_key, val in edge_dict.items():
-                    if isinstance(edge_key, tuple) and len(edge_key) == 2:
-                        src, tgt = str(edge_key[0]), str(edge_key[1])
-                    elif isinstance(edge_key, str) and "@@" in edge_key:
-                        parts = edge_key.split("@@", 1)
-                        src, tgt = parts[0], parts[1]
-                    else:
-                        continue
-                    all_activities.add(src)
-                    all_activities.add(tgt)
-                    if isinstance(val, set):
-                        freq = len(val)
-                    elif isinstance(val, dict):
-                        freq = int(val.get("count", 0))
-                    else:
-                        try:
-                            freq = int(val)
-                        except (TypeError, ValueError):
-                            freq = 0
-                    edges_by_type[ot_str][(src, tgt)] = freq
+            src, tgt = str(key[0]), str(key[1])
+            all_activities.add(src)
+            all_activities.add(tgt)
+            edges_by_type[ot_str][(src, tgt)] = (
+                len(traversals.get(ot, {}).get(key, ())),
+                len(unique_objs.get(ot, {}).get(key, ())),
+            )
 
     # ------------------------------------------------------------------
     # ONE node per activity, edges carry object_type for color-coding
@@ -669,13 +641,16 @@ async def discover_ocdfg(
         )
 
     edges: list[OCDFGEdge] = []
-    for ot, edge_dict in edges_by_type.items():
-        for (src_act, tgt_act), freq in edge_dict.items():
+    for ot in sorted(edges_by_type):
+        for (src_act, tgt_act), (freq, n_objects) in sorted(edges_by_type[ot].items()):
             src_id = _sanitize_id(src_act)
             tgt_id = _sanitize_id(tgt_act)
             if src_id in node_ids_seen and tgt_id in node_ids_seen:
                 edges.append(
-                    OCDFGEdge(source=src_id, target=tgt_id, object_type=ot, frequency=freq)
+                    OCDFGEdge(
+                        source=src_id, target=tgt_id, object_type=ot,
+                        frequency=freq, object_count=n_objects,
+                    )
                 )
 
     response = OCDFGResponse(
