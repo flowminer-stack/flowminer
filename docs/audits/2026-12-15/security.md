@@ -17,6 +17,32 @@ Fix the critical and high ones before the next release.
 | Medium | 15 | X-007, X-011, X-013, X-014, X-015, X-016, X-021, X-022, X-023, X-024, X-025, X-032, X-034, X-035, X-038 |
 | Low | 17 | X-006, X-012, X-017, X-026, X-027, X-037, X-039, X-040, X-041, X-042, X-043, X-044, X-045, X-046, X-047, X-048, X-049 |
 
+### Fix status (updated after fix wave 1)
+
+Wave 1 fixed every critical finding and 13 of the 14 high ones on
+`feat/dashboard-overhaul`. Each fix removed the strict `xfail` marker from its proof
+test, so the proof now passes as a regression test.
+
+| Id | Status | Commit |
+|---|---|---|
+| X-018 | Fixed. CSV and XES paths must resolve inside the project's upload folder, checked at save, test, schema and every sync | `35ab063` |
+| X-019, X-031 | Fixed. Joins take `right_event_log_id` with an access check; no user string reaches pandas | `1e3c399` |
+| X-028, X-029, X-030 | Fixed. Every connector request passes the URL guard at save and on each call; private networks need `FLOWMINER_CONNECTOR_ALLOWED_NETWORKS`; write-back returns status only | `35ab063`, `f78f9f6` (Helm) |
+| X-001 | Fixed | `07dec0f` |
+| X-002 | Fixed for every create route and `/etl`. Scheduled Celery evaluators don't re-check access yet | `ce0cafb`, `1e3c399` |
+| X-003 | Fixed. Migration `b9c0d1e2f3a4` adds and backfills `project_id` | `1ba2097` |
+| X-004 | Fixed. One write guard (`app/api/write_guard.py`) on every router; unlisted routes fail closed | `ff5d83a` |
+| X-005 | Fixed. Secrets encrypted and masked; the audit log redacts them too | `61b1ab0`, `da7e5ff` |
+| X-008 | Fixed. One MFA gate for both logins; single-use codes; disable and re-enrol need a code or the password | `40d89c4` |
+| X-009 | Fixed | `d032228` |
+| X-020 | Fixed. HTML and PDF reports escape log data | `4c0bb60` |
+| X-033 | Fixed. The demo guard is an allowlist | `0604614` |
+| X-035 (medium) | Fixed. CSP and frame protection | `624897f` |
+| X-036 | Fixed. Tooltip formatters escape data; `npm run check:chart-html` runs in CI | `bad8945`, `64f14b6` |
+| X-010 | Open. Not in wave 1; matters only when OIDC SSO is configured | |
+| X-032 | Open. DNS rebinding between the guard's lookup and the request | |
+| Other medium and low | Open | |
+
 ## How to run the proofs
 
 Every confirmed finding has a test under `backend/tests/audit/`, marked
