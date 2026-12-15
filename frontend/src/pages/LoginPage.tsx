@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Activity, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import { useAuthStore } from '@/store';
+import { returnPathFrom } from '@/utils/returnPath';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const login = useAuthStore((s) => s.login);
   const loading = useAuthStore((s) => s.loading);
+  const sessionExpired = useAuthStore((s) => s.sessionExpired);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,7 +22,8 @@ export default function LoginPage() {
 
     try {
       await login({ email, password });
-      navigate('/projects');
+      // Back to the page the user was on when the session ended.
+      navigate(returnPathFrom(location.state) ?? '/projects', { replace: true });
     } catch {
       setError('Invalid email or password. Please try again.');
     }
@@ -72,6 +76,18 @@ export default function LoginPage() {
           <p className="mt-1 text-[13px] text-fg-muted">
             Sign in to your account to continue
           </p>
+
+          {sessionExpired && !error && (
+            <div
+              className="mt-5 flex items-center gap-2.5 rounded-xl border border-line bg-tint px-3.5 py-3"
+              role="status"
+            >
+              <AlertCircle size={14} className="shrink-0 text-fg-muted" />
+              <p className="text-[13px] text-fg-secondary">
+                Your session expired. Sign in again to pick up where you left off.
+              </p>
+            </div>
+          )}
 
           {error && (
             <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-danger/20 bg-danger/5 px-3.5 py-3">

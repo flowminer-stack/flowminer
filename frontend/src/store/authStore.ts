@@ -2,8 +2,18 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { User, LoginRequest } from '@/types';
 import { auth as authApi, demo as demoApi } from '@/api/client';
+import { setUnauthorizedHandler } from '@/api/http';
 
 // ─── Auth Slice ──────────────────────────────────────────────────────────────
+
+/**
+ * What validateToken learned about the stored token.
+ * - ok: the server accepted it and the user is loaded.
+ * - invalid: the server refused it (401, or 403 for a deactivated account).
+ * - unreachable: the server did not answer (502, 500, timeout, network down).
+ *   The token may still be good, so the caller must keep it and try again.
+ */
+export type SessionCheck = 'ok' | 'invalid' | 'unreachable';
 
 interface AuthSlice {
   user: User | null;
@@ -20,11 +30,19 @@ interface AuthSlice {
   // to demo.flowminer.io never sees a flash of /login before the
   // anonymous demo JWT is acquired. Not persisted.
   bootstrapChecked: boolean;
+  // True while the stored token couldn't be checked because the server
+  // didn't answer. App shows a "reconnecting" screen and keeps retrying.
+  reconnecting: boolean;
+  // True after the server rejected a token that was in use, so the login
+  // page can say why the user is back there. Not persisted.
+  sessionExpired: boolean;
   login: (credentials: LoginRequest) => Promise<void>;
   logout: () => void;
   setUser: (user: User | null) => void;
   setToken: (token: string | null) => void;
-  validateToken: () => Promise<void>;
+  validateToken: () => Promise<SessionCheck>;
+  // Called when any API call answers 401 for a token we were using.
+  expireSession: () => void;
   // One-shot bootstrap: fetch /demo/status, and if the backend is in
   // demo mode AND we have no token yet, anonymously log in as the
   // pre-seeded demo user. Called once from App on mount.
@@ -40,9 +58,11 @@ export const useAuthStore = create<AuthSlice>()(
       loading: false,
       demoMode: false,
       bootstrapChecked: false,
+      reconnecting: false,
+      sessionExpired: false,
 
       login: async (credentials: LoginRequest) => {
-        set({ loading: true });
+        set({ loading: true, sessionExpired: false });
         try {
           const tokenResponse = await authApi.login(credentials);
           const token = tokenResponse.access_token;
@@ -68,6 +88,27 @@ export const useAuthStore = create<AuthSlice>()(
           user: null,
           token: null,
           isAuthenticated: false,
+          sessionExpired: false,
+        });
+      },
+
+      expireSession: () => {
+        // Several in-flight calls can answer 401 together. Only the first
+        // one finds a session to end.
+        if (!get().token && !localStorage.getItem('flowminer_token')) return;
+        localStorage.removeItem('flowminer_token');
+        if (get().demoMode) {
+          // The demo token is anonymous. Reloading fetches a fresh one.
+          set({ user: null, token: null, isAuthenticated: false });
+          window.location.reload();
+          return;
+        }
+        set({
+          user: null,
+          token: null,
+          isAuthenticated: false,
+          reconnecting: false,
+          sessionExpired: true,
         });
       },
 
@@ -83,19 +124,29 @@ export const useAuthStore = create<AuthSlice>()(
         }
       },
 
-      validateToken: async () => {
+      validateToken: async (): Promise<SessionCheck> => {
         const { token } = get();
         if (!token) {
-          set({ isAuthenticated: false, user: null });
-          return;
+          set({ isAuthenticated: false, user: null, reconnecting: false });
+          return 'invalid';
         }
         try {
           localStorage.setItem('flowminer_token', token);
           const user = await authApi.getMe();
-          set({ user, isAuthenticated: true });
-        } catch {
-          localStorage.removeItem('flowminer_token');
-          set({ token: null, isAuthenticated: false, user: null });
+          set({ user, isAuthenticated: true, reconnecting: false });
+          return 'ok';
+        } catch (err) {
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          // Only a refusal ends the session: 401 for a bad or expired token,
+          // 403 for a deactivated account. Anything else (a 502 while the
+          // backend restarts, a 500, a timeout) says nothing about the token.
+          if (status === 401 || status === 403) {
+            localStorage.removeItem('flowminer_token');
+            set({ token: null, isAuthenticated: false, user: null, reconnecting: false });
+            return 'invalid';
+          }
+          set({ reconnecting: true });
+          return 'unreachable';
         }
       },
 
@@ -163,6 +214,10 @@ export const useAuthStore = create<AuthSlice>()(
     },
   ),
 );
+
+// A 401 on any call ends the session through the store, so the router can
+// send the user to /login and bring them back to the page they were on.
+setUnauthorizedHandler(() => useAuthStore.getState().expireSession());
 
 // ─── Role helpers ────────────────────────────────────────────────────────────
 // The API refuses every write from a viewer (app/api/write_guard.py), so the

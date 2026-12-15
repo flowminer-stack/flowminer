@@ -1,9 +1,12 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { Routes, Route, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Target as TargetIcon, BarChart3 as BarChartIcon } from 'lucide-react';
 import { useAuthStore } from '@/store';
 import Layout from '@/components/Layout/Layout';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import ErrorBoundary from '@/components/common/ErrorBoundary';
+import { installChunkErrorReload } from '@/utils/chunkReload';
+import { returnPathFrom } from '@/utils/returnPath';
 
 // ─── Pages (lazy-loaded — each becomes its own chunk) ────────────────────────
 // Login / onboarding stay eager (small, used on first paint).
@@ -65,6 +68,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const token = useAuthStore((s) => s.token);
   const demoMode = useAuthStore((s) => s.demoMode);
+  const location = useLocation();
 
   // In demo mode the bootstrap effect in App acquires a token
   // asynchronously. Hold here instead of bouncing to /login, which
@@ -78,7 +82,8 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   }
 
   if (!isAuthenticated && !token) {
-    return <Navigate to="/login" replace />;
+    // Remember the page so signing in brings the user back to it.
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   return <>{children}</>;
@@ -89,12 +94,13 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 function PublicRoute({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const demoMode = useAuthStore((s) => s.demoMode);
+  const location = useLocation();
 
   // Demo instance: even the login page redirects into the app —
   // there's no registration flow and nobody should see the login
   // form on demo.flowminer.io.
   if (demoMode || isAuthenticated) {
-    return <Navigate to="/projects" replace />;
+    return <Navigate to={returnPathFrom(location.state) ?? '/projects'} replace />;
   }
 
   return <>{children}</>;
@@ -138,26 +144,40 @@ function ProcessCityRedirect() {
 // ─── App ─────────────────────────────────────────────────────────────────────
 
 export default function App() {
-  const validateToken = useAuthStore((s) => s.validateToken);
   const bootstrapDemo = useAuthStore((s) => s.bootstrapDemo);
   const token = useAuthStore((s) => s.token);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const bootstrapChecked = useAuthStore((s) => s.bootstrapChecked);
   const demoMode = useAuthStore((s) => s.demoMode);
+  const reconnecting = useAuthStore((s) => s.reconnecting);
+  const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
 
   // On first mount: run demo detection + token validation. If the
   // backend is in DEMO_MODE, bootstrapDemo acquires an anonymous JWT
   // so the visitor lands straight in the app. Otherwise validateToken
-  // revives an existing session if one is cached.
+  // revives an existing session if one is cached. When the server
+  // doesn't answer (a restart, a deploy), the token stays and the check
+  // repeats with backoff, so the user is never signed out by an outage.
   useEffect(() => {
+    installChunkErrorReload();
+    let cancelled = false;
     (async () => {
       await bootstrapDemo();
-      if (useAuthStore.getState().token && !useAuthStore.getState().user) {
-        await validateToken();
+      let delay = 1000;
+      while (!cancelled) {
+        const state = useAuthStore.getState();
+        if (!state.token || state.user) return;
+        const outcome = await state.validateToken();
+        if (outcome !== 'unreachable') return;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 15000);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hold the route tree until bootstrapDemo has resolved. Without
@@ -175,6 +195,23 @@ export default function App() {
 
   // Show a brief loading state while validating token
   if (token && !isAuthenticated && !user) {
+    if (reconnecting) {
+      return (
+        <div
+          className="flex min-h-screen flex-col items-center justify-center gap-4 bg-surface-0"
+          role="status"
+        >
+          <LoadingSpinner size="lg" text="Reconnecting to the server..." />
+          <p className="max-w-sm text-center text-[12px] text-fg-muted">
+            FlowMiner can't reach the server. It may be restarting. You stay signed in and this
+            page retries on its own.
+          </p>
+          <button className="btn-ghost text-[12px]" onClick={() => logout()}>
+            Sign out instead
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-0">
         <LoadingSpinner size="lg" text="Loading FlowMiner..." />
@@ -182,139 +219,144 @@ export default function App() {
     );
   }
 
+  // One boundary for every route, so a crash on a public page (login,
+  // register, a shared dashboard) shows an error screen instead of a white
+  // page. Layout keeps its own boundary inside the shell for signed-in pages.
   return (
-    <Suspense fallback={LazyFallback}>
-      <Routes>
-        {/* Public routes */}
-        <Route
-          path="/login"
-          element={
-            <PublicRoute>
-              <LoginPage />
-            </PublicRoute>
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            <PublicRoute>
-              <RegisterPage />
-            </PublicRoute>
-          }
-        />
-
-        {/* Account activation via emailed token (works signed in or out) */}
-        <Route path="/activate" element={<ActivatePage />} />
-
-        {/* Shared dashboard (public access) */}
-        <Route path="/dashboards/shared/:shareToken" element={<SharedDashboardPage />} />
-
-        {/* Protected routes with layout */}
-        <Route
-          element={
-            <ProtectedRoute>
-              <Layout />
-            </ProtectedRoute>
-          }
-        >
-          <Route path="/overview" element={<OverviewPage />} />
-          <Route path="/inbox" element={<InboxPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
-          <Route path="/upload/:projectId" element={<UploadPage />} />
-          <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
-          <Route path="/variants/:eventLogId" element={<VariantsPage />} />
-          <Route path="/bottlenecks/:eventLogId" element={<BottlenecksPage />} />
-          <Route path="/drift/:eventLogId" element={<DriftPage />} />
-          <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
-          <Route path="/root-cause/:eventLogId" element={<RootCausePage />} />
-          <Route path="/dashboards" element={<DashboardsPage />} />
-          <Route path="/dashboards/:dashboardId" element={<DashboardViewPage />} />
-          <Route path="/dotted-chart/:eventLogId" element={<DottedChartPage />} />
-          <Route path="/social-network/:eventLogId" element={<SocialNetworkPage />} />
-          <Route path="/rework/:eventLogId" element={<ReworkPage />} />
-          <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
-          <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
+    <ErrorBoundary>
+      <Suspense fallback={LazyFallback}>
+        <Routes>
+          {/* Public routes */}
           <Route
-            path="/initiatives"
+            path="/login"
             element={
-              <ProjectPickerPage
-                title="Initiatives"
-                description="Track savings initiatives across your projects. Pick a project to view or create initiatives."
-                icon={TargetIcon}
-                nextPathTemplate="/initiatives/:projectId"
-              />
+              <PublicRoute>
+                <LoginPage />
+              </PublicRoute>
             }
           />
-          <Route path="/initiatives/:projectId" element={<InitiativesPage />} />
-          <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
-          <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
-          <Route path="/health/:eventLogId" element={<ProcessHealthPage />} />
-          <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
-          <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
-          <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
-          <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />
           <Route
-            path="/benchmark"
+            path="/register"
             element={
-              <ProjectPickerPage
-                title="Benchmark"
-                description="Compare process KPIs across event logs. Pick a project to run a benchmark."
-                icon={BarChartIcon}
-                nextPathTemplate="/benchmark/:projectId"
-              />
+              <PublicRoute>
+                <RegisterPage />
+              </PublicRoute>
             }
           />
-          <Route path="/benchmark/:projectId" element={<BenchmarkPage />} />
-          <Route path="/builder/:projectId" element={<EventLogBuilderPage />} />
-          <Route path="/animation/:eventLogId" element={<ProcessAnimationPage />} />
-          <Route path="/task-mining/:projectId" element={<TaskMiningPage />} />
-          <Route path="/mission-control/:eventLogId" element={<MissionControlPage />} />
-          <Route path="/governance" element={<ProcessGovernancePage />} />
-          <Route path="/capability-map" element={<EACapabilityMapPage />} />
-          <Route path="/ocpm" element={<OCPMPage />} />
-          <Route path="/ocpm/:eventLogId" element={<OCPMPage />} />
-          <Route path="/alerts" element={<AlertsPage />} />
-          <Route path="/action-rules" element={<ActionRulesPage />} />
-          <Route path="/connectors" element={<ConnectorsPage />} />
-          <Route path="/templates" element={<TemplatesPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
-          <Route path="/admin/audit" element={<AdminRoute><AuditLogPage /></AdminRoute>} />
-          <Route path="/admin/usage" element={<AdminRoute><UsageAdminPage /></AdminRoute>} />
-          <Route path="/lineage/:eventLogId" element={<LineagePage />} />
-          <Route path="/kpis" element={<KpisPage />} />
-          <Route path="/kpis/:projectId" element={<KpisPage />} />
-          <Route path="/journeys/:projectId" element={<JourneyMapPage />} />
-          <Route path="/scheduled-reports/:projectId" element={<ScheduledReportsPage />} />
-        </Route>
 
-        {/* Redirect root — demoMode visitors always land in /projects. */}
-        <Route
-          path="/"
-          element={
-            isAuthenticated || demoMode ? (
-              <Navigate to="/projects" replace />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
+          {/* Account activation via emailed token (works signed in or out) */}
+          <Route path="/activate" element={<ActivatePage />} />
 
-        {/* 404 */}
-        <Route
-          path="*"
-          element={
-            <div className="flex min-h-screen flex-col items-center justify-center bg-surface-0">
-              <h1 className="text-5xl font-bold text-fg-ghost">404</h1>
-              <p className="mt-2 text-[14px] text-fg-muted">Page not found</p>
-              <button onClick={() => navigate('/projects')} className="btn-primary mt-5">
-                Go to Projects
-              </button>
-            </div>
-          }
-        />
-      </Routes>
-    </Suspense>
+          {/* Shared dashboard (public access) */}
+          <Route path="/dashboards/shared/:shareToken" element={<SharedDashboardPage />} />
+
+          {/* Protected routes with layout */}
+          <Route
+            element={
+              <ProtectedRoute>
+                <Layout />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/overview" element={<OverviewPage />} />
+            <Route path="/inbox" element={<InboxPage />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+            <Route path="/upload/:projectId" element={<UploadPage />} />
+            <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
+            <Route path="/variants/:eventLogId" element={<VariantsPage />} />
+            <Route path="/bottlenecks/:eventLogId" element={<BottlenecksPage />} />
+            <Route path="/drift/:eventLogId" element={<DriftPage />} />
+            <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
+            <Route path="/root-cause/:eventLogId" element={<RootCausePage />} />
+            <Route path="/dashboards" element={<DashboardsPage />} />
+            <Route path="/dashboards/:dashboardId" element={<DashboardViewPage />} />
+            <Route path="/dotted-chart/:eventLogId" element={<DottedChartPage />} />
+            <Route path="/social-network/:eventLogId" element={<SocialNetworkPage />} />
+            <Route path="/rework/:eventLogId" element={<ReworkPage />} />
+            <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
+            <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
+            <Route
+              path="/initiatives"
+              element={
+                <ProjectPickerPage
+                  title="Initiatives"
+                  description="Track savings initiatives across your projects. Pick a project to view or create initiatives."
+                  icon={TargetIcon}
+                  nextPathTemplate="/initiatives/:projectId"
+                />
+              }
+            />
+            <Route path="/initiatives/:projectId" element={<InitiativesPage />} />
+            <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
+            <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
+            <Route path="/health/:eventLogId" element={<ProcessHealthPage />} />
+            <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
+            <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
+            <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
+            <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />
+            <Route
+              path="/benchmark"
+              element={
+                <ProjectPickerPage
+                  title="Benchmark"
+                  description="Compare process KPIs across event logs. Pick a project to run a benchmark."
+                  icon={BarChartIcon}
+                  nextPathTemplate="/benchmark/:projectId"
+                />
+              }
+            />
+            <Route path="/benchmark/:projectId" element={<BenchmarkPage />} />
+            <Route path="/builder/:projectId" element={<EventLogBuilderPage />} />
+            <Route path="/animation/:eventLogId" element={<ProcessAnimationPage />} />
+            <Route path="/task-mining/:projectId" element={<TaskMiningPage />} />
+            <Route path="/mission-control/:eventLogId" element={<MissionControlPage />} />
+            <Route path="/governance" element={<ProcessGovernancePage />} />
+            <Route path="/capability-map" element={<EACapabilityMapPage />} />
+            <Route path="/ocpm" element={<OCPMPage />} />
+            <Route path="/ocpm/:eventLogId" element={<OCPMPage />} />
+            <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/action-rules" element={<ActionRulesPage />} />
+            <Route path="/connectors" element={<ConnectorsPage />} />
+            <Route path="/templates" element={<TemplatesPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
+            <Route path="/admin/audit" element={<AdminRoute><AuditLogPage /></AdminRoute>} />
+            <Route path="/admin/usage" element={<AdminRoute><UsageAdminPage /></AdminRoute>} />
+            <Route path="/lineage/:eventLogId" element={<LineagePage />} />
+            <Route path="/kpis" element={<KpisPage />} />
+            <Route path="/kpis/:projectId" element={<KpisPage />} />
+            <Route path="/journeys/:projectId" element={<JourneyMapPage />} />
+            <Route path="/scheduled-reports/:projectId" element={<ScheduledReportsPage />} />
+          </Route>
+
+          {/* Redirect root — demoMode visitors always land in /projects. */}
+          <Route
+            path="/"
+            element={
+              isAuthenticated || demoMode ? (
+                <Navigate to="/projects" replace />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
+          />
+
+          {/* 404 */}
+          <Route
+            path="*"
+            element={
+              <div className="flex min-h-screen flex-col items-center justify-center bg-surface-0">
+                <h1 className="text-5xl font-bold text-fg-ghost">404</h1>
+                <p className="mt-2 text-[14px] text-fg-muted">Page not found</p>
+                <button onClick={() => navigate('/projects')} className="btn-primary mt-5">
+                  Go to Projects
+                </button>
+              </div>
+            }
+          />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
