@@ -31,7 +31,7 @@ OVERRIDES: dict[str, dict] = {
         "name": "sweep alert", "metric": "case_count", "condition": "gt", "threshold": 1}},
     "PUT /api/v1/alerts/{alert_id}": {"json": {"name": "renamed"}},
     "POST /api/v1/connectors": {"json": {"connector_type": "api_endpoint",
-                                         "config": {"url": "http://127.0.0.1:9/x"}}},
+                                         "config": {"url": "https://events.sweep.example.com/x"}}},
     "PUT /api/v1/connectors/{connector_id}": {"json": {"name": "renamed"}},
     "PATCH /api/v1/annotations/{annotation_id}/assign": {},
     "POST /api/v1/ocel/upload": {"files_ocel": True},

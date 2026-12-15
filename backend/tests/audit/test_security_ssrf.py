@@ -60,7 +60,6 @@ async def _connector(c, world, ctype, config):
 # ─── X-028: SAP schema returns the body of any URL ───────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-028: SAP get_schema fetches base_url with no URL guard and returns the body")
 async def test_x028_sap_schema_is_read_ssrf(internal):
     world = await get_world()
     port = internal.server_address[1]
@@ -78,7 +77,6 @@ async def test_x028_sap_schema_is_read_ssrf(internal):
 # ─── X-029: connectors without the URL guard ─────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-029: ServiceNow (and SAP, Salesforce, Workday, ...) never call the URL guard")
 async def test_x029_servicenow_test_connection_reaches_internal_host(internal):
     world = await get_world()
     port = internal.server_address[1]
@@ -117,7 +115,6 @@ def banner():
     srv.close()
 
 
-@pytest.mark.xfail(strict=True, reason="X-029: the database connector connects to any host:port and returns the driver error")
 async def test_x029_database_connector_is_a_port_scanner(banner):
     world = await get_world()
     messages = {}
@@ -137,21 +134,44 @@ async def test_x029_database_connector_is_a_port_scanner(banner):
 # ─── X-030: write-back echoes the internal response ──────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-030: Jira write-back posts to any URL and echoes the response body")
+async def _plant_connector(world, ctype: str, config: dict) -> str:
+    """Insert a connector row directly, the way one saved before the create-time
+    check would sit in the database, so the fetch-time guard is tested too."""
+    import uuid as _uuid
+
+    from app.database import async_session
+    from app.models import Connector, ConnectorStatus, ConnectorType
+
+    cid = _uuid.uuid4()
+    async with async_session() as s:
+        s.add(Connector(id=cid, project_id=_uuid.UUID(world.outsider_ids["project_id"]),
+                        name="legacy", connector_type=ConnectorType(ctype), config=config,
+                        column_mapping={}, status=ConnectorStatus.inactive,
+                        created_by=_uuid.UUID(world.actors["outsider"].id)))
+        await s.commit()
+    return str(cid)
+
+
 async def test_x030_jira_writeback_ssrf_echoes_body(internal):
     world = await get_world()
     internal.status = 403
     port = internal.server_address[1]
+    config = {"url": f"http://127.0.0.1:{port}/internal-admin?", "email": "a@b.c",
+              "api_token": "t", "project_key": "X"}
     async with fresh_client(world) as c:
-        conn = await _connector(c, world, "jira", {
-            "url": f"http://127.0.0.1:{port}/internal-admin?", "email": "a@b.c",
-            "api_token": "t", "project_key": "X"})
-        assert conn.status_code == 201, conn.text
+        conn = await _connector(c, world, "jira", config)
+        if conn.status_code == 201:
+            connector_id = conn.json()["id"]
+        else:
+            # Refused at create. A row saved before that check existed must
+            # still be stopped when the write-back runs.
+            assert conn.status_code == 422, conn.text
+            connector_id = await _plant_connector(world, "jira", config)
         rule = await c.post("/api/v1/action-rules", headers=_h(world), json={
             "project_id": world.outsider_ids["project_id"],
             "event_log_id": world.outsider_ids["event_log_id"], "name": "wb",
             "condition": {"metric": "event_count", "operator": "gte", "value": 1},
-            "action": {"type": "create_external_record", "params": {"connector_id": conn.json()["id"]}}})
+            "action": {"type": "create_external_record", "params": {"connector_id": connector_id}}})
         ev = await c.post(f"/api/v1/action-rules/{rule.json()['id']}/evaluate",
                           headers=_h(world), params={"dry_run": "false"})
     assert not internal.hits, f"write-back requested {internal.hits[:2]}"

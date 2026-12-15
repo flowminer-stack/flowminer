@@ -4,14 +4,21 @@ Reads state-change history directly from an Odoo PostgreSQL database using
 the mail_tracking_value + mail_message tables.
 """
 
+import asyncio
 import logging
 import os
 import uuid
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.database_connector import (
+    CONNECT_FAILED_MESSAGE,
+    DatabaseConnectError,
+    checked_engine,
+    open_connection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,21 +59,23 @@ _KNOWN_MODELS = [
 ]
 
 
-def _build_dsn(config: dict) -> str:
-    host = config.get("host", "localhost")
-    port = config.get("port", 5432)
-    database = config.get("database", "")
-    user = config.get("user", "")
-    password = config.get("password", "")
-    if password:
-        return f"postgresql://{user}:{password}@{host}:{port}/{database}"
-    return f"postgresql://{user}@{host}:{port}/{database}"
+def _pg_config(config: dict) -> dict:
+    """The Odoo config in the database connector's shape (PostgreSQL)."""
+    return {
+        "dialect": "postgresql",
+        "host": config.get("host", "localhost"),
+        "port": config.get("port", 5432),
+        "database": config.get("database", ""),
+        "user": config.get("user", ""),
+        "password": config.get("password", ""),
+    }
 
 
 class OdooConnector(BaseConnector):
     """Connector for Odoo — reads state changes from mail tracking tables."""
 
     meta = ConnectorMeta(id="odoo", label="Odoo", category="erp", mapping_mode="auto")
+    host_fields = ("host",)
 
     # ------------------------------------------------------------------
     # BaseConnector interface
@@ -92,11 +101,14 @@ class OdooConnector(BaseConnector):
                 raise ValueError(f"Config must include '{key}'.")
 
         try:
-            dsn = _build_dsn(config)
-            engine = create_engine(dsn, pool_pre_ping=True)
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-            engine.dispose()
+            engine = await checked_engine(_pg_config(config))
+
+            def _run() -> None:
+                with open_connection(engine, "Odoo connection test") as conn:
+                    conn.execute(text("SELECT 1"))
+                engine.dispose()
+
+            await asyncio.to_thread(_run)
             return {
                 "success": True,
                 "message": (
@@ -104,9 +116,11 @@ class OdooConnector(BaseConnector):
                     f"at {config['host']}:{config.get('port', 5432)}."
                 ),
             }
+        except (ValueError, DatabaseConnectError) as e:
+            return {"success": False, "message": str(e)}
         except Exception as e:
             logger.error(f"OdooConnector.test_connection error: {e}", exc_info=True)
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": CONNECT_FAILED_MESSAGE}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
@@ -124,11 +138,16 @@ class OdooConnector(BaseConnector):
 
         model = config["model"]
 
-        try:
-            dsn = _build_dsn(config)
-            engine = create_engine(dsn)
-            df = pd.read_sql(text(_TRACKING_QUERY), engine, params={"model": model})
+        engine = await checked_engine(_pg_config(config))
+
+        def _run() -> pd.DataFrame:
+            with open_connection(engine, "Odoo fetch") as conn:
+                frame = pd.read_sql(text(_TRACKING_QUERY), conn, params={"model": model})
             engine.dispose()
+            return frame
+
+        try:
+            df = await asyncio.to_thread(_run)
         except Exception as e:
             logger.error(f"OdooConnector.fetch_data error: {e}", exc_info=True)
             raise
@@ -163,13 +182,18 @@ class OdooConnector(BaseConnector):
         (e.g. insufficient permissions).
         """
         try:
-            dsn = _build_dsn(config)
-            engine = create_engine(dsn)
+            engine = await checked_engine(_pg_config(config))
             query = text(
                 "SELECT model, name FROM ir_model ORDER BY model"
             )
-            df = pd.read_sql(query, engine)
-            engine.dispose()
+
+            def _run() -> pd.DataFrame:
+                with open_connection(engine, "Odoo schema") as conn:
+                    frame = pd.read_sql(query, conn)
+                engine.dispose()
+                return frame
+
+            df = await asyncio.to_thread(_run)
 
             tables = [
                 {

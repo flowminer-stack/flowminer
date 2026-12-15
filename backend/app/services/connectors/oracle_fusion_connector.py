@@ -24,11 +24,10 @@ import logging
 import os
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import BasicAuth, OffsetPaginator, paginate
+from app.services.connectors.http_base import guarded_client, http_error_message, BasicAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
 logger = logging.getLogger(__name__)
@@ -40,11 +39,12 @@ class OracleFusionConnector(BaseConnector):
         id="oracle_fusion", label="Oracle Fusion", category="erp",
         mapping_mode="auto", supports_incremental=True,
     )
+    url_fields = ("base_url",)
 
     async def test_connection(self, config: dict) -> dict:
         base = config["base_url"].rstrip("/")
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with guarded_client(timeout=15) as client:
                 resp = await client.get(
                     f"{base}/fscmRestApi/resources/11.13.18.05",
                     auth=(config["username"], config["password"]),
@@ -53,7 +53,7 @@ class OracleFusionConnector(BaseConnector):
                 resp.raise_for_status()
             return {"success": True, "message": "Connected to Oracle Fusion"}
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": http_error_message(e)}
 
     async def get_schema(self, config: dict) -> dict:
         # Fusion catalog is huge; we return a small static list of common
@@ -89,7 +89,7 @@ class OracleFusionConnector(BaseConnector):
         if query_parts:
             base_params["q"] = " and ".join(query_parts)
 
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with guarded_client(timeout=60) as client:
             headers = {
                 **await BasicAuth(config["username"], config["password"]).headers(client),
                 "Accept": "application/json",

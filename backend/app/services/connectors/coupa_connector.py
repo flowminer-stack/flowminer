@@ -13,11 +13,10 @@ import logging
 import os
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import ApiKeyAuth, OffsetPaginator, paginate
+from app.services.connectors.http_base import guarded_client, http_error_message, ApiKeyAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
 logger = logging.getLogger(__name__)
@@ -29,10 +28,11 @@ class CoupaConnector(BaseConnector):
         id="coupa", label="Coupa", category="procurement",
         mapping_mode="auto", supports_incremental=True,
     )
+    url_fields = ("instance_url",)
 
     async def test_connection(self, config: dict) -> dict:
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with guarded_client(timeout=15) as client:
                 resp = await client.get(
                     f"{config['instance_url'].rstrip('/')}/api/purchase_orders",
                     params={"limit": 1},
@@ -44,7 +44,7 @@ class CoupaConnector(BaseConnector):
                 resp.raise_for_status()
             return {"success": True, "message": "Connected to Coupa"}
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": http_error_message(e)}
 
     async def get_schema(self, config: dict) -> dict:
         return {"resources": ["purchase_orders", "requisitions", "invoices", "approvals", "suppliers"]}
@@ -61,7 +61,7 @@ class CoupaConnector(BaseConnector):
             except Exception:
                 pass
 
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with guarded_client(timeout=60) as client:
             headers = {
                 **await ApiKeyAuth("X-COUPA-API-KEY", config["api_key"]).headers(client),
                 "Accept": "application/json",

@@ -37,6 +37,7 @@ import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import (
+    guarded_client,
     ApiKeyAuth,
     TokenPaginator,
     paginate,
@@ -200,6 +201,16 @@ class ShopifyConnector(BaseConnector):
         produces_event_log=True,
     )
 
+    def validate_config(
+        self, config: dict, *, project_id=None, at_create: bool = False
+    ) -> dict:
+        from app.services.connectors.net_policy import check_host
+
+        config = super().validate_config(config, project_id=project_id, at_create=at_create)
+        if config.get("shop_domain") not in (None, ""):
+            check_host(_normalise_shop_domain(str(config["shop_domain"])), at_create=at_create)
+        return config
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
@@ -312,7 +323,7 @@ class ShopifyConnector(BaseConnector):
             auth = _make_auth(config)
             base_url = _base_url(shop_domain)
             auth_headers = {}
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 auth_headers = await auth.headers(client)
                 resp = await request_with_retries(
                     client, "GET", f"{base_url}/shop.json",
@@ -350,7 +361,7 @@ class ShopifyConnector(BaseConnector):
         max_orders = int(config.get("max_orders", _DEFAULT_MAX_ORDERS) or _DEFAULT_MAX_ORDERS)
 
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 orders = await self._fetch_orders(
                     client, base_url, auth,
                     since=since,

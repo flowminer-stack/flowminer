@@ -12,6 +12,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -280,7 +281,7 @@ class GitHubConnector(BaseConnector):
             headers = self._headers(config)
             owner = config["owner"]
             repo = config["repo"]
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 resp = await client.get(
                     f"{_GH_API}/repos/{owner}/{repo}",
                     headers=headers,
@@ -296,7 +297,7 @@ class GitHubConnector(BaseConnector):
             }
         except Exception as e:
             logger.error(f"GitHubConnector.test_connection error: {e}", exc_info=True)
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": f"Connection failed: {http_error_message(e)}"}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
@@ -317,7 +318,7 @@ class GitHubConnector(BaseConnector):
             raise ValueError("Config 'event_type' must be 'pull_requests' or 'issues'.")
 
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 if event_type == "pull_requests":
                     events = await self._fetch_pr_events(client, config)
                 else:
@@ -360,12 +361,12 @@ class GitHubConnector(BaseConnector):
         if fields.get("assignees"):
             body["assignees"] = fields["assignees"]
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with guarded_client(timeout=30) as client:
             resp = await request_with_retries(client, "POST", url, headers=headers, json=body)
 
         if resp.status_code >= 300:
             raise RuntimeError(
-                f"GitHubConnector.create_record failed — HTTP {resp.status_code}: {resp.text[:300]}"
+                f"GitHubConnector.create_record failed with HTTP {resp.status_code}"
             )
 
         data = resp.json()

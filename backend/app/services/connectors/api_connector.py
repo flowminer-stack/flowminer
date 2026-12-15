@@ -12,7 +12,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
+from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,7 @@ class ApiConnector(BaseConnector):
     """Generic REST API connector with offset/page/cursor pagination support."""
 
     meta = ConnectorMeta(id="api_endpoint", label="REST API", category="api", mapping_mode="manual")
+    url_fields = ("url",)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -73,11 +74,10 @@ class ApiConnector(BaseConnector):
     async def _single_request(self, client: httpx.AsyncClient, config: dict, extra_params: dict | None = None) -> httpx.Response:
         """Execute one HTTP request, retrying once on HTTP 429.
 
-        The URL is SSRF-validated here — every individual request is
-        bounced against the shared guard, so redirect chains cannot
-        land us on a private address after the initial check.
+        The client is a ``guarded_client``: its transport checks every request
+        URL against the connector network policy, and redirects stay off.
         """
-        url = validate_public_url(config["url"])
+        url = config["url"]
         method = config.get("method", "GET").upper()
         # Merge explicit per-request headers with auth headers; auth wins on collision.
         headers = {**config.get("headers", {}), **_build_auth_headers(config)}
@@ -115,7 +115,7 @@ class ApiConnector(BaseConnector):
 
         records: list[dict] = []
 
-        async with httpx.AsyncClient() as client:
+        async with guarded_client() as client:
             if pag_type == "offset":
                 limit_param = pagination.get("limit_param", "limit")
                 offset_param = pagination.get("offset_param", "offset")
@@ -191,7 +191,7 @@ class ApiConnector(BaseConnector):
             raise ValueError("Config must include 'url'.")
 
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 resp = await self._single_request(client, config)
             if resp.status_code < 400:
                 return {
@@ -200,11 +200,11 @@ class ApiConnector(BaseConnector):
                 }
             return {
                 "success": False,
-                "message": f"Server returned HTTP {resp.status_code}: {resp.text[:200]}",
+                "message": f"Server returned HTTP {resp.status_code}",
             }
         except Exception as e:
             logger.error(f"ApiConnector.test_connection error: {e}", exc_info=True)
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": f"Connection failed: {http_error_message(e)}"}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
@@ -250,7 +250,7 @@ class ApiConnector(BaseConnector):
             raise ValueError("Config must include 'url'.")
 
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 resp = await self._single_request(client, config)
                 resp.raise_for_status()
 

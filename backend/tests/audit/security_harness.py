@@ -402,7 +402,7 @@ async def _seed_via_api(c: AsyncClient, world: World) -> None:
         "condition": "gt", "threshold": 1, "notification_channel": "in_app"})
     await make("connector_id", "POST", "/api/v1/connectors", store=ids, json={
         "project_id": P, "name": f"{CANARY} connector", "connector_type": "api_endpoint",
-        "config": {"url": "http://127.0.0.1:9/events", "note": CANARY}})
+        "config": {"url": "https://events.sweep.example.com/events", "note": CANARY}})
     await make("annotation_id", "POST", "/api/v1/annotations", store=ids, json={
         "project_id": P, "event_log_id": L, "activity_name": ACTIVITIES[0], "content": f"{CANARY} note"})
     await make("report_id", "POST", "/api/v1/scheduled-reports", store=ids, json={

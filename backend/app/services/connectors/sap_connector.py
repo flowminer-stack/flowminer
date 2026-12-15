@@ -33,26 +33,33 @@ Config keys:
 
 import logging
 import os
+import re
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
+
+# EntitySet names in an OData $metadata document. Only these names go back to
+# the caller, never the document itself.
+_ENTITY_SET_RE = re.compile(r"<EntitySet\b[^>]*\bName=\"([A-Za-z_][A-Za-z0-9_.]{0,127})\"")
 
 
 class SAPConnector(BaseConnector):
 
     meta = ConnectorMeta(id="sap", label="SAP", category="erp", mapping_mode="manual")
+    url_fields = ("base_url",)
+    host_fields = ("ashost",)
 
     async def test_connection(self, config: dict) -> dict:
         mode = config.get("mode", "odata")
         if mode == "odata":
             try:
-                async with httpx.AsyncClient() as client:
+                async with guarded_client() as client:
                     resp = await client.get(
                         config["base_url"],
                         auth=(config["username"], config["password"]),
@@ -62,10 +69,13 @@ class SAPConnector(BaseConnector):
                     resp.raise_for_status()
                 return {"success": True, "message": "Connected to SAP OData"}
             except Exception as e:
-                return {"success": False, "message": str(e)}
+                return {"success": False, "message": http_error_message(e)}
         elif mode == "rfc":
             try:
                 import pyrfc
+                from app.services.connectors.net_policy import acheck_host
+
+                await acheck_host(config["ashost"])
                 conn = pyrfc.Connection(
                     ashost=config["ashost"],
                     sysnr=config["sysnr"],
@@ -78,8 +88,11 @@ class SAPConnector(BaseConnector):
                 return {"success": True, "message": "Connected to SAP via RFC"}
             except ImportError:
                 return {"success": False, "message": "pyrfc not installed. Install SAP NW RFC SDK + pyrfc."}
-            except Exception as e:
+            except ValueError as e:
                 return {"success": False, "message": str(e)}
+            except Exception as e:
+                logger.warning("SAP RFC test failed: %s", e)
+                return {"success": False, "message": f"RFC connection failed ({type(e).__name__})"}
         return {"success": False, "message": f"Unknown SAP mode: {mode}"}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
@@ -92,6 +105,9 @@ class SAPConnector(BaseConnector):
         if mode == "odata":
             return await self._fetch_odata(config)
         elif mode == "rfc":
+            from app.services.connectors.net_policy import acheck_host
+
+            await acheck_host(config["ashost"])
             return self._fetch_rfc(config)
         raise ValueError(f"Unknown SAP mode: {mode}")
 
@@ -108,7 +124,7 @@ class SAPConnector(BaseConnector):
         if config.get("query_filter"):
             params["$filter"] = config["query_filter"]
 
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with guarded_client(timeout=120) as client:
             resp = await client.get(
                 url,
                 auth=(config["username"], config["password"]),
@@ -174,7 +190,7 @@ class SAPConnector(BaseConnector):
         if filters:
             hdr_params["$filter"] = " and ".join(filters)
 
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with guarded_client(timeout=120) as client:
             hdr_resp = await client.get(
                 f"{base_url}/{cdhdr_set}",
                 auth=(config["username"], config["password"]),
@@ -331,16 +347,20 @@ class SAPConnector(BaseConnector):
     async def get_schema(self, config: dict) -> dict:
         mode = config.get("mode", "odata")
         if mode == "odata":
-            # Fetch metadata from OData $metadata endpoint
+            # List the entity sets from the OData $metadata document. Only the
+            # parsed names go back to the caller: the raw body never does, so
+            # the schema endpoint can't be used to read an arbitrary URL.
             try:
-                async with httpx.AsyncClient() as client:
+                async with guarded_client() as client:
                     resp = await client.get(
-                        f"{config['base_url']}/$metadata",
+                        f"{config['base_url'].rstrip('/')}/$metadata",
                         auth=(config["username"], config["password"]),
                     )
-                    return {"tables": [], "raw_metadata": resp.text[:5000]}
-            except Exception:
-                pass
+                    resp.raise_for_status()
+                names = list(dict.fromkeys(_ENTITY_SET_RE.findall(resp.text)))[:500]
+                return {"tables": [], "resources": names}
+            except Exception as e:
+                logger.warning("SAP $metadata read failed: %s", http_error_message(e))
         return {"tables": []}
 
     def get_default_column_mapping(self, config: dict) -> dict | None:

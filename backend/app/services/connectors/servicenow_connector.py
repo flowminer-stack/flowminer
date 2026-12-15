@@ -13,16 +13,30 @@ Config keys:
 import base64
 import logging
 import os
+import re
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import request_with_retries
+from app.services.connectors.http_base import (
+    guarded_client,
+    http_error_message,
+    request_with_retries,
+)
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
+
+_TABLE_RE = re.compile(r"^[A-Za-z0-9_]{1,80}$")
+
+
+def _table_name(value) -> str:
+    """A ServiceNow table name goes into the URL path, so it must be a plain
+    identifier (no ``/``, ``..`` or query characters)."""
+    if not isinstance(value, str) or not _TABLE_RE.match(value):
+        raise ValueError(f"Invalid ServiceNow table name: {value!r}")
+    return value
 
 
 class ServiceNowConnector(BaseConnector):
@@ -35,10 +49,11 @@ class ServiceNowConnector(BaseConnector):
         supports_write_back=True,
         write_back_label="Create ServiceNow record",
     )
+    url_fields = ("instance_url",)
 
     async def test_connection(self, config: dict) -> dict:
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 resp = await client.get(
                     f"{config['instance_url']}/api/now/table/sys_user",
                     params={"sysparm_limit": 1},
@@ -48,10 +63,10 @@ class ServiceNowConnector(BaseConnector):
                 resp.raise_for_status()
             return {"success": True, "message": "Connected to ServiceNow"}
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": http_error_message(e)}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
-        table = config.get("table", "incident")
+        table = _table_name(config.get("table", "incident"))
         limit = config.get("limit", 10000)
         query = config.get("query", "")
 
@@ -63,7 +78,7 @@ class ServiceNowConnector(BaseConnector):
             params["sysparm_query"] = query
 
         records = []
-        async with httpx.AsyncClient() as client:
+        async with guarded_client() as client:
             resp = await client.get(
                 f"{config['instance_url']}/api/now/table/{table}",
                 params=params,
@@ -83,8 +98,8 @@ class ServiceNowConnector(BaseConnector):
         return file_path
 
     async def get_schema(self, config: dict) -> dict:
-        table = config.get("table", "incident")
-        async with httpx.AsyncClient() as client:
+        table = _table_name(config.get("table", "incident"))
+        async with guarded_client() as client:
             resp = await client.get(
                 f"{config['instance_url']}/api/now/table/{table}",
                 params={"sysparm_limit": 1},
@@ -101,7 +116,9 @@ class ServiceNowConnector(BaseConnector):
         return {"tables": [{"name": table, "columns": columns}]}
 
     async def create_record(self, config: dict, payload: dict) -> dict:
-        table = payload.get("fields", {}).get("table") or config.get("table") or "incident"
+        table = _table_name(
+            payload.get("fields", {}).get("table") or config.get("table") or "incident"
+        )
         base = config["instance_url"].rstrip("/")
         url = f"{base}/api/now/table/{table}"
 
@@ -128,13 +145,12 @@ class ServiceNowConnector(BaseConnector):
         record_fields = payload.get("fields", {}).get("record_fields") or {}
         body.update(record_fields)
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with guarded_client(timeout=30) as client:
             resp = await request_with_retries(client, "POST", url, headers=headers, json=body)
 
         if resp.status_code >= 300:
-            raise RuntimeError(
-                f"ServiceNow create_record failed {resp.status_code}: {resp.text[:300]}"
-            )
+            # Status only: the body comes from whatever server the URL names.
+            raise RuntimeError(f"ServiceNow create_record failed with HTTP {resp.status_code}")
 
         data = resp.json()
         r = data["result"]

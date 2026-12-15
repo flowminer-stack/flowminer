@@ -7,6 +7,10 @@ primitives consolidate that:
   * AuthStrategy   — ApiKey / Bearer / Basic / OAuthClientCredentials / Composite
   * Paginator      — Offset / PageNumber / Token, driven by ``paginate()``
   * request_with_retries — 429/5xx exponential backoff honouring Retry-After
+  * guarded_client — an ``httpx.AsyncClient`` that checks every request URL
+    against the connector network policy (``net_policy.check_url``) before it
+    is sent, redirects included. Connectors must use it for every outbound
+    call instead of a bare ``httpx.AsyncClient``.
 
 No new dependency: the retry helper is a small in-house loop on top of httpx
 (deliberately not pulling in tenacity, to keep the sovereign/air-gapped image
@@ -26,6 +30,49 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _RETRYABLE = {429, 500, 502, 503, 504}
+
+
+# ─── Outbound guard ───────────────────────────────────────────────────────────
+
+
+async def _guard_request(request: httpx.Request) -> None:
+    from app.services.connectors.net_policy import acheck_url
+
+    await acheck_url(str(request.url))
+
+
+def guarded_client(**kwargs: Any) -> httpx.AsyncClient:
+    """An ``httpx.AsyncClient`` whose requests pass the connector URL guard.
+
+    The check is a request event hook, so it runs before every request the
+    client sends, whichever transport or proxy mount handles it: pagination
+    links taken from response bodies, OAuth token calls, and redirects when a
+    caller turns them on. Redirects stay off by default. DNS for the check
+    runs in a worker thread.
+    """
+    kwargs.setdefault("follow_redirects", False)
+    hooks = dict(kwargs.pop("event_hooks", None) or {})
+    hooks["request"] = [_guard_request, *hooks.get("request", [])]
+    return httpx.AsyncClient(event_hooks=hooks, **kwargs)
+
+
+def http_error_message(exc: Exception) -> str:
+    """A message for a failed outbound call that carries no response body.
+
+    Connector errors are shown to the user and stored on the connector row, so
+    they must not echo what a remote (possibly internal) server sent back.
+    """
+    from app.services.infra.url_guard import UnsafeUrlError
+
+    if isinstance(exc, UnsafeUrlError):
+        return f"Blocked: {exc}"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"The server answered HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "The request timed out"
+    if isinstance(exc, httpx.HTTPError):
+        return "Could not reach the server"
+    return f"Request failed ({type(exc).__name__})"
 
 
 async def request_with_retries(

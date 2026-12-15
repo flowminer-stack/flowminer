@@ -13,42 +13,61 @@ Config keys:
 
 import logging
 import os
+import re
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import request_with_retries
+from app.services.connectors.http_base import (
+    guarded_client,
+    http_error_message,
+    request_with_retries,
+)
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
+
+_OBJECT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+
+
+def _object_name(value) -> str:
+    """Salesforce sObject names go into the URL path: plain identifiers only."""
+    if not isinstance(value, str) or not _OBJECT_RE.match(value):
+        raise ValueError(f"Invalid Salesforce object type: {value!r}")
+    return value
 
 
 class SalesforceConnector(BaseConnector):
 
     meta = ConnectorMeta(id="salesforce", label="Salesforce", category="crm", mapping_mode="auto", supports_write_back=True, write_back_label="Create Salesforce record")
+    url_fields = ("instance_url",)
 
-    def _get_token(self, config: dict) -> tuple[str, str]:
-        """Get access token, refreshing if needed."""
+    async def _get_token(self, config: dict) -> tuple[str, str]:
+        """Get access token, refreshing if needed.
+
+        The token response names the instance URL to use next. The guarded
+        client checks that URL on every later request, like the configured one.
+        """
         if config.get("access_token"):
-            return config["instance_url"], config["access_token"]
+            return config["instance_url"].rstrip("/"), config["access_token"]
 
         # OAuth refresh flow
-        resp = httpx.post(f"{config['instance_url']}/services/oauth2/token", data={
-            "grant_type": "refresh_token",
-            "client_id": config["client_id"],
-            "client_secret": config["client_secret"],
-            "refresh_token": config["refresh_token"],
-        })
+        async with guarded_client(timeout=30) as client:
+            resp = await client.post(f"{config['instance_url'].rstrip('/')}/services/oauth2/token", data={
+                "grant_type": "refresh_token",
+                "client_id": config["client_id"],
+                "client_secret": config["client_secret"],
+                "refresh_token": config["refresh_token"],
+            })
         resp.raise_for_status()
         data = resp.json()
-        return data["instance_url"], data["access_token"]
+        return str(data["instance_url"]).rstrip("/"), data["access_token"]
 
     async def test_connection(self, config: dict) -> dict:
         try:
-            instance_url, token = self._get_token(config)
-            async with httpx.AsyncClient() as client:
+            instance_url, token = await self._get_token(config)
+            async with guarded_client() as client:
                 resp = await client.get(
                     f"{instance_url}/services/data/v59.0/query",
                     params={"q": "SELECT Id FROM Account LIMIT 1"},
@@ -57,19 +76,19 @@ class SalesforceConnector(BaseConnector):
                 resp.raise_for_status()
             return {"success": True, "message": "Connected to Salesforce"}
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": http_error_message(e)}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
-        instance_url, token = self._get_token(config)
+        instance_url, token = await self._get_token(config)
         query = config.get("soql_query", "")
         if not query:
-            obj = config.get("object_type", "Task")
+            obj = _object_name(config.get("object_type", "Task"))
             query = f"SELECT Id, Subject, Status, CreatedDate, LastModifiedDate, OwnerId FROM {obj} ORDER BY CreatedDate DESC LIMIT 10000"
 
         headers = {"Authorization": f"Bearer {token}"}
         records = []
 
-        async with httpx.AsyncClient() as client:
+        async with guarded_client() as client:
             url = f"{instance_url}/services/data/v59.0/query"
             resp = await client.get(url, params={"q": query}, headers=headers)
             resp.raise_for_status()
@@ -96,9 +115,9 @@ class SalesforceConnector(BaseConnector):
         return file_path
 
     async def get_schema(self, config: dict) -> dict:
-        instance_url, token = self._get_token(config)
-        obj = config.get("object_type", "Task")
-        async with httpx.AsyncClient() as client:
+        instance_url, token = await self._get_token(config)
+        obj = _object_name(config.get("object_type", "Task"))
+        async with guarded_client() as client:
             resp = await client.get(
                 f"{instance_url}/services/data/v59.0/sobjects/{obj}/describe",
                 headers={"Authorization": f"Bearer {token}"},
@@ -130,9 +149,11 @@ class SalesforceConnector(BaseConnector):
 
     async def create_record(self, config: dict, payload: dict) -> dict:
         """Write-back: create a Salesforce record (default: Case) from a process-mining action."""
-        instance_url, token = self._get_token(config)
+        instance_url, token = await self._get_token(config)
 
-        object_type = payload.get("fields", {}).get("object_type") or config.get("object_type") or "Case"
+        object_type = _object_name(
+            payload.get("fields", {}).get("object_type") or config.get("object_type") or "Case"
+        )
 
         body: dict = {
             "Subject": payload["title"],
@@ -160,13 +181,14 @@ class SalesforceConnector(BaseConnector):
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with guarded_client(timeout=30) as client:
             resp = await request_with_retries(client, "POST", url, headers=headers, json=body)
 
         if resp.status_code >= 300:
+            # Status only: never echo the remote body back to the caller.
             raise RuntimeError(
-                f"Salesforce create_record failed for object '{object_type}': "
-                f"{resp.status_code}: {resp.text[:300]}"
+                f"Salesforce create_record failed for object '{object_type}' "
+                f"with HTTP {resp.status_code}"
             )
 
         data = resp.json()

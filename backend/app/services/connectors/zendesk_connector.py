@@ -14,7 +14,7 @@ import pandas as pd
 import re
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.infra.url_guard import validate_public_url
+from app.services.connectors.http_base import guarded_client, http_error_message
 
 # Zendesk subdomains are strict: letters, digits, hyphens only.
 _ZENDESK_SUBDOMAIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
@@ -56,20 +56,36 @@ class ZendeskConnector(BaseConnector):
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _base_url(self, config: dict) -> str:
+    @staticmethod
+    def _host_base(config: dict) -> str:
+        """``https://<subdomain>.zendesk.com`` for a validated subdomain.
+
+        The subdomain regex keeps the host on zendesk.com (no ``/``, ``@``,
+        ``#`` or dots). The guarded client still checks the resolved address
+        on every request, in case DNS lands it on private space.
+        """
         subdomain = config.get("subdomain")
         if not subdomain:
             raise ValueError("Config must include 'subdomain'.")
-        if not _ZENDESK_SUBDOMAIN_RE.match(subdomain):
+        if not isinstance(subdomain, str) or not _ZENDESK_SUBDOMAIN_RE.match(subdomain):
             raise ValueError(
                 f"Invalid Zendesk subdomain: {subdomain!r}. "
                 f"Only letters, digits, and hyphens are allowed."
             )
-        # Resolve against our SSRF guard — catches the edge case
-        # where a compromised DNS lands zendesk.com on private space.
-        return validate_public_url(
-            f"https://{subdomain}.zendesk.com/api/v2/"
-        ).rstrip("/")
+        return f"https://{subdomain}.zendesk.com"
+
+    def _base_url(self, config: dict) -> str:
+        return f"{self._host_base(config)}/api/v2"
+
+    def validate_config(
+        self, config: dict, *, project_id=None, at_create: bool = False
+    ) -> dict:
+        config = super().validate_config(config, project_id=project_id, at_create=at_create)
+        if config.get("subdomain") not in (None, ""):
+            from app.services.connectors.net_policy import check_url
+
+            check_url(self._host_base(config) + "/", at_create=at_create)
+        return config
 
     def _headers(self, config: dict) -> dict:
         email = config.get("email")
@@ -199,7 +215,7 @@ class ZendeskConnector(BaseConnector):
         try:
             base_url = self._base_url(config)
             headers = self._headers(config)
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 resp = await client.get(
                     f"{base_url}/users/me.json",
                     headers=headers,
@@ -216,7 +232,7 @@ class ZendeskConnector(BaseConnector):
             }
         except Exception as e:
             logger.error(f"ZendeskConnector.test_connection error: {e}", exc_info=True)
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": f"Connection failed: {http_error_message(e)}"}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
@@ -236,7 +252,7 @@ class ZendeskConnector(BaseConnector):
             base_url = self._base_url(config)
             headers = self._headers(config)
 
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 tickets = await self._fetch_tickets(client, config)
 
                 all_events: list[dict] = []
@@ -297,7 +313,7 @@ class ZendeskConnector(BaseConnector):
             if not config.get(key):
                 raise ValueError(f"Config must include '{key}'.")
 
-        base = f"https://{config['subdomain']}.zendesk.com"
+        base = self._host_base(config)
         url = f"{base}/api/v2/tickets.json"
 
         headers = {
@@ -329,13 +345,12 @@ class ZendeskConnector(BaseConnector):
 
         body = {"ticket": ticket_body}
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with guarded_client(timeout=30) as client:
             resp = await request_with_retries(client, "POST", url, headers=headers, json=body)
 
         if resp.status_code >= 300:
-            raise RuntimeError(
-                f"Zendesk create_record failed with HTTP {resp.status_code}: {resp.text[:300]}"
-            )
+            # Status only: never echo the remote body back to the caller.
+            raise RuntimeError(f"Zendesk create_record failed with HTTP {resp.status_code}")
 
         data = resp.json()
         t = data["ticket"]

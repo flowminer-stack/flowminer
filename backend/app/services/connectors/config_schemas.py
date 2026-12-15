@@ -35,7 +35,11 @@ class _Base(BaseModel):
 
 
 class CsvConfig(_Base):
-    file_path: str = Field(title="CSV file path", description="Absolute path to the CSV/TSV file")
+    file_path: str = Field(
+        title="CSV file path",
+        description="A CSV/TSV file in this project's upload folder (<UPLOAD_DIR>/<project id>/). "
+        "Relative paths are read from that folder.",
+    )
     delimiter: str = Field(default=",", title="Delimiter")
     encoding: str = Field(default="utf-8", title="Encoding")
 
@@ -96,7 +100,9 @@ class SnowflakeConfig(_Base):
 
 class BigQueryConfig(_Base):
     project_id: str = Field(title="Project ID")
-    credentials_json: str = Field(title="Service-account key", description="Path to (or contents of) the service-account JSON")
+    credentials_json: SecretStr = Field(
+        title="Service-account key", description="Contents of the service-account JSON key"
+    )
     query: str = Field(title="Query")
     dataset: Optional[str] = Field(default=None, title="Default dataset")
 

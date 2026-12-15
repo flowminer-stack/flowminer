@@ -1,6 +1,11 @@
 """
 CSV file connector.
 Handles reading and previewing CSV files as a data source.
+
+The file must sit in the connector project's upload folder,
+``<UPLOAD_DIR>/<project_id>/``. ``validate_config`` resolves ``file_path``
+there (relative paths too) and the API calls it at create, update, test,
+schema and sync, so the methods below only ever see a checked real path.
 """
 
 import logging
@@ -12,11 +17,30 @@ from pathlib import Path
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.net_policy import resolve_project_file
 
 logger = logging.getLogger(__name__)
 
 # Default storage directory for imported files
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
+
+CSV_SUFFIXES = (".csv", ".tsv", ".txt")
+
+# Key under which ``validate_config`` stores the checked real path. It is an
+# object, not a string, so no stored or user-supplied JSON config can carry it.
+RESOLVED_PATH_KEY = object()
+
+
+def _checked_path(config: dict) -> str:
+    """The checked file path ``validate_config`` stored in the config.
+
+    Refuses a config that did not go through ``validate_config``: a raw
+    ``file_path`` is never opened.
+    """
+    path = config.get(RESOLVED_PATH_KEY)
+    if not path:
+        raise ValueError("The connector config was not validated")
+    return path
 
 
 class CsvConnector(BaseConnector):
@@ -24,30 +48,27 @@ class CsvConnector(BaseConnector):
 
     meta = ConnectorMeta(id="csv_watch", label="CSV Watch", category="file", mapping_mode="manual")
 
+    def validate_config(
+        self, config: dict, *, project_id=None, at_create: bool = False
+    ) -> dict:
+        config = super().validate_config(config, project_id=project_id, at_create=at_create)
+        config[RESOLVED_PATH_KEY] = resolve_project_file(
+            config.get("file_path", ""), project_id, suffixes=CSV_SUFFIXES
+        )
+        return config
+
     async def test_connection(self, config: dict) -> dict:
         """
         Test if the CSV file exists and is readable.
 
         Config keys:
-            - file_path: str — path to the CSV file
+            - file_path: str — the CSV file, inside the project's upload folder
             - encoding: str (optional) — file encoding, default "utf-8"
         """
-        file_path = config.get("file_path")
-        if not file_path:
-            return {"success": False, "message": "No file_path provided in config."}
-
-        path = Path(file_path)
-        if not path.exists():
-            return {"success": False, "message": f"File not found: {file_path}"}
-
-        if not path.is_file():
-            return {"success": False, "message": f"Path is not a file: {file_path}"}
-
-        if path.suffix.lower() not in (".csv", ".tsv", ".txt"):
-            return {
-                "success": False,
-                "message": f"File does not appear to be a CSV: {path.suffix}",
-            }
+        try:
+            file_path = _checked_path(config)
+        except ValueError as e:
+            return {"success": False, "message": str(e)}
 
         # Try to read the first few rows to verify the file is parseable
         encoding = config.get("encoding", "utf-8")
@@ -74,33 +95,23 @@ class CsvConnector(BaseConnector):
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
-        Fetch data from a CSV file. If the file is already in the upload directory,
-        return its path. Otherwise, copy it to the upload directory.
+        Copy the project's CSV file to a new file in the upload directory.
 
         Config keys:
-            - file_path: str — path to the source CSV file
+            - file_path: str — the CSV file, inside the project's upload folder
             - encoding: str (optional) — file encoding
             - delimiter: str (optional) — column delimiter
 
         Returns:
             Path to the CSV file in the upload directory.
         """
-        file_path = config.get("file_path")
-        if not file_path:
-            raise ValueError("No file_path provided in config.")
-
-        source = Path(file_path)
-        if not source.exists():
-            raise FileNotFoundError(f"Source CSV file not found: {file_path}")
+        source = Path(_checked_path(config))
 
         # Ensure upload directory exists
         os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-        # If file is already in upload dir, return as-is
-        if str(source).startswith(UPLOAD_DIR):
-            return str(source)
-
-        # Copy file to upload directory with a unique name
+        # Copy the file so later edits to the watched file don't change the
+        # synced log under the analyses that use it.
         dest_name = f"{uuid.uuid4().hex}_{source.name}"
         dest_path = os.path.join(UPLOAD_DIR, dest_name)
         shutil.copy2(str(source), dest_path)
@@ -115,9 +126,7 @@ class CsvConnector(BaseConnector):
         Returns:
             {"tables": [{"name": filename, "columns": [{"name": col, "type": dtype}, ...]}]}
         """
-        file_path = config.get("file_path")
-        if not file_path:
-            raise ValueError("No file_path provided in config.")
+        file_path = _checked_path(config)
 
         encoding = config.get("encoding", "utf-8")
         delimiter = config.get("delimiter")

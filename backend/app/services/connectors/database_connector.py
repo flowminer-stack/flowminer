@@ -3,6 +3,7 @@ Database connector for SQL data sources.
 Supports PostgreSQL, MySQL, and SQL Server via SQLAlchemy.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -10,8 +11,10 @@ import uuid
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import URL
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.net_policy import acheck_host
 
 # Safe SQL identifier: letters, digits, underscores, optional single dot
 # between schema and table. Rejects ';', '--', spaces, quotes — i.e. the
@@ -44,7 +47,23 @@ DIALECT_MAP = {
 }
 
 
-def _build_connection_url(config: dict) -> str:
+CONNECT_TIMEOUT_SECONDS = 10
+
+# Shown for every failure to open a connection. The driver's own message tells
+# an open port from a closed one ("invalid response to SSL negotiation" vs
+# "Connection refused"), which turned the test button into a port scanner. The
+# detail goes to the server log instead.
+CONNECT_FAILED_MESSAGE = (
+    "Could not connect to the database. Check the host, port, database name "
+    "and credentials, and that the server accepts connections from FlowMiner."
+)
+
+
+class DatabaseConnectError(ConnectionError):
+    """Opening the connection failed. The message is safe to show users."""
+
+
+def _build_connection_url(config: dict, pinned_ip: str | None = None) -> URL:
     """
     Build a SQLAlchemy connection URL from the config dict.
 
@@ -56,8 +75,15 @@ def _build_connection_url(config: dict) -> str:
         - user: str — database username
         - password: str — database password
         - driver: str (optional) — ODBC driver for SQL Server
+
+    ``URL.create`` escapes every part, so a value such as
+    ``database="x?host=10.0.0.5"`` stays a database name instead of becoming
+    a driver option that names a second host.
+
+    ``pinned_ip`` is the address the network check approved. MySQL connects to
+    it directly so a second DNS answer can't move the connection.
     """
-    dialect = config.get("dialect", "postgresql").lower()
+    dialect = str(config.get("dialect", "postgresql")).lower()
     sa_prefix = DIALECT_MAP.get(dialect)
     if sa_prefix is None:
         raise ValueError(
@@ -65,32 +91,71 @@ def _build_connection_url(config: dict) -> str:
             f"Supported: {list(DIALECT_MAP.keys())}"
         )
 
+    database = config.get("database") or None
+    if database is not None and (
+        not isinstance(database, str) or any(ch in database for ch in "=?/\\\n\r\x00")
+    ):
+        # libpq reads a dbname holding "=" or a URI as a whole connection
+        # string, which could name another host.
+        raise ValueError(f"Invalid database name: {database!r}")
+
     host = config.get("host", "localhost")
+    if sa_prefix.startswith("mysql") and pinned_ip:
+        host = pinned_ip
     port = config.get("port")
-    database = config.get("database", "")
-    user = config.get("user", "")
-    password = config.get("password", "")
-
-    # Build base URL
-    auth = ""
-    if user:
-        auth = user
-        if password:
-            auth += f":{password}"
-        auth += "@"
-
-    host_port = host
-    if port:
-        host_port += f":{port}"
-
-    url = f"{sa_prefix}://{auth}{host_port}/{database}"
-
+    try:
+        port = int(port) if port not in (None, "") else None
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid port: {port!r}") from None
+    query: dict[str, str] = {}
     # For SQL Server, add ODBC driver if specified
     if dialect in ("mssql", "sqlserver"):
-        driver = config.get("driver", "ODBC Driver 17 for SQL Server")
-        url += f"?driver={driver}"
+        query["driver"] = config.get("driver") or "ODBC Driver 17 for SQL Server"
 
-    return url
+    return URL.create(
+        sa_prefix,
+        username=config.get("user") or None,
+        password=config.get("password") or None,
+        host=host,
+        port=port,
+        database=database,
+        query=query,
+    )
+
+
+def _connect_args(url: URL, pinned_ip: str | None) -> dict:
+    """Driver connect timeouts, and the pinned address for PostgreSQL."""
+    name = url.drivername
+    if name.startswith("postgresql"):
+        args: dict = {"connect_timeout": CONNECT_TIMEOUT_SECONDS}
+        if pinned_ip:
+            # libpq connects to hostaddr and keeps host for TLS and auth.
+            args["hostaddr"] = pinned_ip
+        return args
+    if name.startswith("mysql"):
+        return {"connect_timeout": CONNECT_TIMEOUT_SECONDS}
+    if name.startswith("mssql"):
+        return {"timeout": CONNECT_TIMEOUT_SECONDS}
+    return {}
+
+
+async def checked_engine(config: dict):
+    """Check the host against the connector network policy, then build an
+    engine pinned to the approved address, with a connect timeout."""
+    ips = await acheck_host(str(config.get("host") or "localhost"))
+    pinned = ips[0] if ips else None
+    url = _build_connection_url(config, pinned)
+    return create_engine(url, connect_args=_connect_args(url, pinned), pool_pre_ping=True)
+
+
+def open_connection(engine, log_label: str):
+    """``engine.connect()`` that hides the driver's message from the caller."""
+    try:
+        return engine.connect()
+    except Exception as e:
+        logger.warning("%s: connection failed: %s", log_label, e)
+        engine.dispose()
+        raise DatabaseConnectError(CONNECT_FAILED_MESSAGE) from None
 
 
 class DatabaseConnector(BaseConnector):
@@ -110,6 +175,8 @@ class DatabaseConnector(BaseConnector):
         },
     )
 
+    host_fields = ("host",)
+
     async def test_connection(self, config: dict) -> dict:
         """
         Test the database connection.
@@ -117,23 +184,27 @@ class DatabaseConnector(BaseConnector):
         Config keys: dialect, host, port, database, user, password
         """
         try:
-            url = _build_connection_url(config)
-            engine = create_engine(url, pool_pre_ping=True)
+            engine = await checked_engine(config)
+        except ValueError as e:
+            return {"success": False, "message": str(e)}
 
-            # Try a simple query to verify connectivity
-            with engine.connect() as conn:
+        def _run() -> None:
+            with open_connection(engine, "Database connection test") as conn:
                 conn.execute(text("SELECT 1"))
-
             engine.dispose()
-            return {
-                "success": True,
-                "message": f"Successfully connected to {config.get('dialect', 'database')} "
-                f"at {config.get('host', 'localhost')}.",
-            }
 
+        try:
+            await asyncio.to_thread(_run)
+        except DatabaseConnectError as e:
+            return {"success": False, "message": str(e)}
         except Exception as e:
             logger.warning(f"Database connection test failed: {e}")
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": CONNECT_FAILED_MESSAGE}
+        return {
+            "success": True,
+            "message": f"Successfully connected to {config.get('dialect', 'database')} "
+            f"at {config.get('host', 'localhost')}.",
+        }
 
     async def get_schema(self, config: dict) -> dict:
         """
@@ -145,36 +216,26 @@ class DatabaseConnector(BaseConnector):
         Returns:
             {"tables": [{"name": str, "columns": [{"name": str, "type": str}, ...]}, ...]}
         """
-        try:
-            url = _build_connection_url(config)
-            engine = create_engine(url)
-            inspector = inspect(engine)
+        engine = await checked_engine(config)
+        db_schema = config.get("schema", None)
 
-            db_schema = config.get("schema", None)
-
-            table_names = inspector.get_table_names(schema=db_schema)
-
-            tables = []
-            for table_name in table_names:
-                columns = []
-                for col_info in inspector.get_columns(table_name, schema=db_schema):
-                    columns.append(
-                        {
-                            "name": col_info["name"],
-                            "type": str(col_info["type"]),
-                        }
-                    )
-                tables.append(
-                    {
-                        "name": table_name,
-                        "columns": columns,
-                    }
-                )
-
+        def _run() -> dict:
+            with open_connection(engine, "Database schema") as conn:
+                inspector = inspect(conn)
+                tables = []
+                for table_name in inspector.get_table_names(schema=db_schema):
+                    columns = [
+                        {"name": col_info["name"], "type": str(col_info["type"])}
+                        for col_info in inspector.get_columns(table_name, schema=db_schema)
+                    ]
+                    tables.append({"name": table_name, "columns": columns})
             engine.dispose()
-
             return {"tables": tables}
 
+        try:
+            return await asyncio.to_thread(_run)
+        except DatabaseConnectError:
+            raise
         except Exception as e:
             logger.error(f"Error getting database schema: {e}", exc_info=True)
             raise
@@ -203,9 +264,14 @@ class DatabaseConnector(BaseConnector):
         Returns:
             Path to the saved Parquet file in the upload directory.
         """
+        engine = await checked_engine(config)
+        return await asyncio.to_thread(
+            self._fetch_sync, engine, config, column_mapping, since
+        )
+
+    def _fetch_sync(self, engine, config: dict, column_mapping: dict, since) -> str:
         try:
-            url = _build_connection_url(config)
-            engine = create_engine(url)
+            open_connection(engine, "Database fetch").close()
 
             query = config.get("query")
             table = config.get("table")

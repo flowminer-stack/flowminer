@@ -12,6 +12,32 @@ import pandas as pd
 import pytest
 
 
+_TEST_SUFFIXES = (".test", ".example", ".invalid", "example.com", "example.net", "example.org")
+
+
+@pytest.fixture(autouse=True)
+def _resolve_test_hosts(monkeypatch):
+    """Resolve reserved test and documentation host names to a public address.
+
+    Connectors send every request through the connector URL guard, which
+    resolves the host and refuses names that don't resolve. The respx-mocked
+    tests use RFC 6761 ``.test`` names and RFC 2606 ``example.com`` names,
+    which don't resolve (or not for every subdomain), so map them to a public
+    address here. respx still answers the request; nothing connects.
+    """
+    import socket
+
+    real = socket.getaddrinfo
+
+    def fake(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if isinstance(name, str) and name.rstrip(".").lower().endswith(_TEST_SUFFIXES):
+            return real("93.184.216.34", *args, **kwargs)
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
 @pytest.fixture
 def upload_dir(tmp_path, monkeypatch):
     """Redirect every connector module's UPLOAD_DIR/CONNECTOR_DIR to tmp_path.
