@@ -125,8 +125,11 @@ try {
     for (;;) {
       await page.goto(`${BASE}/dashboards?tours=off`);
       await page.getByRole('button', { name: /^Process overview/ }).click();
-      await page.getByRole('dialog').getByRole('radio').first().waitFor();
-      radio = page.getByRole('dialog').getByRole('radio', { name: /6 cases/ });
+      // The dialog loads the ready logs once, when it opens. Until the worker
+      // has marked the upload ready it says the project has no logs.
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('radio').or(dialog.getByText(/has no event logs yet/).first()).first().waitFor();
+      radio = dialog.getByRole('radio', { name: /6 cases/ });
       if (await radio.count()) break;
       if (Date.now() > deadline) throw new Error('log never showed 6 cases in the template dialog');
       await page.waitForTimeout(2000);
