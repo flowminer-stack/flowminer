@@ -438,6 +438,8 @@ async def set_column_mapping(
         except Exception as e:
             logger.warning("Non-critical error: %s", e)
 
+    return event_log
+
 
 # ─── Timestamp Repair ─────────────────────────────────────────────────────────
 
