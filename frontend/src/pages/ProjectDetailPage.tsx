@@ -39,13 +39,41 @@ const statusConfig = {
 };
 
 // Disabled-in-demo upload button — a consistent, obvious "this is off" state.
-function DisabledUploadButton({
+// Upload entry point. Locked only on the public demo (DEMO_MODE=1), where
+// UploadPage refuses uploads and the backend demo guard blocks writes anyway.
+function UploadButton({
   label,
+  projectId,
   size = 'md',
 }: {
   label: string;
+  projectId: string;
   size?: 'sm' | 'md';
 }) {
+  const navigate = useNavigate();
+  const demoMode = useAuthStore((s) => s.demoMode);
+
+  if (!demoMode) {
+    const go = () => navigate(`/upload/${projectId}`);
+    if (size === 'sm') {
+      return (
+        <button
+          onClick={go}
+          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-1 text-[12px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
+        >
+          <Upload size={11} />
+          {label}
+        </button>
+      );
+    }
+    return (
+      <button onClick={go} className="btn-primary shrink-0">
+        <Upload size={14} />
+        {label}
+      </button>
+    );
+  }
+
   if (size === 'sm') {
     return (
       <button
@@ -267,7 +295,7 @@ export default function ProjectDetailPage() {
                 <Target size={14} />
                 Initiatives
               </button>
-              <DisabledUploadButton label="Upload Log" />
+              <UploadButton label="Upload Log" projectId={projectId!} />
             </div>
           }
         />
@@ -327,7 +355,7 @@ export default function ProjectDetailPage() {
       <div>
         <div className="flex items-center justify-between mb-3">
           <h2 className="section-heading">Event Logs</h2>
-          {eventLogs.length > 0 && <DisabledUploadButton label="Upload new" size="sm" />}
+          {eventLogs.length > 0 && <UploadButton label="Upload new" projectId={projectId!} size="sm" />}
         </div>
 
         {logsLoading && eventLogs.length === 0 ? (
@@ -358,7 +386,7 @@ export default function ProjectDetailPage() {
                 : 'Upload your first event log to start discovering processes.'}
             </p>
             <div className="mt-5">
-              <DisabledUploadButton label="Upload Event Log" />
+              <UploadButton label="Upload Event Log" projectId={projectId!} />
             </div>
 
             {!demoMode && (

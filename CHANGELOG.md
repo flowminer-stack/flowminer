@@ -9,6 +9,21 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.1.0] — 2026-12-15
+
+First tagged release, and the first one with images published to GHCR.
+Extracted from the internal monorepo.
+
+### Fixed
+
+- **Event-log upload on self-hosted installs.** The project page rendered all
+  three upload buttons ("Upload Log", "Upload Event Log", "Upload new") as
+  locked "Demo" buttons whatever `DEMO_MODE` was set to, so a self-hosted
+  instance had no way to reach the upload page from its UI. The buttons now
+  open the upload page and only lock when the backend reports `DEMO_MODE=1`.
+
 ### Added — audit-fixes batch
 
 - **GHCR releases** — GitHub Actions workflow (`release.yml`) builds and pushes
@@ -67,13 +82,7 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **System health endpoint** — `/health` and `/ready` endpoints expose
   dependency status (DB, Redis, Celery) for external uptime monitors.
 
----
-
-## [0.1.0] — 2026-06-10
-
-Initial public release extracted from the internal monorepo.
-
-### Added
+### Added — core platform
 
 - FastAPI + SQLAlchemy 2 async backend with Alembic migrations.
 - React 18 + TypeScript (strict) + Vite + Tailwind CSS + Zustand frontend.
