@@ -154,14 +154,20 @@ def is_token_revoked(jti: str, expires_at: float | None = None) -> bool:
     """
     if not jti:
         return False
+    if _pending:
+        # Logouts from an outage reach Redis on the first request after it.
+        client = _get_redis()
+        if client is not None:
+            try:
+                _flush_pending(client)
+            except Exception as e:
+                _mark_redis_down(e)
     if _locally_revoked(jti):
         return True
     client = _get_redis()
     if client is None:
         return False
     try:
-        if _pending:
-            _flush_pending(client)
         revoked = client.exists(f"{_REVOCATION_PREFIX}{jti}") > 0
     except Exception as e:
         _mark_redis_down(e)

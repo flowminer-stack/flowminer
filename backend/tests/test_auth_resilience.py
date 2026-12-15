@@ -133,7 +133,8 @@ def test_logout_during_an_outage_reaches_redis_once_it_is_back(fake_redis):
     assert token_revocation.is_token_revoked(jti)
 
     fake_redis.down = False
-    token_revocation.is_token_revoked(uuid.uuid4().hex)  # any later lookup flushes
+    # The next lookup flushes, even one answered from the local copy.
+    assert token_revocation.is_token_revoked(jti)
     assert f"flowminer:revoked_jti:{jti}" in fake_redis.keys
     assert token_revocation._pending == {}
 
