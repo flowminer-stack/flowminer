@@ -173,6 +173,13 @@ jobs:
         working-directory: frontend
         run: node scripts/check-design-tokens.mjs
 
+      # Fails on ECharts tooltip formatters that return unescaped HTML
+      # (security audit X-036). The script lands with that fix on
+      # feat/dashboard-overhaul.
+      - name: Chart HTML escaping check
+        working-directory: frontend
+        run: npm run check:chart-html
+
   docker-images:
     # Builds both images natively on each architecture. The amd64 leg then
     # starts the stack from those images with docker compose and runs the
