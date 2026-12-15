@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import EChart, { useChartColors } from '@/components/common/EChart';
+import EChart, { safeHtml, useChartColors } from '@/components/common/EChart';
 import type { ConformanceResponse } from '@/types';
 
 interface Props {
@@ -94,7 +94,7 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
         const [ti, ai, count] = params.data;
         const act = activities[ai] ?? '';
         const type = typeLabels[ti] ?? '';
-        return `<strong>${act}</strong><br/>${type}<br/>Count: <strong>${count}</strong>`;
+        return safeHtml`<strong>${act}</strong><br/>${type}<br/>Count: <strong>${count}</strong>`;
       },
     },
     visualMap: {

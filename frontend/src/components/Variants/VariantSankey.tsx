@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import EChart, { useChartColors } from '@/components/common/EChart';
+import EChart, { escapeHtml, safeHtml, useChartColors } from '@/components/common/EChart';
 import type { EChartsOption } from 'echarts';
 
 interface Variant {
@@ -111,9 +111,9 @@ export default function VariantSankey({ variants }: Props) {
             data?: { source?: string; target?: string; value?: number };
           };
           if (p.dataType === 'edge' && p.data) {
-            return `${p.data.source} → ${p.data.target}<br/><b>${(p.data.value ?? 0).toLocaleString()}</b> cases`;
+            return safeHtml`${p.data.source} → ${p.data.target}<br/><b>${(p.data.value ?? 0).toLocaleString()}</b> cases`;
           }
-          return p.name ?? '';
+          return escapeHtml(p.name);
         },
       },
       series: [

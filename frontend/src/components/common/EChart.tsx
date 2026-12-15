@@ -18,6 +18,9 @@ echarts.use([
   CanvasRenderer,
 ]);
 
+// Tooltip formatters return HTML: build it with safeHtml (see escapeHtml.ts).
+export { escapeHtml, safeHtml } from './escapeHtml';
+
 type EChartsInstance = ReturnType<typeof echarts.init>;
 
 /**
