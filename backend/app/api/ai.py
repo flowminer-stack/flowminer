@@ -26,8 +26,11 @@ This module also owns the shared ``_SYSTEM_PROMPT`` and the context
 builders (``_build_log_context``, ``_build_ocel_context``,
 ``_is_ocel_log``) that other modules (e.g. ``app.mcp.server``) import.
 
-All endpoints work end-to-end without credentials thanks to the null
-provider in ``llm.py`` — they return a templated fallback instead.
+Without a configured provider, or when the provider fails, the endpoints
+answer with ``llm_configured`` and an ``unavailable`` object
+(``{"reason": "not_configured" | "provider_error", "message": ...}``)
+instead of answer text, and skip building the log context when no provider
+is set. The UI shows the message; it never sees the prompt.
 """
 
 from __future__ import annotations
@@ -308,6 +311,24 @@ async def ai_chat(
     from app.services.ai import chat_tools
 
     await _assert_event_log_access(body.event_log_id, db, current_user)
+
+    if not llm.is_llm_configured():
+        # Answer at once: building the context only to say "AI is off"
+        # made the panel wait for nothing.
+        off = llm.not_configured_error().as_dict()
+        if not body.stream:
+            return {"answer": None, "llm_configured": False, "unavailable": off}
+
+        async def _gen_off():
+            yield json.dumps({"type": "unavailable", **off}) + "\n"
+            yield json.dumps({"type": "done"}) + "\n"
+
+        return StreamingResponse(
+            _gen_off(),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
+
     context = await _build_log_context(body.event_log_id, db, current_user)
     is_ocel = await _is_ocel_log(body.event_log_id, db)
 
@@ -327,8 +348,13 @@ async def ai_chat(
             resource_id=str(body.event_log_id),
             resource_type="event_log",
         ):
-            text = await llm.acomplete(_SYSTEM_PROMPT, user_prompt, model=chat_model)
-        return {"answer": text, "llm_configured": llm.is_llm_configured()}
+            try:
+                text = await llm.acomplete(
+                    _SYSTEM_PROMPT, user_prompt, model=chat_model, strict=True
+                )
+            except llm.LLMUnavailable as e:
+                return {"answer": None, "llm_configured": True, "unavailable": e.as_dict()}
+        return {"answer": text, "llm_configured": True, "unavailable": None}
 
     # For tool use the user prompt stays the same, but we beef up the
     # system prompt so the LLM knows it has tools and what the user
@@ -447,11 +473,11 @@ async def ai_chat(
                     elif kind == "done":
                         yield json.dumps({"type": "done"}) + "\n"
             except Exception as e:
-                _logger.exception("ai_chat tool stream failed")
-                yield json.dumps({
-                    "type": "error",
-                    "message": f"{type(e).__name__}: {str(e)[:300]}",
-                }) + "\n"
+                # Tool failures are caught inside stream_with_tools, so what
+                # gets here is the provider call itself failing.
+                _logger.warning("ai_chat tool stream failed: %s", e)
+                yield json.dumps({"type": "unavailable", **llm.as_unavailable(e).as_dict()}) + "\n"
+                yield json.dumps({"type": "done"}) + "\n"
 
     async def _gen_plain():
         with llm.usage_context(
@@ -461,17 +487,13 @@ async def ai_chat(
         ):
             try:
                 async for chunk in llm.stream(
-                    _SYSTEM_PROMPT, user_prompt, model=chat_model
+                    _SYSTEM_PROMPT, user_prompt, model=chat_model, strict=True
                 ):
                     yield json.dumps({"type": "chunk", "text": chunk}) + "\n"
-                yield json.dumps({"type": "done"}) + "\n"
             except Exception as e:
-                import logging as _log
-                _log.getLogger(__name__).exception("ai_chat stream failed")
-                yield json.dumps({
-                    "type": "error",
-                    "message": f"{type(e).__name__}: {str(e)[:300]}",
-                }) + "\n"
+                logger.warning("ai_chat stream failed: %s", e)
+                yield json.dumps({"type": "unavailable", **llm.as_unavailable(e).as_dict()}) + "\n"
+            yield json.dumps({"type": "done"}) + "\n"
 
     _gen = _gen_tools if tool_capable else _gen_plain
 
@@ -704,6 +726,12 @@ async def ai_narrate(
     the narration reflects what's on screen rather than just the raw log.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
+    if not llm.is_llm_configured():
+        return {
+            "markdown": None,
+            "llm_configured": False,
+            "unavailable": llm.not_configured_error().as_dict(),
+        }
     context = await _build_log_context(
         event_log_id,
         db,
@@ -728,8 +756,13 @@ async def ai_narrate(
         resource_type="event_log",
     ):
         # Report narration is grounded writing (workload D).
-        text = await llm.acomplete(system, user_prompt, model=llm.model_for("writing"))
-    return {"markdown": text, "llm_configured": llm.is_llm_configured()}
+        try:
+            text = await llm.acomplete(
+                system, user_prompt, model=llm.model_for("writing"), strict=True
+            )
+        except llm.LLMUnavailable as e:
+            return {"markdown": None, "llm_configured": True, "unavailable": e.as_dict()}
+    return {"markdown": text, "llm_configured": True, "unavailable": None}
 
 
 # ─── 3. Suggest best-practice ────────────────────────────────────────────
@@ -768,6 +801,8 @@ async def ai_suggest_best_practice(
     """Ask the LLM which best-practice patterns would most improve the
     discovered process. Returns ranked suggestions with rationale."""
     await _assert_event_log_access(event_log_id, db, current_user)
+    if not llm.is_llm_configured():
+        return {"recommendations": [], "unavailable": llm.not_configured_error().as_dict()}
     context = await _build_log_context(event_log_id, db, current_user)
 
     practices_str = "\n".join(
@@ -791,9 +826,12 @@ async def ai_suggest_best_practice(
         resource_type="event_log",
     ):
         # Best-practice ranking returns structured JSON (workload B): chat model.
-        text = await llm.acomplete(
-            system, user_prompt, temperature=0.1, model=llm.model_for("chat")
-        )
+        try:
+            text = await llm.acomplete(
+                system, user_prompt, temperature=0.1, model=llm.model_for("chat"), strict=True
+            )
+        except llm.LLMUnavailable as e:
+            return {"recommendations": [], "unavailable": e.as_dict()}
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:

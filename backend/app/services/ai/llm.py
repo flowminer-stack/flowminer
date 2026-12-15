@@ -63,6 +63,66 @@ class LLMError(Exception):
     pass
 
 
+NOT_CONFIGURED = "not_configured"
+PROVIDER_ERROR = "provider_error"
+
+
+class LLMUnavailable(LLMError):
+    """No answer from the LLM, and why.
+
+    ``reason`` is ``not_configured`` (no provider or no key) or
+    ``provider_error`` (the provider failed, timed out or could not be
+    reached). ``str(exc)`` is a sentence to show the user as is.
+    """
+
+    def __init__(self, reason: str, provider: str, detail: str | None = None) -> None:
+        self.reason = reason
+        self.provider = provider
+        self.detail = detail
+        super().__init__(unavailable_message(reason, provider, detail))
+
+    def as_dict(self) -> dict:
+        return {"reason": self.reason, "message": str(self)}
+
+
+def unavailable_message(reason: str, provider: str | None = None, detail: str | None = None) -> str:
+    """What to tell the user when the LLM gives no answer. Never includes
+    the prompt: echoing the context back read like an answer (U-003)."""
+    if reason == NOT_CONFIGURED:
+        # extract-log in app.api.ai_tools looks for this opening phrase.
+        return (
+            "No LLM provider is configured, so AI answers are off. An admin can "
+            "set one up in Settings, on the AI tab."
+        )
+    return (
+        f"The AI provider ({provider or 'unknown'}) did not answer: {detail or 'unknown error'}. "
+        "Try again later, or ask an admin to check the provider, model and key in Settings, on the AI tab."
+    )
+
+
+def not_configured_error() -> LLMUnavailable:
+    return LLMUnavailable(NOT_CONFIGURED, _provider())
+
+
+def as_unavailable(exc: BaseException) -> LLMUnavailable:
+    """Wrap an exception from a provider call (or a streaming loop around
+    one) as :class:`LLMUnavailable`."""
+    if isinstance(exc, LLMUnavailable):
+        return exc
+    return LLMUnavailable(PROVIDER_ERROR, _provider(), _describe_error(exc))
+
+
+def _describe_error(exc: BaseException) -> str:
+    """Short description of a provider failure for the user, such as
+    "APIConnectionError: Connection error." or "AuthenticationError (HTTP 401)"."""
+    name = type(exc).__name__
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    if status:
+        return f"{name} (HTTP {status})"
+    text = " ".join(str(exc).split())[:160]
+    return f"{name}: {text}" if text else name
+
+
 # ─── Usage attribution + token metering ──────────────────────────────────
 #
 # ``llm.py`` is decoupled from request context (most entry points are plain
@@ -364,9 +424,19 @@ def _openrouter_default_headers() -> dict[str, str]:
 
 
 def complete(
-    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
 ) -> str:
     """Synchronous single-shot completion. Returns the model's text.
+
+    Without a provider, or when the provider fails, it returns a short
+    sentence saying which (see :func:`unavailable_message`). With
+    ``strict=True`` it raises :class:`LLMUnavailable` instead, so API routes
+    can answer with a structured "AI is off" instead of fake answer text.
 
     ``model`` optionally overrides the configured model for this one call (e.g.
     force a cheap ``gpt-4.1-nano`` for a small structured-extraction task, or a
@@ -378,7 +448,10 @@ def complete(
     """
     p = _provider()
     if p == "null" or not is_llm_configured():
-        return _null_complete(system, user)
+        error = LLMUnavailable(NOT_CONFIGURED, p)
+        if strict:
+            raise error
+        return _null_complete(system, user, error)
     try:
         if p == "anthropic":
             return _anthropic_complete(system, user, temperature=temperature, model=model)
@@ -388,13 +461,22 @@ def complete(
             return _openrouter_complete(system, user, temperature=temperature, model=model)
         if p == "ollama":
             return _ollama_complete(system, user, temperature=temperature, model=model)
+        error = LLMUnavailable(PROVIDER_ERROR, p, f"unknown provider {p!r}")
     except Exception as e:
-        logger.warning("LLM provider %s failed (%s) — falling back to null provider", p, e)
-    return _null_complete(system, user)
+        logger.warning("LLM provider %s failed (%s)", p, e)
+        error = LLMUnavailable(PROVIDER_ERROR, p, _describe_error(e))
+    if strict:
+        raise error
+    return _null_complete(system, user, error)
 
 
 async def acomplete(
-    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
 ) -> str:
     """:func:`complete` for ``async def`` callers.
 
@@ -404,7 +486,9 @@ async def acomplete(
     a worker thread. Context variables (``usage_context``) carry over.
     """
     return await asyncio.to_thread(
-        functools.partial(complete, system, user, temperature=temperature, model=model)
+        functools.partial(
+            complete, system, user, temperature=temperature, model=model, strict=strict
+        )
     )
 
 
@@ -515,39 +599,43 @@ def _ollama_complete(
         return data.get("message", {}).get("content", "")
 
 
-def _null_complete(system: str, user: str) -> str:
-    """Deterministic templated response used when no LLM is configured.
+def _null_complete(system: str, user: str, error: LLMUnavailable | None = None) -> str:
+    """Text returned instead of an answer when there is none.
 
-    The answer includes whatever structured context was passed in the
-    user message so the UI demonstrates end-to-end flow even in the
-    no-credentials default install.
+    It says why: no provider configured, or the provider failed (S-016 used
+    to report every failure as "not configured"). It used to append the
+    first 800 characters of the prompt, which Mission Control and Ask AI then
+    showed as if it were the answer (U-003).
     """
-    preview = user[:800].strip()
-    return (
-        "⚠️ No LLM provider is configured — set FLOWMINER_LLM_PROVIDER "
-        "to anthropic / openai / openrouter / ollama and the matching "
-        "API key to enable real AI answers.\n\n"
-        "In the meantime, here's what the model would have received "
-        "as context:\n\n"
-        f"{preview}"
-    )
+    if error is None:
+        error = LLMUnavailable(NOT_CONFIGURED, _provider())
+    return str(error)
 
 
 # ─── Streaming completion (for chat UI) ──────────────────────────────────
 
 
 async def stream(
-    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
 ) -> AsyncIterator[str]:
     """Async generator yielding text chunks as the model produces them.
 
     ``model`` optionally overrides the configured model for this call (see
-    :func:`complete`). Falls back to yielding the full null-provider response
-    in a single chunk if streaming isn't available.
+    :func:`complete`). Without a provider, or when it fails, it yields the
+    :func:`unavailable_message` sentence, or with ``strict=True`` raises
+    :class:`LLMUnavailable`.
     """
     p = _provider()
     if p == "null" or not is_llm_configured():
-        yield _null_complete(system, user)
+        error = LLMUnavailable(NOT_CONFIGURED, p)
+        if strict:
+            raise error
+        yield _null_complete(system, user, error)
         return
 
     try:
@@ -567,9 +655,13 @@ async def stream(
             async for chunk in _ollama_stream(system, user, temperature, model):
                 yield chunk
             return
+        error = LLMUnavailable(PROVIDER_ERROR, p, f"unknown provider {p!r}")
     except Exception as e:
         logger.warning("LLM stream %s failed (%s)", p, e)
-    yield _null_complete(system, user)
+        error = LLMUnavailable(PROVIDER_ERROR, p, _describe_error(e))
+    if strict:
+        raise error
+    yield _null_complete(system, user, error)
 
 
 async def _anthropic_stream(

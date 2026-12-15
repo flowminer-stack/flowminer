@@ -86,6 +86,9 @@ async def test_slow_llm_does_not_block_the_event_loop(client, make_user, db_sess
         return "slow answer"
 
     monkeypatch.setattr(llm, "complete", slow_complete)
+    # A configured provider that is slow, as in S-015. Without one, narrate
+    # now answers "AI is off" at once and never reaches the LLM (U-003).
+    monkeypatch.setattr(llm, "is_llm_configured", lambda: True)
     _, token = await make_user()
     project_id = await make_project(client, token)
     log_id = await make_log(db_session, project_id, tmp_path)

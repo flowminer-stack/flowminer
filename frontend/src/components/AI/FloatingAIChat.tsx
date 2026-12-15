@@ -21,6 +21,8 @@ import type {
 import { useFilterStore } from '@/store/filterStore';
 import { useUIStore } from '@/store';
 import { Markdown } from '@/components/common/Markdown';
+import type { LlmUnavailable } from '@/types';
+import AiUnavailableNotice from './AiUnavailableNotice';
 import {
   ToolResultRender,
   type ToolCallState,
@@ -49,6 +51,8 @@ interface Message {
   text: string;
   streaming?: boolean;
   toolCalls?: ToolCallState[];
+  /** Set when the AI could not answer (no provider, or it failed). */
+  unavailable?: LlmUnavailable;
 }
 
 interface TopFinding {
@@ -295,6 +299,11 @@ export default function FloatingAIChat() {
             }),
           );
         },
+        onUnavailable: (info) => {
+          setMessages((m) =>
+            m.map((msg) => (msg.id === assistantMsg.id ? { ...msg, unavailable: info } : msg)),
+          );
+        },
         onWarning: (message) => {
           // Warnings are non-fatal — log to console for the dev to
           // inspect but don't clutter the chat UI.
@@ -476,7 +485,12 @@ export default function FloatingAIChat() {
                             )}
                           </div>
                         )}
-                        {m.streaming && !m.text && (!m.toolCalls || m.toolCalls.length === 0) && (
+                        {m.unavailable && (
+                          <div className={m.text ? 'mt-1' : undefined}>
+                            <AiUnavailableNotice info={m.unavailable} compact />
+                          </div>
+                        )}
+                        {m.streaming && !m.text && !m.unavailable && (!m.toolCalls || m.toolCalls.length === 0) && (
                           <p className="text-[11px] text-fg-faint">
                             <span className="inline-block h-2 w-1.5 animate-pulse bg-accent" />{' '}
                             Thinking…

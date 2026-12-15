@@ -11,12 +11,14 @@ import {
 import PageHeader from '@/components/common/PageHeader';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
+import { Markdown } from '@/components/common/Markdown';
+import AiUnavailableNotice from '@/components/AI/AiUnavailableNotice';
 import {
   mining as miningApi,
   competitive,
   ai as aiApi,
 } from '@/api/client';
-import type { InsightsResponse, CaseListResponse } from '@/types';
+import type { InsightsResponse, CaseListResponse, LlmUnavailable } from '@/types';
 
 // Appian Process HQ-style "mission control" — a top-level command
 // view that ranks the open process problems by severity and puts the
@@ -37,6 +39,13 @@ interface PriorityItem {
   category: string;
 }
 
+// The executive briefing loads on its own: an LLM answer can take a while
+// and must not hold up the rest of the page.
+type Briefing =
+  | { state: 'loading' }
+  | { state: 'ready'; markdown: string }
+  | { state: 'unavailable'; info: LlmUnavailable };
+
 interface SlaSummary {
   slaSeconds: number;
   withinSla: number;
@@ -48,7 +57,7 @@ interface SlaSummary {
 export default function MissionControlPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const [items, setItems] = useState<PriorityItem[]>([]);
-  const [summary, setSummary] = useState<string | null>(null);
+  const [briefing, setBriefing] = useState<Briefing>({ state: 'loading' });
   const [loading, setLoading] = useState(true);
   const [allFailed, setAllFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -58,17 +67,49 @@ export default function MissionControlPage() {
 
   useEffect(() => {
     if (!eventLogId) return;
+    let cancelled = false;
+    setBriefing({ state: 'loading' });
+    aiApi
+      .narrate(eventLogId)
+      .then((r) => {
+        if (cancelled) return;
+        if (r.markdown) setBriefing({ state: 'ready', markdown: r.markdown });
+        else
+          setBriefing({
+            state: 'unavailable',
+            info: r.unavailable ?? {
+              reason: 'provider_error',
+              message: 'The AI returned an empty briefing.',
+            },
+          });
+      })
+      .catch(() => {
+        if (!cancelled)
+          setBriefing({
+            state: 'unavailable',
+            info: {
+              reason: 'provider_error',
+              message: 'The briefing could not be loaded. Reload the page to try again.',
+            },
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventLogId, retryTick]);
+
+  useEffect(() => {
+    if (!eventLogId) return;
     setLoading(true);
     Promise.all([
       miningApi.getInsights(eventLogId).catch(() => null),
       competitive.automationCandidates(eventLogId).catch(() => null),
-      aiApi.narrate(eventLogId).catch(() => null),
       miningApi.getCases(eventLogId).catch(() => null),
     ])
-      .then(([ins, autoc, narr, cases]) => {
+      .then(([ins, autoc, cases]) => {
         // Each call is individually optional, but if every one failed this is
         // an outage, not a healthy-but-quiet process — don't render "all clear".
-        setAllFailed(!ins && !autoc && !narr && !cases);
+        setAllFailed(!ins && !autoc && !cases);
         const combined: PriorityItem[] = [];
         if (ins) {
           for (const i of (ins as InsightsResponse).insights) {
@@ -95,7 +136,6 @@ export default function MissionControlPage() {
         const order = { critical: 0, warning: 1, info: 2 } as const;
         combined.sort((a, b) => order[a.severity] - order[b.severity]);
         setItems(combined);
-        if (narr && 'markdown' in narr) setSummary((narr as any).markdown);
 
         // SLA burn-down: use the current slaDays threshold to split
         // cases into within/breached buckets from the list endpoint
@@ -158,19 +198,26 @@ export default function MissionControlPage() {
         )}
       </div>
 
-      {summary && (
-        <div className="mt-6 rounded-lg border border-accent/30 bg-accent/5 p-4">
-          <div className="mb-1 flex items-center gap-2">
-            <Sparkles size={14} className="text-accent" />
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-              Executive briefing
-            </span>
-          </div>
-          <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-fg-secondary">
-            {summary}
-          </div>
+      <div className="mt-6 rounded-lg border border-accent/30 bg-accent/5 p-4">
+        <div className="mb-1 flex items-center gap-2">
+          <Sparkles size={14} className="text-accent" />
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
+            Executive briefing
+          </span>
         </div>
-      )}
+        {briefing.state === 'loading' && (
+          <p className="flex items-center gap-1.5 text-[12px] text-fg-muted">
+            <span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line border-t-accent" />
+            Writing the briefing…
+          </p>
+        )}
+        {briefing.state === 'ready' && (
+          <div className="text-[12px] leading-relaxed text-fg-secondary">
+            <Markdown text={briefing.markdown} variant="compact" />
+          </div>
+        )}
+        {briefing.state === 'unavailable' && <AiUnavailableNotice info={briefing.info} />}
+      </div>
 
       {/* SLA burn-down (ABBYY Timeline parity) */}
       {sla && (
