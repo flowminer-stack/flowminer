@@ -106,13 +106,16 @@ async def test_malformed_dashboard_id_denied(seeded):
 class _FakeWS:
     """Minimal WebSocket stand-in: records whether accept()/close() were called."""
 
-    def __init__(self):
+    def __init__(self, headers=None):
+        self.headers = headers or {}
         self.accepted = False
+        self.subprotocol = None
         self.closed_code = None
         self.sent = []
 
-    async def accept(self):
+    async def accept(self, subprotocol=None):
         self.accepted = True
+        self.subprotocol = subprotocol
 
     async def close(self, code=None):
         self.closed_code = code

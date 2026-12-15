@@ -22,6 +22,8 @@ export default defineConfig({
       '/api': {
         target: apiProxyTarget,
         changeOrigin: true,
+        // Proxy WebSocket upgrades too (live streaming, dashboard collaboration).
+        ws: true,
       },
     },
   },
