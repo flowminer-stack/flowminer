@@ -14,6 +14,7 @@ import ProfileTab from '@/components/Settings/ProfileTab';
 import SecurityTab from '@/components/Settings/SecurityTab';
 import AISettingsTab from '@/components/Settings/AISettingsTab';
 import HealthTab from '@/components/Settings/HealthTab';
+import VersionNote from '@/components/Settings/VersionNote';
 
 type Tab = 'profile' | 'security' | 'ai' | 'health';
 
@@ -115,6 +116,8 @@ export default function SettingsPage() {
 
       {/* System health tab (admin-only) */}
       {activeTab === 'health' && <HealthTab />}
+
+      <VersionNote />
     </div>
   );
 }

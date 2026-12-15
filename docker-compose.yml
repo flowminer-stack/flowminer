@@ -3,33 +3,47 @@
 # Running `docker compose up -d` with this file gives you:
 #   * Pre-built, version-pinned images pulled from GHCR
 #     (ghcr.io/flowminer-stack/flowminer-{backend,frontend}). The tag
-#     is ${FLOWMINER_VERSION:-v0.1.1} — pin it in .env for reproducible
-#     upgrades. The recommended flow is `docker compose pull &&
-#     docker compose up -d`; the kept `build:` stanzas only matter for
-#     contributors building from source (see docker-compose.dev.yml).
+#     is ${FLOWMINER_VERSION:-v0.1.1}: a git checkout of a release names
+#     its own images, or pin FLOWMINER_VERSION in .env. The kept
+#     `build:` stanzas only matter for contributors building from
+#     source (see docker-compose.dev.yml); they pass FLOWMINER_VERSION
+#     to the image, so a local build reports it on /health.
 #   * Healthchecks on every service so `depends_on` actually waits.
 #   * Restart policies so a crashed service doesn't stay dead.
 #   * Bounded logging (10 MB × 3 files per service).
-#   * A private Docker network — services can talk to each other
-#     by name, nothing is exposed to the host except the
-#     reverse-proxy ports 3000 (SPA) and optionally 80 (nginx).
+#   * A private Docker network. Services talk to each other by name,
+#     and this file publishes no host port at all, which is what a
+#     reverse proxy (Dokploy, Traefik) wants: it reaches `frontend`
+#     on port 80 over the Docker network.
 #   * No source bind mounts. For local development with
 #     hot-reload mount the source tree via the override file:
 #
 #         docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 #
+# Publishing the UI on a host port (no reverse proxy):
+#   docker-compose.localhost.yml adds the port. `make init-env` writes
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.localhost.yml into
+#   .env, so plain `docker compose` commands include it.
+#
+# Upgrading:
+#   make upgrade      (backup, pull, recreate, wait, doctor)
+#   or by hand:       docker compose pull && docker compose up -d
+#   The manual commands keep the host port only when .env has the
+#   COMPOSE_FILE line above. An .env from before that line existed
+#   needs it added; `make upgrade` adds it. See README.md, "Upgrading".
+#
 # Requirements:
 #   * Docker Engine 20.10+
-#   * Docker Compose V2 (the `docker compose` plugin, NOT the
+#   * Docker Compose V2.17+ (the `docker compose` plugin, NOT the
 #     legacy `docker-compose` V1 Python package).
 #
 # Before first run:
-#   1. Copy `.env.example` to `.env` and set EVERY `:?error`-marked
-#      variable. The compose file will refuse to start if any are
-#      missing.
-#   2. Optional but strongly recommended: set FLOWMINER_ENCRYPTION_KEY
-#      so server-stored API keys (OpenRouter / Anthropic / OpenAI)
-#      are encrypted at rest.
+#   1. Run `make init-env` (or copy `.env.example` to `.env` and set
+#      EVERY `:?error`-marked variable). The compose file will refuse
+#      to start if any are missing.
+#   2. Keep FLOWMINER_ENCRYPTION_KEY (init-env generates one) with your
+#      backups: server-stored API keys and connector passwords are
+#      encrypted with it.
 
 # ── YAML anchors for DRY env blocks ───────────────────────────────────
 #
@@ -95,6 +109,22 @@ x-logging: &logging
 # reboots, but NOT if the operator explicitly stopped it.
 x-restart: &restart_policy unless-stopped
 
+# Source build of the backend image, shared by backend, worker and beat.
+# VERSION is baked into the image as FLOWMINER_VERSION, which /health
+# and the UI report. Without FLOWMINER_VERSION a source build says "dev".
+x-backend-build: &backend_build
+  context: ./backend
+  dockerfile: Dockerfile
+  # Pull docs/examples into the build even though it lives outside
+  # the backend context, so the demo seeder can find the sample
+  # logs inside the image without needing a runtime bind mount.
+  # Requires Docker Compose v2.17+ / BuildKit; both Dokploy and
+  # modern Docker Engine support this.
+  additional_contexts:
+    examples: ./docs/examples
+  args:
+    VERSION: ${FLOWMINER_VERSION:-dev}
+
 
 services:
   # ─── PostgreSQL ────────────────────────────────────────────────────
@@ -150,16 +180,7 @@ services:
 
   # ─── FastAPI backend ───────────────────────────────────────────────
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      # Pull docs/examples into the build even though it lives outside
-      # the backend context, so the demo seeder can find the sample
-      # logs inside the image without needing a runtime bind mount.
-      # Requires Docker Compose v2.17+ / BuildKit; both Dokploy and
-      # modern Docker Engine support this.
-      additional_contexts:
-        examples: ./docs/examples
+    build: *backend_build
     image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
@@ -189,16 +210,7 @@ services:
 
   # ─── Celery worker ─────────────────────────────────────────────────
   worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      # Pull docs/examples into the build even though it lives outside
-      # the backend context, so the demo seeder can find the sample
-      # logs inside the image without needing a runtime bind mount.
-      # Requires Docker Compose v2.17+ / BuildKit; both Dokploy and
-      # modern Docker Engine support this.
-      additional_contexts:
-        examples: ./docs/examples
+    build: *backend_build
     image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
@@ -236,16 +248,7 @@ services:
 
   # ─── Celery beat (scheduler) ───────────────────────────────────────
   beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      # Pull docs/examples into the build even though it lives outside
-      # the backend context, so the demo seeder can find the sample
-      # logs inside the image without needing a runtime bind mount.
-      # Requires Docker Compose v2.17+ / BuildKit; both Dokploy and
-      # modern Docker Engine support this.
-      additional_contexts:
-        examples: ./docs/examples
+    build: *backend_build
     image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
@@ -295,6 +298,8 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VERSION: ${FLOWMINER_VERSION:-dev}
     image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging

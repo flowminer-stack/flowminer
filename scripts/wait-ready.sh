@@ -8,7 +8,20 @@
 
 set -euo pipefail
 
-PORT="${FLOWMINER_FRONTEND_PORT:-3000}"
+cd "$(dirname "$0")/.."
+
+# Value of KEY from .env, without sourcing the file: the last assignment
+# wins and one pair of surrounding quotes is stripped. Docker compose
+# reads the same file, so this script polls the port the stack really
+# publishes. A value exported in the shell still wins, as it does for
+# compose.
+env_file_value() {
+    [[ -f .env ]] || return 0
+    sed -n "s/^$1=//p" .env | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+PORT="${FLOWMINER_FRONTEND_PORT:-$(env_file_value FLOWMINER_FRONTEND_PORT)}"
+PORT="${PORT:-3000}"
 HOST="${FLOWMINER_HOST:-localhost}"
 # /health/ready is exposed by the SPA's nginx (which proxies /api to
 # the backend) — same hostname/port the user opens in the browser,
