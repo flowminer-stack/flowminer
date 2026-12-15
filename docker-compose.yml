@@ -94,6 +94,11 @@ x-app-env: &app_env
   # Private ranges connectors may reach (comma-separated CIDRs). Empty
   # means public addresses only. See .env.example.
   FLOWMINER_CONNECTOR_ALLOWED_NETWORKS: ${FLOWMINER_CONNECTOR_ALLOWED_NETWORKS:-}
+  # Proxies the backend believes about the client's address (uvicorn reads
+  # FORWARDED_ALLOW_IPS). The default covers the bundled nginx and a
+  # reverse proxy on a Docker network, so login rate limits apply per
+  # client instead of to everyone at once. See .env.example.
+  FORWARDED_ALLOW_IPS: ${FLOWMINER_TRUSTED_PROXIES:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
 
 # Bounded logging — applies to every service. Without this, Docker's
 # default json-file driver writes unbounded log files on the host
