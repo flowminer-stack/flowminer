@@ -13,6 +13,7 @@ Config keys:
 
 import logging
 import os
+import re
 import uuid
 
 import pandas as pd
@@ -23,13 +24,42 @@ logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 
 
+# Snowflake account identifiers: org-account or locator.region(.cloud).
+_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*){0,3}$")
+
+
+def _account(config: dict) -> str:
+    account = config.get("account")
+    if not isinstance(account, str) or not _ACCOUNT_RE.match(account):
+        raise ValueError(f"Invalid Snowflake account identifier: {account!r}")
+    return account
+
+
+async def _check_account_host(config: dict) -> None:
+    """The driver connects to ``<account>.snowflakecomputing.com``; check it."""
+    from app.services.connectors.net_policy import acheck_host
+
+    await acheck_host(f"{_account(config)}.snowflakecomputing.com")
+
+
 class SnowflakeConnector(BaseConnector):
 
     meta = ConnectorMeta(id="snowflake", label="Snowflake", category="warehouse", mapping_mode="manual")
 
+    def validate_config(
+        self, config: dict, *, project_id=None, at_create: bool = False
+    ) -> dict:
+        from app.services.connectors.net_policy import check_host
+
+        config = super().validate_config(config, project_id=project_id, at_create=at_create)
+        if config.get("account") not in (None, ""):
+            check_host(f"{_account(config)}.snowflakecomputing.com", at_create=at_create)
+        return config
+
     async def test_connection(self, config: dict) -> dict:
         try:
             import snowflake.connector
+            await _check_account_host(config)
             conn = snowflake.connector.connect(
                 account=config["account"],
                 user=config["user"],
@@ -49,6 +79,7 @@ class SnowflakeConnector(BaseConnector):
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         import snowflake.connector
 
+        await _check_account_host(config)
         conn = snowflake.connector.connect(
             account=config["account"],
             user=config["user"],
@@ -73,6 +104,7 @@ class SnowflakeConnector(BaseConnector):
     async def get_schema(self, config: dict) -> dict:
         import snowflake.connector
 
+        await _check_account_host(config)
         conn = snowflake.connector.connect(
             account=config["account"],
             user=config["user"],

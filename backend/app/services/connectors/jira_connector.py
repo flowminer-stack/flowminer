@@ -13,8 +13,11 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import request_with_retries
-from app.services.infra.url_guard import validate_public_url
+from app.services.connectors.http_base import (
+    guarded_client,
+    http_error_message,
+    request_with_retries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ class JiraConnector(BaseConnector):
         supports_write_back=True,
         write_back_label="Create Jira issue",
     )
+    url_fields = ("url",)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -61,9 +65,9 @@ class JiraConnector(BaseConnector):
 
     async def _fetch_issues(self, client: httpx.AsyncClient, config: dict) -> list[dict]:
         """Paginate through Jira search results with changelog expansion."""
-        # SSRF-validate the base URL once so users can't point the
-        # connector at IMDS or internal services.
-        base_url = validate_public_url(config["url"].rstrip("/") + "/").rstrip("/")
+        # The guarded client checks every request URL against the connector
+        # network policy, so IMDS and internal services are refused there.
+        base_url = config["url"].rstrip("/")
         project_key = config["project_key"]
         max_results = config.get("max_results", 1000)
         headers = self._headers(config)
@@ -180,10 +184,8 @@ class JiraConnector(BaseConnector):
 
         try:
             headers = self._headers(config)
-            base_url = validate_public_url(
-                config["url"].rstrip("/") + "/"
-            ).rstrip("/")
-            async with httpx.AsyncClient() as client:
+            base_url = config["url"].rstrip("/")
+            async with guarded_client() as client:
                 resp = await client.get(
                     f"{base_url}/rest/api/3/myself",
                     headers=headers,
@@ -202,7 +204,7 @@ class JiraConnector(BaseConnector):
             }
         except Exception as e:
             logger.error(f"JiraConnector.test_connection error: {e}", exc_info=True)
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {"success": False, "message": f"Connection failed: {http_error_message(e)}"}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         """
@@ -219,7 +221,7 @@ class JiraConnector(BaseConnector):
                 raise ValueError(f"Config must include '{key}'.")
 
         try:
-            async with httpx.AsyncClient() as client:
+            async with guarded_client() as client:
                 issues = await self._fetch_issues(client, config)
         except Exception as e:
             logger.error(f"JiraConnector.fetch_data error: {e}", exc_info=True)
@@ -304,13 +306,12 @@ class JiraConnector(BaseConnector):
 
         body = {"fields": issue_fields}
 
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with guarded_client(timeout=30) as client:
             resp = await request_with_retries(client, "POST", endpoint, headers=headers, json=body)
 
         if resp.status_code >= 300:
-            raise RuntimeError(
-                f"Jira create_record failed with HTTP {resp.status_code}: {resp.text[:300]}"
-            )
+            # Status only: the body comes from whatever server the URL names.
+            raise RuntimeError(f"Jira create_record failed with HTTP {resp.status_code}")
 
         data = resp.json()
         issue_key = data["key"]

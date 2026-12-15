@@ -20,6 +20,8 @@ model follows the backend, and Phase 3 regenerates the form to match.
 
 from __future__ import annotations
 
+import typing
+from functools import lru_cache
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -35,7 +37,11 @@ class _Base(BaseModel):
 
 
 class CsvConfig(_Base):
-    file_path: str = Field(title="CSV file path", description="Absolute path to the CSV/TSV file")
+    file_path: str = Field(
+        title="CSV file path",
+        description="A CSV/TSV file in this project's upload folder (<UPLOAD_DIR>/<project id>/). "
+        "Relative paths are read from that folder.",
+    )
     delimiter: str = Field(default=",", title="Delimiter")
     encoding: str = Field(default="utf-8", title="Encoding")
 
@@ -96,7 +102,9 @@ class SnowflakeConfig(_Base):
 
 class BigQueryConfig(_Base):
     project_id: str = Field(title="Project ID")
-    credentials_json: str = Field(title="Service-account key", description="Path to (or contents of) the service-account JSON")
+    credentials_json: SecretStr = Field(
+        title="Service-account key", description="Contents of the service-account JSON key"
+    )
     query: str = Field(title="Query")
     dataset: Optional[str] = Field(default=None, title="Default dataset")
 
@@ -259,6 +267,31 @@ CONFIG_MODELS: dict[str, type[BaseModel]] = {
     "oracle_fusion": OracleFusionConfig,
     "shopify": ShopifyConfig,
 }
+
+
+def _is_secret_annotation(annotation) -> bool:
+    if annotation is SecretStr:
+        return True
+    return any(_is_secret_annotation(a) for a in typing.get_args(annotation))
+
+
+@lru_cache(maxsize=None)
+def _secret_fields_cached(type_id: str) -> frozenset[str]:
+    model = CONFIG_MODELS.get(type_id)
+    if model is None:
+        return frozenset()
+    names: set[str] = set()
+    for name, field in model.model_fields.items():
+        if _is_secret_annotation(field.annotation):
+            names.add(name)
+            if field.alias:
+                names.add(field.alias)
+    return frozenset(names)
+
+
+def secret_fields(type_id: str) -> set[str]:
+    """Config keys the connector's schema declares secret (``SecretStr``)."""
+    return set(_secret_fields_cached(type_id))
 
 
 def get_config_model(type_id: str) -> Optional[type[BaseModel]]:

@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Info } from 'lucide-react';
 import { Disclosure } from './Disclosure';
 
 interface CsvWatchConfigProps {
@@ -25,15 +25,20 @@ export function CsvWatchConfig({
       </h3>
       <div>
         <label className="block text-[11px] font-medium text-fg-faint mb-1">
-          File Path or Directory
+          File path
         </label>
         <input
           type="text"
           value={filePath}
           onChange={(e) => setFilePath(e.target.value)}
-          placeholder="/data/incoming/events.csv"
+          placeholder="incoming/events.csv"
           className="input w-full font-mono"
         />
+        <p className="mt-1 text-[11px] text-fg-faint flex items-center gap-1">
+          <Info className="w-3 h-3" />
+          The file must be in this project&apos;s upload folder on the server
+          (UPLOAD_DIR/&lt;project id&gt;/). Relative paths start there.
+        </p>
       </div>
       <Disclosure label="Advanced settings" hint="delimiter, encoding">
         <div className="grid grid-cols-2 gap-4">

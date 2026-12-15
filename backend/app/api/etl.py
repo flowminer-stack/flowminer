@@ -14,9 +14,77 @@ from app.models import User, EventLog
 from app.models.etl_pipeline import ETLPipeline
 from app.api.deps import get_current_active_user, assert_project_access, assert_event_log_access
 from app.services.mining_engine import mining_engine
-from app.services.etl_executor import execute_pipeline
+from app.services.etl_executor import execute_pipeline, join_right_log_ids
 
 router = APIRouter()
+
+
+async def _assert_log_in_project(
+    event_log_id: UUID | str, project_id: UUID, db: AsyncSession, user: User
+) -> EventLog:
+    """The log exists, the caller can read it, and it belongs to ``project_id``.
+
+    A pipeline must not name a log from another project: the follow-up routes
+    check only the pipeline's project before reading the stored ids.
+    """
+    event_log = await assert_event_log_access(UUID(str(event_log_id)), db, user)
+    if event_log.project_id != project_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The event log must belong to the pipeline's project",
+        )
+    return event_log
+
+
+async def _check_steps(
+    steps: list[dict] | None,
+    project_id: UUID,
+    db: AsyncSession,
+    user: User,
+    *,
+    strict: bool = True,
+) -> list[EventLog]:
+    """Check every event log the join steps name and return those logs.
+
+    ``strict=False`` is for saving a pipeline: join steps without a
+    ``right_event_log_id`` are allowed then and refused when it runs.
+    """
+    try:
+        log_ids = join_right_log_ids(steps, strict=strict)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    return [await _assert_log_in_project(lid, project_id, db, user) for lid in log_ids]
+
+
+def _load_log_frame(event_log: EventLog):
+    """Load an event log the caller has access to as a DataFrame.
+
+    ``file_path`` comes from the database row, never from the request.
+    """
+    if not event_log.file_path:
+        raise HTTPException(status_code=404, detail="Event log not found")
+    if event_log.case_id_column and event_log.activity_column and event_log.timestamp_column:
+        return mining_engine.load_event_log(
+            file_path=event_log.file_path,
+            case_id_col=event_log.case_id_column,
+            activity_col=event_log.activity_column,
+            timestamp_col=event_log.timestamp_column,
+            resource_col=event_log.resource_column,
+            cost_col=event_log.cost_column,
+        )
+    # A table without a column mapping yet (a line-item table, say) is joined
+    # as stored.
+    from app.services.log_builder import _load_dataframe
+
+    try:
+        return _load_dataframe(event_log.file_path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Cannot join event log {event_log.id}: {e}")
+
+
+async def _right_tables(pipeline: ETLPipeline, db: AsyncSession, user: User) -> dict:
+    logs = await _check_steps(pipeline.steps or [], pipeline.project_id, db, user)
+    return {str(log.id): _load_log_frame(log) for log in logs}
 
 
 class PipelineCreate(BaseModel):
@@ -71,6 +139,9 @@ async def create_pipeline(
     current_user: User = Depends(get_current_active_user),
 ):
     await assert_project_access(body.project_id, db, current_user)
+    if body.source_event_log_id is not None:
+        await _assert_log_in_project(body.source_event_log_id, body.project_id, db, current_user)
+    await _check_steps(body.steps, body.project_id, db, current_user, strict=False)
     pipeline = ETLPipeline(
         project_id=body.project_id,
         name=body.name,
@@ -97,6 +168,8 @@ async def update_pipeline(
     if not pipeline:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     await assert_project_access(pipeline.project_id, db, current_user)
+    if body.steps is not None:
+        await _check_steps(body.steps, pipeline.project_id, db, current_user, strict=False)
     for field, val in body.model_dump(exclude_none=True).items():
         setattr(pipeline, field, val)
     await db.commit()
@@ -148,8 +221,9 @@ async def preview_pipeline(
         cost_col=event_log.cost_column,
     )
 
+    right_tables = await _right_tables(pipeline, db, current_user)
     try:
-        transformed = execute_pipeline(df, pipeline.steps or [])
+        transformed = execute_pipeline(df, pipeline.steps or [], right_tables)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -190,8 +264,9 @@ async def execute_pipeline_endpoint(
         cost_col=event_log.cost_column,
     )
 
+    right_tables = await _right_tables(pipeline, db, current_user)
     try:
-        transformed = execute_pipeline(df, pipeline.steps or [])
+        transformed = execute_pipeline(df, pipeline.steps or [], right_tables)
     except ValueError as e:
         pipeline.last_run_status = "error"
         pipeline.last_run_error = str(e)

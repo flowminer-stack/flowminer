@@ -2,6 +2,7 @@
 Connector management router: CRUD, connection testing, and manual sync.
 """
 
+import asyncio
 import logging
 import os
 import uuid as uuid_mod
@@ -26,6 +27,13 @@ from app.models import (
 from app.api.deps import get_current_active_user, assert_project_access
 from app.services.connectors import get_connector_class
 from app.services.connectors.base import BaseConnector
+from app.services.infra.secret_box import (
+    contains_ciphertext,
+    decrypt_connector_config,
+    encrypt_connector_config,
+    mask_connector_config,
+    merge_connector_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +58,58 @@ def _get_connector_service(connector_type: ConnectorType) -> BaseConnector:
     return cls()
 
 
+async def _checked_config(
+    service: BaseConnector, config: dict, project_id, *, at_create: bool
+) -> dict:
+    """Run the connector's ``validate_config`` (DNS and file checks) off the
+    event loop. Returns the config to use; raises ValueError with a message
+    safe to show the user."""
+    return await asyncio.to_thread(
+        service.validate_config, config or {}, project_id=project_id, at_create=at_create
+    )
+
+
+async def _validate_for_save(service: BaseConnector, config: dict, project_id) -> None:
+    """Refuse a config that points somewhere connectors may not reach."""
+    if contains_ciphertext(config):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Config values may not be encrypted tokens; send the plain value.",
+        )
+    try:
+        await _checked_config(service, config, project_id, at_create=True)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+
+
+async def _runtime_config(service: BaseConnector, connector: Connector) -> dict:
+    """Decrypt the stored config and check it again before it is used.
+
+    Rows saved before the checks existed, or a host whose DNS changed since,
+    are refused here. Raises ValueError with a message safe to show.
+    """
+    ctype = connector.connector_type.value
+    plain = decrypt_connector_config(connector.config, ctype) or {}
+    return await _checked_config(service, plain, connector.project_id, at_create=False)
+
+
+def _upgrade_stored_secrets(connectors) -> bool:
+    """Encrypt secret values stored in plaintext before the secret rules
+    covered their keys (``api_token``, ``credentials_json``, ``headers`` ...).
+    Returns True when a row changed and the session needs a commit."""
+    changed = False
+    for connector in connectors:
+        if not connector.config:
+            continue
+        upgraded = encrypt_connector_config(connector.config, connector.connector_type.value)
+        if upgraded != connector.config:
+            connector.config = upgraded
+            changed = True
+    return changed
+
+
 # -- Pydantic models for connector create/update (inline since no schema file) --
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ConnectorCreate(BaseModel):
@@ -88,6 +146,15 @@ class ConnectorResponse(BaseModel):
     class Config:
         from_attributes = True
 
+    @model_validator(mode="after")
+    def _mask_secrets(self) -> "ConnectorResponse":
+        # Secret values never leave the server, encrypted or not. The UI gets
+        # "***" (plus the last four characters of long values) and sends that
+        # back unchanged to keep the stored secret (see merge_connector_config).
+        ctype = getattr(self.connector_type, "value", self.connector_type)
+        self.config = mask_connector_config(self.config, str(ctype))
+        return self
+
 
 @router.get("", response_model=list[ConnectorResponse])
 async def list_connectors(
@@ -118,6 +185,8 @@ async def list_connectors(
 
     result = await db.execute(query)
     connectors = result.scalars().all()
+    if _upgrade_stored_secrets(connectors):
+        await db.commit()
     return connectors
 
 
@@ -138,13 +207,13 @@ async def create_connector(
             f"Must be one of: {[e.value for e in ConnectorType]}",
         )
 
-    from app.services.infra.secret_box import encrypt_connector_config
+    await _validate_for_save(_get_connector_service(ct), body.config, body.project_id)
 
     connector = Connector(
         project_id=body.project_id,
         name=body.name,
         connector_type=ct,
-        config=encrypt_connector_config(body.config),
+        config=encrypt_connector_config(body.config, ct.value),
         column_mapping=body.column_mapping,
         schedule=body.schedule,
         status=ConnectorStatus.inactive,
@@ -212,6 +281,8 @@ async def get_connector(
             status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
         )
     await assert_project_access(connector.project_id, db, current_user)
+    if _upgrade_stored_secrets([connector]):
+        await db.commit()
     return connector
 
 
@@ -236,8 +307,18 @@ async def update_connector(
     if body.name is not None:
         connector.name = body.name
     if body.config is not None:
-        from app.services.infra.secret_box import encrypt_connector_config
-        connector.config = encrypt_connector_config(body.config)
+        ctype = connector.connector_type.value
+        if contains_ciphertext(body.config):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Config values may not be encrypted tokens; send the plain value.",
+            )
+        # Masked secrets sent back by the UI keep their stored values.
+        merged = merge_connector_config(connector.config, body.config, ctype)
+        await _validate_for_save(
+            _get_connector_service(connector.connector_type), merged, connector.project_id
+        )
+        connector.config = encrypt_connector_config(merged, ctype)
     if body.column_mapping is not None:
         connector.column_mapping = body.column_mapping
     if body.schedule is not None:
@@ -297,15 +378,19 @@ async def test_connector(
         )
     await assert_project_access(connector.project_id, db, current_user)
 
+    service = _get_connector_service(connector.connector_type)
     try:
-        service = _get_connector_service(connector.connector_type)
-        from app.services.infra.secret_box import decrypt_connector_config
-        test_result = await service.test_connection(decrypt_connector_config(connector.config))
+        config = await _runtime_config(service, connector)
+        test_result = await service.test_connection(config)
     except HTTPException:
         raise
+    except ValueError as e:
+        # Config checks (blocked host, file outside the project) and missing
+        # keys. The message names the problem, not what a remote sent back.
+        test_result = {"success": False, "message": str(e)}
     except Exception as e:
         logger.error(f"Connector test failed: {e}", exc_info=True)
-        test_result = {"success": False, "message": f"Test failed: {str(e)}"}
+        test_result = {"success": False, "message": f"Test failed ({type(e).__name__})"}
 
     # Update connector status based on test result
     if test_result.get("success"):
@@ -351,19 +436,24 @@ async def get_connector_schema(
 
     raw: dict = {}
     error_message: str | None = None
+    service = _get_connector_service(connector.connector_type)
     try:
-        service = _get_connector_service(connector.connector_type)
-        from app.services.infra.secret_box import decrypt_connector_config
-        schema = await service.get_schema(decrypt_connector_config(connector.config))
+        config = await _runtime_config(service, connector)
+        schema = await service.get_schema(config)
         if isinstance(schema, dict):
             raw = schema
     except HTTPException:
         raise
+    except ValueError as e:
+        logger.warning(f"Connector schema introspection refused: {e}")
+        error_message = str(e)
     except Exception as e:
         # Introspection is best-effort: a missing client library or an
         # unreachable source should degrade to an empty result, not 500.
+        # The exception text can quote what the source sent, so it stays in
+        # the log.
         logger.warning(f"Connector schema introspection failed: {e}")
-        error_message = str(e)
+        error_message = f"Schema introspection failed ({type(e).__name__})"
 
     # Normalize the varied get_schema() shapes into a flat list of unique
     # column/field names, preserving order of first appearance.
@@ -428,11 +518,17 @@ async def sync_connector(
 
     # Fetch data from the source. Decrypt the stored config first so
     # the connector service sees the real credentials — the DB stores
-    # them encrypted when an encryption key is present.
-    from app.services.infra.secret_box import decrypt_connector_config
+    # them encrypted when an encryption key is present — and check it again,
+    # so a row saved before the checks existed can't reach a blocked target.
     from app.services.connectors.incremental import compute_since, next_sync_state
 
-    decrypted_config = decrypt_connector_config(connector.config)
+    try:
+        decrypted_config = await _runtime_config(service, connector)
+    except ValueError as e:
+        connector.status = ConnectorStatus.error
+        connector.error_message = f"Sync refused: {e}"
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     # Incremental connectors get a `since` from persisted sync_state (+ overlap);
     # non-incremental ones are called without it. Both manual (this) and
     # scheduled (Celery) sync now share this logic, so they don't diverge.
@@ -453,13 +549,17 @@ async def sync_connector(
             **fetch_kwargs,
         )
     except Exception as e:
+        # ValueError messages are the connector's own (bad config, no rows,
+        # blocked host). Anything else may quote a remote server, so only its
+        # type is shown; the log keeps the detail.
+        shown = str(e) if isinstance(e, ValueError) else type(e).__name__
         connector.status = ConnectorStatus.error
-        connector.error_message = f"Sync failed: {str(e)}"
+        connector.error_message = f"Sync failed: {shown}"
         await db.commit()
         logger.error(f"Connector sync failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Data sync failed: {str(e)}",
+            detail=f"Data sync failed: {shown}",
         )
 
     # Create a new EventLog record for the synced data
@@ -474,7 +574,7 @@ async def sync_connector(
     # Apply column mapping — use connector's default if user didn't specify one
     col_map = connector.column_mapping
     if not col_map:
-        col_map = service.get_default_column_mapping(connector.config) or {}
+        col_map = service.get_default_column_mapping(decrypted_config) or {}
     if col_map:
         event_log.case_id_column = col_map.get("case_id_column")
         event_log.activity_column = col_map.get("activity_column")
@@ -507,5 +607,4 @@ async def sync_connector(
         "detail": "Sync completed successfully",
         "connector_id": str(connector_id),
         "event_log_id": str(event_log.id),
-        "file_path": file_path,
     }

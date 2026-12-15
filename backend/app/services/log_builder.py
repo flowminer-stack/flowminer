@@ -135,8 +135,8 @@ def _assemble_wide_table(
         elif path_validator is not None:
             # Explicit string path: confine it to the allowed staging dir.
             right = path_validator(right)
-        step = {**spec, "type": "join_table", "right_source": right}
-        df = _join_table(df, step)
+        step = {k: v for k, v in spec.items() if k != "right_source"}
+        df = _join_table(df, {**step, "type": "join_table"}, _load_dataframe(right))
 
     return df
 

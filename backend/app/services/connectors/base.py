@@ -90,6 +90,12 @@ class BaseConnector(ABC):
 
     meta: ClassVar[ConnectorMeta | None] = None
 
+    # Config keys that hold a full http(s) URL, and keys that hold a bare host
+    # name or address, the connector connects to. ``validate_config`` runs
+    # every one through the connector network policy (``net_policy``).
+    url_fields: ClassVar[tuple[str, ...]] = ()
+    host_fields: ClassVar[tuple[str, ...]] = ()
+
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         meta = cls.__dict__.get("meta")
@@ -108,6 +114,39 @@ class BaseConnector(ABC):
                 )
             _REGISTRY[cid] = cls
         logger.debug("registered connector %s under %s", cls.__name__, meta.ids)
+
+    def validate_config(
+        self, config: dict, *, project_id=None, at_create: bool = False
+    ) -> dict:
+        """Check where ``config`` points before it is saved or used.
+
+        The API calls this when a connector is created or updated
+        (``at_create=True``) and again before every test, schema read and
+        sync, so a row saved before a check existed is still refused. Returns
+        the config to hand to the connector methods (a copy; a subclass may
+        normalise it, for example to a resolved file path). Raises
+        ``ValueError`` (``UnsafeUrlError`` is one) with a message safe to show
+        the user. Blocking: it resolves DNS, so async callers run it in a
+        thread.
+        """
+        from app.services.connectors.net_policy import check_host, check_url
+
+        config = dict(config or {})
+        for key in self.url_fields:
+            value = config.get(key)
+            if value in (None, ""):
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"'{key}' must be a URL")
+            check_url(value.strip(), at_create=at_create)
+        for key in self.host_fields:
+            value = config.get(key)
+            if value in (None, ""):
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"'{key}' must be a host name or address")
+            check_host(value, at_create=at_create)
+        return config
 
     @abstractmethod
     async def test_connection(self, config: dict) -> dict:

@@ -473,7 +473,20 @@ def sync_connector(self, connector_id: str):
         from app.services.infra.secret_box import decrypt_connector_config
         from app.services.connectors.incremental import compute_since, next_sync_state
 
-        decrypted_config = decrypt_connector_config(connector.config)
+        decrypted_config = decrypt_connector_config(
+            connector.config, connector.connector_type.value
+        )
+        # Same checks as the API runs before a manual sync: allowed network
+        # targets only, and file connectors stay inside their project folder.
+        try:
+            decrypted_config = service.validate_config(
+                decrypted_config, project_id=connector.project_id, at_create=False
+            )
+        except ValueError as e:
+            connector.status = ConnectorStatus.error
+            connector.error_message = f"Sync refused: {e}"
+            session.commit()
+            return {"status": "error", "message": connector.error_message}
         # Incremental connectors (meta.supports_incremental) get a `since`
         # computed from persisted sync_state with an optional overlap window;
         # others are called without it. Replaces the old try/except TypeError

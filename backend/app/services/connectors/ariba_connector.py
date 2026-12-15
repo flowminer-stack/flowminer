@@ -18,11 +18,12 @@ import logging
 import os
 import uuid
 
-import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import (
+    guarded_client,
+    http_error_message,
     ApiKeyAuth,
     CompositeAuth,
     OAuthClientCredentials,
@@ -40,6 +41,7 @@ class AribaConnector(BaseConnector):
         id="ariba", label="SAP Ariba", category="procurement",
         mapping_mode="auto", supports_incremental=True,
     )
+    url_fields = ("base_url",)
 
     def _auth(self, config: dict) -> CompositeAuth:
         base = config["base_url"].rstrip("/")
@@ -56,11 +58,11 @@ class AribaConnector(BaseConnector):
 
     async def test_connection(self, config: dict) -> dict:
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with guarded_client(timeout=30) as client:
                 await self._auth(config).headers(client)
             return {"success": True, "message": "Ariba OAuth exchange OK"}
         except Exception as e:
-            return {"success": False, "message": str(e)}
+            return {"success": False, "message": http_error_message(e)}
 
     async def get_schema(self, config: dict) -> dict:
         return {
@@ -86,7 +88,7 @@ class AribaConnector(BaseConnector):
             except Exception:
                 pass
 
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with guarded_client(timeout=60) as client:
             headers = {**await self._auth(config).headers(client), "Accept": "application/json"}
             rows = await paginate(
                 client,

@@ -77,6 +77,9 @@ x-app-env: &app_env
   # Public address of the UI, for absolute links in emails (dashboard
   # reports). Leave empty if you don't send report emails.
   FLOWMINER_PUBLIC_URL: ${FLOWMINER_PUBLIC_URL:-}
+  # Private ranges connectors may reach (comma-separated CIDRs). Empty
+  # means public addresses only. See .env.example.
+  FLOWMINER_CONNECTOR_ALLOWED_NETWORKS: ${FLOWMINER_CONNECTOR_ALLOWED_NETWORKS:-}
 
 # Bounded logging — applies to every service. Without this, Docker's
 # default json-file driver writes unbounded log files on the host

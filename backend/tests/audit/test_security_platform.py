@@ -25,7 +25,6 @@ def _h(world, actor):
 # ─── X-005: connector secrets ────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-005: Jira/Zendesk api_token and similar fields are stored and returned in plaintext")
 async def test_x005_viewer_reads_connector_api_token():
     world = await get_world()
     token = f"JIRA-TOKEN-{CANARY}"
@@ -40,7 +39,6 @@ async def test_x005_viewer_reads_connector_api_token():
     assert token not in listed.text, "a team viewer read the Jira API token"
 
 
-@pytest.mark.xfail(strict=True, reason="X-005: unlisted secret fields land in the database unencrypted")
 async def test_x005_api_token_stored_unencrypted():
     import sqlite3
 

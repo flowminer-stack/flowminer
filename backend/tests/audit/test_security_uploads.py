@@ -40,7 +40,6 @@ def _h(world, actor="outsider"):
 # ─── X-018: CSV connector reads any server file ──────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-018: the CSV connector schema reads any file the backend can open")
 async def test_x018_csv_connector_reads_server_file(server_file):
     world = await get_world()
     async with fresh_client(world) as c:
@@ -53,7 +52,6 @@ async def test_x018_csv_connector_reads_server_file(server_file):
     assert SERVER_SECRET not in leaked, f"the schema endpoint returned the server file: {leaked[:200]}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-018: a CSV connector sync copies a server file into a downloadable log")
 async def test_x018_csv_connector_sync_copies_server_file(server_file):
     world = await get_world()
     async with fresh_client(world) as c:
@@ -73,7 +71,6 @@ async def test_x018_csv_connector_sync_copies_server_file(server_file):
 # ─── X-019: ETL join_table reads files and URLs ──────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-019: ETL join_table loads any path or URL as the right-hand table")
 async def test_x019_etl_join_reads_server_file(server_file):
     world = await get_world()
     first_line = SERVER_SECRET  # read_csv makes the first line the header
