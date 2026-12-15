@@ -212,3 +212,41 @@ async def test_queue_mining_with_start_times_splits_wait_and_work(audit):
     assert b["utilization"] == pytest.approx(lam, rel=1e-3)
     assert b["utilization_is_upper_bound"] is False and b["queue_health"] == "healthy"
     assert body["summary"]["max_utilization_activity"] == "B"
+
+
+# ─── insights (A-205, A-206, A-207) ──────────────────────────────────────────
+
+
+def _cases(spec: list[tuple[list[str], float]], gap_days: float = 1.0) -> pd.DataFrame:
+    """One case per spec entry, starting ``gap_days`` apart; events evenly spaced."""
+    rows = []
+    for n, (seq, total) in enumerate(spec):
+        start = syn.T0 + timedelta(days=gap_days * n)
+        step = total / max(len(seq) - 1, 1)
+        for j, act in enumerate(seq):
+            rows.append({"case": f"c{n:03d}", "activity": act,
+                         "timestamp": syn._iso(start + timedelta(seconds=step * j)), "resource": "r1"})
+    return pd.DataFrame(rows)
+
+
+async def test_insights_still_report_a_real_slowdown(audit):
+    """Every case finishes before the extract ends; the later half takes twice as long.
+
+    The split puts the median start (case 50, a 20-day case) in the first
+    half: 51 cases averaging 520 / 51 days against 49 cases of 20 days.
+    """
+    spec = [(["A", "B", "C"], 10 * DAY)] * 50 + [(["A", "B", "C"], 20 * DAY)] * 50
+    lid = await audit.add_log(_cases(spec), name="slower.csv")
+    body = await audit.get(f"/mining/insights/{lid}")
+    drift = [i for i in body["insights"] if i["category"] == "drift"]
+    assert [d["title"] for d in drift] == ["Process is getting slower over time"]
+    assert drift[0]["metric_value"] == pytest.approx(20 / (520 / 51) - 1)
+
+
+async def test_insights_duration_spread_ignores_single_event_variants(audit):
+    """A one-event variant takes 0 s; the fastest timed variant is the 1-hour one."""
+    spec = [(["A", "B", "C"], 10 * DAY)] * 10 + [(["A", "C"], HOUR)] * 3 + [(["A"], 0)] * 2
+    lid = await audit.add_log(_cases(spec), name="spread.csv")
+    body = await audit.get(f"/mining/insights/{lid}")
+    spread = [i for i in body["insights"] if i["title"] == "Large duration spread between variants"]
+    assert spread and spread[0]["metric_value"] == pytest.approx(10 * DAY / HOUR)

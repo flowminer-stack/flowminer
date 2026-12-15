@@ -69,6 +69,11 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     total_events = len(df)
     total_activities = int(df[ACTIVITY_COL].nunique())
 
+    # An empty log has nothing to say. Running the blocks anyway produced a
+    # critical "Low process conformance (0%)" alarm (A-207).
+    if total_cases == 0:
+        return {'insights': [], 'summary': 'The log has no cases, so there is nothing to analyse.'}
+
     # Case durations — computed early so downstream blocks can reference it
     try:
         _cd_grp = df.groupby(CASE_COL)[TIMESTAMP_COL]
@@ -175,8 +180,11 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 })
 
             if len(variants) >= 2:
-                fast = variants[0].get('avg_duration')
-                slow = max((v.get('avg_duration') or 0 for v in variants), default=0)
+                # variants[0] is the most frequent variant, not the fastest
+                # (A-205). Zero-length variants (one event) have no ratio.
+                timed = [v.get('avg_duration') or 0 for v in variants]
+                fast = min((d for d in timed if d > 0), default=0)
+                slow = max(timed, default=0)
                 if fast and slow and fast > 0 and slow / fast > 3:
                     insights.append({
                         'category': 'duration',
@@ -272,7 +280,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             raise RuntimeError("large log — skip conformance in quick insights")
         conf_result = engine.run_conformance(df)
         fitness = conf_result.get('fitness', 1.0)
-        if fitness < 0.8:
+        if fitness < 0.8 and conf_result.get('total_cases', total_cases):
             conformant = conf_result.get('conformant_cases', 0)
             total = conf_result.get('total_cases', total_cases)
             dev_pct = ((total - conformant) / total * 100) if total > 0 else 0
@@ -715,12 +723,25 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     # first-half vs second-half avg case duration. If the delta is
     # large it's worth flagging because most downstream analysis treats
     # the log as stationary.
+    #
+    # Cases that started shortly before the extract ends are still open:
+    # their "duration" is only the part seen so far, which made a
+    # stationary process look faster in the second half (A-206). Only
+    # cases that started at least a typical case length (the 95th
+    # percentile of first-half durations) before the end take part.
     try:
         if len(case_durations) >= 40:
             case_starts = df.groupby(CASE_COL)[TIMESTAMP_COL].min().sort_values()
-            midpoint = case_starts.iloc[len(case_starts) // 2]
-            earlier = case_starts[case_starts <= midpoint].index
-            later = case_starts[case_starts > midpoint].index
+            log_end = df[TIMESTAMP_COL].max()
+            first_half = case_starts.index[: len(case_starts) // 2]
+            settle = float(case_durations.reindex(first_half).quantile(0.95))
+            settled = case_starts[case_starts <= log_end - pd.Timedelta(seconds=settle)]
+            if len(settled) >= 40:
+                midpoint = settled.iloc[len(settled) // 2]
+                earlier = settled[settled <= midpoint].index
+                later = settled[settled > midpoint].index
+            else:
+                earlier = later = settled.index[:0]
             if len(earlier) > 10 and len(later) > 10:
                 dur_early = float(case_durations.reindex(earlier).mean())
                 dur_late = float(case_durations.reindex(later).mean())
@@ -728,13 +749,16 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     drift = (dur_late - dur_early) / dur_early
                     if abs(drift) > 0.3:  # 30% shift
                         direction = 'slower' if drift > 0 else 'faster'
+                        left_out = len(case_starts) - len(settled)
                         insights.append({
                             'category': 'drift',
                             'severity': 'warning' if abs(drift) > 0.5 else 'info',
                             'title': f'Process is getting {direction} over time',
                             'description': (
-                                f'The second half of the log averages {_fmt_dur(dur_late)} per case, '
-                                f'compared to {_fmt_dur(dur_early)} in the first half — a {abs(drift)*100:.0f}% shift.'
+                                f'Cases in the second half of the log average {_fmt_dur(dur_late)}, '
+                                f'compared to {_fmt_dur(dur_early)} in the first half — a {abs(drift)*100:.0f}% shift. '
+                                f'The {left_out} case{"s" if left_out != 1 else ""} that started within '
+                                f'{_fmt_dur(settle)} of the end of the log are left out, since they may still be open.'
                             ),
                             'metric_value': drift,
                             'recommendation': 'Concept drift means the mining results mix two different process realities. Consider re-running the analyses on the later half only to see what the current process actually looks like.',
