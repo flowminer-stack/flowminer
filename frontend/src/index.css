@@ -364,3 +364,179 @@
     box-shadow: var(--shadow-xl);
   }
 }
+
+/* ═══ Dashboard grid (react-grid-layout) ══════════════════════════════════
+   The library's own stylesheet is not imported. These rules cover the same
+   class names, scoped to the dashboard grid and drawn with theme tokens. */
+
+.fm-dashboard-grid .react-grid-layout {
+  position: relative;
+  transition: height 200ms ease;
+}
+.fm-dashboard-grid .react-grid-item {
+  transition: transform 200ms ease, width 200ms ease, height 200ms ease;
+}
+.fm-dashboard-grid .react-grid-item.resizing,
+.fm-dashboard-grid .react-grid-item.react-draggable-dragging {
+  transition: none;
+  z-index: 3;
+  will-change: transform, width, height;
+}
+.fm-dashboard-grid .react-grid-item.react-draggable-dragging > section,
+.fm-dashboard-grid .react-grid-item.resizing > section {
+  box-shadow: var(--shadow-lg) !important;
+}
+.fm-dashboard-grid .react-grid-item.react-grid-placeholder {
+  z-index: 2;
+  border: 1.5px dashed rgb(var(--c-accent) / 0.55);
+  border-radius: 12px;
+  background: rgb(var(--c-accent) / 0.08);
+  transition-duration: 100ms;
+  user-select: none;
+}
+.fm-dashboard-grid[data-editing] {
+  user-select: none;
+}
+.fm-dashboard-grid .react-resizable-hide > .react-resizable-handle {
+  display: none;
+}
+.fm-dashboard-grid .react-resizable-handle {
+  position: absolute;
+  z-index: 2;
+}
+.fm-dashboard-grid .react-resizable-handle-se {
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: se-resize;
+}
+.fm-dashboard-grid .react-resizable-handle-se::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid rgb(var(--c-fgf));
+  border-bottom: 2px solid rgb(var(--c-fgf));
+  border-bottom-right-radius: 2px;
+}
+.fm-dashboard-grid .react-resizable-handle-e {
+  top: 12px;
+  right: -3px;
+  bottom: 18px;
+  width: 8px;
+  border-radius: 4px;
+  cursor: ew-resize;
+}
+.fm-dashboard-grid .react-resizable-handle-s {
+  left: 12px;
+  right: 18px;
+  bottom: -3px;
+  height: 8px;
+  border-radius: 4px;
+  cursor: ns-resize;
+}
+.fm-dashboard-grid .react-resizable-handle-e:hover,
+.fm-dashboard-grid .react-resizable-handle-s:hover {
+  background: rgb(var(--c-accent) / 0.3);
+}
+
+/* Title and filter summary that only appear in the PNG export and in print. */
+.fm-export-heading {
+  display: none;
+}
+[data-exporting] .fm-export-heading {
+  display: block;
+}
+
+/* ═══ Dashboard print (Export > PDF) ══════════════════════════════════════
+   printDashboard() adds .fm-printing-dashboard to <body> and sets
+   --fm-print-width (the on-screen grid width) and --fm-print-zoom (the
+   scale that fits it on the page). Everything outside the dashboard is
+   hidden and the grid is laid out as a CSS grid, so widgets don't split
+   across pages. */
+
+@page fm-dashboard {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  body.fm-printing-dashboard {
+    page: fm-dashboard;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    /* Print on white paper with the light palette, even from dark mode. */
+    --c-s0: 255 255 255;
+    --c-s1: 241 242 246;
+    --c-s2: 255 255 255;
+    --c-s3: 243 244 247;
+    --c-s4: 231 233 238;
+    --c-s5: 214 217 224;
+    --c-fg: 14 16 21;
+    --c-fg2: 52 57 72;
+    --c-fgm: 95 101 120;
+    --c-fgf: 120 126 144;
+    --c-fgg: 150 156 172;
+    --c-line: 225 227 234;
+    --c-lines: 206 209 218;
+    --c-tint: 241 242 246;
+    --c-accent: 81 104 217;
+    --c-accent-h: 68 90 200;
+    --c-danger: 220 38 38;
+    --c-success: 5 150 105;
+    --c-warning: 217 119 6;
+    --chart-grid: #e4e6ea;
+    --chart-tick: #6c7283;
+    --chart-tooltip-bg: #ffffff;
+    --chart-tooltip-border: #e0e2e8;
+    --chart-tooltip-text: #3d4250;
+    background: #fff;
+  }
+  body.fm-printing-dashboard *:not(:has([data-print-root])):not([data-print-root]):not([data-print-root] *) {
+    display: none !important;
+  }
+  body.fm-printing-dashboard *:has([data-print-root]) {
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  body.fm-printing-dashboard [data-print-root] {
+    width: var(--fm-print-width, auto);
+    margin: 0 !important;
+    zoom: var(--fm-print-zoom, 1);
+  }
+  body.fm-printing-dashboard [data-export-hide] {
+    display: none !important;
+  }
+  body.fm-printing-dashboard .fm-export-heading {
+    display: block;
+  }
+  body.fm-printing-dashboard .fm-dashboard-grid .react-grid-layout {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-auto-rows: 80px;
+    gap: 16px;
+    height: auto !important;
+  }
+  body.fm-printing-dashboard .fm-dashboard-grid .react-grid-item {
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    width: auto !important;
+    height: auto !important;
+    transform: none !important;
+    transition: none !important;
+    grid-column: var(--fm-gc);
+    grid-row: var(--fm-gr);
+    break-inside: avoid;
+  }
+  body.fm-printing-dashboard .fm-dashboard-grid .react-resizable-handle {
+    display: none !important;
+  }
+}

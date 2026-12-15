@@ -1,4 +1,5 @@
 import api from './http';
+import { installDashboardMock } from '@/components/Dashboard/devMock';
 import type { Dashboard } from '@/types';
 import type {
   DashboardFilterOptions,
@@ -70,3 +71,11 @@ export const overviewMetrics = {
     return response.data;
   },
 };
+
+// Development only: `VITE_DASHBOARD_MOCK=1 npm run dev` answers the dashboard
+// endpoints with generated data so the pages work without a backend. Vite
+// sets `import.meta.env.DEV` to false in production builds, which removes
+// this branch and the mock module from the bundle.
+if (import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_MOCK === '1') {
+  installDashboardMock(api);
+}

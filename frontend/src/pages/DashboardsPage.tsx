@@ -1,37 +1,41 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  Plus,
-  LayoutDashboard,
-  Calendar,
-  Share2,
-  Trash2,
-} from 'lucide-react';
+import { Calendar, Globe2, LayoutDashboard, Plus, Share2, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { dashboards as dashboardsApi } from '@/api/client';
+import { dashboardData } from '@/api/dashboardData';
 import type { Dashboard } from '@/types';
-import Modal from '@/components/common/Modal';
+import type { DashboardTemplate } from '@/types/dashboardData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
+import TemplateGallery from '@/components/Dashboard/TemplateGallery';
+import CreateDashboardDialog from '@/components/Dashboard/CreateDashboardDialog';
 import { useUIStore, useProjectsStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 
 export default function DashboardsPage() {
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
-  const { projects, fetchProjects } = useProjectsStore();
+  const { projects, fetchProjects, currentProject } = useProjectsStore();
 
   const [dashboardList, setDashboardList] = useState<Dashboard[]>([]);
   const [loading, setLoading] = useState(true);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newProjectId, setNewProjectId] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [templates, setTemplates] = useState<DashboardTemplate[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(true);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  // undefined: dialog closed. 'picker': open on the template picker.
+  // null or a template: open on the details step.
+  const [createWith, setCreateWith] = useState<DashboardTemplate | null | 'picker' | undefined>(undefined);
 
   useEffect(() => {
     loadDashboards();
     fetchProjects();
+    dashboardData
+      .listTemplates()
+      .then(setTemplates)
+      .catch(() => setTemplatesError('Templates could not be loaded. You can still start blank.'))
+      .finally(() => setTemplatesLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchProjects]);
 
   const loadDashboards = async () => {
@@ -43,35 +47,6 @@ export default function DashboardsPage() {
       addNotification({ type: 'error', title: 'Failed to load dashboards' });
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleCreate = async () => {
-    if (!newName.trim() || !newProjectId) return;
-
-    setCreating(true);
-    try {
-      const dashboard = await dashboardsApi.create({
-        project_id: newProjectId,
-        name: newName.trim(),
-        description: newDescription.trim() || undefined,
-      });
-      setCreateModalOpen(false);
-      setNewName('');
-      setNewDescription('');
-      setNewProjectId('');
-      addNotification({
-        type: 'success',
-        title: 'Dashboard created',
-      });
-      navigate(`/dashboards/${dashboard.id}`);
-    } catch {
-      addNotification({
-        type: 'error',
-        title: 'Failed to create dashboard',
-      });
-    } finally {
-      setCreating(false);
     }
   };
 
@@ -88,10 +63,7 @@ export default function DashboardsPage() {
       setDashboardList((prev) => prev.filter((d) => d.id !== id));
       addNotification({ type: 'success', title: 'Dashboard deleted' });
     } catch {
-      addNotification({
-        type: 'error',
-        title: 'Failed to delete dashboard',
-      });
+      addNotification({ type: 'error', title: 'Failed to delete dashboard' });
     }
   };
 
@@ -99,67 +71,63 @@ export default function DashboardsPage() {
     return <LoadingSpinner size="lg" text="Loading dashboards..." fullPage />;
   }
 
+  const projectName = (id: string | null) => (id ? projects.find((p) => p.id === id)?.name : null);
+
   return (
     <div>
       <PageHeader
         title="Dashboards"
         icon={LayoutDashboard}
-        description="Custom dashboards for monitoring your processes"
+        description="KPIs, trends and tables that stay live, filter together and drill into the process"
         actions={
-          <button
-            onClick={() => setCreateModalOpen(true)}
-            className="btn-primary"
-          >
-            <Plus size={18} />
-            New Dashboard
-          </button>
+          dashboardList.length > 0 ? (
+            <button onClick={() => setCreateWith('picker')} className="btn-primary">
+              <Plus size={18} />
+              New dashboard
+            </button>
+          ) : undefined
         }
       />
 
       {dashboardList.length === 0 ? (
-        <div className="mt-16 flex flex-col items-center">
-          <div className="rounded-full bg-tint p-4">
-            <LayoutDashboard size={32} className="text-fg-faint" />
-          </div>
-          <h3 className="mt-4 text-[13px] font-semibold text-fg">
-            No dashboards yet
-          </h3>
-          <p className="mt-1 text-[12px] text-fg-muted">
-            Create your first dashboard to visualize process metrics.
+        <section className="mt-6">
+          <h2 className="text-[14px] font-semibold text-fg">Start from a template</h2>
+          <p className="mb-4 mt-0.5 text-[12px] text-fg-muted">
+            Each template fills a dashboard with widgets for one event log. You pick the log next, and can change
+            any widget afterwards.
           </p>
-          <button
-            onClick={() => setCreateModalOpen(true)}
-            className="btn-primary mt-6"
-          >
-            <Plus size={18} />
-            Create Dashboard
-          </button>
-        </div>
+          <TemplateGallery
+            templates={templates}
+            loading={templatesLoading}
+            error={templatesError}
+            onPick={(t) => setCreateWith(t)}
+          />
+        </section>
       ) : (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {dashboardList.map((dashboard) => (
             <div
               key={dashboard.id}
-              className="group card cursor-pointer p-5 transition-all hover:border-line-strong hover:bg-surface-3"
+              role="link"
+              tabIndex={0}
+              className="group card cursor-pointer p-5 transition-all hover:border-line-strong hover:bg-surface-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
               onClick={() => navigate(`/dashboards/${dashboard.id}`)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') navigate(`/dashboards/${dashboard.id}`);
+              }}
             >
               <div className="flex items-start justify-between">
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent/10">
                   <LayoutDashboard size={20} className="text-accent" />
                 </div>
-                <div
-                  className="flex items-center gap-1"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                   {dashboard.is_shared && (
-                    <div className="rounded-md p-1 text-accent">
+                    <div className="rounded-md p-1 text-accent" title="Shared by link">
                       <Share2 size={14} />
                     </div>
                   )}
                   <button
-                    onClick={() =>
-                      handleDelete(dashboard.id, dashboard.name)
-                    }
+                    onClick={() => handleDelete(dashboard.id, dashboard.name)}
                     className="rounded-md p-1 text-fg-faint transition-colors hover:bg-tint hover:text-danger"
                     aria-label="Delete dashboard"
                     title="Delete dashboard"
@@ -169,101 +137,50 @@ export default function DashboardsPage() {
                 </div>
               </div>
 
-              <h3 className="mt-3 text-[13px] font-semibold text-fg">
-                {dashboard.name}
-              </h3>
+              <h3 className="mt-3 text-[13px] font-semibold text-fg">{dashboard.name}</h3>
               {dashboard.description && (
-                <p className="mt-1 line-clamp-2 text-[12px] text-fg-muted">
-                  {dashboard.description}
-                </p>
+                <p className="mt-1 line-clamp-2 text-[12px] text-fg-muted">{dashboard.description}</p>
               )}
 
-              <div className="mt-4 flex items-center gap-4 text-[11px] text-fg-faint">
-                <div className="flex items-center gap-1">
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-fg-faint">
+                <span className="flex items-center gap-1">
+                  {dashboard.project_id == null ? (
+                    <>
+                      <Globe2 size={12} /> All projects
+                    </>
+                  ) : (
+                    projectName(dashboard.project_id) ?? 'Project'
+                  )}
+                </span>
+                <span className="flex items-center gap-1">
                   <LayoutDashboard size={12} />
-                  <span>{dashboard.widgets.length} widgets</span>
-                </div>
-                <div className="flex items-center gap-1">
+                  {dashboard.widgets.length} {dashboard.widgets.length === 1 ? 'widget' : 'widgets'}
+                </span>
+                <span className="flex items-center gap-1">
                   <Calendar size={12} />
-                  <span>
-                    {format(new Date(dashboard.updated_at), 'MMM d, yyyy')}
-                  </span>
-                </div>
+                  {format(new Date(dashboard.updated_at), 'MMM d, yyyy')}
+                </span>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Create Modal */}
-      <Modal
-        isOpen={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        title="Create New Dashboard"
-        footer={
-          <>
-            <button
-              onClick={() => setCreateModalOpen(false)}
-              className="btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreate}
-              disabled={creating || !newName.trim() || !newProjectId}
-              className="btn-primary"
-            >
-              {creating ? 'Creating...' : 'Create Dashboard'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
-              Dashboard name
-            </label>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g., Process Overview"
-              className="input mt-1.5"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
-              Project
-            </label>
-            <select
-              value={newProjectId}
-              onChange={(e) => setNewProjectId(e.target.value)}
-              className="select mt-1.5"
-            >
-              <option value="">Select project...</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
-              Description{' '}
-              <span className="font-normal text-fg-faint">(optional)</span>
-            </label>
-            <textarea
-              value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value)}
-              placeholder="Brief description..."
-              rows={2}
-              className="input mt-1.5 resize-none"
-            />
-          </div>
-        </div>
-      </Modal>
+      <CreateDashboardDialog
+        isOpen={createWith !== undefined}
+        onClose={() => setCreateWith(undefined)}
+        initialTemplate={createWith === 'picker' ? undefined : createWith}
+        templates={templates}
+        templatesLoading={templatesLoading}
+        templatesError={templatesError}
+        projects={projects}
+        defaultProjectId={currentProject?.id}
+        onCreated={(d) => {
+          setCreateWith(undefined);
+          addNotification({ type: 'success', title: 'Dashboard created' });
+          navigate(`/dashboards/${d.id}`);
+        }}
+      />
     </div>
   );
 }
