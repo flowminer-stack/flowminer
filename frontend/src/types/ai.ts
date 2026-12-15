@@ -126,3 +126,19 @@ export interface VariantExplanation {
     } | null;
   };
 }
+
+/**
+ * Live result of a probe against the configured LLM provider.
+ *
+ * Mirrors `LLMTestResponse` on the backend. `error` carries the provider's
+ * own message, which is the point of the check: the chat path hides a bad
+ * key by falling back to templated text, so only this surface can show it.
+ */
+export interface LLMTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  error: string | null;
+  sample: string | null;
+}

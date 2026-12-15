@@ -23,7 +23,7 @@ from sqlalchemy import select
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import settings
-from app.database import async_session
+from app import database as database_mod
 from app.models import AuditLog, User
 
 logger = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ async def _persist_audit_entry(
     payload_snapshot: Any,
 ) -> None:
     try:
-        async with async_session() as session:
+        async with database_mod.async_session() as session:
             email = None
             if user_id is not None:
                 result = await session.execute(select(User).where(User.id == user_id))

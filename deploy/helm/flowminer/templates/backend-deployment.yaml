@@ -58,6 +58,12 @@ spec:
                   name: {{ .Release.Name }}-secrets
                   key: openai-api-key
                   optional: true
+            - name: TAVILY_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: tavily-api-key
+                  optional: true
             - name: SENTRY_DSN
               valueFrom:
                 secretKeyRef:

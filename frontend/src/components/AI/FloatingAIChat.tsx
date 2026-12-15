@@ -15,6 +15,7 @@ import {
 import clsx from 'clsx';
 import { ai as aiApi } from '@/api/client';
 import type {
+  ChatStreamHandlers,
   ChatToolStartEvent,
   ChatToolResultEvent,
 } from '@/api/client';
@@ -38,10 +39,11 @@ import {
 //     `/root-cause/:id`, `/dotted-chart/:id`, `/social-network/:id`,
 //     `/rework/:id`, `/comparison/:id`, `/simulate/:id`, `/animation/:id`,
 //     `/sustainability/:id`, `/mission-control/:id`, `/ocpm/:id`).
-//     When the route has no eventLogId, opening the panel shows a
-//     short "navigate to a log first" hint instead of failing.
+//     When the route has no eventLogId, the panel answers about the whole
+//     installation through `/ai/system-chat` instead, and the chip in the
+//     header says which subject is in scope.
 //   - Auto-injects the active filter chip set into every prompt.
-//   - Streaming responses via the existing `/ai/chat` SSE endpoint.
+//   - Streaming responses via `/ai/chat` (with a log) or `/ai/system-chat`.
 
 interface Message {
   id: number;
@@ -81,6 +83,49 @@ function eventLogIdFromPath(pathname: string): string | null {
 }
 
 let _msgCounter = 0;
+
+// Browser-local chat history (P4): one saved thread per scope so the
+// panel survives a reload per event-log page and for the whole system.
+const HISTORY_PREFIX = 'flowminer.ai.history.';
+
+interface SavedMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function historyKey(eventLogId: string | null): string {
+  return HISTORY_PREFIX + (eventLogId ? `log-${eventLogId}` : 'system');
+}
+
+function loadHistory(eventLogId: string | null): Message[] {
+  try {
+    const raw = sessionStorage.getItem(historyKey(eventLogId));
+    if (!raw) return [];
+    const saved: SavedMessage[] = JSON.parse(raw);
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
+      .map((m) => ({ id: ++_msgCounter, role: m.role, text: m.text }));
+  } catch {
+    // Corrupt or unreadable history; start an empty thread.
+    return [];
+  }
+}
+
+function saveHistory(eventLogId: string | null, messages: Message[]): void {
+  try {
+    const saved: SavedMessage[] = messages
+      .filter((m) => !m.streaming)
+      .map((m) => ({ role: m.role, text: m.text }));
+    if (saved.length > 0) {
+      sessionStorage.setItem(historyKey(eventLogId), JSON.stringify(saved));
+    } else {
+      sessionStorage.removeItem(historyKey(eventLogId));
+    }
+  } catch {
+    // Storage full or blocked; a lost in-browser history is non-fatal.
+  }
+}
 
 export default function FloatingAIChat() {
   const location = useLocation();
@@ -128,11 +173,25 @@ export default function FloatingAIChat() {
     }
   }, [open, prefill, clearPrefill]);
 
+  // Switch the in-memory thread whenever a different event log comes
+  // into scope, loading that scope's saved history (P4).
+  useEffect(() => {
+    setMessages(loadHistory(eventLogId));
+    setLoading(false);
+  }, [eventLogId]);
+
   // Fetch data-anchored suggestions and top-findings whenever a new
   // event log comes into scope. Cached server-side so this is a cheap
   // Redis hit after the first call per log.
   useEffect(() => {
-    if (!open || !eventLogId) return;
+    // Leaving a log page must drop its suggestions, otherwise the system
+    // mode would still offer questions about the log that was open before.
+    if (!eventLogId) {
+      setSuggestions(DEFAULT_SUGGESTIONS);
+      setTopFindings([]);
+      return;
+    }
+    if (!open) return;
     let cancelled = false;
     aiApi
       .chatSuggestions(eventLogId)
@@ -156,47 +215,10 @@ export default function FloatingAIChat() {
     };
   }, [open, eventLogId]);
 
-  // Don't render the panel on non-log routes, but we still need the
-  // component mounted so Header's trigger has a target. When eventLogId
-  // is null and the user opens the chat, we show a short hint panel
-  // telling them to navigate to a log first.
+  // The panel is mounted app-wide so Header's trigger always has a target.
+  // It renders on every route: with an event log in the URL the question is
+  // about that log, without one it is about the whole installation.
   if (!open) return null;
-
-  if (!eventLogId) {
-    return (
-      <div className="fixed inset-0 z-[60] flex items-stretch justify-end bg-black/40">
-        <div
-          className="absolute inset-0"
-          onClick={() => setOpen(false)}
-          aria-hidden="true"
-        />
-        <div className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Sparkles size={14} className="text-accent" />
-              <span className="text-[12px] font-semibold text-fg">Ask AI</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-              aria-label="Close"
-            >
-              <X size={14} />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto px-4 py-4">
-            <p className="text-[12px] text-fg-muted">
-              Open a specific event log first (via the Projects page or
-              Overview) and I'll be able to answer questions about it —
-              bottlenecks, variants, conformance, and any active filter
-              chips.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const ask = async (q: string) => {
     const text = q.trim();
@@ -250,7 +272,11 @@ export default function FloatingAIChat() {
     const enriched = pagePreamble + filterPreamble + text;
 
     try {
-      await aiApi.chatStream(eventLogId, enriched, {
+      // Same handler set for both routes: the backend emits one envelope,
+      // so parsing must not diverge between the log and system chat.
+      // Annotated explicitly: pulled out of the call site, the callbacks
+      // would otherwise lose their contextual parameter types.
+      const handlers: ChatStreamHandlers = {
         onChunk: (chunk) => {
           setMessages((m) =>
             m.map((msg) =>
@@ -300,12 +326,20 @@ export default function FloatingAIChat() {
           // inspect but don't clutter the chat UI.
           console.warn('[Ask AI]', message);
         },
-      });
-      setMessages((m) =>
-        m.map((msg) =>
+      };
+
+      // No event log in scope means the question is about the whole
+      // installation, so it goes to the system route instead.
+      await (eventLogId
+        ? aiApi.chatStream(eventLogId, enriched, handlers)
+        : aiApi.systemChatStream(enriched, handlers));
+      setMessages((m) => {
+        const next = m.map((msg) =>
           msg.id === assistantMsg.id ? { ...msg, streaming: false } : msg,
-        ),
-      );
+        );
+        saveHistory(eventLogId, next);
+        return next;
+      });
     } catch (err) {
       setMessages((m) =>
         m.map((msg) =>
@@ -353,17 +387,32 @@ export default function FloatingAIChat() {
                 <Sparkles size={14} className="text-accent" />
                 <span className="text-[12px] font-semibold text-fg">Ask AI</span>
                 <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint">
-                  {eventLogId.slice(0, 8)}…
+                  {eventLogId ? `Log ${eventLogId.slice(0, 8)}…` : 'Ganzes System'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-                aria-label="Close"
-              >
-                <X size={14} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessages([]);
+                    setLoading(false);
+                    saveHistory(eventLogId, []);
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded px-1.5 py-0.5 text-[10px] text-fg-muted hover:bg-tint hover:text-fg"
+                  aria-label="Neuer Chat"
+                >
+                  Neu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
+                  aria-label="Close"
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
 
             {/* Thread */}
@@ -524,7 +573,11 @@ export default function FloatingAIChat() {
                       ask(question);
                     }
                   }}
-                  placeholder="Ask anything about this log…"
+                  placeholder={
+                    eventLogId
+                      ? 'Ask anything about this log…'
+                      : 'Ask anything about the system…'
+                  }
                   disabled={loading}
                   autoFocus
                   className="flex-1 rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg outline-none placeholder:text-fg-ghost focus:border-accent disabled:opacity-50"
