@@ -202,9 +202,9 @@ export async function exportPng(node: HTMLElement, name: string): Promise<void> 
       },
       backgroundColor: cssRgb('--c-s0', '#f8f9fb'),
       filter: (el) => !(el instanceof HTMLElement && el.dataset.exportHide !== undefined),
-      // The app's webfonts come from another origin, which the browser won't
-      // let the exporter read. The image uses the fallback system font.
-      skipFonts: true,
+      // Fonts are embedded by fetching their stylesheets. The browser blocks
+      // reading rules of the cross-origin font sheet and html-to-image logs
+      // that, but it still fetches the font files, so the export keeps them.
       onImageErrorHandler: () => undefined,
     });
     const a = document.createElement('a');
