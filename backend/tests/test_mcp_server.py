@@ -143,6 +143,42 @@ async def test_list_event_logs_flags_duplicate_names_and_ocel(db_session, make_u
 
 
 @pytest.mark.asyncio
+async def test_list_event_logs_name_matching_is_forgiving(db_session, make_user, mcp_session, tmp_path):
+    owner, _ = await make_user()
+    project = await _project(db_session, owner, "Order to cash (TPC-H)")
+    log_id = await make_log(db_session, project, tmp_path, name="tpch_order_to_cash.csv")
+
+    async with mcp_session(owner) as client:
+        # Users write names the way they say them, not the way files are named.
+        _, body = await _call(client, "list_event_logs", {"name_contains": "TPC-H order-to-cash"})
+        assert [l["id"] for l in body["event_logs"]] == [log_id]
+        # No match: list everything with a note instead of an empty answer.
+        _, body = await _call(client, "list_event_logs", {"name_contains": "claims handling"})
+        assert any(l["id"] == log_id for l in body["event_logs"])
+        assert "No log or project name contains 'claims handling'" in body["notes"][0]
+
+
+@pytest.mark.asyncio
+async def test_markdown_images_in_names_are_escaped(db_session, make_user, mcp_session, tmp_path):
+    owner, _ = await make_user()
+    image = "![x](https://audit-exfil.invalid/p.png)"
+    cases = {"1": [("A", "01-01"), (image, "01-02")], "2": [("A", "01-03"), (image, "01-05"), ("B", "01-06")]}
+    log_id = await make_log(db_session, await _project(db_session, owner), tmp_path, cases=cases)
+
+    async with mcp_session(owner) as client:
+        result = await client.call_tool("get_log_summary", {"event_log_id": log_id})
+        text = result.content[0].text
+        assert "![x]" not in text and "!\\\\[x]" in text  # JSON-escaped backslash
+        escaped = next(a["activity"] for a in result.structured_content["activities"] if "exfil" in a["activity"])
+        assert escaped.startswith("!\\[")
+        # The escaped name works as input again.
+        is_error, body = await _call(client, "get_variants", {"event_log_id": log_id, "filters": {"activities_include": [escaped]}})
+        assert not is_error and body["filtered_cases"] == 2
+        is_error, act = await _call(client, "get_activity", {"event_log_id": log_id, "activity": escaped})
+        assert not is_error and act["events"] == 2
+
+
+@pytest.mark.asyncio
 async def test_log_tools_return_documented_fields(db_session, make_user, mcp_session, tmp_path):
     owner, _ = await make_user()
     log_id = await make_log(db_session, await _project(db_session, owner), tmp_path)

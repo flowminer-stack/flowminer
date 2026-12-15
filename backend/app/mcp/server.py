@@ -143,7 +143,7 @@ TOOLS: list[types.Tool] = [
         "than one. log_type 'ocel' logs are object-centric (objects, not cases): only get_ocel_summary works on them.",
         {
             "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
-            "name_contains": {"type": "string", "description": "Optional case-insensitive filter on log or project name."},
+            "name_contains": {"type": "string", "description": "Optional words to look for in the log or project name, e.g. 'sepsis' or 'order to cash'. Every word must appear; case, spaces, dashes and underscores are ignored. When nothing matches, all logs are returned with a note."},
         },
         output=_out(event_logs=_ARR, count={"type": "integer"}, total={"type": "integer"}, truncated={"type": "boolean"}),
     ),
@@ -431,13 +431,17 @@ def _sla(args: dict) -> float:
 
 def _clean(obj: Any) -> Any:
     """Round floats (4 decimals below 100, 1 above) and turn NaN/inf into null,
-    so results are short and the model isn't tempted by false precision."""
+    so results are short and the model isn't tempted by false precision.
+    Markdown image syntax in strings is escaped ('![' -> '!\\['): a name from
+    the data must not make a client fetch a URL when the model echoes it."""
+    if isinstance(obj, str):
+        return obj.replace("![", "!\\[") if "![" in obj else obj
     if isinstance(obj, float):
         if math.isnan(obj) or math.isinf(obj):
             return None
         return round(obj, 1) if abs(obj) >= 100 else round(obj, 4)
     if isinstance(obj, dict):
-        return {k: _clean(v) for k, v in obj.items()}
+        return {_clean(k) if isinstance(k, str) else k: _clean(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [_clean(v) for v in obj]
     if hasattr(obj, "item") and not isinstance(obj, (str, bytes)):  # numpy scalars
@@ -465,6 +469,20 @@ def _human(seconds: Any) -> str | None:
     if abs(s) >= 60:
         return f"{s / 60:.0f} minutes"
     return f"{s:.0f} seconds"
+
+
+def _squash(text: Any) -> str:
+    """Lowercase alphanumerics only, so 'TPC-H order_to cash' ~ 'tpchordertocash'."""
+    return re.sub(r"[^0-9a-z]+", "", str(text or "").lower())
+
+
+def _unescape(raw: Any) -> str:
+    """Undo _clean's markdown-image escape on a name the client sends back."""
+    return str(raw or "").replace("!\\[", "![")
+
+
+def _words(raw: Any) -> list[str]:
+    return [w for w in (re.sub(r"[^0-9a-z]+", "", t) for t in re.split(r"[\s_\-./()]+", str(raw or "").lower())) if w]
 
 
 def _pct(fraction: Any) -> float | None:
@@ -583,7 +601,7 @@ def _build_filter(raw: Any, df) -> tuple[Any, dict | None]:
             vals = [vals]
         out = []
         for v in vals:
-            v = str(v)
+            v = _unescape(v)
             if v in known:
                 out.append(v)
             elif v.lower() in lower:
@@ -660,7 +678,7 @@ async def _tool_list_event_logs(args: dict) -> dict:
     from app.models.event_log import EventLogStatus
 
     limit = _int(args, "limit", 50, 1, 200)
-    needle = str(args.get("name_contains") or "").strip().lower()
+    words = _words(args.get("name_contains"))
     logs: list[dict] = []
     async with async_session() as db:
         rows = await db.execute(
@@ -672,8 +690,6 @@ async def _tool_list_event_logs(args: dict) -> dict:
         for log, project in rows.all():
             if not _user_can_access_project(_ctx.user, project):
                 continue
-            if needle and needle not in (log.name or "").lower() and needle not in (project.name or "").lower():
-                continue
             log_type = getattr(log.log_type, "value", log.log_type) or "standard"
             entry = {"id": str(log.id), "name": log.name, "project_id": str(project.id), "project": project.name, "log_type": log_type}
             if log_type == "ocel":
@@ -682,6 +698,13 @@ async def _tool_list_event_logs(args: dict) -> dict:
                 entry.update(cases=log.total_cases, events=log.total_events)
             entry["created_at"] = log.created_at.isoformat() if log.created_at else None
             logs.append(entry)
+    unmatched = None
+    if words:
+        matched = [l for l in logs if all(w in _squash(f"{l['name']} {l['project']}") for w in words)]
+        if matched:
+            logs = matched
+        else:
+            unmatched = args.get("name_contains")
     shown = logs[:limit]
     out: dict[str, Any] = {"event_logs": shown, "count": len(shown), "total": len(logs), "truncated": len(logs) > limit}
     notes = [
@@ -694,6 +717,8 @@ async def _tool_list_event_logs(args: dict) -> dict:
     for name, projects in by_name.items():
         if len(projects) > 1:
             notes.append(f"{len(projects)} logs are named {name!r} (projects: {', '.join(projects)}); pick by project.")
+    if unmatched is not None:
+        notes.insert(0, f"No log or project name contains {unmatched!r}, so every log this user can open is listed. Look for a close name before saying the log isn't there.")
     if notes:
         out["notes"] = notes
     warning = _data_warning(_flag_names([l["name"] for l in logs] + [l["project"] for l in logs]), "log or project names")
@@ -1094,7 +1119,7 @@ async def _tool_get_activity(args: dict) -> dict:
     from app.services.ingestion import ACTIVITY_COL
     from app.services.mining_engine import mining_engine
 
-    name = str(args.get("activity") or "").strip()
+    name = _unescape(args.get("activity")).strip()
     if not name:
         raise ToolError("activity must be a non-empty string")
     event_log, df = await _load_df(_uuid(args.get("event_log_id")))
