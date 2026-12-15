@@ -28,7 +28,9 @@ export const auth = {
   },
 
   getMe: async (): Promise<User> => {
-    const response = await api.get<User>('/auth/me');
+    // Short timeout: this call gates the whole app on load, and a backend that
+    // is restarting should read as unreachable in seconds, not two minutes.
+    const response = await api.get<User>('/auth/me', { timeout: 15000 });
     return response.data;
   },
 
@@ -58,7 +60,9 @@ export const auth = {
 
 export const demo = {
   status: async (): Promise<{ demo_mode: boolean; demo_user_email: string | null }> => {
-    const response = await api.get('/demo/status');
+    // Runs before anything renders. A backend that is down must not hold the
+    // whole app on its loading screen for the default two-minute timeout.
+    const response = await api.get('/demo/status', { timeout: 8000 });
     return response.data;
   },
 };

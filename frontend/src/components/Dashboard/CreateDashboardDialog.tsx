@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Modal from '@/components/common/Modal';
 import EventLogPicker from '@/components/common/EventLogPicker';
 import { dashboards as dashboardsApi } from '@/api/dashboards';
 import { dashboardData } from '@/api/dashboardData';
+import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import type { Dashboard, Project } from '@/types';
 import type { DashboardTemplate, DataSourceLog } from '@/types/dashboardData';
 import TemplateGallery from './TemplateGallery';
@@ -84,6 +85,43 @@ export default function CreateDashboardDialog({
     return scope === ALL_PROJECTS ? usable : usable.filter((s) => s.project_id === scope);
   }, [sources, scope]);
 
+  // The sources list only holds ready logs, so a log the worker is still
+  // processing is missing until it finishes. While the dialog waits on a
+  // template, look at the project's logs every few seconds and reload the
+  // list when one finishes, so the user doesn't have to close and reopen.
+  const [processingInScope, setProcessingInScope] = useState(false);
+  const scopeIsEmptyRef = useRef(false);
+  scopeIsEmptyRef.current = !!sources && scopedSources.length === 0;
+  useEffect(() => {
+    setProcessingInScope(false);
+    if (!isOpen || step !== 'details' || !template || scope === ALL_PROJECTS || !scope) return;
+    let cancelled = false;
+    let hadProcessing = false;
+    const tick = async () => {
+      try {
+        const logs = await eventLogsApi.list(scope);
+        if (cancelled) return;
+        const processing = logs.some((l) => l.status === 'processing');
+        setProcessingInScope(processing);
+        // Reload while something is processing, once more when it ends, and
+        // while the project shows no usable log (an upload may not be listed yet).
+        if (processing || hadProcessing || scopeIsEmptyRef.current) {
+          const fresh = await dashboardData.listSources();
+          if (!cancelled) setSources(fresh);
+        }
+        hadProcessing = processing;
+      } catch {
+        // Keep the list we have. The next tick tries again.
+      }
+    };
+    void tick();
+    const id = window.setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isOpen, step, template, scope]);
+
   // Keep the log valid for the scope; pick it when there is only one.
   useEffect(() => {
     if (!template) return;
@@ -98,6 +136,7 @@ export default function CreateDashboardDialog({
     if (!scope) return 'Pick a project.';
     if (template && !eventLogId) {
       if (sources && scopedSources.length === 0) {
+        if (processingInScope) return 'An uploaded log is still processing. It appears here when it is ready.';
         return scope === ALL_PROJECTS
           ? 'There are no event logs to build from yet.'
           : 'This project has no event logs yet. Upload one or pick another project.';

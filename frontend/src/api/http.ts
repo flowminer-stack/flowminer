@@ -20,14 +20,34 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
-// Response interceptor: handle 401
+// The auth store registers this so a 401 ends the session through the store
+// (state cleared, router sends the user to /login with their place saved)
+// instead of a hard page load that forgets where they were.
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+// Sign-in and demo-token calls answer 401 for bad credentials, which is not
+// an expired session.
+const SESSIONLESS_PATHS = ['/auth/login', '/auth/demo', '/auth/activate'];
+
+// Response interceptor: a 401 means the token is no longer valid.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('flowminer_token');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+      const url: string = error.config?.url ?? '';
+      if (!SESSIONLESS_PATHS.some((p) => url.endsWith(p))) {
+        if (unauthorizedHandler) {
+          unauthorizedHandler();
+        } else {
+          localStorage.removeItem('flowminer_token');
+          if (window.location.pathname !== '/login') {
+            window.location.href = '/login';
+          }
+        }
       }
     }
     return Promise.reject(error);

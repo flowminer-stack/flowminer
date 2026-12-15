@@ -17,8 +17,9 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import clsx from 'clsx';
-import { connectors as connectorsApi } from '@/api/client';
-import type { Connector } from '@/types';
+import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
+import type { Connector, Project } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
@@ -79,13 +80,25 @@ export default function ConnectorsPage() {
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showCopilot, setShowCopilot] = useState(false);
+  // The API requires a project for every connector. The wizard offers these,
+  // starting with the one the user worked in last.
+  const [projectList, setProjectList] = useState<Project[]>([]);
+  const lastProjectId = useUIStore((s) => s.lastProjectId);
 
   useEffect(() => {
     loadConnectors();
+    projectsApi
+      .list()
+      .then(setProjectList)
+      .catch(() => {
+        // The wizard shows its own "no projects" note.
+      });
   }, []);
 
-  const loadConnectors = async () => {
-    setLoading(true);
+  // `silent` refreshes the list without swapping the page for a spinner, which
+  // would unmount an open wizard.
+  const loadConnectors = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const list = await connectorsApi.list();
       setConnectorList(list);
@@ -145,35 +158,33 @@ export default function ConnectorsPage() {
     }
   };
 
-  const handleCreateConnector = async (data: any) => {
+  // Resolves with the saved connector so the wizard can offer the connection
+  // test. Rejects with the API error so the wizard shows the server's reason
+  // (a refused host, a CSV path outside the project folder) and stays open.
+  const handleCreateConnector = async (data: any): Promise<Connector> => {
     try {
-      await connectorsApi.create({
+      const created = await connectorsApi.create({
+        project_id: data.project_id,
         name: data.name,
         connector_type: data.type,
         config: data.config,
         schedule: data.schedule,
       });
-      await loadConnectors();
-      setShowCreateModal(false);
+      await loadConnectors(true);
       addNotification({
         type: 'success',
         title: 'Connector created',
         message: `Connector "${data.name}" has been created successfully.`,
       });
-    } catch {
+      return created;
+    } catch (err) {
       addNotification({
         type: 'error',
         title: 'Failed to create connector',
+        message: apiErrorMessage(err, 'The server refused the connector.'),
       });
+      throw err;
     }
-  };
-
-  const handleTestNewConnector = async (_data: any) => {
-    addNotification({
-      type: 'info',
-      title: 'Testing connection...',
-      message: 'Save the connector first, then use the test button to validate connectivity.',
-    });
   };
 
   if (loading) {
@@ -343,9 +354,10 @@ export default function ConnectorsPage() {
         disableBackdropClose
       >
         <ConnectorForm
+          projects={projectList}
+          defaultProjectId={projectList.find((p) => p.id === lastProjectId)?.id ?? projectList[0]?.id}
           onSave={handleCreateConnector}
           onCancel={() => setShowCreateModal(false)}
-          onTest={handleTestNewConnector}
         />
       </Modal>
 

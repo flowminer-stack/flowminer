@@ -14,7 +14,11 @@ export const connectors = {
     return response.data;
   },
 
-  create: async (data: Partial<Connector>): Promise<Connector> => {
+  // The API requires project_id and refuses a config it cannot accept with a
+  // 422 whose `detail` explains why (see apiErrorMessage).
+  create: async (
+    data: Partial<Connector> & { project_id: string },
+  ): Promise<Connector> => {
     const response = await api.post<Connector>('/connectors', data);
     return response.data;
   },

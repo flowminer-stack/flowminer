@@ -31,8 +31,8 @@ export function SnowflakeConfig({ config, onChange, showPassword, onTogglePasswo
           <label className="block text-[11px] font-medium text-fg-faint mb-1">Username</label>
           <input
             type="text"
-            value={config.username || ''}
-            onChange={(e) => onChange('username', e.target.value)}
+            value={config.user || ''}
+            onChange={(e) => onChange('user', e.target.value)}
             placeholder="SVCUSER"
             className="input w-full"
           />
