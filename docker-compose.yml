@@ -3,7 +3,7 @@
 # Running `docker compose up -d` with this file gives you:
 #   * Pre-built, version-pinned images pulled from GHCR
 #     (ghcr.io/flowminer-stack/flowminer-{backend,frontend}). The tag
-#     is ${FLOWMINER_VERSION:-v0.1.0} — pin it in .env for reproducible
+#     is ${FLOWMINER_VERSION:-v0.1.1} — pin it in .env for reproducible
 #     upgrades. The recommended flow is `docker compose pull &&
 #     docker compose up -d`; the kept `build:` stanzas only matter for
 #     contributors building from source (see docker-compose.dev.yml).
@@ -154,7 +154,7 @@ services:
       # modern Docker Engine support this.
       additional_contexts:
         examples: ./docs/examples
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.0}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
     environment: *app_env
@@ -193,7 +193,7 @@ services:
       # modern Docker Engine support this.
       additional_contexts:
         examples: ./docs/examples
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.0}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
     environment: *app_env
@@ -240,7 +240,7 @@ services:
       # modern Docker Engine support this.
       additional_contexts:
         examples: ./docs/examples
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.0}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
     environment:
@@ -289,7 +289,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.1.0}
+    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
     expose:

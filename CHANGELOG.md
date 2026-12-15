@@ -11,6 +11,31 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.1.1] — 2026-12-15
+
+Use this release instead of 0.1.0. The 0.1.0 backend image crashes on boot.
+
+### Fixed
+
+- **Backend crashed on boot in freshly built images.** SQLAlchemy 2.1 changed
+  the default driver for bare `postgresql://` URLs to psycopg 3, which the
+  image doesn't ship. `requirements.txt` left SQLAlchemy unpinned, so every
+  image built after 2.1 came out (including the 0.1.0 release) failed at
+  import with `No module named 'psycopg'`. SQLAlchemy is now pinned to
+  `>=2.0,<2.1`.
+- **"Start Mining" failed with a 500 after mapping columns.**
+  `POST /event-logs/{id}/column-mapping` declared a response model but
+  returned nothing. Newer FastAPI releases reject that, so the upload flow
+  could not complete on a fresh build. The endpoint now returns the updated
+  event log.
+
+### Changed
+
+- `docker-compose.yml`, `.env.example` and the Helm chart now default to the
+  `v0.1.1` images.
+
+---
+
 ## [0.1.0] — 2026-12-15
 
 First tagged release, and the first one with images published to GHCR.
@@ -98,5 +123,6 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.1
 [0.1.0]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.0
