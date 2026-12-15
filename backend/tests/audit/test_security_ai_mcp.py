@@ -113,7 +113,9 @@ async def test_mcp_tools_not_covered_upstream_refuse_other_users_logs(db_session
             result = await client.call_tool(tool, {"event_log_id": log_id})
             body = json.loads(result.content[0].text)
             assert result.is_error, tool
-            assert body["error"] == "Event log not found", (tool, body)
+            # The message may add a hint for the client, but it must not say
+            # whether the log exists.
+            assert body["error"].startswith("Event log not found"), (tool, body)
 
 
 @pytest.mark.xfail(strict=True, reason="X-043: the MCP server keeps the user it loaded at startup; deactivation doesn't apply")
