@@ -36,6 +36,8 @@ spec:
                   key: secret-key
             - name: UPLOAD_DIR
               value: /data/uploads
+            - name: FLOWMINER_CONNECTOR_ALLOWED_NETWORKS
+              value: {{ .Values.connectors.allowedNetworks | default "" | quote }}
           volumeMounts:
             - name: uploads
               mountPath: /data/uploads

@@ -74,4 +74,11 @@ ingress:
     enabled: true
     secretName: flowminer-tls
 
+# Private networks connectors may reach, as comma-separated CIDRs (for
+# example an internal database at 10.0.4.0/24). Empty blocks every private,
+# loopback and link-local address. Cloud metadata addresses stay blocked even
+# when listed. Same as FLOWMINER_CONNECTOR_ALLOWED_NETWORKS in docker-compose.
+connectors:
+  allowedNetworks: ""
+
 environment: production
