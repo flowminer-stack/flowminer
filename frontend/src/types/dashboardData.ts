@@ -207,6 +207,10 @@ export interface OverviewLogMetrics {
   cases: number;
   median_cycle_time_s: number | null;
   avg_cycle_time_s: number | null;
+  // Median cycle time of cases that ended in the current / previous period.
+  median_cycle_time_current_s: number | null;
+  median_cycle_time_previous_s: number | null;
+  cycle_time_change_pct: number | null;
   throughput_current: number;
   throughput_previous: number;
   throughput_change_pct: number | null;
@@ -227,6 +231,9 @@ export interface OverviewMetricsResponse {
     logs_measured: number;
     cases: number;
     typical_cycle_time_s: number | null;
+    // Same weighting, over cases that ended in each log's previous period.
+    typical_cycle_time_previous_s: number | null;
+    cycle_time_change_pct: number | null;
     sla_breach_rate: number | null;
     rework_rate: number | null;
     total_cost: number | null;

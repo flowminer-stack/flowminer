@@ -607,10 +607,27 @@ function CycleTimeTile({ metrics, loading }: { metrics: OverviewMetricsResponse 
       value={formatSeconds(metrics?.rollup.typical_cycle_time_s)}
       sub="Median time from first to last event, weighted by each log's cases."
       footer={
-        medians.length > 1 ? (
-          <p className="text-[11px] text-fg-faint tabular-nums">
-            Fastest log {formatDuration(Math.min(...medians))} · slowest {formatDuration(Math.max(...medians))}
-          </p>
+        metrics ? (
+          <div className="space-y-1">
+            <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
+              {metrics.rollup.cycle_time_change_pct !== null ? (
+                <>
+                  {/* Shorter cycle times are better. */}
+                  <ChangeBadge pct={metrics.rollup.cycle_time_change_pct} higherIsBetter={false} />
+                  <span className="tabular-nums">
+                    vs {formatSeconds(metrics.rollup.typical_cycle_time_previous_s)} in the period before
+                  </span>
+                </>
+              ) : (
+                <span>No earlier period to compare with.</span>
+              )}
+            </p>
+            {medians.length > 1 && (
+              <p className="text-[11px] text-fg-faint tabular-nums">
+                Fastest log {formatDuration(Math.min(...medians))} · slowest {formatDuration(Math.max(...medians))}
+              </p>
+            )}
+          </div>
         ) : null
       }
     />
