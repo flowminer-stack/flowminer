@@ -9,13 +9,21 @@ user needing to open individual projects.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._mining_deps import (
+    _current_user_ctx,
+    _get_cached,
+    _load_event_log_and_df,
+    _run_in_thread,
+    _set_cached,
+)
 from app.api.deps import get_current_active_user
 from app.database import get_db
 from app.models.alert import Alert
@@ -23,9 +31,20 @@ from app.models.event_log import EventLog, EventLogStatus
 from app.models.initiative import Initiative
 from app.models.project import Project
 from app.models.user import User, UserRole
+from app.services.dashboard_metrics import (
+    HEALTH_FORMULA,
+    change_pct,
+    compute_log_summary,
+)
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# GET /overview/metrics loads a dataframe per log, so it measures only the
+# most recent logs and lists the rest under "skipped".
+OVERVIEW_METRICS_MAX_LOGS = 25
 
 
 def _visible_project_filter(user: User):
@@ -213,4 +232,146 @@ def _empty_overview(project_count: int) -> dict:
         },
         "working_capital": None,
         "recent_event_logs": [],
+    }
+
+
+# ─── Overview metrics ────────────────────────────────────────────────────────
+
+
+def _skip_reason(exc: Exception) -> str:
+    """Short, human reason for a log that could not be measured."""
+    if isinstance(exc, HTTPException):
+        text = str(exc.detail).split(". ")[0].strip().rstrip(".")
+        return text[:120] or "Could not load the event log"
+    return "Could not compute metrics for this log"
+
+
+def _case_weighted(entries: list[dict], key: str, weight_key: str = "cases") -> float | None:
+    pairs = [
+        (e[key], e[weight_key])
+        for e in entries
+        if e.get(key) is not None and e[weight_key] > 0
+    ]
+    weight = sum(c for _, c in pairs)
+    if not weight:
+        return None
+    return sum(v * c for v, c in pairs) / weight
+
+
+@router.get("/overview/metrics")
+async def get_overview_metrics(
+    sla_days: float = Query(7, gt=0, le=3650, description="SLA threshold in days"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Cycle time, throughput, SLA, rework, cost and a health score per log.
+
+    Same visibility rule as ``/overview``: ready, non-hidden standard logs in
+    the projects the user can see. The most recent 25 are measured with
+    ``compute_log_summary`` (cached per log); older ones and logs that fail
+    to load are listed under ``skipped``. The rollup sums throughput across
+    logs and weights rates, health and the typical cycle time (the mean of
+    per-log medians) by case count. The cycle-time change compares per-log
+    medians over the cases that ended in each log's current and previous
+    period, weighted by those case counts.
+    """
+    proj_filter = _visible_project_filter(current_user)
+    proj_q = select(Project)
+    if proj_filter is not None:
+        proj_q = proj_q.where(proj_filter)
+    projects = (await db.execute(proj_q)).scalars().all()
+    proj_by_id = {p.id: p for p in projects}
+
+    logs: list = []
+    if proj_by_id:
+        logs_q = select(EventLog).where(EventLog.project_id.in_(list(proj_by_id)))
+        logs = [
+            l for l in (await db.execute(logs_q)).scalars().all()
+            if l.status == EventLogStatus.ready
+            and not l.hidden
+            and (l.log_type or "standard") == "standard"
+        ]
+    logs.sort(
+        key=lambda l: l.created_at or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+
+    entries: list[dict] = []
+    failed: list[dict] = []
+    cache_params = {"sla_days": sla_days}
+    for log in logs[:OVERVIEW_METRICS_MAX_LOGS]:
+        # Scope cached summaries by role, like every mining result.
+        _current_user_ctx.set(current_user)
+        summary = _get_cached(log.id, "overview:summary", cache_params)
+        if summary is None:
+            try:
+                _event_log, df = await _load_event_log_and_df(log.id, db, current_user)
+                summary = await _run_in_thread(compute_log_summary, df, sla_days=sla_days)
+            except Exception as exc:  # noqa: BLE001 - one bad log must not fail the page
+                if not isinstance(exc, HTTPException):
+                    logger.warning("overview metrics failed for log %s: %s", log.id, exc)
+                failed.append(
+                    {"event_log_id": str(log.id), "name": log.name, "reason": _skip_reason(exc)}
+                )
+                continue
+            _set_cached(log.id, "overview:summary", summary, cache_params)
+        project = proj_by_id.get(log.project_id)
+        entries.append({
+            "event_log_id": str(log.id),
+            "name": log.name,
+            "project_id": str(log.project_id),
+            "project_name": project.name if project else None,
+            "cases": summary["cases"],
+            "median_cycle_time_s": summary["median_cycle_time_s"],
+            "avg_cycle_time_s": summary["avg_cycle_time_s"],
+            "median_cycle_time_current_s": summary.get("median_cycle_time_current_s"),
+            "median_cycle_time_previous_s": summary.get("median_cycle_time_previous_s"),
+            "cycle_time_change_pct": summary.get("cycle_time_change_pct"),
+            "throughput_current": summary["throughput_current"],
+            "throughput_previous": summary["throughput_previous"],
+            "throughput_change_pct": summary["throughput_change_pct"],
+            "period_days": summary["period_days"],
+            "sla_breach_rate": summary["sla_breach_rate"],
+            "rework_rate": summary["rework_rate"],
+            "total_cost": summary["total_cost"],
+            "cost_per_case": summary["cost_per_case"],
+            "health_score": summary["health_score"],
+            "sparkline": summary["sparkline"],
+        })
+
+    throughput_current = sum(e["throughput_current"] for e in entries)
+    throughput_previous = sum(e["throughput_previous"] for e in entries)
+    cost_entries = [e for e in entries if e["total_cost"] is not None]
+    total_cost = sum(e["total_cost"] for e in cost_entries) if cost_entries else None
+    cost_cases = sum(e["cases"] for e in cost_entries)
+    health = _case_weighted(entries, "health_score")
+    # Period cycle times are weighted by the cases that ended in that period.
+    cycle_current = _case_weighted(entries, "median_cycle_time_current_s", "throughput_current")
+    cycle_previous = _case_weighted(entries, "median_cycle_time_previous_s", "throughput_previous")
+    skipped = failed + [
+        {"event_log_id": str(log.id), "name": log.name, "reason": "limit"}
+        for log in logs[OVERVIEW_METRICS_MAX_LOGS:]
+    ]
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "sla_days": int(sla_days) if float(sla_days).is_integer() else sla_days,
+        "health_formula": HEALTH_FORMULA,
+        "rollup": {
+            "logs_measured": len(entries),
+            "cases": sum(e["cases"] for e in entries),
+            "typical_cycle_time_s": _case_weighted(entries, "median_cycle_time_s"),
+            "typical_cycle_time_previous_s": cycle_previous,
+            "cycle_time_change_pct": change_pct(cycle_current, cycle_previous),
+            "sla_breach_rate": _case_weighted(entries, "sla_breach_rate"),
+            "rework_rate": _case_weighted(entries, "rework_rate"),
+            "total_cost": total_cost,
+            "cost_per_case": (total_cost / cost_cases) if total_cost is not None and cost_cases else None,
+            "throughput_current": throughput_current,
+            "throughput_previous": throughput_previous,
+            "throughput_change_pct": change_pct(throughput_current, throughput_previous),
+            "health_score": round(health, 1) if health is not None else None,
+        },
+        "logs": entries,
+        "skipped": skipped,
     }
