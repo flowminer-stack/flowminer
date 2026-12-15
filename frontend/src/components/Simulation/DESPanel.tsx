@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   X,
+  Minus,
   TrendingDown,
   TrendingUp,
   RefreshCw,
@@ -16,6 +17,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { formatDuration } from '@/utils/format';
 import { formatPct } from './format';
 import type {
+  DESObserved,
   DESParameters,
   DESScenario,
   DESSimulationResult,
@@ -219,6 +221,10 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             <label className="mb-3 block text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
               Resource Pools
             </label>
+            <p className="mb-2.5 text-[10px] text-fg-faint">
+              Capacity starts at the most steps each pool held at once in the log, so the baseline matches the log.
+              Lower it to see the queue that forms.
+            </p>
             <div className="space-y-2.5 max-h-48 overflow-y-auto">
               {poolNames.map((name) => {
                 const info = params!.resource_pools[name];
@@ -361,25 +367,41 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
           <>
             {/* Delta banner */}
             {(() => {
+              // Baseline and scenario share their random draws, so an empty
+              // scenario reads exactly 0 and shows as no change.
               const durDelta = result.delta['avg_case_duration_pct'] ?? 0;
-              const isImproved = durDelta < 0;
+              const range = result.delta_range?.['avg_case_duration_pct'];
+              const noChange = Math.abs(durDelta) < 0.05;
+              const isImproved = !noChange && durDelta < 0;
               return (
                 <div
                   className={clsx(
                     'flex items-center gap-4 rounded-xl border px-5 py-4',
-                    isImproved ? 'border-success/25 bg-success/8' : 'border-danger/25 bg-danger/8',
+                    noChange
+                      ? 'border-line bg-surface-1'
+                      : isImproved ? 'border-success/25 bg-success/8' : 'border-danger/25 bg-danger/8',
                   )}
                 >
-                  <div className={clsx('rounded-xl p-3', isImproved ? 'bg-success/15' : 'bg-danger/15')}>
-                    {isImproved
-                      ? <TrendingDown size={22} className="text-success" />
-                      : <TrendingUp size={22} className="text-danger" />}
+                  <div className={clsx('rounded-xl p-3', noChange ? 'bg-surface-2' : isImproved ? 'bg-success/15' : 'bg-danger/15')}>
+                    {noChange
+                      ? <Minus size={22} className="text-fg-muted" />
+                      : isImproved
+                        ? <TrendingDown size={22} className="text-success" />
+                        : <TrendingUp size={22} className="text-danger" />}
                   </div>
                   <div className="flex-1">
-                    <p className={clsx('text-[28px] font-black leading-none tabular-nums', isImproved ? 'text-success' : 'text-danger')}>
-                      {formatPct(durDelta)}
+                    <p className={clsx(
+                      'text-[28px] font-black leading-none tabular-nums',
+                      noChange ? 'text-fg-secondary' : isImproved ? 'text-success' : 'text-danger',
+                    )}>
+                      {noChange ? 'No change' : formatPct(durDelta)}
                     </p>
                     <p className="mt-0.5 text-[12px] font-medium text-fg-secondary">avg case duration vs baseline</p>
+                    {!noChange && range && result.runs > 1 && (
+                      <p className="mt-0.5 text-[11px] text-fg-muted">
+                        {formatPct(range[0])} to {formatPct(range[1])} across the {result.runs} replications
+                      </p>
+                    )}
                   </div>
                   <div className="text-right text-[12px]">
                     <p className="font-semibold text-fg">
@@ -391,14 +413,19 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
               );
             })()}
 
-            {/* Scenario vs Baseline cards */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Observed (the log) vs simulated baseline vs scenario. The
+                baseline should land near the observed numbers; if it
+                doesn't, the deltas are relative to a model that misfits. */}
+            <div className={clsx('grid gap-3', result.observed ? 'grid-cols-3' : 'grid-cols-2')}>
               {(
                 [
-                  { label: 'Baseline', data: result.baseline },
-                  { label: 'Scenario', data: result.summary },
-                ] as const
-              ).map(({ label, data }) => (
+                  ...(result.observed
+                    ? [{ label: 'Observed in log', data: result.observed, maxConcurrent: null }]
+                    : []),
+                  { label: 'Simulated baseline', data: result.baseline, maxConcurrent: result.baseline.max_concurrent_cases },
+                  { label: 'Scenario', data: result.summary, maxConcurrent: result.summary.max_concurrent_cases },
+                ] as Array<{ label: string; data: DESObserved; maxConcurrent: number | null }>
+              ).map(({ label, data, maxConcurrent }) => (
                 <div key={label} className="card p-3.5">
                   <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-faint">{label}</p>
                   <div className="space-y-0.5">
@@ -408,7 +435,9 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                       { label: 'P90', value: formatDuration(data.p90) },
                       { label: 'P95', value: formatDuration(data.p95) },
                       { label: 'Throughput', value: `${data.throughput_cases_per_day.toFixed(1)}/day` },
-                      { label: 'Max concurrent', value: data.max_concurrent_cases.toString() },
+                      ...(maxConcurrent !== null
+                        ? [{ label: 'Max concurrent', value: maxConcurrent.toString() }]
+                        : []),
                     ].map((row) => (
                       <div key={row.label} className="flex items-center justify-between py-1">
                         <span className="text-[11px] text-fg-muted">{row.label}</span>

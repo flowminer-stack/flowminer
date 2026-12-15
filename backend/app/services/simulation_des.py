@@ -5,21 +5,38 @@ Inspired by Simod (Camargo et al., BPM 2020 / SoftwareX 2025).
 Uses simpy for the event loop when available; falls back to a pure-Python
 priority-queue scheduler otherwise.
 
-Distribution choices (v1):
-  - Inter-arrival times: exponential (mean = observed mean inter-arrival)
-  - Activity durations: empirical bootstrap (sample from observed values)
-  - Gateway branching: empirical multinomial from observed directly-follows
+Distribution choices:
+  - Inter-arrival times: empirical bootstrap of the observed gaps between
+    case starts (so bursts and quiet spells keep their shape)
+  - Activity durations: empirical bootstrap. With completion timestamps
+    only, an activity's duration is the time from its event to the next
+    event in the case, which holds waiting as well as work.
+  - Paths: a first-order Markov chain over the directly-follows relation,
+    with the observed start distribution and a per-activity chance to end.
+  - Resource capacity: the most steps each pool held at once in the log.
+
+The capacity choice calibrates the baseline (A-316). Treating the gap to the
+next event as service time on a capacity-1 resource made the baseline about
+24 times slower than the log, because the waiting already in the gap then
+queued again. With capacity equal to the observed concurrency, the baseline
+reproduces the observed cycle time, and a scenario that adds load or removes
+capacity queues on top of it. ``observed`` in the parameters and in the
+result holds the log's own numbers for comparison.
+
+Baseline and scenario use common random numbers (A-317): replication i of
+both draws the same arrivals, paths and durations, so an empty scenario has
+a delta of exactly 0 and a real change isn't hidden by sampling noise.
 """
 
 from __future__ import annotations
 
-import heapq
 import logging
 import math
 import random
 import statistics
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -44,28 +61,8 @@ TIMESTAMP_COL = "time:timestamp"
 RESOURCE_COL = "org:resource"
 
 _MAX_SAMPLES = 200  # cap stored per-activity samples
-
-
-# ─── Pure-Python fallback event loop ─────────────────────────────────────────
-
-
-class _PQueue:
-    """Priority queue of (timestamp, seq, callback) events."""
-
-    def __init__(self) -> None:
-        self._heap: list[tuple[float, int, Any]] = []
-        self._seq = 0
-        self.now: float = 0.0
-
-    def schedule(self, delay: float, cb) -> None:
-        heapq.heappush(self._heap, (self.now + delay, self._seq, cb))
-        self._seq += 1
-
-    def run_until_empty(self) -> None:
-        while self._heap:
-            t, _, cb = heapq.heappop(self._heap)
-            self.now = t
-            cb()
+_MAX_ARRIVAL_SAMPLES = 2000  # cap stored inter-arrival samples
+_MAX_EDGE_SAMPLES = 50  # cap stored samples per directly-follows edge
 
 
 # ─── DESSimulator ─────────────────────────────────────────────────────────────
@@ -118,22 +115,25 @@ class DESSimulator:
             df.groupby(case_col)[ts_col].min().sort_values().reset_index()
         )
         case_starts.columns = ["case_id", "start_ts"]
-        inter_arrivals_s: list[float] = []
-        starts = case_starts["start_ts"].tolist()
-        for i in range(1, len(starts)):
-            delta = (starts[i] - starts[i - 1]).total_seconds()
-            if delta > 0:
-                inter_arrivals_s.append(delta)
-
-        if inter_arrivals_s:
-            mean_iat = statistics.mean(inter_arrivals_s)
-        else:
+        # Every gap counts, zeros included: cases that start together are a
+        # real batch, and dropping them overstated the gap between arrivals.
+        inter_arrivals_s = (
+            case_starts["start_ts"].diff().dt.total_seconds().dropna().to_numpy()
+        )
+        mean_iat = float(inter_arrivals_s.mean()) if len(inter_arrivals_s) else 0.0
+        if mean_iat <= 0:
             mean_iat = 3600.0  # fallback: 1 case/hour
+            inter_arrivals_s = np.array([], dtype=float)
+        if len(inter_arrivals_s) > _MAX_ARRIVAL_SAMPLES:
+            # Evenly spaced picks keep the spread of the whole log.
+            pick = np.linspace(0, len(inter_arrivals_s) - 1, _MAX_ARRIVAL_SAMPLES).astype(int)
+            inter_arrivals_s = inter_arrivals_s[pick]
 
         arrival_distribution = {
-            "kind": "exponential",
-            "lambda": 1.0 / mean_iat if mean_iat > 0 else 1.0 / 3600.0,
+            "kind": "empirical" if len(inter_arrivals_s) else "exponential",
+            "lambda": 1.0 / mean_iat,
             "mean_inter_arrival_s": mean_iat,
+            "samples": [float(x) for x in inter_arrivals_s],
         }
 
         # ── Vectorised within-case shifts (single pass) ───────────────
@@ -173,9 +173,25 @@ class DESSimulator:
             activity_durations[act] = {
                 "mean": mean_d,
                 "std": std_d,
-                "samples": durs[:_MAX_SAMPLES],
+                # Evenly spaced quantiles, not the first N rows: the first
+                # rows are the alphabetically first cases.
+                "samples": _quantile_picks(durs, _MAX_SAMPLES),
                 "count": len(durs),
             }
+
+        # Time from an activity to the next event depends on what comes
+        # next (a lab result is quick, a return visit takes months), so the
+        # simulator samples the step's duration from its edge.
+        edge_durations: dict[str, dict[str, list[float]]] = {}
+        edge_frame = pd.DataFrame({
+            "src": src_act.to_numpy()[dur_mask],
+            "tgt": next_act.to_numpy()[dur_mask],
+            "dur": durations.to_numpy()[dur_mask],
+        })
+        for (src, tgt), grp in edge_frame.groupby(["src", "tgt"], sort=False):
+            edge_durations.setdefault(src, {})[tgt] = _quantile_picks(
+                grp["dur"].tolist(), _MAX_EDGE_SAMPLES
+            )
 
         # ── Gateway probabilities ─────────────────────────────────────
         # P(A→B) = freq(A→B) / sum_x(freq(A→x))
@@ -199,9 +215,9 @@ class DESSimulator:
         # ── Resource pools ────────────────────────────────────────────
         resource_pools: dict[str, dict] = {}
         if res_col and res_col in df.columns:
-            # Build pools: each distinct resource, default capacity 1.
-            # (The per-activity "primary resource" used by the simulator is
-            # mined separately below as act_resource_map.)
+            # One pool per distinct resource. Capacity is filled in below,
+            # once the per-activity "primary resource" (act_resource_map)
+            # that the simulator uses is known.
             res_case_counts = df.groupby(res_col)[case_col].nunique()
             for res, ncases in res_case_counts.items():
                 resource_pools[str(res)] = {
@@ -233,6 +249,39 @@ class DESSimulator:
             for act in activity_durations:
                 act_resource_map[act] = None
 
+        # ── Pool capacity = observed concurrency ──────────────────────
+        # The simulator holds pool act_resource_map[X] for the duration of
+        # each step X. Capacity is the most such steps the log shows at the
+        # same time, so the baseline needs no queue the log didn't have.
+        if resource_pools:
+            step_pool = src_act.map(act_resource_map)
+            starts_ns = _epoch_ns(df[ts_col])
+            ends_ns = _epoch_ns(next_ts)
+            for pool, idx in pd.Series(np.arange(len(df)))[dur_mask].groupby(
+                step_pool.to_numpy()[dur_mask]
+            ):
+                if pool is None or str(pool) not in resource_pools:
+                    continue
+                rows = idx.to_numpy()
+                conc = _max_concurrency(starts_ns[rows], ends_ns[rows])
+                resource_pools[str(pool)]["capacity"] = max(1, conc)
+                resource_pools[str(pool)]["observed_concurrency"] = conc
+
+        # ── Observed outcome (for calibration and comparison) ─────────
+        case_span = case_groups[ts_col].agg(["min", "max"])
+        observed_durations = (case_span["max"] - case_span["min"]).dt.total_seconds()
+        observed = _summarise_durations(
+            observed_durations.to_list(),
+            (case_span["max"].max() - case_span["min"].min()).total_seconds(),
+        )
+
+        # ── Start distribution and end chance (path model) ────────────
+        first_acts = case_groups[act_col].first()
+        last_acts = case_groups[act_col].last()
+        start_distribution = (first_acts.value_counts(normalize=True)).to_dict()
+        act_totals = src_act.value_counts()
+        end_probabilities = (last_acts.value_counts() / act_totals).dropna().to_dict()
+
         # ── Start / sink activities ───────────────────────────────────
         # First / last activity per case in the stable [case, ts] order
         # (groupby sort=False preserves it). first()/last() ignore NaN but
@@ -250,13 +299,17 @@ class DESSimulator:
         return {
             "arrival_distribution": arrival_distribution,
             "activity_durations": activity_durations,
+            "edge_durations": edge_durations,
             "gateway_probabilities": gateway_probabilities,
             "resource_pools": resource_pools,
             "hourly_calendar": hourly_calendar,
             "act_resource_map": act_resource_map,
             "start_activities": [a for a, _ in most_common_start],
             "sink_activities": [a for a, _ in most_common_sink],
-            "total_cases_observed": df[case_col].nunique(),
+            "start_distribution": {str(k): float(v) for k, v in start_distribution.items()},
+            "end_probabilities": {str(k): float(v) for k, v in end_probabilities.items()},
+            "observed": observed,
+            "total_cases_observed": int(df[case_col].nunique()),
         }
 
     # ------------------------------------------------------------------
@@ -281,53 +334,34 @@ class DESSimulator:
           resource_pool_overrides: {resource: capacity}
           new_resources: [{name, capacity}]
         """
-        # ── Run scenario ──────────────────────────────────────────────
+        # Replication i of the scenario and of the baseline share seed i
+        # (common random numbers), so the delta measures the scenario and
+        # not the luck of the draw.
         scenario_runs = [
             self._single_run(params, scenario, max_cases, seed=i)
             for i in range(runs)
         ]
-        scenario_summary = _aggregate_runs(scenario_runs)
-
-        # ── Run baseline (empty scenario) ─────────────────────────────
         baseline_runs = [
-            self._single_run(params, {}, max_cases, seed=i + 1000)
+            self._single_run(params, {}, max_cases, seed=i)
             for i in range(runs)
         ]
+        scenario_summary = _aggregate_runs(scenario_runs)
         baseline_summary = _aggregate_runs(baseline_runs)
 
-        # ── Deltas ────────────────────────────────────────────────────
-        def _pct_change(new: float, old: float) -> float:
-            if old == 0:
-                return 0.0
-            return (new - old) / old * 100.0
-
-        delta = {
-            "avg_case_duration_pct": _pct_change(
-                scenario_summary["avg_case_duration_s"],
-                baseline_summary["avg_case_duration_s"],
-            ),
-            "throughput_pct": _pct_change(
-                scenario_summary["throughput_cases_per_day"],
-                baseline_summary["throughput_cases_per_day"],
-            ),
-            "p50_pct": _pct_change(
-                scenario_summary["p50"],
-                baseline_summary["p50"],
-            ),
-            "p90_pct": _pct_change(
-                scenario_summary["p90"],
-                baseline_summary["p90"],
-            ),
-            "p95_pct": _pct_change(
-                scenario_summary["p95"],
-                baseline_summary["p95"],
-            ),
-        }
+        delta = _deltas(scenario_summary, baseline_summary)
+        # Spread of the paired per-replication deltas: [lowest, highest].
+        per_run = [_deltas(s_run, b_run) for s_run, b_run in zip(scenario_runs, baseline_runs)]
+        delta_range = {
+            key: [min(d[key] for d in per_run), max(d[key] for d in per_run)]
+            for key in delta
+        } if per_run else {}
 
         return {
             "summary": scenario_summary,
             "baseline": baseline_summary,
             "delta": delta,
+            "delta_range": delta_range,
+            "observed": params.get("observed"),
             "runs": runs,
         }
 
@@ -342,15 +376,10 @@ class DESSimulator:
         max_cases: int,
         seed: int = 42,
     ) -> dict:
-        rng = random.Random(seed)
-
         arrival_dist = params.get("arrival_distribution", {})
         act_durs = params.get("activity_durations", {})
-        gw_probs = params.get("gateway_probabilities", {})
         res_pools = dict(params.get("resource_pools", {}))
         act_res_map = params.get("act_resource_map", {})
-        start_acts = params.get("start_activities", [])
-        sink_acts = params.get("sink_activities", [])
 
         # Apply scenario overrides
         arr_mult = float(scenario.get("arrival_rate_multiplier", 1.0))
@@ -371,23 +400,14 @@ class DESSimulator:
         for nr in new_resources:
             effective_pools[nr["name"]] = max(1, int(nr.get("capacity", 1)))
 
-        # Mean inter-arrival with multiplier
-        mean_iat = arrival_dist.get("mean_inter_arrival_s", 3600.0)
-        if arr_mult > 0:
-            mean_iat = mean_iat / arr_mult  # more cases = shorter gaps
+        cases = _draw_cases(
+            seed, max_cases, arrival_dist, arr_mult, params, act_durs,
+            dur_overrides, automations,
+        )
 
         if _SIMPY:
-            return self._run_simpy(
-                rng, max_cases, mean_iat, act_durs, gw_probs,
-                effective_pools, act_res_map, start_acts, sink_acts,
-                dur_overrides, automations,
-            )
-        else:
-            return self._run_pqueue(
-                rng, max_cases, mean_iat, act_durs, gw_probs,
-                effective_pools, act_res_map, start_acts, sink_acts,
-                dur_overrides, automations,
-            )
+            return self._run_simpy(cases, effective_pools, act_res_map)
+        return self._run_pqueue(cases, effective_pools, act_res_map)
 
     # ------------------------------------------------------------------
     # Simpy implementation
@@ -395,9 +415,9 @@ class DESSimulator:
 
     def _run_simpy(
         self,
-        rng, max_cases, mean_iat, act_durs, gw_probs,
-        effective_pools, act_res_map, start_acts, sink_acts,
-        dur_overrides, automations,
+        cases: list[tuple[float, list[tuple[str, float]]]],
+        effective_pools: dict[str, int],
+        act_res_map: dict,
     ) -> dict:
         env = simpy.Environment()
         sim_resources = {
@@ -408,15 +428,13 @@ class DESSimulator:
         resource_busy: dict[str, float] = {n: 0.0 for n in effective_pools}
         concurrent_tracker: list[int] = []
         active_cases = [0]
+        last_end = [0.0]
 
-        def run_case(case_id: int):
+        def run_case(steps: list[tuple[str, float]]):
             start = env.now
             active_cases[0] += 1
             concurrent_tracker.append(active_cases[0])
-
-            path = _sample_path(rng, start_acts, sink_acts, gw_probs)
-            for act in path:
-                dur = _sample_duration(rng, act, act_durs, dur_overrides, automations)
+            for act, dur in steps:
                 res_name = act_res_map.get(act)
                 if res_name and res_name in sim_resources:
                     with sim_resources[res_name].request() as req:
@@ -424,23 +442,26 @@ class DESSimulator:
                         resource_busy[res_name] = resource_busy.get(res_name, 0.0) + dur
                         yield env.timeout(dur)
                 else:
-                    yield env.timeout(max(dur, 0.001))
-
+                    yield env.timeout(dur)
             active_cases[0] -= 1
             case_durations.append(env.now - start)
+            last_end[0] = max(last_end[0], env.now)
 
         def arrival_gen():
-            for i in range(max_cases):
-                iat = rng.expovariate(1.0 / max(mean_iat, 0.001))
-                yield env.timeout(iat)
-                env.process(run_case(i))
+            now = 0.0
+            for arrival, steps in cases:
+                yield env.timeout(arrival - now)
+                now = arrival
+                env.process(run_case(steps))
 
         env.process(arrival_gen())
-        sim_time = mean_iat * max_cases * 1.5
-        env.run(until=sim_time)
-
+        # Run until every case has finished. The old fixed horizon dropped
+        # the cases still running at the cut-off, which hid slow scenarios.
+        env.run()
+        first = cases[0][0] if cases else 0.0
         return _compile_run_stats(
-            case_durations, resource_busy, effective_pools, concurrent_tracker, sim_time
+            case_durations, resource_busy, effective_pools, concurrent_tracker,
+            max(last_end[0] - first, 0.0),
         )
 
     # ------------------------------------------------------------------
@@ -449,43 +470,35 @@ class DESSimulator:
 
     def _run_pqueue(
         self,
-        rng, max_cases, mean_iat, act_durs, gw_probs,
-        effective_pools, act_res_map, start_acts, sink_acts,
-        dur_overrides, automations,
+        cases: list[tuple[float, list[tuple[str, float]]]],
+        effective_pools: dict[str, int],
+        act_res_map: dict,
     ) -> dict:
-        """Minimal event-loop DES without resource contention modelling."""
+        """Minimal DES without resource contention: every step is a delay."""
         case_durations: list[float] = []
-        concurrent_tracker: list[int] = []
-        active_cases = [0]
         resource_busy: dict[str, float] = {n: 0.0 for n in effective_pools}
-
-        # Pre-schedule all arrival times
-        t = 0.0
-        arrivals: list[tuple[float, int]] = []
-        for i in range(max_cases):
-            t += rng.expovariate(1.0 / max(mean_iat, 0.001))
-            arrivals.append((t, i))
-
-        sim_time = t + mean_iat * 10
-
-        for start_t, case_id in arrivals:
-            active_cases[0] += 1
-            concurrent_tracker.append(active_cases[0])
+        ends: list[float] = []
+        for start_t, steps in cases:
             cur_t = start_t
-
-            path = _sample_path(rng, start_acts, sink_acts, gw_probs)
-            for act in path:
-                dur = _sample_duration(rng, act, act_durs, dur_overrides, automations)
+            for act, dur in steps:
                 res_name = act_res_map.get(act)
                 if res_name and res_name in effective_pools:
                     resource_busy[res_name] = resource_busy.get(res_name, 0.0) + dur
-                cur_t += max(dur, 0.0)
-
-            active_cases[0] -= 1
+                cur_t += dur
             case_durations.append(cur_t - start_t)
+            ends.append(cur_t)
 
+        # Concurrency from the case intervals.
+        events = sorted([(c[0], 1) for c in cases] + [(e, -1) for e in ends],
+                        key=lambda x: (x[0], x[1]))
+        active, concurrent_tracker = 0, []
+        for _, step in events:
+            active += step
+            concurrent_tracker.append(active)
+        first = cases[0][0] if cases else 0.0
         return _compile_run_stats(
-            case_durations, resource_busy, effective_pools, concurrent_tracker, sim_time
+            case_durations, resource_busy, effective_pools, concurrent_tracker,
+            max((max(ends) if ends else 0.0) - first, 0.0),
         )
 
 
@@ -504,6 +517,111 @@ def _find_col(df: pd.DataFrame, *candidates: str) -> str | None:
     return None
 
 
+def _epoch_ns(ts: pd.Series) -> np.ndarray:
+    """Nanoseconds since the epoch for a UTC timestamp column (0 for NaT)."""
+    ns = (ts - pd.Timestamp(0, tz="UTC")) / pd.Timedelta(1, "ns")
+    return ns.fillna(0).to_numpy(dtype=np.int64)
+
+
+def _quantile_picks(values: list[float], k: int) -> list[float]:
+    """At most ``k`` values at evenly spaced quantiles of ``values``."""
+    if len(values) <= k:
+        return [float(v) for v in values]
+    arr = np.sort(np.asarray(values, dtype=float))
+    return [float(v) for v in arr[np.linspace(0, len(arr) - 1, k).astype(int)]]
+
+
+def _max_concurrency(starts: np.ndarray, ends: np.ndarray) -> int:
+    """Most intervals [start, end) open at the same moment."""
+    if len(starts) == 0:
+        return 0
+    times = np.concatenate([starts, ends])
+    steps = np.concatenate([np.ones(len(starts), dtype=np.int64), -np.ones(len(ends), dtype=np.int64)])
+    # At equal times close before opening: back-to-back steps don't overlap.
+    order = np.lexsort((steps, times))
+    return int(np.cumsum(steps[order]).max())
+
+
+def _summarise_durations(durations: list[float], span_s: float) -> dict:
+    """Mean, percentiles and throughput in the same shape as a run summary."""
+    if not durations:
+        return {"avg_case_duration_s": 0.0, "p50": 0.0, "p90": 0.0, "p95": 0.0,
+                "throughput_cases_per_day": 0.0}
+    sorted_d = sorted(durations)
+    n = len(sorted_d)
+
+    def _pct(p: float) -> float:
+        return sorted_d[min(int(p * n), n - 1)]
+
+    return {
+        "avg_case_duration_s": statistics.mean(durations),
+        "p50": _pct(0.50),
+        "p90": _pct(0.90),
+        "p95": _pct(0.95),
+        "throughput_cases_per_day": n / max(span_s / 86400.0, 1e-9) if span_s > 0 else 0.0,
+    }
+
+
+def _draw_cases(
+    seed: int,
+    max_cases: int,
+    arrival_dist: dict,
+    arr_mult: float,
+    params: dict,
+    act_durs: dict,
+    dur_overrides: dict[str, float],
+    automations: dict[str, bool],
+) -> list[tuple[float, list[tuple[str, float]]]]:
+    """Every case's arrival time and (activity, duration) steps, drawn up front.
+
+    Arrivals, paths and durations come from three generators seeded from
+    ``seed``, and every step draws a duration even when a scenario
+    automates it. A scenario therefore changes what it changes and nothing
+    else: the baseline and the scenario see the same cases.
+    """
+    arrival_rng = random.Random(f"{seed}:arrivals")
+    path_rng = random.Random(f"{seed}:paths")
+    dur_rng = random.Random(f"{seed}:durations")
+
+    mean_iat = float(arrival_dist.get("mean_inter_arrival_s", 3600.0)) or 3600.0
+    iat_samples = arrival_dist.get("samples") or []
+    mult = arr_mult if arr_mult > 0 else 1.0
+
+    start_dist = params.get("start_distribution") or {
+        a: 1.0 for a in params.get("start_activities", [])
+    }
+    end_probs = params.get("end_probabilities")
+    if end_probs is None:
+        # Parameters mined before the path model existed: stop at a sink.
+        end_probs = {a: 1.0 for a in params.get("sink_activities", [])}
+    gw_probs = params.get("gateway_probabilities", {})
+    edge_durs = params.get("edge_durations") or {}
+
+    cases: list[tuple[float, list[tuple[str, float]]]] = []
+    t = 0.0
+    for _ in range(max_cases):
+        if iat_samples:
+            iat = arrival_rng.choice(iat_samples)
+        else:
+            iat = arrival_rng.expovariate(1.0 / max(mean_iat, 0.001))
+        t += iat / mult
+        path = _sample_path(path_rng, start_dist, gw_probs, end_probs)
+        steps = []
+        for i, act in enumerate(path):
+            nxt = path[i + 1] if i + 1 < len(path) else None
+            samples = edge_durs.get(act, {}).get(nxt) if nxt is not None else None
+            if nxt is None:
+                # The case ends here: no next event, so no duration.
+                dur = _sample_duration(dur_rng, act, {}, dur_overrides, automations)
+            elif samples:
+                dur = _sample_duration(dur_rng, act, {act: {"samples": samples}}, dur_overrides, automations)
+            else:
+                dur = _sample_duration(dur_rng, act, act_durs, dur_overrides, automations)
+            steps.append((act, dur))
+        cases.append((t, steps))
+    return cases
+
+
 def _sample_duration(
     rng: random.Random,
     activity: str,
@@ -511,9 +629,6 @@ def _sample_duration(
     dur_overrides: dict[str, float],
     automations: dict[str, bool],
 ) -> float:
-    if automations.get(activity):
-        return 0.0
-    multiplier = float(dur_overrides.get(activity, 1.0))
     info = act_durs.get(activity)
     if not info:
         return 0.0
@@ -524,43 +639,72 @@ def _sample_duration(
         mean = info.get("mean", 0.0)
         std = info.get("std", 0.0)
         dur = max(0.0, rng.gauss(mean, std)) if std > 0 else mean
+    # Draw first, then apply the scenario, so automating a step doesn't
+    # shift the random stream for the steps after it.
+    if automations.get(activity):
+        return 0.0
+    multiplier = float(dur_overrides.get(activity, 1.0))
     return max(0.0, dur * multiplier)
+
+
+def _weighted_choice(rng: random.Random, weights: dict[str, float]) -> str | None:
+    total = sum(w for w in weights.values() if w > 0)
+    if total <= 0:
+        return None
+    r = rng.random() * total
+    cumul = 0.0
+    chosen = None
+    for key, w in weights.items():
+        if w <= 0:
+            continue
+        chosen = key
+        cumul += w
+        if r <= cumul:
+            break
+    return chosen
 
 
 def _sample_path(
     rng: random.Random,
-    start_acts: list[str],
-    sink_acts: list[str],
+    start_dist: dict[str, float],
     gw_probs: dict[str, dict[str, float]],
+    end_probs: dict[str, float],
     max_steps: int = 100,
 ) -> list[str]:
-    if not start_acts:
+    """Walk the directly-follows chain from a start activity.
+
+    After each activity the case ends with the chance observed in the log
+    (how often that activity was the last event), else it moves on in
+    proportion to the observed successors.
+    """
+    current = _weighted_choice(rng, start_dist)
+    if current is None:
         return []
-    current = rng.choice(start_acts)
     path = [current]
-    sink_set = set(sink_acts)
     for _ in range(max_steps):
-        if current in sink_set:
+        if rng.random() < end_probs.get(current, 0.0):
             break
-        successors = gw_probs.get(current)
-        if not successors:
+        nxt = _weighted_choice(rng, gw_probs.get(current, {}))
+        if nxt is None:
             break
-        targets = list(successors.keys())
-        weights = [successors[t] for t in targets]
-        total = sum(weights)
-        if total <= 0:
-            break
-        r = rng.random() * total
-        cumul = 0.0
-        chosen = targets[-1]
-        for t, w in zip(targets, weights):
-            cumul += w
-            if r <= cumul:
-                chosen = t
-                break
-        path.append(chosen)
-        current = chosen
+        path.append(nxt)
+        current = nxt
     return path
+
+
+def _deltas(scenario: dict, baseline: dict) -> dict[str, float]:
+    def _pct_change(new: float, old: float) -> float:
+        if old == 0:
+            return 0.0
+        return (new - old) / old * 100.0
+
+    return {
+        "avg_case_duration_pct": _pct_change(scenario["avg_case_duration_s"], baseline["avg_case_duration_s"]),
+        "throughput_pct": _pct_change(scenario["throughput_cases_per_day"], baseline["throughput_cases_per_day"]),
+        "p50_pct": _pct_change(scenario["p50"], baseline["p50"]),
+        "p90_pct": _pct_change(scenario["p90"], baseline["p90"]),
+        "p95_pct": _pct_change(scenario["p95"], baseline["p95"]),
+    }
 
 
 def _compile_run_stats(
@@ -568,8 +712,10 @@ def _compile_run_stats(
     resource_busy: dict[str, float],
     effective_pools: dict[str, int],
     concurrent_tracker: list[int],
-    sim_time: float,
+    makespan: float,
 ) -> dict:
+    """Summarise one replication. ``makespan`` runs from the first arrival to
+    the last completion; throughput is the finished cases per day over it."""
     if not case_durations:
         return {
             "avg_case_duration_s": 0.0,
@@ -580,26 +726,15 @@ def _compile_run_stats(
             "max_concurrent_cases": 0,
             "resource_utilization": {},
         }
-    sorted_d = sorted(case_durations)
-    n = len(sorted_d)
-
-    def _pct(p: float) -> float:
-        idx = min(int(p * n), n - 1)
-        return sorted_d[idx]
+    summary = _summarise_durations(case_durations, makespan)
 
     utilization: dict[str, float] = {}
     for res, busy in resource_busy.items():
         cap = effective_pools.get(res, 1)
-        utilization[res] = min(1.0, busy / max(sim_time * cap, 0.001))
-
-    throughput = n / max(sim_time / 86400.0, 0.001)
+        utilization[res] = min(1.0, busy / max(makespan * cap, 0.001))
 
     return {
-        "avg_case_duration_s": statistics.mean(case_durations),
-        "p50": _pct(0.50),
-        "p90": _pct(0.90),
-        "p95": _pct(0.95),
-        "throughput_cases_per_day": throughput,
+        **summary,
         "max_concurrent_cases": max(concurrent_tracker) if concurrent_tracker else 0,
         "resource_utilization": utilization,
     }

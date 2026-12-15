@@ -209,3 +209,63 @@ async def test_monte_carlo_is_reproducible_and_seeded(audit):
     band = a["bands"]["avg_case_duration_seconds"]
     assert band["p05"] < band["mean"] < band["p95"]  # the jitter gives a spread
     assert a["bands"]["variant_count"]["mean"] == 1 and a["bands"]["rework_rate"]["mean"] == 0
+
+
+# ─── Discrete-event simulation (A-316, A-317) ────────────────────────────────
+
+
+def test_des_capacity_is_the_observed_concurrency():
+    import numpy as np
+
+    from app.services.simulation_des import DESSimulator, _max_concurrency
+
+    # Back-to-back steps don't overlap; nested ones do.
+    assert _max_concurrency(np.array([0, 10]), np.array([10, 20])) == 1
+    assert _max_concurrency(np.array([0, 5, 6]), np.array([10, 7, 20])) == 3
+    df, _ = syn.bottleneck_log(30)
+    params = DESSimulator().mine_simulation_parameters(_loaded(df))
+    # bob holds each case for the 5-day B -> C gap and a case starts daily.
+    assert params["resource_pools"]["bob"]["capacity"] == 5
+    assert params["observed"]["avg_case_duration_s"] == pytest.approx(5 * DAY + 2 * HOUR)
+
+
+def test_des_baseline_matches_a_real_log():
+    """Sepsis: about 15k events with long, varied gaps between steps."""
+    from pathlib import Path
+
+    from app.services.simulation_des import DESSimulator
+
+    path = Path(__file__).resolve().parents[3] / "docs" / "examples" / "sepsis.csv.1bfdf15cbfaf.norm.parquet"
+    if not path.exists():
+        pytest.skip("sepsis sample not present")
+    sim = DESSimulator()
+    params = sim.mine_simulation_parameters(pd.read_parquet(path))
+    res = sim.simulate(params, {}, runs=3, max_cases=1000)
+    assert res["baseline"]["avg_case_duration_s"] == pytest.approx(
+        res["observed"]["avg_case_duration_s"], rel=0.15
+    )
+    assert res["delta"]["avg_case_duration_pct"] == 0
+
+
+def test_des_automating_a_step_changes_only_that_step():
+    from app.services.simulation_des import DESSimulator
+
+    df, exp = syn.bottleneck_log(30)
+    sim = DESSimulator()
+    params = sim.mine_simulation_parameters(_loaded(df))
+    res = sim.simulate(params, {"activity_automation": {"C": True}}, runs=3, max_cases=200)
+    # C's step is the 1-hour gap to D; nothing else moves.
+    assert res["summary"]["avg_case_duration_s"] == pytest.approx(exp["case_duration_seconds"] - HOUR)
+    lo, hi = res["delta_range"]["avg_case_duration_pct"]
+    assert lo == pytest.approx(hi)
+
+
+def test_des_less_capacity_than_observed_builds_a_queue():
+    from app.services.simulation_des import DESSimulator
+
+    df, exp = syn.bottleneck_log(30)
+    sim = DESSimulator()
+    params = sim.mine_simulation_parameters(_loaded(df))
+    res = sim.simulate(params, {"resource_pool_overrides": {"bob": 2}}, runs=2, max_cases=100)
+    assert res["delta"]["avg_case_duration_pct"] > 100
+    assert res["summary"]["throughput_cases_per_day"] < res["baseline"]["throughput_cases_per_day"]

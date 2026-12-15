@@ -120,8 +120,26 @@ class DESSummary(BaseModel):
     resource_utilization: dict[str, float]
 
 
+class DESObserved(BaseModel):
+    """The log's own outcome, in the units of DESSummary."""
+    avg_case_duration_s: float
+    p50: float
+    p90: float
+    p95: float
+    throughput_cases_per_day: float
+
+
 class DESSimulationResponse(BaseModel):
-    summary: DESSummary
-    baseline: DESSummary
-    delta: dict[str, float]
+    summary: DESSummary = Field(..., description="The scenario, averaged over the replications")
+    baseline: DESSummary = Field(
+        ..., description="No changes, with the same random draws as the scenario"
+    )
+    delta: dict[str, float] = Field(..., description="Scenario against baseline, in percent")
+    delta_range: dict[str, list[float]] = Field(
+        default={},
+        description="Lowest and highest per-replication delta, in percent",
+    )
+    observed: DESObserved | None = Field(
+        default=None, description="The same measures computed from the event log"
+    )
     runs: int

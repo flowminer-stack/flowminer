@@ -128,7 +128,6 @@ async def test_des_is_reproducible(audit):
     assert a["summary"] == b["summary"] and a["baseline"] == b["baseline"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-316: the DES baseline treats waiting time as service time; it runs 20x slower than the log")
 async def test_des_baseline_reproduces_observed_cycle_time(audit):
     df, exp = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")
@@ -139,7 +138,6 @@ async def test_des_baseline_reproduces_observed_cycle_time(audit):
     assert body["baseline"]["throughput_cases_per_day"] == pytest.approx(1.0, rel=0.25)
 
 
-@pytest.mark.xfail(strict=True, reason="A-317: DES baseline and scenario use different seeds, so an empty scenario reports a change")
 async def test_des_empty_scenario_has_no_delta(audit):
     df, _ = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")
