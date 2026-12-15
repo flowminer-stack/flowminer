@@ -99,6 +99,8 @@ export const ocel = {
     (await api.post(`/ocel/${ocelId}/improvement-report/narrate`)).data as {
       narrative: string;
       llm_configured: boolean;
+      /** False when no model wrote the text (none configured, or the call failed). */
+      available?: boolean;
     },
 
   explainImprovementFinding: async (

@@ -359,7 +359,6 @@ async def test_connected_components_sizes(planted, mirrored_sync_db):
     assert body["size_distribution"] == [{"size": 5, "count": 1}, {"size": 10, "count": 1}]
 
 
-@pytest.mark.xfail(strict=True, reason="A-411: narrate caches the no-LLM placeholder for 12 hours")
 @pytest.mark.asyncio
 async def test_narrate_not_cached_while_llm_missing(planted, monkeypatch):
     from app.services.ai import llm as llm_service

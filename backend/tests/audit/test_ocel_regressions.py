@@ -57,3 +57,42 @@ async def test_strongest_interaction_insight_is_a_cross_type_pair(planted):
     top = next(i for i in ins["insights"] if i["title"].startswith("Strongest interaction"))
     assert top["title"] == "Strongest interaction: item ↔ order"
     assert top["metric_value"] == 5
+
+
+# ─── A-411: narrate and the HTML report without an LLM ────────────────────
+
+
+@pytest.mark.asyncio
+async def test_narrate_without_llm_does_not_echo_the_prompt(planted):
+    audit, oid, _ = planted
+    narr = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert narr["llm_configured"] is False and narr["available"] is False
+    assert "context" not in narr["narrative"] and "{" not in narr["narrative"]
+
+
+@pytest.mark.asyncio
+async def test_narrate_does_not_cache_a_failed_provider_call(planted, monkeypatch):
+    from app.services.ai import llm as llm_service
+
+    audit, oid, _ = planted
+    monkeypatch.setattr(llm_service, "is_llm_configured", lambda: True)
+    # complete() falls back to the null provider when the provider raises.
+    monkeypatch.setattr(llm_service, "complete", lambda s, u, **_k: llm_service._null_complete(s, u))
+    first = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert first["available"] is False
+    monkeypatch.setattr(llm_service, "complete", lambda *_a, **_k: "Real narrative.")
+    second = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
+    assert second["narrative"] == "Real narrative."
+
+
+@pytest.mark.asyncio
+async def test_html_report_picks_up_the_summary_once_an_llm_is_configured(planted, monkeypatch):
+    from app.services.ai import llm as llm_service
+
+    audit, oid, _ = planted
+    before = await audit.get(f"/ocel/{oid}/report")
+    assert "AI executive summary" not in before["html"]
+    monkeypatch.setattr(llm_service, "is_llm_configured", lambda: True)
+    monkeypatch.setattr(llm_service, "complete", lambda *_a, **_k: "Real narrative.")
+    after = await audit.get(f"/ocel/{oid}/report")
+    assert "AI executive summary" in after["html"] and "Real narrative." in after["html"]

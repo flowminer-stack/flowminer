@@ -578,6 +578,16 @@ async def get_ocpm_improvement_report(
 class NarrativeResponse(BaseModel):
     narrative: str
     llm_configured: bool
+    # False when no model wrote the text: no LLM is configured, or the
+    # provider failed and the call fell back. Such answers aren't cached.
+    available: bool = True
+
+
+NO_LLM_NARRATIVE = (
+    "No language model is configured, so there is no AI summary. "
+    "An admin can connect one under Settings, AI provider."
+)
+LLM_FAILED_NARRATIVE = "The language model did not answer. Try again in a minute."
 
 
 def _summarise_findings_for_prompt(report: "ImprovementReportResponse") -> str:
@@ -744,8 +754,16 @@ async def narrate_improvement_report(
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
+    # Without a model there is nothing to write. Answer at once and cache
+    # nothing, so the summary appears as soon as an admin configures one.
+    # (The old code called the null provider, which echoes the raw prompt
+    # JSON, and cached that placeholder for 12 hours.)
+    if not llm_service.is_llm_configured():
+        return NarrativeResponse(narrative=NO_LLM_NARRATIVE, llm_configured=False, available=False)
+
     cached_narr = _get_cached(ocel_id, "improvement_narrative")
-    if cached_narr is not None:
+    # Entries an older build cached while no LLM was configured are skipped.
+    if cached_narr is not None and cached_narr.get("llm_configured") and cached_narr.get("available", True):
         return NarrativeResponse(**cached_narr)
 
     # Load (or compute) the structured report.
@@ -772,15 +790,17 @@ async def narrate_improvement_report(
         temperature=0.2,
     )
 
+    # complete() swallows provider errors and returns the null provider's
+    # placeholder instead. Don't show or cache that as a summary.
+    if text == llm_service._null_complete(_NARRATE_SYSTEM_PROMPT, user_prompt):
+        return NarrativeResponse(narrative=LLM_FAILED_NARRATIVE, llm_configured=True, available=False)
+
     # If the prompt asked for chain-of-thought separated by ===BRIEF===,
     # the model returns scratch first then the brief. Strip the scratch.
     if "===BRIEF===" in text:
         text = text.split("===BRIEF===", 1)[1]
 
-    response = NarrativeResponse(
-        narrative=text.strip(),
-        llm_configured=llm_service.is_llm_configured(),
-    )
+    response = NarrativeResponse(narrative=text.strip(), llm_configured=True)
     _set_cached(ocel_id, "improvement_narrative", response.model_dump())
     return response
 
@@ -838,6 +858,12 @@ async def explain_improvement_finding(
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
+    if not llm_service.is_llm_configured():
+        return ExplainFindingResponse(
+            explanation=NO_LLM_NARRATIVE.replace("AI summary", "AI explanation"),
+            llm_configured=False,
+        )
+
     # Compact context (if available + requested) helps the LLM ground
     # its explanation in the surrounding findings.
     context_json = ""
@@ -865,7 +891,6 @@ async def explain_improvement_finding(
         temperature=0.2,
     )
 
-    return ExplainFindingResponse(
-        explanation=text.strip(),
-        llm_configured=llm_service.is_llm_configured(),
-    )
+    if text == llm_service._null_complete(_EXPLAIN_SYSTEM_PROMPT, user_prompt):
+        text = LLM_FAILED_NARRATIVE
+    return ExplainFindingResponse(explanation=text.strip(), llm_configured=True)

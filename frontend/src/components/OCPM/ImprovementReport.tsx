@@ -101,7 +101,7 @@ function FindingCard({
 
 function NarrativeBlock({ ocelId }: { ocelId: string }) {
   const [narrative, setNarrative] = useState<string | null>(null);
-  const [llmConfigured, setLlmConfigured] = useState<boolean | null>(null);
+  const [available, setAvailable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,7 +114,7 @@ function NarrativeBlock({ ocelId }: { ocelId: string }) {
       .then((r) => {
         if (cancelled) return;
         setNarrative(r.narrative);
-        setLlmConfigured(r.llm_configured);
+        setAvailable(r.available ?? r.llm_configured);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -143,19 +143,22 @@ function NarrativeBlock({ ocelId }: { ocelId: string }) {
     return null;
   }
 
+  // No model wrote this text: say so in one quiet line instead of an
+  // "AI summary" card.
+  if (!available) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2 text-[11px] text-fg-muted">
+        <Sparkles size={12} className="shrink-0 text-fg-faint" />
+        {narrative}
+      </p>
+    );
+  }
+
   return (
     <div className="rounded-lg border border-accent/30 bg-accent/5 p-4">
       <div className="mb-2 flex items-center gap-2">
         <Sparkles size={14} className="text-accent" />
         <h3 className="text-[13px] font-semibold text-fg">AI summary</h3>
-        {llmConfigured === false && (
-          <span
-            className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning"
-            title="Set FLOWMINER_LLM_PROVIDER=openrouter and OPENROUTER_API_KEY on the backend to enable real AI."
-          >
-            no LLM configured
-          </span>
-        )}
       </div>
       <Markdown text={narrative} />
     </div>

@@ -1999,10 +1999,15 @@ async def generate_ocel_report(
     from datetime import date
 
     from app.api._mining_deps import _get_cached, _set_cached
+    from app.services.ai import llm as llm_service
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
-    cached = _get_cached(ocel_id, "improvement_report_html")
+    # The HTML embeds the AI summary when a model is configured, so the
+    # cache key carries that state: configuring an LLM gives a new key
+    # instead of serving the summary-less report for 12 hours (A-411).
+    cache_params = {"llm": llm_service.is_llm_configured()}
+    cached = _get_cached(ocel_id, "improvement_report_html", cache_params)
     if cached is not None:
         return OCELReportResponse(**cached)
 
@@ -2013,10 +2018,14 @@ async def generate_ocel_report(
     # Try to get the AI narrative too — fall back gracefully if no
     # LLM provider is configured.
     narrative_text: str | None = None
+    # Cache the HTML only if its narrative part is final: no LLM, or a
+    # summary the model actually wrote. A failed call is retried next time.
+    cacheable = not cache_params["llm"]
     try:
         narr = await narrate_improvement_report(ocel_id, current_user, db)
-        if narr.llm_configured:
+        if narr.llm_configured and narr.available:
             narrative_text = narr.narrative
+            cacheable = True
     except Exception as e:
         logger.warning("OCEL report: narrative fetch failed: %s", e)
 
@@ -2178,7 +2187,8 @@ async def generate_ocel_report(
 </html>"""
 
     response = OCELReportResponse(html=html, event_log_name=log_name)
-    _set_cached(ocel_id, "improvement_report_html", response.model_dump())
+    if cacheable:
+        _set_cached(ocel_id, "improvement_report_html", response.model_dump(), cache_params)
     return response
 
 
