@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { parseCronToHuman } from '../../utils/format';
 import { connectors as connectorsApi } from '@/api/client';
-import type { ConnectorRegistryEntry } from '@/types';
+import type { Connector as SavedConnector, ConnectorRegistryEntry, Project } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { validateConfig, type ConfigProblem } from './validation';
 import {
   Connector,
   ConnectorType,
@@ -47,16 +49,24 @@ import {
 
 interface ConnectorFormProps {
   connector?: Connector;
-  onSave: (data: any) => void;
+  /** Projects the user can add a connector to. */
+  projects?: Project[];
+  /** The project preselected for a new connector. */
+  defaultProjectId?: string;
+  /**
+   * Save the connector. Resolve with the saved connector, or reject with the
+   * API error so the form can show the server's message and stay open.
+   */
+  onSave: (data: any) => Promise<SavedConnector | void>;
   onCancel: () => void;
-  onTest: (data: any) => void;
 }
 
 const ConnectorForm: React.FC<ConnectorFormProps> = ({
   connector,
+  projects = [],
+  defaultProjectId,
   onSave,
   onCancel,
-  onTest,
 }) => {
   const [name, setName] = useState(connector?.name || '');
   const [type, setType] = useState<ConnectorType>(
@@ -162,6 +172,24 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
   // Schedule
   const [schedule, setSchedule] = useState(connector?.schedule || '0 * * * *');
   const [customCron, setCustomCron] = useState(false);
+
+  // Which project a new connector belongs to. The API requires it, and the
+  // CSV path and network checks are made against this project.
+  const [projectId, setProjectId] = useState(defaultProjectId ?? '');
+  useEffect(() => {
+    // Projects can load after the form opens.
+    if (!projectId && projects.length > 0) {
+      setProjectId(defaultProjectId && projects.some((p) => p.id === defaultProjectId) ? defaultProjectId : projects[0].id);
+    }
+  }, [projects, defaultProjectId, projectId]);
+
+  // Validation and save state
+  const [submitted, setSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Set once a new connector is saved. The form then offers the connection
+  // test, which only works on a saved connector, and stays open for it.
+  const [created, setCreated] = useState<SavedConnector | null>(null);
 
   // Test state
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
@@ -292,17 +320,27 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
     return config;
   };
 
+  // The API tests a saved connector against its stored config. There is no
+  // test for an unsaved form, so a new connector is tested right after it is
+  // created (see the "created" screen).
   const handleTest = async () => {
+    const id = created?.id ?? connector?.id;
+    if (!id) return;
     setTestStatus('testing');
     setTestMessage('');
     setSchemaColumns([]);
     try {
-      await onTest({ name, type, config: buildConfig(), schedule });
+      const result = await connectorsApi.test(id);
+      if (!result.success) {
+        setTestStatus('error');
+        setTestMessage(result.message || 'Connection failed');
+        return;
+      }
       setTestStatus('success');
-      setTestMessage('Connection successful');
+      setTestMessage(result.message || 'Connection successful');
 
-      // After a successful test, fetch the schema if we have a saved connector
-      // ID so we can populate the column-mapping dropdowns.
+      // After a successful test, fetch the schema so the column-mapping
+      // dropdowns can be filled in when editing.
       if (connector?.id) {
         setSchemaFetching(true);
         try {
@@ -316,19 +354,61 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
           setSchemaFetching(false);
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       setTestStatus('error');
-      setTestMessage(err?.message || 'Connection failed');
+      setTestMessage(apiErrorMessage(err, 'Connection test failed.'));
     }
   };
 
-  const handleSave = () => {
-    onSave({
-      name,
-      type,
-      config: buildConfig(),
-      schedule,
-    });
+  // Check the form against the registry schema before moving on, so a missing
+  // field is caught on the step where it is typed.
+  const connectProblems = (): ConfigProblem[] =>
+    validateConfig(
+      registry.find((r) => r.id === type),
+      buildConfig(),
+    );
+  const checkConnectStep = (): boolean => {
+    setSubmitted(true);
+    return connectProblems().length === 0 && !!name.trim();
+  };
+  // Once the user has tried to continue, keep the list current as they type.
+  const problems = submitted ? connectProblems() : [];
+  const nameError = submitted && !name.trim();
+
+  const goToFinish = () => {
+    if (checkConnectStep()) setStep(2);
+  };
+
+  const handleSave = async () => {
+    // Re-check: the user can edit the step-1 fields after reaching step 2.
+    if (!checkConnectStep()) {
+      setStep(1);
+      return;
+    }
+    if (!projectId) {
+      setSaveError('Pick the project this connector belongs to.');
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saved = await onSave({
+        name,
+        type,
+        config: buildConfig(),
+        schedule,
+        project_id: projectId,
+      });
+      if (saved) {
+        setCreated(saved);
+        setTestStatus('idle');
+        setTestMessage('');
+      }
+    } catch (err) {
+      setSaveError(apiErrorMessage(err, 'Could not create the connector.'));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const isDatabase = ['postgresql', 'mysql', 'sqlserver', 'oracle'].includes(type);
@@ -350,7 +430,9 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
               {connector ? 'Edit Connector' : 'New Connector'}
             </h2>
             <p className="text-[12px] text-fg-muted">
-              {step === 0
+              {created
+                ? 'Connector saved. Test the connection to make sure it works.'
+                : step === 0
                 ? 'Pick where your event data lives — we’ll guide you the rest of the way'
                 : step === 1
                   ? `Connect to ${typeLabel(type)}`
@@ -393,13 +475,51 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
       </div>
 
       <div className="p-6 space-y-6">
+        {/* ───────────── CREATED · TEST IT ───────────── */}
+        {created && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-1 p-4">
+              <CheckCircle className="h-5 w-5 shrink-0 text-success" />
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-fg">
+                  {created.name} is created
+                </p>
+                <p className="text-[12px] text-fg-muted">
+                  Test the connection now. A failed test doesn't undo the save. You can fix the
+                  details later and test again from the connector list.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleTest}
+                disabled={testStatus === 'testing'}
+                className={clsx(
+                  'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border transition-all',
+                  testStatus === 'testing'
+                    ? 'bg-surface-1 text-fg-faint border-line cursor-wait'
+                    : 'btn-primary',
+                )}
+              >
+                {testStatus === 'testing' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Zap className="w-4 h-4" />
+                )}
+                Test connection
+              </button>
+              <TestResult status={testStatus} message={testMessage} />
+            </div>
+          </div>
+        )}
+
         {/* ───────────── STEP 0 · CHOOSE SOURCE ───────────── */}
-        {step === 0 && (
+        {!created && step === 0 && (
           <ConnectorTypeSelector value={type} onChange={handleTypeChange} registry={registry} />
         )}
 
         {/* ───────────── STEP 1 · CONNECT ───────────── */}
-        {step === 1 && (
+        {!created && step === 1 && (
           <>
         {/* Name */}
         <div>
@@ -411,8 +531,10 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g., Production Database"
-            className="input w-full"
+            className={clsx('input w-full', nameError && 'border-danger')}
+            aria-invalid={nameError || undefined}
           />
+          {nameError && <p className="mt-1 text-[11px] text-danger">Give the connection a name.</p>}
         </div>
 
         {/* Database config */}
@@ -653,58 +775,54 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
           />
         )}
 
-        {/* Test connection — only a SAVED connector can actually be tested
-            (the test endpoint runs against the stored config), so during
-            creation the button is honestly disabled instead of faking a
-            "Connection successful" result. */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleTest}
-            disabled={testStatus === 'testing' || !connector?.id}
-            title={
-              !connector?.id
-                ? 'Save the connector first — the test runs against the saved configuration'
-                : undefined
-            }
-            className={clsx(
-              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border transition-all',
-              testStatus === 'testing'
-                ? 'bg-surface-1 text-fg-faint border-line cursor-wait'
-                : 'btn-secondary disabled:cursor-not-allowed disabled:opacity-50'
-            )}
+        {problems.length > 0 && (
+          <div
+            className="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-[12px] text-danger"
+            role="alert"
           >
-            {testStatus === 'testing' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Zap className="w-4 h-4" />
-            )}
-            Test Connection
-          </button>
+            <p className="font-medium">Fill in the missing details to continue.</p>
+            <ul className="mt-1 list-disc pl-4">
+              {problems.map((p) => (
+                <li key={p.key}>{p.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
-          {!connector?.id && (
-            <p className="text-[11px] text-fg-faint">
-              Available after the first save — then you can validate connectivity here.
-            </p>
-          )}
-
-          {testStatus === 'success' && (
-            <div className="flex items-center gap-1.5 text-xs font-medium text-success bg-success/10 px-3 py-1.5 rounded-lg">
-              <CheckCircle className="w-4 h-4" />
-              {testMessage}
-            </div>
-          )}
-          {testStatus === 'error' && (
-            <div className="flex items-center gap-1.5 text-xs font-medium text-danger bg-danger/10 px-3 py-1.5 rounded-lg">
-              <XCircle className="w-4 h-4" />
-              {testMessage}
-            </div>
-          )}
-        </div>
+        {/* The API tests a saved connector only, so a new one is tested on
+            the screen that follows "Create connector". */}
+        {connector?.id ? (
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleTest}
+              disabled={testStatus === 'testing'}
+              className={clsx(
+                'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border transition-all',
+                testStatus === 'testing'
+                  ? 'bg-surface-1 text-fg-faint border-line cursor-wait'
+                  : 'btn-secondary',
+              )}
+            >
+              {testStatus === 'testing' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Zap className="w-4 h-4" />
+              )}
+              Test Connection
+            </button>
+            <TestResult status={testStatus} message={testMessage} />
+          </div>
+        ) : (
+          <p className="flex items-center gap-1.5 text-[11px] text-fg-faint">
+            <Zap className="w-3 h-3" />
+            FlowMiner tests the connection right after you create the connector.
+          </p>
+        )}
           </>
         )}
 
         {/* ───────────── STEP 2 · FINALIZE ───────────── */}
-        {step === 2 && (
+        {!created && step === 2 && (
           <>
         {/* Summary */}
         <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-1 p-4">
@@ -728,6 +846,50 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
             Edit
           </button>
         </div>
+
+        {/* Project. The API needs it, and CSV paths and network targets are
+            checked against it. */}
+        {!connector && (
+          <div>
+            <label htmlFor="connector-project" className="block text-[12px] font-medium text-fg-muted mb-1.5">
+              Project
+            </label>
+            {projects.length === 0 ? (
+              <p className="text-[12px] text-fg-muted">
+                You have no projects yet. Create a project first, then add the connector to it.
+              </p>
+            ) : (
+              <select
+                id="connector-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="select w-full"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <p className="mt-1 text-[11px] text-fg-faint">
+              Imported event logs land in this project.
+            </p>
+          </div>
+        )}
+
+        {saveError && (
+          <div
+            className="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-[12px] text-danger"
+            role="alert"
+          >
+            <p className="font-medium">The connector was not created.</p>
+            <p className="mt-0.5">{saveError}</p>
+            <p className="mt-1 text-fg-muted">
+              Use Edit above to change the connection details, then try again.
+            </p>
+          </div>
+        )}
 
         {/* Column mapping */}
         {isManualMapped && (
@@ -852,44 +1014,87 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
 
       {/* Footer · step-aware navigation */}
       <div className="px-6 py-4 border-t border-line bg-surface-1 flex items-center justify-between gap-3">
-        <button
-          onClick={step === 0 ? onCancel : () => setStep(step - 1)}
-          className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm font-medium"
-        >
-          {step === 0 ? (
-            'Cancel'
-          ) : (
-            <>
-              <ArrowLeft className="w-4 h-4" />
-              Back
-            </>
-          )}
-        </button>
-
-        {step < 2 ? (
-          <button
-            onClick={step === 0 ? goToConnect : () => setStep(2)}
-            className="btn-primary flex items-center gap-1.5 px-5 py-2 text-sm font-semibold"
-          >
-            Next
-            <ArrowRight className="w-4 h-4" />
-          </button>
+        {created ? (
+          <>
+            <span />
+            <button
+              onClick={onCancel}
+              className="btn-primary flex items-center gap-1.5 px-5 py-2 text-sm font-semibold"
+            >
+              Done
+            </button>
+          </>
         ) : (
-          <button
-            onClick={handleSave}
-            disabled={!name.trim()}
-            className={clsx(
-              'flex items-center gap-1.5 px-5 py-2 rounded-lg text-sm font-semibold transition-all',
-              name.trim() ? 'btn-primary' : 'bg-tint text-fg-faint cursor-not-allowed'
+          <>
+            <button
+              onClick={step === 0 ? onCancel : () => setStep(step - 1)}
+              disabled={saving}
+              className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm font-medium"
+            >
+              {step === 0 ? (
+                'Cancel'
+              ) : (
+                <>
+                  <ArrowLeft className="w-4 h-4" />
+                  Back
+                </>
+              )}
+            </button>
+
+            {step < 2 ? (
+              <button
+                onClick={step === 0 ? goToConnect : goToFinish}
+                className="btn-primary flex items-center gap-1.5 px-5 py-2 text-sm font-semibold"
+              >
+                Next
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                onClick={handleSave}
+                disabled={!name.trim() || saving || (!connector && !projectId)}
+                className={clsx(
+                  'flex items-center gap-1.5 px-5 py-2 rounded-lg text-sm font-semibold transition-all',
+                  name.trim() && !saving && (connector || projectId)
+                    ? 'btn-primary'
+                    : 'bg-tint text-fg-faint cursor-not-allowed'
+                )}
+              >
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {connector ? 'Update Connector' : saving ? 'Creating…' : 'Create Connector'}
+              </button>
             )}
-          >
-            <Save className="w-4 h-4" />
-            {connector ? 'Update Connector' : 'Create Connector'}
-          </button>
+          </>
         )}
       </div>
     </div>
   );
 };
+
+function TestResult({
+  status,
+  message,
+}: {
+  status: 'idle' | 'testing' | 'success' | 'error';
+  message: string;
+}) {
+  if (status === 'success') {
+    return (
+      <div className="flex items-center gap-1.5 text-xs font-medium text-success bg-success/10 px-3 py-1.5 rounded-lg" role="status">
+        <CheckCircle className="w-4 h-4 shrink-0" />
+        {message}
+      </div>
+    );
+  }
+  if (status === 'error') {
+    return (
+      <div className="flex items-center gap-1.5 text-xs font-medium text-danger bg-danger/10 px-3 py-1.5 rounded-lg" role="alert">
+        <XCircle className="w-4 h-4 shrink-0" />
+        {message}
+      </div>
+    );
+  }
+  return null;
+}
 
 export default ConnectorForm;
