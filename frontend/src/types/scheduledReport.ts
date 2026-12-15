@@ -16,11 +16,17 @@ export interface ScheduledReport {
   last_sent_at: string | null;
   send_count: number;
   created_at: string;
+  // Set when the report renders a dashboard instead of one event log.
+  dashboard_id?: string | null;
 }
 
 export interface ScheduledReportCreate {
-  project_id: string;
-  event_log_id: string;
+  // null for a report on a cross-project dashboard.
+  project_id: string | null;
+  // Required for an event-log report. A dashboard report leaves it out.
+  event_log_id?: string;
+  // When set, the report renders this dashboard's widgets.
+  dashboard_id?: string;
   name: string;
   frequency: ReportFrequency;
   report_format: ReportFormat;
