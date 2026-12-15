@@ -10,10 +10,11 @@ import {
 import clsx from 'clsx';
 import { useUIStore, useEventLogsStore } from '@/store';
 import { getActiveLogId } from '@/utils/activeLog';
+import { PALETTE_SHORTCUT_LABEL } from './paletteShortcut';
 
 // The most-used analyses, surfaced inline whenever the user is inside a log so
 // the core catalog is one click away — no drilling into the process view and
-// hunting the Analysis tab. "All analyses" opens the full ⌘K palette.
+// hunting the Analysis tab. "All analyses" opens the full command palette.
 const QUICK_LINKS: { label: string; icon: React.ElementType; to: (id: string) => string }[] = [
   // ?tab=map: a link that says "Process Map" must open the 2D map, never the
   // City tab that large logs otherwise auto-land on.
@@ -80,7 +81,7 @@ export default function ActiveLogNav() {
             if (!sidebarOpen) setSidebarOpen(true);
             openPalette();
           }}
-          title={!sidebarOpen ? 'All analyses (⌘K)' : undefined}
+          title={!sidebarOpen ? `All analyses (${PALETTE_SHORTCUT_LABEL})` : undefined}
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-fg-faint transition-colors hover:bg-surface-3 hover:text-fg-muted"
         >
           <LayoutGrid size={15} strokeWidth={1.8} className="shrink-0" />
@@ -91,7 +92,7 @@ export default function ActiveLogNav() {
               sidebarOpen ? 'inline-block' : 'hidden max-lg:inline-block',
             )}
           >
-            ⌘K
+            {PALETTE_SHORTCUT_LABEL}
           </kbd>
         </button>
       </div>

@@ -7,11 +7,7 @@ export function useKeyboardShortcuts() {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.key === '/') {
-        e.preventDefault();
-        const searchInput = document.querySelector('header input[type="text"]') as HTMLInputElement;
-        searchInput?.focus();
-      }
+      // "/" and Cmd/Ctrl+K are bound by CommandPalette, which owns search.
       if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         document.dispatchEvent(new CustomEvent('show-shortcuts'));
       }

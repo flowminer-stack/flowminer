@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Keyboard, X } from 'lucide-react';
+import { PALETTE_SHORTCUT_LABEL } from '@/components/Layout/paletteShortcut';
 
 const shortcuts = [
-  { keys: ['/'], description: 'Focus search' },
+  { keys: ['/', PALETTE_SHORTCUT_LABEL], description: 'Search pages, projects, logs and analyses' },
   { keys: ['Esc'], description: 'Close modal / panel' },
   { keys: ['?'], description: 'Show this help' },
 ];
