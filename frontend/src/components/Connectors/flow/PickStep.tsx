@@ -12,6 +12,7 @@ import { SQL_TYPES } from '../catalog';
 import { FOOT_BTN, StepList, WizardFooter, WizardShell } from '../WizardShell';
 import { dataPath, nextStep, prevStep, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
+import { ReplaceLogNotice, type SourceChange } from './ReplaceLogNotice';
 
 // Step 3, ConnPick (databases, warehouses and REST): pick a table or write a
 // read-only query, and see its first 20 rows.
@@ -145,6 +146,21 @@ export default function PickStep() {
   const readyFor = mode === 'sql' ? 'query' : table ?? 'all';
   const canUse = canWrite && usable && previewFor === readyFor && !saving && !loadingPreview;
 
+  // A source that already filled a log starts over when it reads other
+  // data (the backend drops the append state), so say so before it happens.
+  const hasLog = (connector?.event_log?.total_cases ?? 0) > 0;
+  const pendingChange: SourceChange | null = (() => {
+    if (!connector || !hasLog) return null;
+    const cfg = connector.config;
+    const savedQuery = typeof cfg.query === 'string' ? cfg.query.trim() : '';
+    if (mode === 'sql') return sql.trim() && sql.trim() !== savedQuery ? 'query' : null;
+    if (table && objectField) {
+      const savedTable = typeof cfg[objectField] === 'string' ? cfg[objectField] : null;
+      if (table !== savedTable || (isSql && savedQuery)) return isSql ? 'table' : 'object';
+    }
+    return null;
+  })();
+
   const useData = async () => {
     if (!canUse || !connector) return;
     setSaving(true);
@@ -156,7 +172,7 @@ export default function PickStep() {
       if (mode === 'sql') patch = objectField ? { query: sql.trim(), [objectField]: null } : { query: sql.trim() };
       else if (table && objectField) patch = isSql ? { [objectField]: table, query: null } : { [objectField]: table };
       if (Object.keys(patch).length) await connectorsApi.update(connector.id, { config: patch });
-      navigate(stepPath(projectId, ctype, connector.id, nextStep(steps, 'data')), { state: { preview } });
+      navigate(stepPath(projectId, ctype, connector.id, nextStep(steps, 'data')), { state: { preview, change: pendingChange } });
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not save the choice.'));
       setSaving(false);
@@ -224,6 +240,7 @@ export default function PickStep() {
           )}
         </div>
 
+        {connector && pendingChange && <ReplaceLogNotice connector={connector} change={pendingChange} when="later" />}
         {flow.error && <FlowError message={flow.error} />}
         {discover?.error && <FlowError title="Couldn't list the tables." message={discover.error} />}
         {error && <FlowError message={error} />}
