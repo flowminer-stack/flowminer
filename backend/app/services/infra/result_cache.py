@@ -96,7 +96,7 @@ class RedisResultCache:
         try:
             return int(self._client.get(key) or 0)
         except Exception as e:
-            logger.warning("redis.get failed (%s) — counter reads as 0", e)
+            logger.warning("redis.get failed (%s), counter reads as 0", e)
             return 0
 
     def bump(self, key: str) -> None:
