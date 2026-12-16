@@ -152,6 +152,19 @@ function combineDetect(name: Scored | null, content: Scored | null): Scored | nu
   return name ?? content ?? null;
 }
 
+/** A log that records a start and an end time per step (Disco's CSV export
+ *  has "Start Timestamp" and "Complete Timestamp") maps the end time: an
+ *  event's one timestamp is when the step finished, as in XES. */
+const END_TIME_RE = /(^|[\s_\-.])(complete|completed|completion|end|ended|finish|finished)/;
+function preferEndTime(columns: string[], pick: Scored | null, used: Set<string>): Scored | null {
+  if (!pick || !pick.col.toLowerCase().includes('start')) return pick;
+  const end = columns.find((c) => {
+    const low = c.toLowerCase();
+    return !used.has(c) && c !== pick.col && END_TIME_RE.test(low) && /time|date/.test(low);
+  });
+  return end ? { col: end, score: pick.score } : pick;
+}
+
 function autoDetectColumn(columns: string[], hints: string[]): string | null {
   const lowerColumns = columns.map((c) => c.toLowerCase());
 
@@ -304,7 +317,8 @@ const ColumnMapper: React.FC<ColumnMapperProps> = ({
       const name = scoredNameDetect(columns, HINTS[field], used);
       const cg = content[field];
       const contentGuess = cg && !used.has(cg.col) ? cg : null;
-      const pick = combineDetect(name, contentGuess);
+      const combined = combineDetect(name, contentGuess);
+      const pick = field === 'timestamp' ? preferEndTime(columns, combined, used) : combined;
       if (pick && !used.has(pick.col)) {
         setter(pick.col);
         used.add(pick.col);

@@ -65,15 +65,32 @@ def _has(name: str, hints: tuple[str, ...]) -> bool:
     return any(h in low for h in hints)
 
 
+# A start/end pair (Disco's CSV export has "Start Timestamp" and "Complete
+# Timestamp"): the end is the event's time, as in XES.
+_END_TIME = re.compile(r"(^|[\s_\-.])(complete|completed|completion|end|ended|finish|finished)")
+
+
+def _prefer_end_time(ts: dict | None, ts_cands: list[dict]) -> dict | None:
+    if ts is None or "start" not in str(ts["name"]).lower():
+        return ts
+    end = next(
+        (c for c in ts_cands if c is not ts and _END_TIME.search(str(c["name"]).lower())),
+        None,
+    )
+    return end or ts
+
+
 def _heuristic_mapping(columns: list[dict]) -> dict:
     """A sensible default mapping from column kinds + name hints (no LLM)."""
     cols = [c for c in columns if c.get("name")]
 
-    # timestamp: a datetime-ish column, preferring time-named ones.
+    # timestamp: a datetime-ish column, preferring time-named ones, and the
+    # end of a start/end pair.
     ts_cands = [c for c in cols if c.get("kind") in _DATETIME_KINDS]
     ts = next((c for c in ts_cands if _has(c["name"], _TIME_HINTS)), None) or (
         ts_cands[0] if ts_cands else None
     )
+    ts = _prefer_end_time(ts, ts_cands)
 
     # case id: highest-cardinality non-timestamp column, low null, id-ish name.
     non_ts = [c for c in cols if c.get("kind") not in _DATETIME_KINDS]
