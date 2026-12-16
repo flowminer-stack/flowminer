@@ -1,102 +1,102 @@
-import { useEffect, useState } from 'react';
-import { Timer } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { competitive } from '@/api/client';
 import type { CaseGanttResponse } from '@/api/client';
+import { SegmentedControl } from '@/components/ui';
+import CaseTimelineRows, {
+  TimelineLegend,
+  activityPalette,
+  type TimelineCase,
+  type TimelineMode,
+} from '@/components/viz/CaseTimelineRows';
+import { VizCard } from '@/components/viz/vizKit';
 
-// Disco-style case Gantt: one lane per case, each event an horizontal
-// block on a shared time axis. Reveals concurrency and idle gaps at a
-// glance that aggregate bar charts hide.
+// Case timelines for the performance tab: one row per case, one mark per
+// event, in the same style as the case timelines page (Timelines.dc.html).
 
 export default function CaseGantt({ eventLogId }: { eventLogId: string }) {
   const [data, setData] = useState<CaseGanttResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [mode, setMode] = useState<TimelineMode>('relative');
 
   useEffect(() => {
+    let ignore = false;
     setLoading(true);
-    competitive.caseGantt(eventLogId, 40).then(setData).finally(() => setLoading(false));
+    setFailed(false);
+    competitive
+      .caseGantt(eventLogId, 20)
+      .then((d) => !ignore && setData(d))
+      .catch(() => !ignore && setFailed(true))
+      .finally(() => !ignore && setLoading(false));
+    return () => {
+      ignore = true;
+    };
   }, [eventLogId]);
 
-  if (loading) return <p className="text-[11px] text-fg-muted">Loading…</p>;
-  if (!data || data.cases.length === 0) return null;
+  const model = useMemo(() => {
+    if (!data) return null;
+    const counts = new Map<string, number>();
+    const cases: TimelineCase[] = data.cases
+      .map((c) => ({
+        id: c.case_id,
+        events: c.events
+          .map((e) => {
+            counts.set(e.activity, (counts.get(e.activity) ?? 0) + 1);
+            return { t: Date.parse(e.start), activity: e.activity };
+          })
+          .filter((e) => !Number.isNaN(e.t))
+          .sort((a, b) => a.t - b.t),
+      }))
+      .filter((c) => c.events.length > 0);
+    return { cases, palette: activityPalette(counts) };
+  }, [data]);
 
-  // Build a shared timeline [minStart, maxEnd] across all cases.
-  const starts = data.cases.map((c) => new Date(c.start).getTime());
-  const ends = data.cases.map((c) => new Date(c.end).getTime());
-  const minStart = Math.min(...starts);
-  const maxEnd = Math.max(...ends);
-  const span = Math.max(maxEnd - minStart, 1);
-
-  // Stable colour per activity so the same label keeps its colour.
-  const palette = ['#06b6d4', '#f59e0b', '#8b5cf6', '#10b981', '#ef4444', '#3b82f6', '#ec4899', '#84cc16'];
-  const colourMap = new Map<string, string>();
-  const colour = (act: string) => {
-    if (!colourMap.has(act)) {
-      colourMap.set(act, palette[colourMap.size % palette.length]);
-    }
-    return colourMap.get(act)!;
-  };
+  if (loading) return <p className="text-[12px] text-fg-muted">Loading case timelines…</p>;
+  if (failed) return <p className="text-[12px] text-fg-muted">Case timelines could not be loaded.</p>;
+  if (!model || model.cases.length === 0) return null;
 
   return (
-    <div className="card p-5">
-      <div className="mb-2 flex items-center gap-2">
-        <Timer size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">
-          Case Gantt ({data.cases.length} of {data.total})
-        </h3>
+    <VizCard labelledBy="case-gantt-h" className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-divider px-5 py-4">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 id="case-gantt-h" className="m-0 text-[15px] font-semibold text-fg">
+            Case timelines
+          </h3>
+          <span className="text-[12px] text-fg-muted">
+            The first <span className="font-mono">{model.cases.length}</span> of{' '}
+            <span className="font-mono">{data!.total.toLocaleString('en-US')}</span> cases. Gaps between marks are waiting
+            time.{' '}
+            <Link to={`/dotted-chart/${eventLogId}`} className="text-fg underline-offset-2 hover:text-accent-strong hover:underline">
+              All timelines →
+            </Link>
+          </span>
+        </div>
+        <SegmentedControl
+          label="Line up by"
+          variant="muted"
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'relative', label: 'Time since arrival' },
+            { value: 'calendar', label: 'Calendar date' },
+          ]}
+        />
       </div>
-      <p className="text-[11px] text-fg-muted">
-        One lane per case. Each block is an activity; gaps are waiting time.
-      </p>
       <div
-        className="mt-4 max-h-[480px] overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="max-h-[520px] overflow-auto px-5 pb-3 pt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         tabIndex={0}
         role="region"
-        aria-label="Case timeline"
+        aria-label="Case timelines"
       >
-        <div className="space-y-0.5">
-          {data.cases.map((c) => {
-            const caseStart = new Date(c.start).getTime();
-            const caseEnd = new Date(c.end).getTime();
-            const left = ((caseStart - minStart) / span) * 100;
-            const width = Math.max(0.5, ((caseEnd - caseStart) / span) * 100);
-            return (
-              <div
-                key={c.case_id}
-                className="flex items-center gap-2 text-[10px]"
-                title={c.case_id}
-              >
-                <span className="w-32 shrink-0 truncate text-fg-muted">{c.case_id}</span>
-                <div className="relative h-3 flex-1 rounded bg-surface-1">
-                  <div
-                    className="absolute inset-y-0"
-                    style={{ left: `${left}%`, width: `${width}%` }}
-                  >
-                    <div className="flex h-full w-full">
-                      {c.events.map((e, i) => {
-                        const eStart = new Date(e.start).getTime();
-                        const eEnd = new Date(e.end).getTime();
-                        const eWidth = Math.max(1, ((eEnd - eStart) / (caseEnd - caseStart)) * 100);
-                        return (
-                          <div
-                            key={i}
-                            className="h-full"
-                            style={{
-                              width: `${eWidth}%`,
-                              backgroundColor: colour(e.activity),
-                              opacity: 0.85,
-                            }}
-                            title={`${e.activity}\n${e.start} → ${e.end}`}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <CaseTimelineRows cases={model.cases} mode={mode} colorFor={model.palette.colorFor} minWidth={720} />
       </div>
-    </div>
+      <TimelineLegend
+        items={model.palette.legend}
+        others={model.palette.others}
+        note={mode === 'relative' ? 'Time axis is logarithmic.' : 'Linear calendar time.'}
+      />
+    </VizCard>
   );
 }
