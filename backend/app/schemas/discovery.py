@@ -136,10 +136,16 @@ class ProcessNode(BaseModel):
     label: str = Field(..., description="Activity label")
     frequency: int = Field(..., description="Number of occurrences")
     avg_duration: float | None = Field(
-        default=None, description="Average duration in seconds"
+        default=None,
+        description=(
+            "Average seconds from the previous event in the same case to this activity "
+            "(the wait for the step plus the work on it, as on the Bottlenecks page). "
+            "Null for an activity that only starts cases."
+        ),
     )
     median_duration: float | None = Field(
-        default=None, description="Median duration in seconds"
+        default=None,
+        description="Median seconds from the previous event in the same case to this activity",
     )
     is_start: bool = Field(default=False, description="Whether this is a start activity")
     is_end: bool = Field(default=False, description="Whether this is an end activity")

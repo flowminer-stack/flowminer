@@ -220,6 +220,11 @@ def _concurrent_transitions(net, initial_marking, block_structured: bool) -> tup
 class DiscoveryService:
 
     def _compute_activity_durations(self, df: pd.DataFrame) -> dict:
+        """Per activity, the avg and median seconds from the previous event in
+        the same case to the activity: the same measure as the Bottlenecks
+        page (A-202). With one timestamp per event that is the wait for the
+        step plus the work on it. An activity that only ever starts a case
+        has no entry, so its map node shows no time."""
         if df.empty or TIMESTAMP_COL not in df.columns:
             return {}
 
@@ -230,10 +235,11 @@ class DiscoveryService:
 
         result = defaultdict(list)
 
+        # Multi-column sort_values is a stable lexsort: tied events keep file order.
         sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
-        sorted_df["_next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
+        sorted_df["_prev_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(1)
         sorted_df["_duration"] = (
-            sorted_df["_next_ts"] - sorted_df[TIMESTAMP_COL]
+            sorted_df[TIMESTAMP_COL] - sorted_df["_prev_ts"]
         ).dt.total_seconds()
 
         valid = sorted_df.dropna(subset=["_duration"])

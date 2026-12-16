@@ -6,10 +6,9 @@ module, where the parity tests skip and the planted-answer tests check the
 Python path, and once with the wheel built by maturin, where the parity tests
 run every engine function on both paths over every planted log.
 
-Known differences are strict xfails with the finding id. Each one is a bug on
-the Python side, in a file another fix owns; the reason says what is wrong.
-When that side is fixed, the xfail turns into an XPASS and fails the run, so
-whoever fixes it removes the entry from ``KNOWN``.
+A known difference would be a strict xfail with the finding id, listed in
+``KNOWN``. There are none: wave 2 settled every difference on the planted
+logs, and on sepsis (run ``python -m tests.audit.analytics_parity --sepsis``).
 """
 
 from __future__ import annotations
@@ -28,35 +27,14 @@ from tests.audit.ground_truth import synthetic as syn
 requires_rust = pytest.mark.skipif(
     not RUST_AVAILABLE, reason="flowminer_accel is not installed (pip install it with maturin)",
 )
-on_python_path = not RUST_AVAILABLE
 
 
 # ─── Parity over the planted logs ────────────────────────────────────────────
 
-KNOWN: dict[tuple[str, str], str] = {
-    ("batches", "running_example"):
-        "A-013: pm4py.discover_batches walks its intervals in heap order and merges Sara's "
-        "two 'decide' events 2 h apart; the merge distance is 15 min",
-    ("insights", "running_example"):
-        "A-013: insights read the batches, so the Python path reports the same false batch",
-    ("edge stats", "duplicate_timestamps"):
-        "A-211: the pandas fallback re-sorts each case by timestamp alone and scrambles "
-        "tied events, so it finds the A->B edge in 5 of 6 cases",
-    ("sna subcontracting", "running_example"):
-        "A-010: pm4py's subcontracting counts only the first A-B-A run per resource and "
-        "misses Mike-Sara-Mike in case 6",
-    ("sna subcontracting", "rework"):
-        "A-010: pm4py's subcontracting counts only the first A-B-A run per resource",
-    ("sna subcontracting", "drift"):
-        "A-010: pm4py's subcontracting counts only the first A-B-A run per resource",
-    ("sna subcontracting", "cost"):
-        "A-010: pm4py's subcontracting counts only the first A-B-A run per resource",
-    ("sna subcontracting", "non_ascii"):
-        "A-010: pm4py's subcontracting counts only the first A-B-A run per resource",
-    ("conformance token replay", "non_ascii"):
-        "A-015: pm4py's ETC precision joins prefixes with commas and splits "
-        "'Genehmigung, final' into two activities",
-}
+# (function, log) -> "A-NNN: why the two paths differ". Empty: since wave 2B
+# every pair agrees. Add an entry only for a real difference whose fix is
+# pending, with the finding id and which side is wrong.
+KNOWN: dict[tuple[str, str], str] = {}
 
 
 def _pairs():
@@ -145,6 +123,16 @@ def test_a013_batches_only_merge_events_within_the_merge_distance():
     assert batches[0]["batch_type"] == "Concurrent batching"
 
 
+def test_self_loops_stay_inside_a_case():
+    """c1 ends with X and c2 starts with X: no case repeats X back to back.
+    The Rust path counted that as an X self-loop across the two cases."""
+    df = _frame([("c1", "A", 0, "r"), ("c1", "X", 60, "r"),
+                 ("c2", "X", 120, "r"), ("c2", "B", 180, "r"),
+                 ("c3", "B", 0, "r"), ("c3", "B", 60, "r")])
+    body = _engine().get_rework(df)
+    assert body["self_loops"] == [{"activity": "B", "count": 1}]
+
+
 def test_a014_case_overlap_counts_touching_cases_like_pm4py():
     """c1 ends when c2 starts, c3 has a single event inside c2, c4 stands
     alone. pm4py counts touching and zero-length cases, the case included."""
@@ -165,17 +153,37 @@ def test_a014_case_overlap_counts_touching_cases_like_pm4py():
     assert body["max_overlap"] == 2
 
 
-def test_a010_working_together_matches_pm4py(tmp_path):
+def test_a010_working_together_is_a_share_of_cases(tmp_path):
+    """A cell is the share of cases in which both resources worked. pm4py
+    divides the shared-case count by the number of events instead (5/42 for
+    Ellen and Mike), a unit nobody reads correctly."""
     df = par.LOGS["running_example"](tmp_path)
     body = _engine().get_sna(df, network_type="working_together")
-    ref = pm4py.discover_working_together_network(
-        df, resource_key="org:resource", timestamp_key="time:timestamp",
-        case_id_key="case:concept:name").connections
     got = {(body["resources"][i], body["resources"][j]): v
            for i, row in enumerate(body["matrix"]) for j, v in enumerate(row) if v}
-    assert got == pytest.approx(ref)
-    # Ellen and Mike share 5 of the 6 cases; pm4py divides by the 42 events.
-    assert got[("Ellen", "Mike")] == pytest.approx(5 / 42)
+    per_case = df.groupby("case:concept:name")["org:resource"].agg(set)
+    n_cases = len(per_case)
+    expected = {}
+    for res in per_case:
+        for a in res:
+            for b in res:
+                if a != b:
+                    expected[(a, b)] = expected.get((a, b), 0) + 1 / n_cases
+    assert got == pytest.approx(expected)
+    # Ellen and Mike share 5 of the 6 cases.
+    assert got[("Ellen", "Mike")] == pytest.approx(5 / 6)
+
+
+def test_a010_subcontracting_counts_every_run(tmp_path):
+    """Case 6 runs Mike, Ellen, Mike, Sara, Mike: two runs, out of 6 cases.
+    A resource that works three steps in a row subcontracts to nobody."""
+    df = par.LOGS["running_example"](tmp_path)
+    body = _engine().get_sna(df, network_type="subcontracting")
+    got = {(body["resources"][i], body["resources"][j]): v
+           for i, row in enumerate(body["matrix"]) for j, v in enumerate(row) if v}
+    assert got == pytest.approx({("Mike", "Ellen"): 1 / 6, ("Mike", "Sara"): 1 / 6})
+    rework = _engine().get_sna(par.LOGS["rework"](tmp_path), network_type="subcontracting")
+    assert rework["matrix"] == [] or not any(v for row in rework["matrix"] for v in row)
 
 
 def _reference_net(df):
@@ -204,10 +212,10 @@ def test_a015_token_replay_scores_match_pm4py(tmp_path, log):
     assert body["generalization"] == pytest.approx(pm4py.generalization_tbr(df, net, im, fm, **keys))
 
 
-@pytest.mark.xfail(on_python_path, strict=True, reason=KNOWN[("conformance token replay", "non_ascii")])
 def test_a015_precision_with_a_comma_in_an_activity_name(tmp_path):
     """One variant, replayed on the model mined from it: every enabled
-    activity is the one that follows, so ETC precision is 1."""
+    activity is the one that follows, so ETC precision is 1. pm4py, the old
+    Python fallback, split "Genehmigung, final" at the comma and gave 0.667."""
     from app.services.conformance import ConformanceService
 
     df = par.LOGS["non_ascii"](tmp_path)

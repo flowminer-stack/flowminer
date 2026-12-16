@@ -169,8 +169,9 @@ export function getCyStyles(isDark: boolean): any[] {
       },
     },
     {
-      // Disco-style "highlight slow activities" paint — applied to
-      // any node whose avg_duration exceeds the visible-node median
+      // Disco-style "highlight slow activities" paint — applied to any
+      // node whose avg_duration (time from the previous step) exceeds the
+      // visible-node median
       // when the user toggles the highlight-slow mode on.
       selector: 'node.slow',
       style: {
@@ -351,8 +352,8 @@ function getFilteredElements(
     (annotations || []).filter((a) => a.activity_name).map((a) => a.activity_name),
   );
 
-  // Median dwell time across visible nodes — drives the highlight-slow
-  // mode (Disco). Cheap to compute once up front.
+  // Median time-from-previous-step across visible nodes — drives the
+  // highlight-slow mode (Disco). Cheap to compute once up front.
   const dwellMedian = (() => {
     const ds = visibleNodes
       .map((n) => n.avg_duration ?? 0)
@@ -1086,7 +1087,9 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
             </span>
             {hover.node.avg_duration != null && (
               <>
-                <span>Avg dwell</span>
+                <span title="Average time from the previous event in the same case to this activity: the wait for the step plus the work on it">
+                  Avg time from previous step
+                </span>
                 <span className="tabular-nums text-fg-secondary">
                   {formatDuration(hover.node.avg_duration)}
                 </span>
@@ -1094,7 +1097,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
             )}
             {hover.node.median_duration != null && (
               <>
-                <span>Median</span>
+                <span>Median from previous step</span>
                 <span className="tabular-nums text-fg-secondary">
                   {formatDuration(hover.node.median_duration)}
                 </span>

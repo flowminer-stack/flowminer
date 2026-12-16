@@ -493,6 +493,7 @@ export default function ProcessCityCanvas({
             <button
               key={m}
               onClick={() => setMetric(m)}
+              title={m === 'duration' ? 'Average time from the previous step in the case to the activity' : 'Number of events'}
               className={`px-3 py-1.5 text-[12px] font-medium capitalize transition-colors ${
                 metric === m ? 'bg-accent/10 text-accent' : 'text-fg-muted hover:bg-tint'
               }`}
@@ -526,7 +527,7 @@ export default function ProcessCityCanvas({
             <div className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 text-white/80">
               <span>Runs</span>
               <span className="tabular-nums">{formatNumber(hover.node.frequency)}</span>
-              <span>Avg time</span>
+              <span>Avg time from previous step</span>
               <span className="tabular-nums">{hover.node.avg_duration == null ? '—' : formatDuration(hover.node.avg_duration)}</span>
             </div>
           </div>
@@ -563,7 +564,7 @@ export default function ProcessCityCanvas({
                 <div className="tabular-nums text-sm font-semibold">{formatNumber(selected.node.frequency)}</div>
               </div>
               <div className="rounded-lg border border-white/5 bg-white/5 px-2.5 py-1.5">
-                <div className="text-[10px] text-white/60">Avg time</div>
+                <div className="text-[10px] text-white/60">Avg time from previous step</div>
                 <div className="tabular-nums text-sm font-semibold">
                   {selected.node.avg_duration == null ? '—' : formatDuration(selected.node.avg_duration)}
                 </div>
