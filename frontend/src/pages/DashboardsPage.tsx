@@ -1,24 +1,25 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Calendar, Globe2, LayoutDashboard, Plus, Share2, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Globe2, LayoutDashboard, Link2, Plus, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { dashboards as dashboardsApi } from '@/api/client';
 import { dashboardData } from '@/api/dashboardData';
 import type { Dashboard } from '@/types';
 import type { DashboardTemplate } from '@/types/dashboardData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import PageHeader from '@/components/common/PageHeader';
-import TemplateGallery from '@/components/Dashboard/TemplateGallery';
+import TemplateGallery, { LayoutThumb } from '@/components/Dashboard/TemplateGallery';
 import CreateDashboardDialog from '@/components/Dashboard/CreateDashboardDialog';
-import { useCanWrite, useUIStore, useProjectsStore } from '@/store';
+import { useUIStore, useProjectsStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { Page, PageHeader, Button, Pill, EmptyState } from '@/components/ui';
 
 export default function DashboardsPage() {
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
   const { projects, fetchProjects, currentProject } = useProjectsStore();
-  // Viewers open dashboards but can't create or delete them.
-  const canWrite = useCanWrite();
+  // Viewers and demo visitors open dashboards but can't create or delete them.
+  const lock = useWriteLock();
 
   const [dashboardList, setDashboardList] = useState<Dashboard[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,7 +36,7 @@ export default function DashboardsPage() {
     dashboardData
       .listTemplates()
       .then(setTemplates)
-      .catch(() => setTemplatesError('Templates could not be loaded. You can still start blank.'))
+      .catch(() => setTemplatesError("Templates didn't load. You can still start blank."))
       .finally(() => setTemplatesLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchProjects]);
@@ -43,19 +44,19 @@ export default function DashboardsPage() {
   const loadDashboards = async () => {
     setLoading(true);
     try {
-      const list = await dashboardsApi.list();
-      setDashboardList(list);
+      setDashboardList(await dashboardsApi.list());
     } catch {
-      addNotification({ type: 'error', title: 'Failed to load dashboards' });
+      addNotification({ type: 'error', title: "Couldn't load dashboards" });
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async (id: string, name: string) => {
+    if (lock) return;
     const ok = await confirmDialog({
-      title: `Delete dashboard "${name}"?`,
-      message: 'All widgets and shared links for this dashboard will be permanently removed.',
+      title: `Delete "${name}"?`,
+      message: 'Its widgets and any share link go with it. This cannot be undone.',
       confirmLabel: 'Delete dashboard',
       danger: true,
     });
@@ -65,7 +66,7 @@ export default function DashboardsPage() {
       setDashboardList((prev) => prev.filter((d) => d.id !== id));
       addNotification({ type: 'success', title: 'Dashboard deleted' });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to delete dashboard' });
+      addNotification({ type: 'error', title: "Couldn't delete the dashboard" });
     }
   };
 
@@ -74,104 +75,130 @@ export default function DashboardsPage() {
   }
 
   const projectName = (id: string | null) => (id ? projects.find((p) => p.id === id)?.name : null);
+  const pick = (t: DashboardTemplate | null | 'picker') => {
+    if (!lock) setCreateWith(t);
+  };
+
+  const gallery = (
+    <TemplateGallery
+      templates={templates}
+      loading={templatesLoading}
+      error={templatesError}
+      onPick={pick}
+      disabledReason={lock}
+    />
+  );
 
   return (
-    <div>
+    <Page width="default" gap="lg">
       <PageHeader
         title="Dashboards"
-        icon={LayoutDashboard}
-        description="KPIs, trends and tables that stay live, filter together and drill into the process"
+        subtitle={
+          dashboardList.length > 0 ? (
+            <>
+              <span className="font-mono">{dashboardList.length}</span> dashboard{dashboardList.length === 1 ? '' : 's'}.
+              Widgets stay live, filter together and open the process behind each number.
+            </>
+          ) : (
+            'Widgets stay live, filter together and open the process behind each number.'
+          )
+        }
         actions={
-          canWrite && dashboardList.length > 0 ? (
-            <button onClick={() => setCreateWith('picker')} className="btn-primary">
-              <Plus size={18} />
-              New dashboard
-            </button>
-          ) : undefined
+          <Button
+            variant="primary"
+            size="lg"
+            icon={<Plus size={15} />}
+            onClick={() => pick('picker')}
+            disabled={!!lock}
+            title={lock ?? undefined}
+          >
+            New dashboard
+          </Button>
         }
       />
 
-      {dashboardList.length === 0 && !canWrite ? (
-        <p className="mt-8 text-center text-[12px] text-fg-muted">
-          No dashboards have been shared with you yet.
-        </p>
-      ) : dashboardList.length === 0 ? (
-        <section className="mt-6">
-          <h2 className="text-[14px] font-semibold text-fg">Start from a template</h2>
-          <p className="mb-4 mt-0.5 text-[12px] text-fg-muted">
-            Each template fills a dashboard with widgets for one event log. You pick the log next, and can change
-            any widget afterwards.
-          </p>
-          <TemplateGallery
-            templates={templates}
-            loading={templatesLoading}
-            error={templatesError}
-            onPick={(t) => setCreateWith(t)}
+      {dashboardList.length === 0 ? (
+        <>
+          <EmptyState
+            icon={LayoutDashboard}
+            title="No dashboards yet"
+            description="A dashboard pins the numbers you check every week, such as median cycle time, cases over SLA and the slowest step, for one log or across projects. Start from a template below and change any widget after."
           />
-        </section>
-      ) : (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {dashboardList.map((dashboard) => (
-            <div
-              key={dashboard.id}
-              role="link"
-              tabIndex={0}
-              className="group card cursor-pointer p-5 transition-all hover:border-line-strong hover:bg-surface-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
-              onClick={() => navigate(`/dashboards/${dashboard.id}`)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') navigate(`/dashboards/${dashboard.id}`);
-              }}
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent/10">
-                  <LayoutDashboard size={20} className="text-accent" />
-                </div>
-                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                  {dashboard.is_shared && (
-                    <div className="rounded-md p-1 text-accent" title="Shared by link">
-                      <Share2 size={14} />
-                    </div>
-                  )}
-                  {canWrite && (
-                    <button
-                      onClick={() => handleDelete(dashboard.id, dashboard.name)}
-                      className="rounded-md p-1 text-fg-faint transition-colors hover:bg-tint hover:text-danger"
-                      aria-label="Delete dashboard"
-                      title="Delete dashboard"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <h3 className="mt-3 text-[13px] font-semibold text-fg">{dashboard.name}</h3>
-              {dashboard.description && (
-                <p className="mt-1 line-clamp-2 text-[12px] text-fg-muted">{dashboard.description}</p>
-              )}
-
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-fg-faint">
-                <span className="flex items-center gap-1">
-                  {dashboard.project_id == null ? (
-                    <>
-                      <Globe2 size={12} /> All projects
-                    </>
-                  ) : (
-                    projectName(dashboard.project_id) ?? 'Project'
-                  )}
-                </span>
-                <span className="flex items-center gap-1">
-                  <LayoutDashboard size={12} />
-                  {dashboard.widgets.length} {dashboard.widgets.length === 1 ? 'widget' : 'widgets'}
-                </span>
-                <span className="flex items-center gap-1">
-                  <Calendar size={12} />
-                  {format(new Date(dashboard.updated_at), 'MMM d, yyyy')}
-                </span>
-              </div>
+          <section aria-labelledby="tpl-h" className="flex flex-col gap-3">
+            <div>
+              <h2 id="tpl-h" className="m-0 text-[16px] font-semibold text-fg">
+                Start from a template
+              </h2>
+              <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
+                Each template fills a dashboard with widgets for one event log. You pick the log next.
+              </p>
             </div>
+            {gallery}
+          </section>
+        </>
+      ) : (
+        <ul className="m-0 grid list-none gap-3.5 p-0 sm:grid-cols-2 lg:grid-cols-3">
+          {dashboardList.map((d) => (
+            <li key={d.id} className="relative">
+              <article className="group flex h-full flex-col gap-3 rounded-xl border border-line bg-surface-2 p-3.5 transition-colors hover:border-line-strong">
+                {d.widgets.length > 0 ? (
+                  <LayoutThumb widgets={d.widgets} />
+                ) : (
+                  <div className="flex aspect-[12/4] items-center justify-center rounded-lg bg-surface-1 text-[12px] text-fg-muted">
+                    No widgets yet
+                  </div>
+                )}
+                <div className="flex min-w-0 flex-col gap-1 px-0.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="m-0 min-w-0 truncate text-[15px] font-semibold text-fg">
+                      {/* The stretched link makes the whole card clickable. */}
+                      <Link
+                        to={`/dashboards/${d.id}`}
+                        className="after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none group-focus-within:underline"
+                      >
+                        {d.name}
+                      </Link>
+                    </h2>
+                    {d.is_shared && (
+                      <Pill tone="info" shape="tag" title="Anyone with the link can view it">
+                        <Link2 size={11} aria-hidden /> Shared
+                      </Pill>
+                    )}
+                  </div>
+                  {d.description && (
+                    <p className="m-0 line-clamp-2 text-[13px] leading-snug text-fg-secondary">{d.description}</p>
+                  )}
+                </div>
+                <div className="mt-auto flex items-center gap-3 px-0.5 text-[12px] text-fg-muted">
+                  <span className="flex min-w-0 items-center gap-1 truncate">
+                    {d.project_id == null ? (
+                      <>
+                        <Globe2 size={12} aria-hidden /> All projects
+                      </>
+                    ) : (
+                      projectName(d.project_id) ?? 'Project'
+                    )}
+                  </span>
+                  <span className="shrink-0 font-mono">
+                    {d.widgets.length} widget{d.widgets.length === 1 ? '' : 's'}
+                  </span>
+                  <span className="ml-auto shrink-0 font-mono">{format(new Date(d.updated_at), 'd MMM')}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
+                    icon={<Trash2 size={14} />}
+                    aria-label={`Delete ${d.name}`}
+                    title={lock ?? 'Delete dashboard'}
+                    disabled={!!lock}
+                    onClick={() => handleDelete(d.id, d.name)}
+                    className="relative z-10 -my-1 h-7 w-7"
+                  />
+                </div>
+              </article>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       <CreateDashboardDialog
@@ -183,12 +210,12 @@ export default function DashboardsPage() {
         templatesError={templatesError}
         projects={projects}
         defaultProjectId={currentProject?.id}
-        onCreated={(d) => {
+        onCreated={(created) => {
           setCreateWith(undefined);
           addNotification({ type: 'success', title: 'Dashboard created' });
-          navigate(`/dashboards/${d.id}`);
+          navigate(`/dashboards/${created.id}`);
         }}
       />
-    </div>
+    </Page>
   );
 }

@@ -23,7 +23,7 @@ const MAX_PROJECTS = 5;
 const MAX_CARDS = 6;
 
 /**
- * "Since your last visit" — Tableau-Pulse-style proactive digest. For the most
+ * "Since your last visit" digest. For the most
  * recent few projects, diffs cheap current metrics against the previous
  * snapshot (see utils/digestMetrics) and surfaces what moved, each linking to
  * the relevant analysis. Renders nothing on a first visit or when nothing
@@ -43,7 +43,7 @@ export default function WhatsChangedDigest() {
         .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
         .slice(0, MAX_PROJECTS);
 
-      // Each project is independent — fetch them concurrently, keep the order.
+      // Each project is independent, so fetch them concurrently, keep the order.
       const perProject = await Promise.all(
         recent.map(async (project): Promise<Delta[]> => {
           let primaryId: string;
@@ -90,7 +90,7 @@ export default function WhatsChangedDigest() {
                 logId: primaryId,
                 logName: primaryName,
                 icon: pct > 0 ? TrendingUp : TrendingDown,
-                label: `Avg cycle time ${pct > 0 ? 'up' : 'down'} ${Math.abs(Math.round(pct))}% (now ${formatDuration(stats.avg_case_duration)})`,
+                label: `Average cycle time ${pct > 0 ? 'up' : 'down'} ${Math.abs(Math.round(pct))}% (now ${formatDuration(stats.avg_case_duration)})`,
                 tone: pct > 0 ? 'bad' : 'good',
                 to: `/process/${primaryId}`,
               });
@@ -147,45 +147,50 @@ export default function WhatsChangedDigest() {
   };
 
   const toneClass = (tone: Delta['tone']) =>
-    tone === 'bad' ? 'text-danger' : tone === 'good' ? 'text-success' : 'text-accent';
+    tone === 'bad' ? 'text-accent-strong' : tone === 'good' ? 'text-success' : 'text-fg-secondary';
 
   return (
-    <div className="mb-6">
-      <div className="mb-2 flex items-center gap-1.5">
-        <History size={14} className="text-accent" />
-        <h2 className="text-[12px] font-bold uppercase tracking-widest text-fg-faint">
+    <section aria-labelledby="digest-h" className="rounded-xl border border-line bg-surface-2">
+      <div className="flex items-center gap-2 border-b border-line-divider px-4 py-3">
+        <History size={14} aria-hidden className="text-fg-muted" />
+        <h2 id="digest-h" className="m-0 text-[14px] font-semibold text-fg">
           Since your last visit
         </h2>
         <button
+          type="button"
           onClick={dismiss}
-          title="Dismiss — these reappear when the numbers move again"
-          className="ml-auto rounded p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
+          aria-label="Dismiss"
+          title="Dismiss. These come back when the numbers move again."
+          className="ml-auto rounded-md p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg"
         >
           <X size={13} />
         </button>
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="m-0 grid list-none grid-cols-1 p-0 sm:grid-cols-2 lg:grid-cols-3">
         {deltas.map((d) => {
           const Icon = d.icon;
           return (
-            <button
-              key={d.key}
-              onClick={() => navigate(d.to)}
-              className="group flex items-start gap-2.5 rounded-xl border border-line bg-surface-1 p-3 text-left transition-all hover:border-line-strong"
-            >
-              <Icon size={15} className={clsx('mt-0.5 shrink-0', toneClass(d.tone))} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[12px] font-semibold text-fg">{d.logName}</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">{d.label}</p>
-              </div>
-              <ArrowRight
-                size={12}
-                className="mt-0.5 shrink-0 text-fg-faint transition-transform group-hover:translate-x-0.5"
-              />
-            </button>
+            <li key={d.key} className="border-b border-line-divider last:border-b-0 sm:border-r">
+              <button
+                type="button"
+                onClick={() => navigate(d.to)}
+                className="group flex w-full items-start gap-2.5 px-4 py-3 text-left transition-colors hover:bg-row-hover"
+              >
+                <Icon size={15} aria-hidden className={clsx('mt-0.5 shrink-0', toneClass(d.tone))} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono text-[12px] text-fg-muted">{d.logName}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-fg">{d.label}</span>
+                </span>
+                <ArrowRight
+                  size={13}
+                  aria-hidden
+                  className="mt-0.5 shrink-0 text-fg-muted transition-transform group-hover:translate-x-0.5"
+                />
+              </button>
+            </li>
           );
         })}
-      </div>
-    </div>
+      </ul>
+    </section>
   );
 }

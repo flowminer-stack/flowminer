@@ -2,23 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import EmailNotSetUpNotice from '@/components/common/EmailNotSetUpNotice';
 import { useEmailConfigured } from '@/hooks/useEmailConfigured';
 import { Link, useParams } from 'react-router-dom';
-import {
-  Calendar,
-  Plus,
-  Trash2,
-  Send,
-  Pencil,
-  ToggleLeft,
-  ToggleRight,
-  Clock,
-  Mail,
-  FileText,
-  Hash,
-  X,
-  ChevronDown,
-  LayoutDashboard,
-} from 'lucide-react';
-import { format } from 'date-fns';
+import { Calendar, Plus, Trash2, Send, Pencil, Power, PowerOff, Mail, X, ChevronDown } from 'lucide-react';
 import clsx from 'clsx';
 import { scheduledReports as reportsApi } from '@/api/scheduledReports';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
@@ -27,7 +11,10 @@ import type { ScheduledReport, ReportFrequency, ReportFormat } from '@/types/sch
 import type { Dashboard, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import PageHeader from '@/components/common/PageHeader';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard } from '@/components/ui';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
+import { useWriteLock } from '@/store/authStore';
+import { formatRelativeTime } from '@/utils/format';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import { useUIStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
@@ -49,7 +36,7 @@ const SECTION_OPTIONS: { value: string; label: string }[] = [
   { value: 'summary', label: 'Summary' },
   { value: 'bottlenecks', label: 'Bottlenecks' },
   { value: 'variants', label: 'Variants' },
-  { value: 'insights', label: 'AI Insights' },
+  { value: 'insights', label: 'AI notes' },
 ];
 
 // ─── Email tag input ─────────────────────────────────────────────────────────
@@ -91,7 +78,7 @@ function EmailTagInput({
       {value.map((email) => (
         <span
           key={email}
-          className="flex items-center gap-1 rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent"
+          className="flex items-center gap-1 rounded-md bg-tint px-2 py-0.5 text-[12px] font-medium text-fg-secondary"
         >
           {email}
           <button
@@ -100,7 +87,8 @@ function EmailTagInput({
               e.stopPropagation();
               onChange(value.filter((v) => v !== email));
             }}
-            className="text-accent/60 hover:text-accent"
+            aria-label={`Remove ${email}`}
+            className="text-fg-muted hover:text-fg"
           >
             <X size={10} />
           </button>
@@ -201,7 +189,7 @@ function ReportForm({
         </label>
         <input
           className="input w-full"
-          placeholder="e.g. Weekly process health report"
+          placeholder="e.g. Weekly process health"
           value={form.name}
           onChange={(e) => set('name', e.target.value)}
           autoFocus
@@ -318,7 +306,7 @@ function ReportForm({
                 className={clsx(
                   'flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-[12px] font-medium transition-colors',
                   checked
-                    ? 'border-accent/40 bg-accent/8 text-accent'
+                    ? 'border-line-strong bg-surface-2 text-fg'
                     : 'border-line bg-surface-1 text-fg-muted hover:border-line-strong hover:text-fg',
                 )}
               >
@@ -326,7 +314,7 @@ function ReportForm({
                   className={clsx(
                     'flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[9px] font-bold',
                     checked
-                      ? 'border-accent bg-accent text-white'
+                      ? 'border-ink bg-ink text-ink-fg'
                       : 'border-line bg-transparent',
                   )}
                 >
@@ -343,20 +331,13 @@ function ReportForm({
       </div>
       )}
 
-      {/* Footer buttons */}
-      <div className="flex justify-end gap-2 border-t border-line/60 pt-4">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="btn-secondary"
-          disabled={saving}
-        >
+      <div className="flex justify-end gap-2 border-t border-line-divider pt-4">
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>
           Cancel
-        </button>
-        <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? <LoadingSpinner size="sm" /> : null}
+        </Button>
+        <Button type="submit" variant="primary" disabled={saving}>
           {saving ? 'Saving…' : 'Save report'}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -367,6 +348,9 @@ function ReportForm({
 export default function ScheduledReportsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const addNotification = useUIStore((s) => s.addNotification);
+  const project = useActiveContextStore((s) => s.project);
+  const lock = useWriteLock();
+  const lockTitle = lock ?? undefined;
 
   const [reports, setReports] = useState<ScheduledReport[]>([]);
   const [eventLogs, setEventLogs] = useState<EventLog[]>([]);
@@ -466,6 +450,7 @@ export default function ScheduledReportsPage() {
   };
 
   const handleDelete = async (report: ScheduledReport) => {
+    if (lock) return;
     const ok = await confirmDialog({
       title: `Delete "${report.name}"?`,
       message: 'This scheduled report and all its delivery history will be permanently removed.',
@@ -486,6 +471,7 @@ export default function ScheduledReportsPage() {
   };
 
   const handleToggleActive = async (report: ScheduledReport) => {
+    if (lock) return;
     setTogglingId(report.id);
     try {
       const updated = await reportsApi.update(report.id, {
@@ -506,6 +492,7 @@ export default function ScheduledReportsPage() {
   };
 
   const handleSendNow = async (report: ScheduledReport) => {
+    if (lock) return;
     setSendingId(report.id);
     try {
       await reportsApi.sendNow(report.id);
@@ -526,286 +513,223 @@ export default function ScheduledReportsPage() {
   const activeCount = reports.filter((r) => r.is_active).length;
   const totalSends = reports.reduce((sum, r) => sum + r.send_count, 0);
 
+  const lastSent = reports
+    .map((r) => r.last_sent_at)
+    .filter((t): t is string => !!t)
+    .sort()
+    .at(-1);
+
   const logName = (id: string | null) =>
     id ? eventLogs.find((l) => l.id === id)?.name ?? id.slice(0, 8) + '…' : 'No event log';
   const dashboardName = (id: string) =>
-    dashboardList.find((d) => d.id === id)?.name ?? 'Dashboard';
+    dashboardList.find((d) => d.id === id)?.name ?? null;
 
   // ─── Render ─────────────────────────────────────────────────────────────
 
-  if (loading) {
-    return <LoadingSpinner size="lg" text="Loading scheduled reports…" fullPage />;
-  }
+  const breadcrumb = [
+    { label: 'Projects', to: '/projects' },
+    ...(projectId ? [{ label: project?.id === projectId ? project.name : 'Project', to: `/projects/${projectId}` }] : []),
+  ];
 
-  if (error) {
+  const header = (
+    <PageHeader
+      breadcrumb={breadcrumb}
+      title="Scheduled reports"
+      subtitle="Process reports that FlowMiner emails to your team on a schedule."
+      actions={
+        <Button
+          variant="primary"
+          size="lg"
+          icon={<Plus size={15} />}
+          onClick={() => !lock && setShowCreate(true)}
+          disabled={!!lock || !projectId}
+          title={lockTitle}
+        >
+          New report
+        </Button>
+      }
+    />
+  );
+
+  if (loading) {
     return (
-      <div>
-        <PageHeader
-          title="Scheduled reports"
-          icon={Calendar}
-          description="Automatically email process reports to your team"
-        />
-        <div className="mt-8 rounded-xl border border-danger/30 bg-danger/5 p-8 text-center">
-          <p className="text-[13px] font-semibold text-danger">{error}</p>
-          <button className="btn-secondary mt-4" onClick={load}>
-            Retry
-          </button>
-        </div>
-      </div>
+      <Page width="default" gap="lg">
+        {header}
+        <LoadingSpinner size="lg" text="Loading scheduled reports…" />
+      </Page>
     );
   }
 
   return (
-    <div>
-      <PageHeader
-        title="Scheduled reports"
-        icon={Calendar}
-        description="Automatically email process-health reports to your team on a recurring schedule"
-        actions={
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            <Plus size={16} />
-            New Report
-          </button>
-        }
-      />
-      {projectId && <ProjectSubnav projectId={projectId} active="reports" />}
+    <Page width="default" gap="lg">
+      {header}
+      {projectId && <ProjectSubnav projectId={projectId} active="reports" className="" />}
 
-      {emailConfigured === false && <EmailNotSetUpNotice className="mt-4" />}
-
-      {/* Stats row */}
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-accent/10 p-2">
-              <Calendar size={18} className="text-accent" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">{reports.length}</p>
-              <p className="text-[12px] text-fg-muted">Total reports</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-success/10 p-2">
-              <ToggleRight size={18} className="text-success" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">{activeCount}</p>
-              <p className="text-[12px] text-fg-muted">Active</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-tint p-2">
-              <Send size={18} className="text-fg-muted" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">{totalSends}</p>
-              <p className="text-[12px] text-fg-muted">Total sends</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Empty state */}
-      {reports.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-dashed border-line p-14 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-surface-3 text-fg-faint">
-            <Calendar size={22} />
-          </div>
-          <p className="mt-3 text-[14px] font-semibold text-fg">No reports scheduled</p>
-          <p className="mx-auto mt-1.5 max-w-sm text-[12px] text-fg-muted leading-relaxed">
-            Create a scheduled report to automatically email process summaries, bottlenecks,
-            and variant analysis to your team.
-          </p>
-          <button className="btn-primary mt-5" onClick={() => setShowCreate(true)}>
-            <Plus size={15} />
-            Create first report
-          </button>
-        </div>
+      {error ? (
+        <EmptyState
+          title="Could not load the reports"
+          description={error}
+          action={
+            <Button variant="secondary" onClick={load}>
+              Try again
+            </Button>
+          }
+        />
       ) : (
-        <div className="mt-6 space-y-3">
-          {reports.map((report) => (
-            <div
-              key={report.id}
-              className={clsx(
-                'card p-5 transition-all',
-                !report.is_active && 'opacity-60',
-              )}
-            >
-              <div className="flex items-start gap-4">
-                {/* Icon */}
-                <div
-                  className={clsx(
-                    'mt-0.5 shrink-0 rounded-lg p-2',
-                    report.is_active ? 'bg-accent/10' : 'bg-tint',
-                  )}
-                >
-                  <FileText
-                    size={18}
-                    className={report.is_active ? 'text-accent' : 'text-fg-faint'}
-                  />
-                </div>
+        <>
+          {emailConfigured === false && reports.length > 0 && <EmailNotSetUpNotice />}
 
-                {/* Main content */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[13px] font-semibold text-fg">{report.name}</h3>
-                    <span
-                      className={clsx(
-                        'badge',
-                        !report.is_active ? 'badge-slate' : emailConfigured === false ? 'badge-amber' : 'badge-emerald',
-                      )}
-                    >
-                      {!report.is_active ? 'Paused' : emailConfigured === false ? 'Active, not sending' : 'Active'}
-                    </span>
-                    <span className="badge badge-slate">
-                      {FREQUENCY_LABELS[report.frequency as ReportFrequency] ?? report.frequency}
-                    </span>
-                    <span className="badge badge-slate">
-                      {FORMAT_LABELS[report.report_format as ReportFormat] ?? report.report_format}
-                    </span>
-                  </div>
-
-                  {/* Meta row */}
-                  <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-fg-faint">
-                    {report.dashboard_id ? (
-                      <Link
-                        to={`/dashboards/${report.dashboard_id}`}
-                        className="flex items-center gap-1 transition-colors hover:text-accent"
-                      >
-                        <LayoutDashboard size={11} />
-                        Dashboard: {dashboardName(report.dashboard_id)}
-                      </Link>
-                    ) : (
-                      <span className="flex items-center gap-1">
-                        <FileText size={11} />
-                        {logName(report.event_log_id)}
-                      </span>
-                    )}
-                    <span className="flex items-center gap-1">
-                      <Mail size={11} />
-                      {report.email_recipients.length === 0
-                        ? 'No recipients'
-                        : report.email_recipients.length === 1
-                        ? report.email_recipients[0]
-                        : `${report.email_recipients[0]} +${report.email_recipients.length - 1} more`}
-                    </span>
-                    {report.last_sent_at && (
-                      <span className="flex items-center gap-1">
-                        <Clock size={11} />
-                        Last sent{' '}
-                        {format(new Date(report.last_sent_at), 'MMM d, h:mm a')}
-                      </span>
-                    )}
-                    <span className="flex items-center gap-1">
-                      <Hash size={11} />
-                      {report.send_count} send{report.send_count !== 1 ? 's' : ''}
-                    </span>
-                  </div>
-
-                  {/* Sections */}
-                  {report.include_sections.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {report.include_sections.map((s) => (
-                        <span
-                          key={s}
-                          className="rounded-md bg-surface-3 px-2 py-0.5 text-[10px] font-medium text-fg-muted"
-                        >
-                          {SECTION_OPTIONS.find((o) => o.value === s)?.label ?? s}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Actions */}
-                <div className="flex shrink-0 items-center gap-1">
-                  {/* Send now */}
-                  <button
-                    onClick={() => handleSendNow(report)}
-                    disabled={sendingId === report.id}
-                    className="btn-ghost p-1.5"
-                    title="Send now"
-                  >
-                    {sendingId === report.id ? (
-                      <LoadingSpinner size="sm" />
-                    ) : (
-                      <Send size={14} />
-                    )}
-                  </button>
-
-                  {/* Edit */}
-                  <button
-                    onClick={() => setEditTarget(report)}
-                    className="btn-ghost p-1.5"
-                    title="Edit"
-                  >
-                    <Pencil size={14} />
-                  </button>
-
-                  {/* Toggle active */}
-                  <button
-                    onClick={() => handleToggleActive(report)}
-                    disabled={togglingId === report.id}
-                    className="btn-ghost p-1.5"
-                    title={report.is_active ? 'Pause report' : 'Enable report'}
-                  >
-                    {togglingId === report.id ? (
-                      <LoadingSpinner size="sm" />
-                    ) : report.is_active ? (
-                      <ToggleRight size={16} className="text-success" />
-                    ) : (
-                      <ToggleLeft size={16} className="text-fg-faint" />
-                    )}
-                  </button>
-
-                  {/* Delete */}
-                  <button
-                    onClick={() => handleDelete(report)}
-                    disabled={deletingId === report.id}
-                    className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
-                    title="Delete report"
-                  >
-                    {deletingId === report.id ? (
-                      <LoadingSpinner size="sm" />
-                    ) : (
-                      <Trash2 size={14} />
-                    )}
-                  </button>
-                </div>
+          {reports.length === 0 ? (
+            <ReportsEmpty lock={lock} onCreate={() => !lock && setShowCreate(true)} />
+          ) : (
+            <>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+                <StatCard
+                  label="Reports"
+                  value={reports.length}
+                  unit={`${activeCount} on`}
+                  footnote={activeCount === reports.length ? 'All reports are on.' : `${reports.length - activeCount} paused.`}
+                />
+                <StatCard label="Emails sent" value={totalSends.toLocaleString('en-US')} footnote="Across every report in this project." />
+                <StatCard
+                  label="Last sent"
+                  value={<span className="text-[24px]">{lastSent ? formatRelativeTime(lastSent) : 'Not yet'}</span>}
+                  footnote="Each report goes out when its day, week or month comes round."
+                />
               </div>
-            </div>
-          ))}
-        </div>
+
+              <Card aria-labelledby="reports-h">
+                <CardHeader id="reports-h" title="Reports" subtitle={`${reports.length} in this project`} />
+                <ul className="m-0 list-none p-0">
+                  {reports.map((report) => {
+                    const notSending = report.is_active && emailConfigured === false;
+                    return (
+                      <li
+                        key={report.id}
+                        className="flex flex-wrap items-start justify-between gap-3 border-b border-line-divider px-5 py-4 last:border-b-0"
+                      >
+                        <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className={clsx('m-0 text-[14px] font-semibold', report.is_active ? 'text-fg' : 'text-fg-muted')}>
+                              {report.name}
+                            </h3>
+                            {!report.is_active ? (
+                              <Pill dot>Paused</Pill>
+                            ) : notSending ? (
+                              <Pill tone="warning" dot>
+                                On, email not set up
+                              </Pill>
+                            ) : (
+                              <Pill tone="success" dot>
+                                On
+                              </Pill>
+                            )}
+                          </div>
+                          <p className="m-0 text-[13px] text-fg-secondary">
+                            {FREQUENCY_LABELS[report.frequency as ReportFrequency] ?? report.frequency},{' '}
+                            {FORMAT_LABELS[report.report_format as ReportFormat] ?? report.report_format} email
+                            {report.dashboard_id ? (
+                              <>
+                                {' '}of {dashboardName(report.dashboard_id) ? 'the dashboard ' : 'a '}
+                                <Link
+                                  to={`/dashboards/${report.dashboard_id}`}
+                                  className="font-medium text-fg underline-offset-2 hover:text-accent-strong hover:underline"
+                                >
+                                  {dashboardName(report.dashboard_id) ?? 'dashboard'}
+                                </Link>
+                              </>
+                            ) : (
+                              <>
+                                {' '}about <span className="font-mono text-fg">{logName(report.event_log_id)}</span>
+                              </>
+                            )}
+                          </p>
+                          {!report.dashboard_id && report.include_sections.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {report.include_sections.map((s) => (
+                                <Pill key={s} shape="tag">
+                                  {SECTION_OPTIONS.find((o) => o.value === s)?.label ?? s}
+                                </Pill>
+                              ))}
+                            </div>
+                          )}
+                          <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-fg-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <Mail size={12} aria-hidden />
+                              {report.email_recipients.length === 0
+                                ? 'No recipients'
+                                : report.email_recipients.length === 1
+                                  ? report.email_recipients[0]
+                                  : `${report.email_recipients[0]} and ${report.email_recipients.length - 1} more`}
+                            </span>
+                            <span>
+                              sent <span className="font-mono">{report.send_count}</span>{' '}
+                              {report.send_count === 1 ? 'time' : 'times'}
+                            </span>
+                            <span>last sent {report.last_sent_at ? formatRelativeTime(report.last_sent_at) : 'never'}</span>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<Send size={13} />}
+                            onClick={() => handleSendNow(report)}
+                            disabled={!!lock || sendingId === report.id}
+                            title={lockTitle ?? 'Email this report now'}
+                          >
+                            {sendingId === report.id ? 'Sending…' : 'Send now'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            iconOnly
+                            aria-label={report.is_active ? `Pause ${report.name}` : `Switch on ${report.name}`}
+                            title={lockTitle ?? (report.is_active ? 'Pause report' : 'Switch report on')}
+                            icon={report.is_active ? <PowerOff size={14} /> : <Power size={14} />}
+                            onClick={() => handleToggleActive(report)}
+                            disabled={!!lock || togglingId === report.id}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            iconOnly
+                            aria-label={`Edit ${report.name}`}
+                            title={lockTitle ?? 'Edit report'}
+                            icon={<Pencil size={14} />}
+                            onClick={() => !lock && setEditTarget(report)}
+                            disabled={!!lock}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            iconOnly
+                            aria-label={`Delete ${report.name}`}
+                            title={lockTitle ?? 'Delete report'}
+                            icon={<Trash2 size={14} />}
+                            onClick={() => handleDelete(report)}
+                            disabled={!!lock || deletingId === report.id}
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Card>
+            </>
+          )}
+        </>
       )}
 
       {/* Create modal */}
-      <Modal
-        isOpen={showCreate}
-        onClose={() => setShowCreate(false)}
-        title="New scheduled report"
-        size="lg"
-      >
+      <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title="New scheduled report" size="lg">
         {showCreate && (
-          <ReportForm
-            eventLogs={eventLogs}
-            onSave={handleCreate}
-            onCancel={() => setShowCreate(false)}
-            saving={saving}
-          />
+          <ReportForm eventLogs={eventLogs} onSave={handleCreate} onCancel={() => setShowCreate(false)} saving={saving} />
         )}
       </Modal>
 
       {/* Edit modal */}
-      <Modal
-        isOpen={editTarget !== null}
-        onClose={() => setEditTarget(null)}
-        title="Edit scheduled report"
-        size="lg"
-      >
+      <Modal isOpen={editTarget !== null} onClose={() => setEditTarget(null)} title="Edit scheduled report" size="lg">
         {editTarget && (
           <ReportForm
             initial={{
@@ -824,6 +748,50 @@ export default function ScheduledReportsPage() {
           />
         )}
       </Modal>
-    </div>
+    </Page>
+  );
+}
+
+/** No reports yet: what a report contains, how often it goes out, and an example. */
+function ReportsEmpty({ lock, onCreate }: { lock: string | null; onCreate: () => void }) {
+  return (
+    <section
+      aria-labelledby="reports-empty-h"
+      className="flex flex-col gap-5 rounded-xl border border-dashed border-line-strong bg-surface-2 px-6 py-8"
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[10px] bg-tint text-fg-secondary">
+          <Calendar size={18} aria-hidden />
+        </div>
+        <h2 id="reports-empty-h" className="m-0 text-[16px] font-semibold text-fg">
+          No scheduled reports yet
+        </h2>
+        <p className="m-0 max-w-[620px] text-[13px] leading-relaxed text-fg-secondary">
+          A scheduled report emails a summary of one event log, or a whole dashboard, every day, week or month. People
+          who never open FlowMiner still see how the process is doing.
+        </p>
+      </div>
+      <div className="flex max-w-[620px] flex-col gap-2 rounded-lg border border-line bg-surface-1 px-4 py-3.5">
+        <span className="text-[12px] font-medium text-fg-muted">Example</span>
+        <span className="text-[14px] font-medium text-fg">Weekly process health</span>
+        <span className="text-[13px] text-fg-secondary">
+          Once a week to ops@company.com, with the summary, the slowest steps, the most common paths and AI notes on
+          what changed.
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {SECTION_OPTIONS.map((s) => (
+            <Pill key={s.value} shape="tag">
+              {s.label}
+            </Pill>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} disabled={!!lock} title={lock ?? undefined}>
+          New report
+        </Button>
+        {lock && <span className="text-[12px] text-fg-muted">{lock}</span>}
+      </div>
+    </section>
   );
 }

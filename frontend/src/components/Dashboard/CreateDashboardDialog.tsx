@@ -8,6 +8,7 @@ import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import type { Dashboard, Project } from '@/types';
 import type { DashboardTemplate, DataSourceLog } from '@/types/dashboardData';
 import TemplateGallery from './TemplateGallery';
+import { Button } from '@/components/ui';
 import { Field } from './WidgetConfigFields';
 import { errorMessage } from './runtime';
 import { rememberLog } from './logOptions';
@@ -213,31 +214,31 @@ export default function CreateDashboardDialog({
       footer={
         step === 'details' ? (
           <div className="flex w-full items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => setStep('pick')}
-              className="btn-ghost mr-auto shrink-0 whitespace-nowrap px-2 text-[13px]"
-            >
-              <ArrowLeft size={15} />
+            <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => setStep('pick')} className="mr-auto">
               Templates
-            </button>
+            </Button>
             {blocker && blocker !== noLogsMessage && (
               <p className="min-w-0 text-right text-[12px] text-fg-muted" role="status">
                 {blocker}
               </p>
             )}
-            <button type="button" onClick={onClose} className="btn-secondary shrink-0 whitespace-nowrap">
+            <Button variant="secondary" onClick={onClose}>
               Cancel
-            </button>
-            <button type="button" onClick={create} disabled={saving || !!blocker} className="btn-primary shrink-0 whitespace-nowrap">
+            </Button>
+            <Button variant="primary" onClick={create} disabled={saving || !!blocker}>
               {saving ? 'Creating…' : 'Create dashboard'}
-            </button>
+            </Button>
           </div>
         ) : undefined
       }
     >
       {step === 'pick' ? (
-        <TemplateGallery
+        <div className="flex flex-col gap-3">
+          <p className="m-0 text-[13px] text-fg-secondary">
+            Pick a starting point. A template fills the dashboard with widgets for one event log, and you can change any
+            of them after.
+          </p>
+          <TemplateGallery
           templates={templates}
           loading={templatesLoading}
           error={templatesError}
@@ -246,7 +247,8 @@ export default function CreateDashboardDialog({
             setTemplate(t);
             setStep('details');
           }}
-        />
+          />
+        </div>
       ) : (
         <div className="space-y-4">
           <Field label="Name" htmlFor="cd-name">
@@ -258,7 +260,7 @@ export default function CreateDashboardDialog({
                 setName(e.target.value);
                 setNameTouched(true);
               }}
-              placeholder="e.g. Order-to-cash weekly review"
+              placeholder="Order-to-cash weekly review"
               className="input"
               maxLength={200}
             />
@@ -291,7 +293,7 @@ export default function CreateDashboardDialog({
               {sources == null ? (
                 <div className="skeleton h-10" />
               ) : sourcesError ? (
-                <p className="text-[12px] text-danger">Could not load event logs.</p>
+                <p className="text-[13px] text-accent-strong">Couldn't load event logs.</p>
               ) : (
                 <EventLogPicker
                   logs={[]}
@@ -316,7 +318,9 @@ export default function CreateDashboardDialog({
             </Field>
           )}
           {error && (
-            <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
+            <div role="alert" className="rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-[13px] text-accent-strong">
+              {error}
+            </div>
           )}
         </div>
       )}
