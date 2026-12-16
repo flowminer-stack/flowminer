@@ -198,7 +198,6 @@ async def test_x044_shopify_non_ascii_hmac_is_a_500():
 # ─── X-046: share links ──────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-046: turning sharing off and on again revives the old public link")
 async def test_x046_share_token_survives_unshare():
     world = await get_world()
     did, old = world.ids["dashboard_id"], world.ids["share_token"]
