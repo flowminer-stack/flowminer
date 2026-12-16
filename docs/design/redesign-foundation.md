@@ -133,9 +133,47 @@ slot clears when the page unmounts.
 layout route. Props are `logId`, `active`, `meta`, `actions` (buttons before
 Ask), `badges` and `hideTabs`.
 
-Single-analysis pages (Drift, Calendar, the viz artboards) use a different
-header. That is a `PageHeader level="sub"` with the breadcrumb
+Single-analysis pages with their own route (Drift, Case timelines) use a
+different header. That is a `PageHeader level="sub"` with the breadcrumb
 `sepsis.csv / All analyses` and width `narrow`.
+
+### Analysis header and its actions slot
+
+The analyses that open inside the All analyses tab (`?tab=analysis&analysis=<id>`,
+`components/AnalysisHub`) sit under the log header, so their header has no
+breadcrumb. `AnalysisView` in `AnalysisHub.tsx` draws a 24px h2 title, the
+subtitle, and an empty actions slot on the right of the title. The title is
+the item's `label` and the subtitle its `subtitle` (falling back to
+`description`, the shorter line on the catalogue card). Both use the
+artboard's wording: Workload, Timing variability, Eventually-follows, Case
+clusters, Performance map, Calendar.
+
+A module puts its controls into the slot with `AnalysisHeaderActions` from
+`components/AnalysisHub/analysisHeader.tsx`:
+
+```tsx
+import { AnalysisHeaderActions } from './analysisHeader';
+
+return (
+  <div className="flex flex-col gap-4">
+    <AnalysisHeaderActions>
+      <SegmentedControl label="Clock" variant="muted" ... />
+    </AnalysisHeaderActions>
+    ...
+  </div>
+);
+```
+
+The children render through a portal, so they keep the module's state and
+handlers. Outside the hub (no slot provider) they render in place as a
+right-aligned row, so a module still works when something else mounts it.
+Render `AnalysisHeaderActions` once per module, in every state that should
+show controls (it is fine to leave it out while loading). CalendarHeatmap and
+CaseOverlap use it.
+
+`subtitleInModule: true` on an item hides the header subtitle while a module
+still prints its own line. PerformanceDFG has it; remove the flag once its
+line moves out.
 
 ## Components
 

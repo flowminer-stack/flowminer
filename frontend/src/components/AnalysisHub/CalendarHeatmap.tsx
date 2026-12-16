@@ -3,6 +3,7 @@ import { analytics as analyticsApi } from '@/api/client';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { RequestProgress } from './analysisKit';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { SegmentedControl } from '@/components/ui';
 import { HeatLegend, VizCard, VizControl, VizNotice, VizStat, fmtInt, heatFill, infoTint } from '@/components/viz/vizKit';
 
@@ -220,7 +221,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-3">{clock}</div>
+      <AnalysisHeaderActions>{clock}</AnalysisHeaderActions>
       {body}
     </div>
   );

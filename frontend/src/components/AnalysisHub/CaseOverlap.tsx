@@ -5,6 +5,7 @@ import { useAnalysisData } from '@/hooks/useAnalysisData';
 import type { CaseOverlapResponse } from '@/types';
 import { ButtonLink } from '@/components/ui';
 import { RequestProgress } from './analysisKit';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { calendarTicks } from '@/components/viz/CaseTimelineRows';
 import { VizCard, VizStat, fmtInt, infoTint, vizColor } from '@/components/viz/vizKit';
 
@@ -92,11 +93,11 @@ export default function CaseOverlap({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-3">
+      <AnalysisHeaderActions>
         <ButtonLink to={`/animation/${eventLogId}`} variant="secondary" size="md">
           Replay this period
         </ButtonLink>
-      </div>
+      </AnalysisHeaderActions>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
         <VizStat size="lg" label="Peak" value={fmtInt(data.max_overlap)} unit="open cases" />
         <VizStat size="lg" label="Average" value={fmtInt(data.avg_overlap)} unit="open cases" />

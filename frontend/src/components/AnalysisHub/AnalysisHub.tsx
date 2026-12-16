@@ -62,7 +62,8 @@ import CaseTags from './CaseTags';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
-import { ButtonLink, EmptyState, PageHeader } from '@/components/ui';
+import { ButtonLink, EmptyState } from '@/components/ui';
+import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 
 interface AnalysisHubProps {
@@ -87,8 +88,15 @@ interface AnalysisItem {
   id: string;
   label: string;
   icon: LucideIcon;
-  /** Outcome-first copy: "see / find / spot …", not the algorithm name. */
+  /** Outcome-first copy: "see / find / spot …", not the algorithm name. Shown on the catalogue card. */
   description: string;
+  /** The longer line under the title when the analysis is open. Defaults to `description`. */
+  subtitle?: string;
+  /**
+   * The module still prints its own subtitle, so the header leaves it out.
+   * Drop this once the module stops doing that.
+   */
+  subtitleInModule?: boolean;
   /** Search aliases: the words users actually type (jargon, synonyms, tool names). */
   keywords?: string[];
   /** Intent group the item is filed under in the hub + palette. */
@@ -107,6 +115,8 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     label: 'Performance map',
     icon: Timer,
     description: 'Wait and work time on every step and hand-off.',
+    subtitle: 'Average time between every pair of steps. Rows are where a case is, columns where it goes next.',
+    subtitleInModule: true,
     keywords: ['slow', 'wait', 'duration', 'cycle time', 'dfg'],
     group: 'Performance',
     recommended: true,
@@ -115,10 +125,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'temporal-profile',
-    label: 'Temporal profile',
+    label: 'Timing variability',
     icon: Clock,
     description: 'Hand-offs with unusually variable timing.',
-    keywords: ['variance', 'deviation', 'outlier', 'timing'],
+    subtitle: 'The usual time between two steps, and the cases that fall far outside it.',
+    keywords: ['variance', 'deviation', 'outlier', 'timing', 'temporal profile'],
     group: 'Performance',
     appliesFilters: true,
     component: TemporalProfile,
@@ -135,10 +146,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'case-overlap',
-    label: 'Case overlap',
+    label: 'Workload',
     icon: BarChart3,
     description: 'How many cases run at once over time.',
-    keywords: ['load', 'wip', 'concurrency', 'work in progress'],
+    subtitle: 'How many cases are open at the same time, from first to last event.',
+    keywords: ['case overlap', 'load', 'wip', 'concurrency', 'work in progress'],
     group: 'Performance',
     appliesFilters: true,
     component: CaseOverlap,
@@ -158,6 +170,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     label: 'Calendar',
     icon: CalendarDays,
     description: 'Activity volume by weekday and hour.',
+    subtitle: 'When events happen, by weekday and hour.',
     keywords: ['heatmap', 'weekday', 'hour', 'busy', 'workload'],
     group: 'Performance',
     component: CalendarHeatmap,
@@ -206,6 +219,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     label: 'Eventually-follows',
     icon: GitFork,
     description: 'Which steps follow which, even far apart.',
+    subtitle: 'How often one step happens anywhere after another in the same case, not just straight after.',
     keywords: ['order', 'precedence', 'follows'],
     group: 'Behavior & Variants',
     appliesFilters: true,
@@ -216,6 +230,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     label: 'Case clusters',
     icon: PieChart,
     description: 'Group similar cases into process families.',
+    subtitle: 'Too many variants to read one by one. Clustering folds near-identical cases into a few process families.',
     keywords: ['segments', 'groups', 'similar', 'clusters'],
     group: 'Behavior & Variants',
     appliesFilters: true,
@@ -374,7 +389,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       pageEntry('drift', 'Concept drift', 'When the process changed its behaviour.', ['change', 'shift', 'over time']),
       pageEntry('comparison', 'Compare periods', 'Diff two time windows of this log.', ['diff', 'before', 'after', 'periods', 'compare']),
       pageEntry('compare-logs', 'Compare two logs', 'Map, variants and numbers side by side.', ['diff', 'versus', 'benchmark', 'compare']),
-      pageEntry('dotted-chart', 'Dotted chart', 'Every event plotted over time.', ['scatter', 'events', 'timeline']),
+      pageEntry('dotted-chart', 'Case timelines', 'One row per case, one mark per event.', ['dotted chart', 'gantt', 'scatter', 'events', 'timeline']),
       hubEntry('efg'),
     ],
   },
@@ -396,7 +411,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       pageEntry('process', 'Happy path', 'The most common route, with the rest folded away.', ['main path', 'typical', 'mainline'], '?tab=happy_path'),
       pageEntry('process', 'BPMN model', 'The discovered process as a BPMN diagram.', ['bpmn', 'petri', 'model', 'diagram'], '?tab=bpmn'),
       pageEntry('process-city', 'Process city', 'The process as a 3D city.', ['3d', 'skyline', 'city']),
-      pageEntry('animation', 'Animation theater', 'Full-screen replay with a timeline.', ['replay', 'token', 'movie', 'playback']),
+      pageEntry('animation', 'Replay', 'Watch cases move through the process.', ['animation', 'token', 'movie', 'playback']),
       pageEntry('pulse', 'Live pulse', 'Watch cases flow through the map.', ['live', 'streaming', 'real-time']),
     ],
   },
@@ -492,7 +507,7 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
   return (
     <div ref={scroller} className="mt-3 min-h-0 flex-1 overflow-y-auto">
       {active ? (
-        <AnalysisView eventLogId={eventLogId} item={active} logName={eventLog?.name} blockedReason={hints.disabledReason(active.id)} projectId={eventLog?.project_id} />
+        <AnalysisView eventLogId={eventLogId} item={active} blockedReason={hints.disabledReason(active.id)} projectId={eventLog?.project_id} />
       ) : (
         <Catalogue eventLogId={eventLogId} hints={hints} projectId={eventLog?.project_id} />
       )}
@@ -680,20 +695,24 @@ function Catalogue({
   );
 }
 
-/** One hub analysis on its own: breadcrumb back to the catalogue, title, then the analysis. */
+/**
+ * One hub analysis on its own: title, subtitle, the module's controls on the
+ * right (see analysisHeader.tsx), then the analysis. It sits inside the log
+ * frame, whose header and "All analyses" tab already say where you are, so it
+ * draws no breadcrumb and uses an h2 under the log's h1.
+ */
 function AnalysisView({
   eventLogId,
   item,
-  logName,
   blockedReason,
   projectId,
 }: {
   eventLogId: string;
   item: AnalysisItem;
-  logName?: string;
   blockedReason: string | null;
   projectId?: string;
 }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const Component = item.component;
   let body: ReactNode;
   if (blockedReason) {
@@ -719,18 +738,17 @@ function AnalysisView({
       </>
     );
   }
+  const subtitle = item.subtitleInModule ? null : item.subtitle ?? item.description;
   return (
     <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-4 pb-6">
-      <PageHeader
-        level="sub"
-        breadcrumb={[
-          { label: logName ?? 'This log', to: `/process/${eventLogId}?tab=map`, mono: true },
-          { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
-        ]}
-        title={item.label}
-        subtitle={item.description}
-      />
-      {body}
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
+          <h2 className="m-0 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-fg">{item.label}</h2>
+          {subtitle && <p className="m-0 text-[14px] text-fg-secondary">{subtitle}</p>}
+        </div>
+        <div ref={setSlot} className="flex flex-wrap items-center gap-2.5 empty:hidden" />
+      </header>
+      <AnalysisHeaderSlotProvider target={slot}>{body}</AnalysisHeaderSlotProvider>
     </div>
   );
 }
