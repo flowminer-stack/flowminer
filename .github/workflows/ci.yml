@@ -349,7 +349,7 @@ jobs:
           for id in $(docker compose ps -q); do
             docker inspect -f '{{.Name}} readonly={{.HostConfig.ReadonlyRootfs}} pids={{.HostConfig.PidsLimit}} mem={{.HostConfig.Memory}} caps_dropped={{.HostConfig.CapDrop}}' "$id"
             test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")" = true
-            test "$(docker inspect -f '{{.State.RestartCount}}' "$id")" = 0
+            test "$(docker inspect -f '{{.RestartCount}}' "$id")" = 0
           done
           docker compose exec -T backend python -m app.cli doctor
 
