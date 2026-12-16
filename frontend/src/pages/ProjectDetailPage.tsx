@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, ChevronRight, FolderInput, Lock, Trash2, Upload } from 'lucide-react';
 import { format } from 'date-fns';
@@ -28,6 +28,7 @@ import {
   type FindingsState,
 } from '@/components/Project/logFindings';
 import type { OverviewLogMetrics } from '@/types/dashboardData';
+import type { Insight } from '@/types';
 
 const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
   ready: { label: 'Ready', tone: 'success' },
@@ -335,14 +336,12 @@ export default function ProjectDetailPage() {
             ))
           )}
 
-          {!emptyProject && canWrite && (
-            <Link
-              to={`/upload/${project.id}`}
-              className="flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed border-line-strong p-[22px] text-center text-[13px] text-fg-secondary transition-colors hover:bg-surface-2"
-            >
-              <span className="text-[14px] font-medium text-fg">Add another log to this project</span>
-              <span>Drop a CSV, XES or OCEL file, or join tables with the Log builder</span>
-            </Link>
+          {!emptyProject && (canWrite || demoMode) && (
+            <AddLogDropZone
+              disabled={!canWrite}
+              onFile={(file) => navigate(`/upload/${project.id}`, { state: { file } })}
+              onBrowse={() => navigate(`/upload/${project.id}`)}
+            />
           )}
         </div>
 
@@ -350,6 +349,92 @@ export default function ProjectDetailPage() {
       </div>
     </Page>
   );
+}
+
+/* ── Add another log ────────────────────────────────────────────────────── */
+
+const ACCEPT_EXT = '.csv,.xes,.xmlocel,.json,.jsonocel';
+
+/** Dashed drop target under the log cards. A dropped or picked file goes to
+ * the upload page, which uploads it and opens the column mapping. */
+function AddLogDropZone({
+  disabled,
+  onFile,
+  onBrowse,
+}: {
+  disabled: boolean;
+  onFile: (file: File) => void;
+  onBrowse: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+
+  const onDragOver = (e: DragEvent) => {
+    if (disabled) return;
+    e.preventDefault();
+    setOver(true);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (disabled) return;
+    e.preventDefault();
+    setOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) onFile(file);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled}
+        title={disabled ? 'Upload is off in the demo' : undefined}
+        onClick={() => (input.current ? input.current.click() : onBrowse())}
+        onDragOver={onDragOver}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
+        className={`flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed p-[22px] text-center text-[13px] text-fg-secondary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60 ${
+          over ? 'border-accent bg-accent-soft' : 'border-line-strong enabled:hover:bg-surface-2'
+        }`}
+      >
+        <span className="text-[14px] font-medium text-fg">Add another log to this project</span>
+        <span>
+          {disabled
+            ? 'Upload is off in the demo'
+            : 'Drop a CSV, XES or OCEL file, or join tables with the Log builder'}
+        </span>
+      </button>
+      {!disabled && (
+        <input
+          ref={input}
+          type="file"
+          accept={ACCEPT_EXT}
+          className="hidden"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onFile(file);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/* ── Finding counts ─────────────────────────────────────────────────────── */
+
+// Insights carry no count field, so read it from the description, e.g.
+// "744 out of 1050 cases", "in the 1,046 cases of 1,500", "500 cases show".
+const COUNT_RE = /(\d[\d,]*)\s+(?:(?:out\s+)?of\s+\d[\d,]*\s+)?(cases?|events?|runs?)\b/i;
+
+function findingCount(f: Insight): string | null {
+  const m = COUNT_RE.exec(f.description ?? '');
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(n)) return null;
+  const unit = m[2].toLowerCase().replace(/s$/, '');
+  return `${n.toLocaleString()} ${n === 1 ? unit : `${unit}s`}`;
 }
 
 /* ── One log: summary card and its findings ─────────────────────────────── */
@@ -529,11 +614,22 @@ function Findings({
 }) {
   const headingId = `fd-${log.id}`;
   const shown = ranked.slice(0, 3);
+  const more = ranked.length - shown.length;
   return (
     <Card aria-labelledby={headingId} className="px-5 pb-1.5 pt-4">
-      <h2 id={headingId} className="mb-1 text-[15px] font-semibold text-fg">
-        Findings in <span className="font-mono font-medium">{log.name}</span>
-      </h2>
+      <div className="mb-1 flex items-baseline justify-between gap-3">
+        <h2 id={headingId} className="text-[15px] font-semibold text-fg">
+          Findings in <span className="font-mono font-medium">{log.name}</span>
+        </h2>
+        {more > 0 && (
+          <Link
+            to={`/process/${log.id}?tab=analysis`}
+            className="shrink-0 text-[13px] font-medium text-fg hover:text-accent-strong"
+          >
+            All {ranked.length} →
+          </Link>
+        )}
+      </div>
       {state === undefined || state === 'loading' ? (
         <div className="space-y-3 py-3" aria-label="Loading findings" role="status">
           {[0, 1, 2].map((i) => (
@@ -551,6 +647,7 @@ function Findings({
         <ul>
           {shown.map((f, i) => {
             const tag = findingTag(f);
+            const count = findingCount(f);
             return (
               <li key={`${f.category}-${i}`} className="border-b border-line-divider last:border-b-0">
                 <Link to={findingPath(log.id, f)} className="group flex items-center gap-3 py-3">
@@ -558,20 +655,11 @@ function Findings({
                     {tag.label}
                   </Pill>
                   <span className="min-w-0 flex-1 text-[14px] text-fg group-hover:text-accent-strong">{f.title}</span>
+                  {count && <span className="shrink-0 text-[12px] text-fg-muted">{count}</span>}
                 </Link>
               </li>
             );
           })}
-          {ranked.length > shown.length && (
-            <li>
-              <Link
-                to={`/process/${log.id}?tab=analysis`}
-                className="block py-3 text-[13px] font-medium text-fg hover:text-accent-strong"
-              >
-                {ranked.length - shown.length} more {ranked.length - shown.length === 1 ? 'finding' : 'findings'} →
-              </Link>
-            </li>
-          )}
         </ul>
       )}
     </Card>
