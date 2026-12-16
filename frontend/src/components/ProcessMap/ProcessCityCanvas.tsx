@@ -151,7 +151,7 @@ const LIGHT = { x: -0.55, z: -0.8 };
 const FLAG_LABEL: Record<Flag, string> = {
   crit: 'Critical bottleneck',
   med: 'Medium bottleneck',
-  few: 'Few runs',
+  few: 'Few waits measured',
   low: 'Not flagged',
 };
 

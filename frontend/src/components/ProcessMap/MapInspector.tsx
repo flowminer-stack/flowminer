@@ -10,7 +10,20 @@ import type { Bottleneck, ProcessEdge, ProcessNode } from '@/types';
 
 export function severityPill(b: Bottleneck | undefined) {
   if (!b) return <Pill shape="tag">Not rated</Pill>;
-  if (b.too_few_events) return <Pill shape="tag">Few runs</Pill>;
+  // too_few_events counts measured waits (gaps from the previous event), not
+  // runs: a first step can run a thousand times and have none.
+  if (b.too_few_events && b.frequency === 0)
+    return (
+      <Pill shape="tag" title="Cases start here, so there is no wait before this step to rate.">
+        No wait to rate
+      </Pill>
+    );
+  if (b.too_few_events)
+    return (
+      <Pill shape="tag" title={`Only ${b.frequency.toLocaleString()} waits before this step were measured, too few to rate.`}>
+        Few waits measured
+      </Pill>
+    );
   if (!b.is_bottleneck) return <Pill shape="tag">Not flagged</Pill>;
   if (b.severity === 'critical') return <Pill tone="critical" shape="tag">Critical bottleneck</Pill>;
   if (b.severity === 'high') return <Pill tone="accent" shape="tag">High bottleneck</Pill>;

@@ -34,7 +34,7 @@ const FLAG_LABEL: Record<Flag, string> = {
   critical: 'Critical',
   high: 'High',
   medium: 'Medium',
-  few: 'Few runs',
+  few: 'Few waits measured',
   low: 'Low',
 };
 
