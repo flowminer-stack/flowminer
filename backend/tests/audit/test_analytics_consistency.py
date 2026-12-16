@@ -19,6 +19,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 import pytest
 from mcp.client.client import Client
@@ -294,6 +295,30 @@ async def test_bottleneck_lists_agree(audit, mcp, log):
     rest_by_act = {b["activity"]: b for b in rest}
     for b in summary:
         assert round(b["avg_duration"], 6) == round(rest_by_act[b["activity"]]["avg_duration"], 6)
+
+
+@pytest.mark.asyncio
+async def test_map_node_times_match_the_bottlenecks_page(audit, log):
+    """A map node's time is the Bottlenecks page's time for that activity:
+    from the previous event in the case to the activity (A-202). An
+    activity that only starts cases has no previous event and no time."""
+    log_id, df = log
+    rest = {b["activity"]: b for b in (await audit.get(f"/mining/bottlenecks/{log_id}"))["bottlenecks"]}
+    disc = await audit.post("/mining/discover", {"event_log_id": log_id, "algorithm": "dfg"})
+    d = ref.normalise(df)
+    gaps: dict[str, list[float]] = {}
+    for _case, g in d.groupby("case", sort=False):
+        acts, ts = list(g["activity"]), list(g["timestamp"])
+        for i in range(1, len(acts)):
+            gaps.setdefault(acts[i], []).append((ts[i] - ts[i - 1]).total_seconds())
+    for node in disc["nodes"]:
+        act = node["label"]
+        if act not in gaps:
+            assert node["avg_duration"] is None, act
+            continue
+        assert node["avg_duration"] == pytest.approx(sum(gaps[act]) / len(gaps[act])), act
+        assert node["median_duration"] == pytest.approx(float(np.median(gaps[act]))), act
+        assert node["avg_duration"] == pytest.approx(rest[act]["avg_duration"]), act
 
 
 # ─── Conformance ─────────────────────────────────────────────────────────────

@@ -656,7 +656,10 @@ fn token_replay_fitness<'py>(
 
 // ── Activity durations ──────────────────────────────────────────────
 
-/// Per-activity avg and median duration to the next event (seconds).
+/// Per-activity avg and median time from the previous event in the same
+/// case to the activity (seconds), the measure the Bottlenecks page uses
+/// (A-202): with one timestamp per event, the wait for the step plus the
+/// work on it. An activity that only ever starts a case has no entry.
 /// Returns dict[str → {"avg": float, "median": float}].
 #[pyfunction]
 fn compute_activity_durations<'py>(
@@ -680,7 +683,6 @@ fn compute_activity_durations<'py>(
 
     let first = order[0] as usize;
     let mut prev_case = cases[first];
-    let mut prev_act = acts[first] as usize;
     let mut prev_ts = ts[first];
 
     for &idx in &order[1..] {
@@ -689,10 +691,9 @@ fn compute_activity_durations<'py>(
         let cur_ts = ts[idx];
         if cur_case == prev_case {
             let dur = (cur_ts - prev_ts) as f64 / 1_000_000_000.0;
-            act_durs[prev_act].push(dur);
+            act_durs[acts[idx] as usize].push(dur);
         }
         prev_case = cur_case;
-        prev_act = acts[idx] as usize;
         prev_ts = cur_ts;
     }
 
