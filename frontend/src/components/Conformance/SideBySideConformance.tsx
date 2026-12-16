@@ -3,20 +3,51 @@ import { Columns } from 'lucide-react';
 import ProcessMap from '@/components/ProcessMap/ProcessMap';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { mining as miningApi } from '@/api/client';
-import type { DiscoveryResponse, ProcessNode } from '@/types';
+import type { DiscoveryResponse, ProcessNode, ReferenceModelInfo } from '@/types';
 
 // ARIS-style side-by-side conformance view. Two process maps render
-// simultaneously: left = reference model (inductive miner at a
-// high-cut threshold), right = mined DFG from the actual log.
-// Clicking a node in either map selects the same-labelled node in
-// the other so users can eyeball deviations visually.
+// simultaneously: left = the model, right = the map mined from the log.
+// Clicking a node in either map selects the same-labelled node in the
+// other so users can eyeball deviations visually.
 //
-// The "reference" model is conceptually meant to be a user-authored
-// baseline. We don't have a BPMN upload path yet, so for the MVP we
-// pretend a clean inductive-miner run *is* the baseline. Swap in a
-// real reference once the BPMN import endpoint exists.
+// With a stored reference model (an uploaded BPMN or PNML file, or a
+// recipe's model) the left map is that model: the steps it allows after
+// each other, with how often the log takes each. Without one, the left map
+// is an Inductive Miner model of the log's main behaviour, and says so.
 
-export default function SideBySideConformance({ eventLogId }: { eventLogId: string }) {
+/** The stored model's graph in the shape ProcessMap draws. */
+function referenceMap(info: ReferenceModelInfo): DiscoveryResponse | null {
+  const g = info.graph;
+  if (!g) return null;
+  return {
+    nodes: g.nodes.map((n) => ({
+      id: n.activity,
+      label: n.activity,
+      frequency: n.log_count,
+      avg_duration: null,
+      median_duration: null,
+      is_start: n.is_start,
+      is_end: n.is_end,
+    })),
+    edges: g.edges.map((e) => ({
+      source: e.source,
+      target: e.target,
+      frequency: e.log_count,
+      avg_duration: null,
+      median_duration: null,
+      performance_color: null,
+    })),
+  } as unknown as DiscoveryResponse;
+}
+
+export default function SideBySideConformance({
+  eventLogId,
+  reference: stored = null,
+}: {
+  eventLogId: string;
+  /** The stored reference model, when the page checks against it. */
+  reference?: ReferenceModelInfo | null;
+}) {
   const [reference, setReference] = useState<DiscoveryResponse | null>(null);
   const [mined, setMined] = useState<DiscoveryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,8 +62,11 @@ export default function SideBySideConformance({ eventLogId }: { eventLogId: stri
     // Mined = heuristic miner run (includes noise paths the model
     // doesn't sanction). The two make a meaningful diff the user can
     // inspect side by side without a BPMN upload step.
+    const storedMap = stored ? referenceMap(stored) : null;
     Promise.all([
-      miningApi.discover({ event_log_id: eventLogId, algorithm: 'inductive', parameters: { threshold: 0.3 } }),
+      storedMap
+        ? Promise.resolve(storedMap)
+        : miningApi.discover({ event_log_id: eventLogId, algorithm: 'inductive', parameters: { threshold: 0.3 } }),
       miningApi.discover({ event_log_id: eventLogId, algorithm: 'heuristic' }),
     ])
       .then(([ref, act]) => {
@@ -49,7 +83,7 @@ export default function SideBySideConformance({ eventLogId }: { eventLogId: stri
     return () => {
       cancelled = true;
     };
-  }, [eventLogId]);
+  }, [eventLogId, stored]);
 
   // Activities present in both models: used to paint conforming nodes.
   // Activities only in one side become "deviation" highlights.
@@ -91,12 +125,14 @@ export default function SideBySideConformance({ eventLogId }: { eventLogId: stri
         </h3>
       </div>
       <p className="text-[11px] text-fg-muted">
-        Left = reference model (clean inductive miner). Right = mined DFG
-        from the actual log. Clicking a node highlights the matching
-        activity in the other panel, so deviations pop visually.
+        {stored
+          ? `Left: the reference model "${stored.name ?? ''}", with how often the log takes each step it allows (0 means never).`
+          : 'Left: a model the Inductive Miner discovered from this log, keeping its main behaviour. No reference model is stored with this log.'}{' '}
+        Right: the map mined from the log. Click a node to highlight the same activity on the other side.
+        {stored?.graph?.truncated ? ' The model has too many states to draw in full, so some steps may be missing.' : ''}
       </p>
       <div className="mt-3 flex flex-wrap gap-3 text-[10px]">
-        <Legend color="bg-danger/20 border-danger/40" label={`Reference-only (${refOnly.size})`} />
+        <Legend color="bg-danger/20 border-danger/40" label={`${stored ? "Reference" : "Model"}-only (${refOnly.size})`} />
         <Legend color="bg-warning/20 border-warning/40" label={`Mined-only (${minedOnly.size})`} />
         {syncedNode && (
           <span className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-accent">
@@ -107,7 +143,7 @@ export default function SideBySideConformance({ eventLogId }: { eventLogId: stri
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2" style={{ height: 420 }}>
         <div className="flex min-h-0 flex-col">
           <div className="mb-1 text-[10px] uppercase tracking-wide text-fg-faint">
-            Reference model
+            {stored ? 'Reference model' : 'Discovered model'}
           </div>
           <div className="flex-1">
             <ProcessMap

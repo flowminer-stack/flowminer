@@ -8,10 +8,11 @@ import type {
   ProcessStatistics,
   ProcessSummary,
   ProcessFilter,
+  ConformanceModelChoice,
 } from '@/types';
 import { mining as miningApi } from '@/api/client';
 
-type FilteredSlice = 'variants' | 'bottlenecks' | 'rootCause' | 'statistics' | 'summary';
+type FilteredSlice = 'variants' | 'bottlenecks' | 'rootCause' | 'statistics' | 'summary' | 'conformance';
 
 function detailOf(error: unknown): string | null {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
@@ -49,9 +50,12 @@ interface MiningSlice {
   ) => Promise<void>;
   fetchVariants: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
   fetchBottlenecks: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
+  /** Conformance for the cases ``filters`` keeps, against the model
+   *  ``model`` picks (the stored reference model by default). */
   fetchConformance: (
     eventLogId: string,
-    templateId?: string,
+    filters?: ProcessFilter,
+    model?: ConformanceModelChoice,
   ) => Promise<void>;
   fetchRootCause: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
   fetchStatistics: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
@@ -152,26 +156,26 @@ export const useMiningStore = create<MiningSlice>()((set, get) => ({
     }
   },
 
-  fetchConformance: async (eventLogId, templateId?) => {
+  fetchConformance: async (eventLogId, filters, model = 'auto') => {
     const s = get();
+    const key = `${model}|${keyOf(filters)}`;
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.conformance !== null) {
+    } else if (s.conformance !== null && (s._filterKeys.conformance ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, conformance: key } }));
     set({ conformanceLoading: true, error: null });
     try {
-      const conformance = await miningApi.getConformance(
-        eventLogId,
-        templateId,
-      );
+      const conformance = await miningApi.getConformance(eventLogId, { filters, model });
+      // A newer request (another filter or model) owns the slice now.
+      if ((get()._filterKeys.conformance ?? '') !== key) return;
       set({ conformance, conformanceLoading: false });
     } catch (error) {
+      if ((get()._filterKeys.conformance ?? '') !== key) return;
       const message =
         detailOf(error) ??
-        (error instanceof Error
-          ? error.message
-          : 'Failed to fetch conformance');
+        (error instanceof Error ? error.message : 'Failed to check conformance');
       set({ conformanceLoading: false, error: message });
     }
   },

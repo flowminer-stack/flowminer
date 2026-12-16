@@ -5,22 +5,23 @@
 
 import api from './http';
 import type { StochasticConformanceResult } from '@/types/stochastic';
+import type { ConformanceModelChoice, ProcessFilter } from '@/types';
 
 /**
  * Fetch EMD-based stochastic conformance for an event log.
  *
  * @param eventLogId  UUID of the event log.
- * @param referenceModel  Optional serialized Petri net (JSON string).
- *                        When omitted the server discovers a model via
- *                        the Inductive Miner.
+ * @param scope  Which model (the stored reference model by default) and
+ *               which cases (the active filters) to compare.
  */
 export async function getStochasticConformance(
   eventLogId: string,
-  referenceModel?: string,
+  scope?: { model?: ConformanceModelChoice; filters?: ProcessFilter | null },
 ): Promise<StochasticConformanceResult> {
   const params: Record<string, string> = {};
-  if (referenceModel) {
-    params.reference_model = referenceModel;
+  if (scope?.model && scope.model !== 'auto') params.model = scope.model;
+  if (scope?.filters && Object.keys(scope.filters).length > 0) {
+    params.filters = JSON.stringify(scope.filters);
   }
   const response = await api.get<StochasticConformanceResult>(
     `/mining/conformance/${eventLogId}/stochastic`,

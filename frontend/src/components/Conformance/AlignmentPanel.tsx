@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Loader2, Play, RotateCcw } from 'lucide-react';
 import { mining as miningApi } from '@/api/client';
+import type { ConformanceScope } from '@/api/mining';
 import { useCanWrite } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
 import type { AlignmentJobStatus, ConformanceResponse } from '@/types';
@@ -42,8 +43,11 @@ export default function AlignmentPanel({
   view,
   onViewChange,
   onAlignmentResult,
+  scope,
 }: {
   eventLogId: string;
+  /** The model and filters the page result used; the job uses the same. */
+  scope?: ConformanceScope;
   /** What GET /mining/conformance returned for the page. */
   pageResult: ConformanceResponse;
   view: ConformanceView;
@@ -73,7 +77,7 @@ export default function AlignmentPanel({
     setRequestError(null);
     if (pageAligned) return;
     miningApi
-      .getAlignmentJob(eventLogId)
+      .getAlignmentJob(eventLogId, scope)
       .then((s) => {
         if (!cancelled) apply(s);
       })
@@ -83,7 +87,7 @@ export default function AlignmentPanel({
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, apply, pageAligned]);
+  }, [eventLogId, apply, pageAligned, scope]);
 
   // Poll while the job is queued or running.
   const active = job?.status === 'queued' || job?.status === 'running';
@@ -92,7 +96,7 @@ export default function AlignmentPanel({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       miningApi
-        .getAlignmentJob(eventLogId)
+        .getAlignmentJob(eventLogId, scope)
         .then((s) => {
           if (!cancelled) apply(s);
         })
@@ -105,13 +109,13 @@ export default function AlignmentPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, job, eventLogId, apply]);
+  }, [active, job, eventLogId, apply, scope]);
 
   const start = async () => {
     setStarting(true);
     setRequestError(null);
     try {
-      apply(await miningApi.startAlignmentJob(eventLogId));
+      apply(await miningApi.startAlignmentJob(eventLogId, scope));
     } catch (err) {
       const detail =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;

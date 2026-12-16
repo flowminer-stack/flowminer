@@ -12,6 +12,8 @@ import FeatureGuide from '@/components/common/FeatureGuide';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import CostOfQualityCard from '@/components/Scorecards/CostOfQualityCard';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import { conformanceMethodLabel } from '@/components/Conformance/AlignmentPanel';
 import { mining } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -80,6 +82,8 @@ interface Tile {
 export default function ProcessHealthPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
+  // The chips scope conformance, rework and statistics, so the score (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
 
   const [conf, setConf] = useState<ConformanceResponse | null>(null);
   const [rework, setRework] = useState<ReworkResponse | null>(null);
@@ -93,9 +97,9 @@ export default function ProcessHealthPage() {
     setLoading(true);
     setError(null);
     Promise.allSettled([
-      mining.getConformance(eventLogId),
-      mining.getRework(eventLogId),
-      mining.getStatistics(eventLogId),
+      mining.getConformance(eventLogId, { filters }),
+      mining.getRework(eventLogId, filters),
+      mining.getStatistics(eventLogId, filters),
     ]).then((results) => {
       if (cancelled) return;
       const [c, r, s] = results;
@@ -111,7 +115,7 @@ export default function ProcessHealthPage() {
     return () => {
       cancelled = true;
     };
-  }, [eventLogId]);
+  }, [eventLogId, filters]);
 
   const dimensions = useMemo<Dimension[]>(() => {
     const flowConsistency =
@@ -134,7 +138,11 @@ export default function ProcessHealthPage() {
             label: 'Conformance',
             weight: 0.3,
             value: conf ? clamp01(conf.fitness) : null,
-            detail: conf ? `fitness by ${conformanceMethodLabel(conf.method)}` : undefined,
+            detail: conf
+              ? `fitness by ${conformanceMethodLabel(conf.method)} against ${
+                  conf.model_name ? `"${conf.model_name}"` : 'the stored reference model'
+                }`
+              : undefined,
           },
       { key: 'sla', label: 'SLA adherence', weight: 0.3, value: stats?.sla_compliance != null ? clamp01(stats.sla_compliance) : null },
       { key: 'flow', label: 'Flow consistency', weight: 0.2, value: flowConsistency },
@@ -200,6 +208,7 @@ export default function ProcessHealthPage() {
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
         description="A single composite score for how well this process is running right now — conformance, SLA, flow consistency, and rework rolled into one number, with the dimensions broken out."
         subtitle={eventLog?.name ?? 'Event Log'}
+        filterScope="applied"
       />
       <FeatureGuide
         storageKey="process-health"
@@ -234,6 +243,7 @@ export default function ProcessHealthPage() {
       {/* Cost of quality — dollar impact of rework, bottlenecks, escalations */}
       {eventLogId && (
         <div className="mt-4">
+          <FilterScopeNotice eventLogId={eventLogId} subject="The cost of quality card" className="mb-2 mt-0" />
           <CostOfQualityCard eventLogId={eventLogId} />
         </div>
       )}
