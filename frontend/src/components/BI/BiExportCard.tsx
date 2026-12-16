@@ -329,7 +329,7 @@ export default function BiExportCard() {
       </div>
 
       {/* Available tables */}
-      <CollapsibleSection title="Available Tables" defaultOpen>
+      <CollapsibleSection title="Available tables" defaultOpen>
         <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
           {BI_TABLES.map((t) => (
             <div key={t.name} className="flex items-center gap-4 px-4 py-2.5">

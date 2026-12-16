@@ -20,6 +20,8 @@ import type { EventLog } from '@/types';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
+import ErrorState from '@/components/common/ErrorState';
+import { describeApiError } from '@/utils/apiError';
 import InterAppGraph from '@/components/TaskMining/InterAppGraph';
 import AppTeamHeatmap from '@/components/TaskMining/AppTeamHeatmap';
 
@@ -38,6 +40,7 @@ export default function TaskMiningPage() {
 
   const [patterns, setPatterns] = useState<TaskPattern[]>([]);
   const [loading, setLoading] = useState(true);
+  const [patternsError, setPatternsError] = useState<string | null>(null);
   const [mining, setMining] = useState(false);
   const [linking, setLinking] = useState(false);
   const [logs, setLogs] = useState<EventLog[]>([]);
@@ -49,15 +52,12 @@ export default function TaskMiningPage() {
   const loadPatterns = async () => {
     if (!projectId) return;
     setLoading(true);
+    setPatternsError(null);
     try {
       const list = await taskMiningApi.listPatterns(projectId);
       setPatterns(list);
     } catch (err) {
-      addNotification({
-        type: 'error',
-        title: 'Could not load task patterns',
-        message: err instanceof Error ? err.message : 'Unknown error',
-      });
+      setPatternsError(describeApiError(err, 'Could not load task patterns.').message);
     } finally {
       setLoading(false);
     }
@@ -119,7 +119,7 @@ export default function TaskMiningPage() {
       addNotification({
         type: 'error',
         title: 'Mining failed',
-        message: err instanceof Error ? err.message : 'Unknown error',
+        message: describeApiError(err, 'Something went wrong. Try again.').message,
       });
     } finally {
       setMining(false);
@@ -141,12 +141,15 @@ export default function TaskMiningPage() {
       addNotification({
         type: 'error',
         title: 'Cross-link failed',
-        message: err instanceof Error ? err.message : 'Unknown error',
+        message: describeApiError(err, 'Something went wrong. Try again.').message,
       });
     } finally {
       setLinking(false);
     }
   };
+
+  const selectedLog = logs.find((l) => l.id === selectedLogId) ?? null;
+  const hasAppColumn = !!selectedLog?.additional_columns?.includes('application');
 
   const getCrossLinkFor = (patternId: string): TaskPatternCrossLink | undefined => {
     return crossLinks?.find((cl) => cl.pattern_id === patternId);
@@ -155,9 +158,9 @@ export default function TaskMiningPage() {
   return (
     <div>
       <PageHeader
-        title="Task Mining"
+        title="Task mining"
         icon={Cpu}
-        description="Discover repeatable desktop-task patterns from captured recordings — then cross-link them to the activities in your process log."
+        description="Find repeatable desktop-task patterns in captured recordings, then link them to the activities in your process log."
         backTo={-1}
       />
 
@@ -201,7 +204,7 @@ export default function TaskMiningPage() {
         <div className="mb-1 flex items-center gap-2">
           <Video size={14} className="text-fg-faint" />
           <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-            Captured Recordings
+            Captured recordings
           </p>
         </div>
         {recordingsLoading ? (
@@ -213,7 +216,7 @@ export default function TaskMiningPage() {
           <div className="card flex items-center gap-3 p-4">
             <Video size={20} className="shrink-0 text-fg-ghost" />
             <p className="text-[12px] text-fg-muted">
-              No recordings yet — run the capture agent in{' '}
+              No recordings yet. Run the capture agent in{' '}
               <code className="rounded bg-tint px-1 py-0.5 text-[11px] text-fg-secondary">
                 tools/capture_agent/
               </code>{' '}
@@ -274,6 +277,8 @@ export default function TaskMiningPage() {
       <div className="mt-6">
         {loading ? (
           <LoadingSpinner text="Loading task patterns..." />
+        ) : patternsError ? (
+          <ErrorState message={patternsError} onRetry={loadPatterns} />
         ) : patterns.length === 0 ? (
           <div className="card flex flex-col items-center p-10 text-center">
             <Cpu className="text-fg-ghost" size={40} />
@@ -378,11 +383,24 @@ export default function TaskMiningPage() {
         )}
       </div>
 
-      {/* Workfellow-style: inter-app graph + team×app heatmap */}
-      {selectedLogId && (
+      {/* Application views. They read an "application" column, so they only
+          load for a log that has one. Without it the calls would answer 404. */}
+      {selectedLog && (
         <div className="mt-8 space-y-4">
-          <InterAppGraph eventLogId={selectedLogId} />
-          <AppTeamHeatmap eventLogId={selectedLogId} />
+          {hasAppColumn ? (
+            <>
+              <InterAppGraph eventLogId={selectedLog.id} />
+              {selectedLog.resource_column && <AppTeamHeatmap eventLogId={selectedLog.id} />}
+            </>
+          ) : (
+            <div className="card p-5">
+              <p className="text-[13px] font-semibold text-fg">No application data in {selectedLog.name}</p>
+              <p className="mt-1 text-[12px] text-fg-muted">
+                The application graph and the team heatmap need a log with an <code>application</code> column.
+                Pick another log above, or upload one that records which application each event happened in.
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

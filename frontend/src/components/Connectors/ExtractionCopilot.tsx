@@ -288,7 +288,7 @@ export default function ExtractionCopilot({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Extraction Copilot" size="xl">
+    <Modal isOpen={isOpen} onClose={onClose} title="Extraction copilot" size="xl">
       {/* Context inputs */}
       <div className="mb-4 space-y-3">
         <div>

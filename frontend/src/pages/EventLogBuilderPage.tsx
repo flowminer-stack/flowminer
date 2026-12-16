@@ -530,7 +530,7 @@ export default function EventLogBuilderPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Event Log Builder"
+        title="Event log builder"
         icon={Wand2}
         description="Turn one or more wide tables with timestamp columns into a standard or object-centric (OCEL) event log"
         backTo={-1}

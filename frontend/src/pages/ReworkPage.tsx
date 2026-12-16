@@ -276,7 +276,7 @@ export default function ReworkPage() {
 
           {/* Activity rework table */}
           <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Activity Rework Details</h2>
+            <h2 className="mb-4 text-[14px] font-semibold text-fg">Activity rework details</h2>
             <DataTable
               data={tableData}
               columns={tableColumns}

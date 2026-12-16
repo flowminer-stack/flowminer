@@ -1,0 +1,36 @@
+// Header breadcrumb labels for route segments. A segment that is not here
+// falls back to its slug in sentence case ("scheduled-reports" becomes
+// "Scheduled reports"). Add an entry when the slug reads badly, such as
+// "ocpm" or an acronym (U-056).
+const ROUTE_LABELS: Record<string, string> = {
+  ocpm: 'Object-centric',
+  'automation-roi': 'Automation ROI',
+  'cases-at-risk': 'Cases at risk',
+  kpis: 'KPIs',
+  'action-rules': 'Action rules',
+  'causal-map': 'Causal map',
+  'dotted-chart': 'Dotted chart',
+  'social-network': 'Resource network',
+  'root-cause': 'Root cause',
+  'process-city': 'Process city',
+  'mission-control': 'Mission control',
+  'task-mining': 'Task mining',
+  'capability-map': 'Capability map',
+  'scheduled-reports': 'Scheduled reports',
+  simulate: 'Simulation',
+  health: 'Process health',
+  pulse: 'Process pulse',
+  builder: 'Event log builder',
+  journeys: 'Journey maps',
+  animation: 'Animation theater',
+  lineage: 'Data lineage',
+  admin: 'Admin',
+  audit: 'Audit log',
+};
+
+export function routeSegmentLabel(segment: string): string {
+  const known = ROUTE_LABELS[segment];
+  if (known) return known;
+  const words = segment.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

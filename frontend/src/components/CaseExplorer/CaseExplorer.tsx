@@ -439,7 +439,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
         <div className="flex flex-1 flex-col bg-surface-0">
           <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3.5">
             <div className="flex items-center gap-3">
-              <h2 className="text-[14px] font-semibold text-fg">Case Explorer</h2>
+              <h2 className="text-[14px] font-semibold text-fg">Case explorer</h2>
               {!loading && (
                 <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-fg-muted">
                   {totalCases.toLocaleString()} cases

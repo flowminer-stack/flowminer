@@ -488,7 +488,7 @@ export default function BottlenecksPage() {
       {/* Bottleneck details */}
       <div className="mt-6">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[14px] font-semibold text-fg">Activity Details</h2>
+          <h2 className="text-[14px] font-semibold text-fg">Activity details</h2>
           <span className="text-[11px] text-fg-faint">
             {filteredItems.length} of {bottleneckItems.length}
           </span>

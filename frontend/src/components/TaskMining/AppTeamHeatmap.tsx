@@ -3,6 +3,8 @@ import { Grid3x3 } from 'lucide-react';
 import clsx from 'clsx';
 import { competitive } from '@/api/client';
 import type { AppTeamHeatmapResponse } from '@/api/client';
+import ErrorState from '@/components/common/ErrorState';
+import { describeApiError } from '@/utils/apiError';
 
 // Workfellow-style heatmap: rows = teams/resources, columns =
 // applications, cell = time spent. Warmest cells surface the
@@ -26,7 +28,7 @@ export default function AppTeamHeatmap({ eventLogId }: { eventLogId: string }) {
     competitive
       .appTeamHeatmap(eventLogId)
       .then(setData)
-      .catch((e) => setError(e?.response?.data?.detail ?? 'Failed to load heatmap'))
+      .catch((e) => setError(describeApiError(e, 'Could not load the team heatmap.').message))
       .finally(() => setLoading(false));
   }, [eventLogId]);
 
@@ -34,7 +36,7 @@ export default function AppTeamHeatmap({ eventLogId }: { eventLogId: string }) {
   if (error) {
     return (
       <div className="card p-5">
-        <p className="text-[11px] text-fg-muted">{error}</p>
+        <ErrorState compact message={error} />
       </div>
     );
   }

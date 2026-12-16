@@ -538,7 +538,7 @@ export default function ScheduledReportsPage() {
     return (
       <div>
         <PageHeader
-          title="Scheduled Reports"
+          title="Scheduled reports"
           icon={Calendar}
           description="Automatically email process reports to your team"
         />
@@ -555,7 +555,7 @@ export default function ScheduledReportsPage() {
   return (
     <div>
       <PageHeader
-        title="Scheduled Reports"
+        title="Scheduled reports"
         icon={Calendar}
         description="Automatically email process-health reports to your team on a recurring schedule"
         actions={
@@ -781,7 +781,7 @@ export default function ScheduledReportsPage() {
       <Modal
         isOpen={showCreate}
         onClose={() => setShowCreate(false)}
-        title="New Scheduled Report"
+        title="New scheduled report"
         size="lg"
       >
         {showCreate && (
@@ -798,7 +798,7 @@ export default function ScheduledReportsPage() {
       <Modal
         isOpen={editTarget !== null}
         onClose={() => setEditTarget(null)}
-        title="Edit Scheduled Report"
+        title="Edit scheduled report"
         size="lg"
       >
         {editTarget && (

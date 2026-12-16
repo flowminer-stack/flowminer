@@ -148,7 +148,7 @@ export default function TemplatesPage() {
   return (
     <div>
       <PageHeader
-        title="Process Templates"
+        title="Process templates"
         icon={LayoutTemplate}
         description="Reference models for common business processes"
         actions={
@@ -350,7 +350,7 @@ export default function TemplatesPage() {
           setShowCreateModal(false);
           resetCreateForm();
         }}
-        title="Create Template"
+        title="Create template"
         size="lg"
         footer={
           <div className="flex items-center gap-3">

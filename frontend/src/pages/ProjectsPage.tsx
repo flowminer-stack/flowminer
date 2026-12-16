@@ -682,7 +682,7 @@ export default function ProjectsPage() {
           setNewProjectName('');
           setNewProjectDescription('');
         }}
-        title="Create New Project"
+        title="Create new project"
         footer={
           <>
             <button onClick={() => setCreateModalOpen(false)} className="btn-secondary">

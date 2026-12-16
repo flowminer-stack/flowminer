@@ -254,7 +254,7 @@ export default function UploadPage() {
     return (
       <div className="mx-auto max-w-2xl">
         <PageHeader
-          title="Upload Event Log"
+          title="Upload event log"
           icon={Upload}
           description="Uploads are disabled in the demo"
           backTo={`/projects/${projectId}`}
@@ -297,7 +297,7 @@ export default function UploadPage() {
     return (
       <div className="mx-auto max-w-2xl">
         <PageHeader
-          title="Upload Event Log"
+          title="Upload event log"
           icon={Upload}
           description="Your role can't upload logs"
           backTo={`/projects/${projectId}`}
@@ -319,7 +319,7 @@ export default function UploadPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        title="Upload Event Log"
+        title="Upload event log"
         icon={Upload}
         description="Upload and configure your event log file"
         backTo={`/projects/${projectId}`}

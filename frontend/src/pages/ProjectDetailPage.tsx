@@ -362,7 +362,7 @@ export default function ProjectDetailPage() {
       {/* Event logs */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="section-heading">Event Logs</h2>
+          <h2 className="section-heading">Event logs</h2>
           {eventLogs.length > 0 && <UploadButton label="Upload new" projectId={projectId!} size="sm" />}
         </div>
 

@@ -32,8 +32,7 @@ import {
 } from 'recharts';
 import { useMiningStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import DataTable from '@/components/common/DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { ConformanceResponse, Deviation } from '@/types';
@@ -205,18 +204,14 @@ export default function ConformancePage() {
   }, [eventLogId, fetchConformance]);
 
   if (conformanceLoading) {
-    return (
-      <LoadingSpinner
-        size="lg"
-        text="Running conformance checking..."
-        fullPage
-      />
-    );
+    return <PageLoading title="Conformance checking" icon={ShieldCheck} what="conformance" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Conformance checking"
+        icon={ShieldCheck}
         message={error}
         onRetry={() => eventLogId && fetchConformance(eventLogId)}
       />
@@ -247,7 +242,7 @@ export default function ConformancePage() {
   return (
     <div>
       <PageHeader
-        title="Conformance Checking"
+        title="Conformance checking"
         icon={ShieldCheck}
         backTo={-1}
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
