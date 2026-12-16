@@ -16,6 +16,7 @@ import {
 import { format } from 'date-fns';
 import type { Project, ProjectExportManifest } from '@/types';
 import { useProjectsStore, useUIStore, useAuthStore, useCanWrite, useCanDeleteProject } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import Modal from '@/components/common/Modal';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client';
@@ -88,6 +89,7 @@ export default function ProjectsPage() {
   const demoMode = useAuthStore((s) => s.demoMode);
   // Viewers (and the demo user, who is one) can't create or delete.
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const canDeleteProject = useCanDeleteProject();
   const addNotification = useUIStore((s) => s.addNotification);
 
@@ -344,7 +346,7 @@ export default function ProjectsPage() {
     }
   };
 
-  const lockedTitle = 'Off in the demo. Self-host FlowMiner to add your own data.';
+  const lockedTitle = writeLock ?? undefined;
 
   const headerActions = (
     <>
@@ -362,7 +364,7 @@ export default function ProjectsPage() {
             { key: '__new', label: 'A new project…', icon: <Plus size={14} />, onSelect: () => openCreate(true) },
           ]}
         />
-      ) : demoMode ? (
+      ) : writeLock ? (
         <Button size="lg" disabled title={lockedTitle} icon={<Lock size={14} />}>
           Upload a log
         </Button>
@@ -371,7 +373,7 @@ export default function ProjectsPage() {
         <Button variant="primary" size="lg" onClick={() => openCreate(false)}>
           New project
         </Button>
-      ) : demoMode ? (
+      ) : writeLock ? (
         <Button variant="primary" size="lg" disabled title={lockedTitle}>
           New project
         </Button>
