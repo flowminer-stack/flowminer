@@ -33,21 +33,24 @@ logger = logging.getLogger(__name__)
 _MAX_CASES_FOR_ML = 20000
 
 
-def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> pd.DataFrame:
-    """Return ``df`` unchanged unless it has more than ``_MAX_CASES_FOR_ML``
-    distinct cases, in which case return the events for a deterministic
-    sample of the first ``_MAX_CASES_FOR_ML`` cases (by stable order of
-    first appearance) and log a warning.
+def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame, dict]:
+    """Return ``(df, sampling)``. ``df`` is unchanged unless it has more than
+    ``_MAX_CASES_FOR_ML`` distinct cases, in which case it holds the events of
+    the first ``_MAX_CASES_FOR_ML`` cases (by order of first appearance).
+
+    ``sampling`` is merged into the analysis result so the response says
+    whether it covers the whole log: ``sampled``, ``cases_used``,
+    ``cases_in_log`` and, when sampled, ``sample_note``. Callers used to get
+    the sample silently (A-124).
 
     The sample is deterministic (no RNG) so repeated runs on the same log
-    yield identical results. Logs at or below the cap are returned as-is,
-    so output is byte-for-byte identical to the previous behaviour.
+    yield identical results.
     """
     if CASE_COL not in df.columns:
-        return df
-    n_cases = df[CASE_COL].nunique()
+        return df, {"sampled": False, "cases_used": None, "cases_in_log": None}
+    n_cases = int(df[CASE_COL].nunique())
     if n_cases <= _MAX_CASES_FOR_ML:
-        return df
+        return df, {"sampled": False, "cases_used": n_cases, "cases_in_log": n_cases}
     # Stable order of first appearance — deterministic, no shuffling.
     kept = pd.unique(df[CASE_COL])[:_MAX_CASES_FOR_ML]
     logger.warning(
@@ -55,7 +58,15 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> pd.DataFrame:
         "%d cases. Full-log result is approximate.",
         fn_name, n_cases, _MAX_CASES_FOR_ML, _MAX_CASES_FOR_ML,
     )
-    return df[df[CASE_COL].isin(kept)]
+    return df[df[CASE_COL].isin(kept)], {
+        "sampled": True,
+        "cases_used": len(kept),
+        "cases_in_log": n_cases,
+        "sample_note": (
+            f"Ran on the first {len(kept):,} of {n_cases:,} cases (in file order); "
+            "the analysis is too slow on the full log."
+        ),
+    }
 
 
 def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
@@ -72,7 +83,7 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
     from sklearn.cluster import KMeans
     import pm4py
 
-    df = _sample_cases_if_large(df, "cluster_log")
+    df, sampling = _sample_cases_if_large(df, "cluster_log")
 
     clusterer = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
     clustered_logs = pm4py.cluster_log(
@@ -122,7 +133,7 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
             "top_variant": top_variant,
         })
 
-    return {"clusters": clusters}
+    return {"clusters": clusters, **sampling}
 
 
 def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5) -> dict:
@@ -202,7 +213,7 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
     """
     import pm4py
 
-    df = _sample_cases_if_large(df, "run_discovery_ilp")
+    df, sampling = _sample_cases_if_large(df, "run_discovery_ilp")
 
     try:
         net, im, fm = pm4py.discover_petri_net_ilp(
@@ -228,6 +239,7 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
         "initial_marking": [str(p.name) for p in im],
         "final_marking": [str(p.name) for p in fm],
         "algorithm": "ilp",
+        **sampling,
     }
 
 
@@ -397,7 +409,7 @@ def run_correlation_mining(df: pd.DataFrame) -> dict:
 
     # Only samples when an explicit case column is present and exceeds the
     # cap; for genuinely case-less logs the helper returns df unchanged.
-    df = _sample_cases_if_large(df, "run_correlation_mining")
+    df, sampling = _sample_cases_if_large(df, "run_correlation_mining")
 
     try:
         # The correlation miner is a separate pm4py submodule
@@ -413,6 +425,7 @@ def run_correlation_mining(df: pd.DataFrame) -> dict:
             "edges": edges,
             "total_edges": len(edges),
             "algorithm": "correlation_mining",
+            **sampling,
         }
     except Exception as e:
         logger.warning("correlation mining unavailable: %s", e)
@@ -421,6 +434,7 @@ def run_correlation_mining(df: pd.DataFrame) -> dict:
             "edges": [],
             "algorithm": "correlation_mining",
             "error": str(e),
+            **sampling,
         }
 
 
@@ -433,7 +447,7 @@ def get_features(df: pd.DataFrame) -> dict:
     """
     import pm4py
 
-    df = _sample_cases_if_large(df, "get_features")
+    df, sampling = _sample_cases_if_large(df, "get_features")
 
     features_df = pm4py.extract_features_dataframe(
         df,
@@ -463,4 +477,5 @@ def get_features(df: pd.DataFrame) -> dict:
         "columns": [str(c) for c in columns],
         "rows": rows,
         "total_cases": total_cases,
+        **sampling,
     }

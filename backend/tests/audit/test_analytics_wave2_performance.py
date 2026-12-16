@@ -325,3 +325,24 @@ def test_temporal_profile_python_path_matches_a_brute_force_reference():
         assert got[pair]["mean"] == pytest.approx(statistics.fmean(xs), rel=1e-12)
         sd = statistics.stdev(xs) if len(xs) > 1 else 0.0
         assert got[pair]["stdev"] == pytest.approx(sd, rel=1e-9, abs=1e-9)
+
+
+# ─── sampling disclosure (A-124) ─────────────────────────────────────────────
+
+
+async def test_sampled_analyses_say_so(audit, monkeypatch):
+    from app.services.mining import advanced_discovery
+
+    lid = await audit.add_running_example()
+    full = await audit.get(f"/mining/features/{lid}")
+    assert full["sampled"] is False and full["cases_used"] == full["cases_in_log"] == 6
+
+    monkeypatch.setattr(advanced_discovery, "_MAX_CASES_FOR_ML", 3)
+    lid = await audit.add_running_example()  # a fresh id, so nothing is cached
+    for path in ("features", "discover-correlation", "discover-ilp"):
+        body = await audit.get(f"/mining/{path}/{lid}")
+        assert body["sampled"] is True, path
+        assert (body["cases_used"], body["cases_in_log"]) == (3, 6), path
+        assert "first 3 of 6 cases" in body["sample_note"], path
+    feats = await audit.get(f"/mining/features/{lid}")
+    assert feats["total_cases"] == len(feats["rows"]) == 3

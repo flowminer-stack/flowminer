@@ -457,7 +457,6 @@ async def test_discover_ilp_matches_pm4py(audit):
     assert len(body["arcs"]) == len(net.arcs)
 
 
-@pytest.mark.xfail(strict=True, reason="A-124: ILP, correlation and features silently run on the first 20,000 cases")
 @pytest.mark.asyncio
 async def test_discover_ilp_says_when_it_sampled(audit, monkeypatch):
     from app.services.mining import advanced_discovery

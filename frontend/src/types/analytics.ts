@@ -73,7 +73,15 @@ export interface SNAResponse { resources: string[]; matrix: number[][]; network_
 
 // Clustering
 export interface CaseCluster { cluster_id: number; case_count: number; avg_duration: number; top_variant: string[]; }
-export interface ClusterResponse { clusters: CaseCluster[]; }
+/** Slow analyses run on the first N cases of a big log and say so. */
+export interface SamplingInfo {
+  sampled?: boolean;
+  cases_used?: number | null;
+  cases_in_log?: number | null;
+  sample_note?: string | null;
+}
+
+export interface ClusterResponse extends SamplingInfo { clusters: CaseCluster[]; }
 
 // Log Skeleton
 export interface LogSkeletonResponse { constraints: Record<string, unknown>; }
@@ -90,7 +98,7 @@ export interface PerformanceSpectrumCase { case_id: string; events: Array<{ acti
 export interface PerformanceSpectrumResponse { cases: PerformanceSpectrumCase[]; }
 
 // Feature Export
-export interface FeatureExportResponse { columns: string[]; rows: Record<string, unknown>[]; total_cases: number; }
+export interface FeatureExportResponse extends SamplingInfo { columns: string[]; rows: Record<string, unknown>[]; total_cases: number; }
 
 // ─── Insights ────────────────────────────────────────────────────────────────
 

@@ -421,14 +421,23 @@ class ClusterRequest(BaseModel):
     n_clusters: int = Field(default=3, ge=2, le=20)
 
 
-class ClusterResponse(BaseModel):
+class SamplingInfo(BaseModel):
+    """Whether a slow analysis ran on the whole log or on a sample of cases."""
+
+    sampled: bool = Field(default=False, description="True when only the first cases_used cases were analysed")
+    cases_used: int | None = Field(default=None, description="Cases the analysis ran on")
+    cases_in_log: int | None = Field(default=None, description="Cases in the (filtered) log")
+    sample_note: str | None = Field(default=None, description="Plain-language note shown when sampled")
+
+
+class ClusterResponse(SamplingInfo):
     clusters: list[ClusterInfo]
 
 
 # --- Feature Export ---
 
 
-class FeatureExportResponse(BaseModel):
+class FeatureExportResponse(SamplingInfo):
     columns: list[str]
     rows: list[dict]
     total_cases: int
