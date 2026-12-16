@@ -9,6 +9,119 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+The dashboard overhaul plus the December 2026 audit program: six audit tracks
+(security, UX, analytics, MCP, stability, research) and three fix waves. The
+findings are in `docs/audits/2026-12-15/`, and what is still open is in
+`docs/audits/2026-12-15/backlog.md`.
+
+### Upgrade notes (read before you upgrade)
+
+- **Upgrade with `make upgrade`.** It adds the `COMPOSE_FILE` line older
+  `.env` files lack (without it, `docker compose up -d` drops the UI's host
+  port), takes a backup, pulls or builds, migrates and runs the doctor.
+- **The frontend container listens on 8080, not 80.** It now runs as a
+  non-root user. Point your reverse proxy (in Dokploy, the domain's container
+  port) at 8080. The localhost and demo overrides already do.
+- **Three Celery workers.** `worker` (uploads and interactive jobs),
+  `worker-scheduled` and `worker-heavy` (alignments, reports). A custom compose
+  file with one worker and no `--queues` leaves uploads waiting.
+- **Two API processes and memory limits.** `WEB_CONCURRENCY` defaults to 2 and
+  the backend limit is 4 GiB. Every service has a memory limit, a read-only
+  root filesystem and dropped capabilities. See `docs/ops/memory.md`.
+- **Self-registration is closed after the first account.** The first account
+  on a new install becomes admin. After that an admin opens or closes
+  registration in Admin > Users, or `ALLOW_REGISTRATION` in `.env` decides.
+  Admins can invite people by email or with a link.
+- **Connectors refuse private network addresses** unless
+  `FLOWMINER_CONNECTOR_ALLOWED_NETWORKS` lists them (comma-separated CIDRs).
+  CSV and XES connectors only read files inside the project's upload folder.
+- **New installs run with `ENV=production`.** Older `.env` files keep
+  `development`; `make upgrade` and `make doctor` warn about it.
+- **`make doctor` checks the encryption key** against stored secrets, so a
+  restore with the wrong key is caught. `make backup` records the key's
+  fingerprint.
+- **Existing API keys keep full access**; new keys are read-only by default
+  and can expire.
+- **Some numbers change** because they were wrong before (see "Analytics"):
+  bottleneck times, process map node times, working-together shares, drift,
+  four-eyes violations, Automation ROI, predictions and simulation baselines.
+
+### Security
+
+- Fixed three critical issues: the CSV connector could read any file on the
+  server (including the secret key), ETL joins could read any path or URL,
+  and the SAP connector returned the body of any URL.
+- Fixed 13 high and most medium and low findings, among them: viewers could
+  write almost everything (one central write guard now), cross-tenant ids in
+  alerts, rules, tasks and initiatives, MFA skipped on one login route,
+  connector secrets stored in plain text (now encrypted and masked, also in
+  the audit log), stored XSS in HTML reports and chart tooltips, DNS
+  rebinding, spreadsheet formula injection in exports, sessions surviving a
+  password change, OIDC linking by email, and a demo guard that was a
+  blocklist (now an allowlist).
+- The frontend sends a Content Security Policy and frame protection.
+- Dormant SAML code is removed.
+- Base images are pinned by digest and Dependabot watches them.
+
+### Stability
+
+- Conformance on mid-size logs no longer freezes the app: pages use token
+  replay, and full alignment runs as a background job with status.
+- A slow or unreachable LLM no longer blocks other requests, and the AI never
+  shows its raw prompt.
+- Heavy analyses run off the event loop; predictions and clustering sample
+  large logs instead of exhausting memory.
+- A killed worker no longer leaves uploads "processing" forever; a full disk
+  answers 507 and cleans up.
+- Logins and logouts keep working while Redis is down; rate limits use the
+  real client IP; repeated failed sign-ins lock the account for a while.
+- The frontend survives backend restarts and upgrades without signing users
+  out, reconnects its live updates, and recovers from stale tabs.
+- Backend dependencies install from a hashed lock (`backend/requirements.lock`);
+  CI builds the image, runs a smoke test, a migration round trip, an MCP smoke
+  test, and the suite with and without the Rust accelerator.
+
+### Analytics
+
+- Filters apply to 42 mining endpoints, conformance, data quality and process
+  health; pages that ignore filters say so. Date filters from the UI work, and
+  "Focus this variant" focuses.
+- Bottlenecks charge a wait to the activity that waited, everywhere (page,
+  widgets, insights, what-if, map node times, MCP).
+- Fixed drift on long logs, four-eyes, DECLARE supports and duplicates, the
+  LTL checker, log-skeleton directions, BPMN-Q, the compliance matrix, queue
+  mining, case overlap, batch detection, predictions using each case's latest
+  event, the simulation baseline, Automation ROI pricing waiting as work, and
+  every OCEL counting issue the audit found. State-aware OCEL analysis no
+  longer rewrites the uploaded file.
+- The Rust accelerator and the Python fallback now agree on every planted log.
+
+### Added
+
+- Upload a BPMN or PNML reference model per log and pick it on the
+  Conformance page.
+- Compare two logs side by side (`/compare-logs`).
+- Admin screens for users, invitations, teams and registration; password
+  reset, MFA and API key screens; move a project into a team.
+- Nine Analysis Hub views for analyses that had a backend and no page
+  (predictions, counterfactuals, Monte Carlo, LTL check, staff assignment,
+  outliers, case tags, log export).
+- Data-quality checks for common event-log imperfections, shown right after
+  upload.
+- MCP: eight more read-only tools, filters, Mermaid and PNG process maps,
+  results shared with the web UI's cache, strict arguments, a documented setup
+  with its own memory limit.
+- Dashboard overhaul: server-side widget data, cross-project dashboards,
+  sharing, scheduled email reports, overview metrics.
+- Settings shows the running version; local builds report their own version.
+
+### Changed
+
+- Error messages across the UI are plain sentences; loading states say what
+  is loading.
+- The app works at phone and tablet widths, meets WCAG AA contrast, and every
+  analysis is reachable from the palette or sidebar.
+
 ---
 
 ## [0.1.1] — 2026-12-15
