@@ -14,6 +14,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
 import { logBuilder } from '@/api/client';
+import { PALETTE_SHORTCUT_LABEL } from '@/components/Layout/paletteShortcut';
 import type { ProcessRecipe } from '@/api/client';
 import {
   getOnboardingProgress,
@@ -119,7 +120,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
         <div className="flex items-center gap-2">
           <Sparkles size={14} className="text-accent" />
           <span className="text-[12px] font-semibold text-fg">
-            {allDone ? "You're all set with FlowMiner" : 'Getting Started with FlowMiner'}
+            {allDone ? "You're all set with FlowMiner" : 'Getting started with FlowMiner'}
           </span>
           <span className="ml-1 rounded-full bg-surface-2 border border-line px-1.5 py-px text-[10px] font-semibold text-fg-faint">
             {doneCount}/{CHECKLIST.length}
@@ -127,7 +128,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
         </div>
         <button
           onClick={onDismiss}
-          title="Hide — reopen any time from “Getting started”."
+          title="Hide this. Reopen it any time from Getting started."
           className="rounded p-1 text-fg-faint transition-colors hover:text-fg-muted"
         >
           <X size={13} />
@@ -178,9 +179,9 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
             <PartyPopper size={18} />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-semibold text-fg">Nice — you’ve run the full loop.</p>
+            <p className="text-[12px] font-semibold text-fg">You have run the full loop.</p>
             <p className="mt-0.5 text-[11px] text-fg-muted">
-              Press <kbd className="rounded border border-line bg-surface-1 px-1 text-[10px]">⌘K</kbd> anywhere to jump to any of the 30+ analyses.
+              Press <kbd className="rounded border border-line bg-surface-1 px-1 text-[10px]">{PALETTE_SHORTCUT_LABEL}</kbd> anywhere to jump to any of the 30+ analyses.
             </p>
           </div>
           <button onClick={onDismiss} className="btn-secondary shrink-0 text-[12px]">
@@ -204,7 +205,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
               title="Upload your event log"
               blurb="CSV, XES, Parquet or Excel. Columns are auto-detected; wide tables welcome."
               cta="New project + upload"
-              onClick={() => onNavigate('/projects?new=1')}
+              onClick={() => onNavigate('/projects?new=1&next=upload')}
             />
             <IntentCard
               icon={Database}
@@ -226,8 +227,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
               </div>
               <p className="mb-2.5 text-[11px] text-fg-muted">
                 Skip the ETL — these map a known system's tables straight to a
-                mineable process. Create a project, then pick a pack in the Event
-                Log Builder.
+                mineable process. Create a project, then pick a pack in the event log builder.
               </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {recipes.map((r) => (

@@ -1,3 +1,4 @@
+import { PALETTE_SHORTCUT_LABEL } from '@/components/Layout/paletteShortcut';
 // Per-route product tours. Each entry declares a ``routePrefix`` and
 // a list of steps. The ProductTour component picks the tour with the
 // longest matching prefix for the current path, so page-specific
@@ -26,7 +27,7 @@ export const TOURS: Tour[] = [
       {
         selector: 'aside nav',
         title: 'Welcome to FlowMiner',
-        body: 'Explore projects, dashboards, alerts, connectors, and analysis tools from this sidebar. Press "/" to search anywhere or "?" to see shortcuts.',
+        body: `Explore projects, dashboards, alerts, connectors, and analysis tools from this sidebar. Press ${PALETTE_SHORTCUT_LABEL} to search anywhere or "?" to see shortcuts.`,
       },
       {
         selector: 'aside nav a[href="/projects"]',
@@ -35,8 +36,8 @@ export const TOURS: Tour[] = [
       },
       {
         selector: 'aside nav a[href="/overview"]',
-        title: 'Overview is your starting point',
-        body: 'One click away from Mission Control, Task Inbox, and AI-written executive briefings.',
+        title: 'Overview shows what needs attention',
+        body: 'A summary across your projects, with Mission control, the task inbox and AI-written briefings one click away.',
       },
       {
         selector: 'aside nav a[href="/alerts"]',

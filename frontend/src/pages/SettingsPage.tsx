@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   Shield,
@@ -23,7 +23,12 @@ export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
   const demoMode = useAuthStore((s) => s.demoMode);
 
-  const [activeTab, setActiveTab] = useState<Tab>('profile');
+  const [searchParams] = useSearchParams();
+  // A link such as /settings?tab=health opens that tab (admin tabs only for admins).
+  const requested = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<Tab>(
+    requested === 'health' && user?.role === 'admin' ? 'health' : 'profile',
+  );
 
   const canEditLLM = user?.role === 'admin';
 
