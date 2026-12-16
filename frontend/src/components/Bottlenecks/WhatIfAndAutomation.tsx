@@ -167,7 +167,7 @@ export function WhatIfSlider({
             {hasDwell && (
               <div className="rounded-lg border border-line bg-surface-1 p-4">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint mb-3">
-                  Activity dwell time
+                  Time until the next step (wait plus work)
                 </p>
                 <div className="space-y-2">
                   <DurationBar label="Current" seconds={dwellCurrent} max={dwellCurrent} color="bg-fg-faint/30" />
@@ -263,17 +263,24 @@ function DurationBar({
 export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
   const [hourlyCost, setHourlyCost] = useState(50);
   const [automationRate, setAutomationRate] = useState(0.7);
+  const [minutesInput, setMinutesInput] = useState('');
   const [data, setData] = useState<AutomationCandidatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const minutesNum = Number(minutesInput);
+  const minutesPerRun =
+    minutesInput.trim() !== '' && Number.isFinite(minutesNum) && minutesNum > 0 ? minutesNum : null;
 
   useEffect(() => {
     setLoading(true);
     competitive
-      .automationCandidates(eventLogId, hourlyCost, automationRate)
+      .automationCandidates(eventLogId, hourlyCost, automationRate, minutesPerRun)
       .then(setData)
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, [eventLogId, hourlyCost, automationRate]);
+  }, [eventLogId, hourlyCost, automationRate, minutesPerRun]);
+
+  const needsMinutes = !!data && data.candidates.some((c) => c.work_time_basis !== 'measured');
 
   return (
     <div className="card mt-8 p-5">
@@ -284,9 +291,16 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
         </h3>
       </div>
       <p className="text-[11px] text-fg-muted">
-        Activities scored by frequency × dwell time × automation rate. Edit
-        the assumptions below to re-score — the ROI updates live.
+        Activities ranked by the hands-on work automation could take over:
+        runs × work time per run × automation rate × hourly cost, over the
+        whole log. The wait between steps is not counted as work.
       </p>
+      {data && data.work_time_source === 'none' && (
+        <p className="mt-1 text-[11px] text-warning">
+          This log records one timestamp per event, so it has no work time.
+          Enter the hands-on minutes one run takes to price the candidates.
+        </p>
+      )}
       <div className="mt-3 flex items-center gap-4">
         <label className="flex items-center gap-2 text-[11px] text-fg-muted">
           Hourly cost
@@ -314,6 +328,20 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
             {(automationRate * 100).toFixed(0)}%
           </span>
         </label>
+        {needsMinutes && (
+          <label className="flex items-center gap-2 text-[11px] text-fg-muted">
+            Minutes per run
+            <input
+              type="number"
+              min={0}
+              step={1}
+              placeholder="e.g. 5"
+              value={minutesInput}
+              onChange={(e) => setMinutesInput(e.target.value)}
+              className="input w-20 py-1 text-[11px]"
+            />
+          </label>
+        )}
         {loading && (
           <div className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
         )}
@@ -324,8 +352,8 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
             <thead>
               <tr className="border-b border-line bg-surface-1">
                 <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Frequency</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Avg dwell</th>
+                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Runs</th>
+                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Work / run</th>
                 <th className="px-3 py-2 text-right font-semibold text-fg-faint">Hours saved</th>
                 <th className="px-3 py-2 text-right font-semibold text-fg-faint">Cost saved</th>
               </tr>
@@ -340,14 +368,23 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
                   <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
                     {c.frequency.toLocaleString()}
                   </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
-                    {fmtDur(c.avg_duration_seconds)}
+                  <td
+                    className="px-3 py-1.5 text-right tabular-nums text-fg-secondary"
+                    title={c.work_time_basis === 'assumed' ? 'Your minutes per run' : c.work_time_basis === 'measured' ? 'Measured in the log' : 'Not recorded in the log'}
+                  >
+                    {c.work_seconds_per_run != null ? fmtDur(c.work_seconds_per_run) : '—'}
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums text-success">
-                    {c.estimated_hours_saved.toFixed(1)}
+                    {c.estimated_hours_saved != null ? c.estimated_hours_saved.toFixed(1) : '—'}
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums text-accent">
-                    <TrendingDown size={9} className="inline" /> {fmtMoney(c.estimated_cost_saved)}
+                    {c.estimated_cost_saved != null ? (
+                      <>
+                        <TrendingDown size={9} className="inline" /> {fmtMoney(c.estimated_cost_saved)}
+                      </>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                 </tr>
               ))}
@@ -363,8 +400,8 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
             <thead>
               <tr className="border-b border-line bg-surface-1">
                 <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Frequency</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Avg dwell</th>
+                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Runs</th>
+                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Work / run</th>
                 <th className="px-3 py-2 text-right font-semibold text-fg-faint">Hours saved</th>
                 <th className="px-3 py-2 text-right font-semibold text-fg-faint">Cost saved</th>
               </tr>

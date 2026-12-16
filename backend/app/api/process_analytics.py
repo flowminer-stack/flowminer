@@ -214,6 +214,67 @@ async def whatif_bottleneck(
 
 
 # ─── 2. Automation candidates scorer (IBM / UiPath) ──────────────────────
+#
+# Savings are priced on work time only (A-503). The gap from one event to
+# the next is mostly queue time: a patient waiting for release, an invoice
+# sitting in an inbox. Pricing that gap as labour turned a 5-day wait into
+# 120 hours of "manual work". Work time comes from the log when it records
+# it (a start timestamp column, or start/complete lifecycle events).
+# Otherwise the caller says how many minutes of hands-on work one run takes,
+# and until then nothing is priced.
+
+# Column names that carry an event's start time. discovery.discover_split_miner
+# reads the same two.
+_START_TS_COLS = ("start_timestamp", "time:start")
+_LIFECYCLE_COL = "lifecycle:transition"
+
+
+def _measured_work(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, str]:
+    """Work time the log records, per row.
+
+    Returns ``(work_seconds, is_run, source)``. ``work_seconds`` is NaN where
+    nothing is measured. ``is_run`` marks the rows that count as one run of
+    an activity: every row, or only the ``complete`` events when the log has
+    start/complete lifecycle pairs (otherwise each run would count twice).
+    ``source`` is ``start_timestamps``, ``lifecycle`` or ``none``.
+    """
+    n = len(df)
+    for col in _START_TS_COLS:
+        if col in df.columns:
+            start = pd.to_datetime(df[col], utc=True, errors="coerce")
+            work = (df[TIMESTAMP_COL] - start).dt.total_seconds()
+            work = work.where(work >= 0)
+            if work.notna().any():
+                return work.to_numpy(dtype=np.float64), np.ones(n, dtype=bool), "start_timestamps"
+
+    if _LIFECYCLE_COL in df.columns:
+        lc = df[_LIFECYCLE_COL].astype(str).str.strip().str.lower().to_numpy()
+        is_start = lc == "start"
+        is_complete = lc == "complete"
+        if is_start.any() and is_complete.any():
+            pos = np.flatnonzero(is_start | is_complete)
+            ts = df[TIMESTAMP_COL]
+            if ts.dt.tz is not None:
+                ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+            sub = pd.DataFrame({
+                "case": df[CASE_COL].to_numpy()[pos],
+                "act": df[ACTIVITY_COL].to_numpy()[pos],
+                "ts": ts.to_numpy()[pos],
+                "start": is_start[pos],
+                "pos": pos,
+            }).sort_values("ts", kind="stable")
+            # The k-th start of an activity in a case pairs with its k-th complete.
+            sub["k"] = sub.groupby(["case", "act", "start"]).cumcount()
+            starts = sub[sub["start"]].set_index(["case", "act", "k"])["ts"]
+            comps = sub[~sub["start"]]
+            start_ts = starts.reindex(pd.MultiIndex.from_frame(comps[["case", "act", "k"]]))
+            secs = (comps["ts"].to_numpy() - start_ts.to_numpy()) / np.timedelta64(1, "s")
+            secs = np.where(secs >= 0, secs, np.nan)
+            work = np.full(n, np.nan)
+            work[comps["pos"].to_numpy()] = secs
+            return work, is_complete, "lifecycle"
+
+    return np.full(n, np.nan), np.ones(n, dtype=bool), "none"
 
 
 def _compute_readiness_score(
@@ -292,13 +353,28 @@ def _compute_readiness_score(
 
 class AutomationCandidate(BaseModel):
     activity: str
-    frequency: int
-    avg_duration_seconds: float
-    total_time_seconds: float
-    score: float
-    estimated_hours_saved: float
-    estimated_cost_saved: float
-    # Additive (non-breaking): readiness score 0–100
+    frequency: int = Field(description="Runs: every occurrence of the activity "
+                           "(completed instances when the log has start/complete events).")
+    cases: int = Field(0, description="Cases that contain the activity.")
+    work_time_basis: str | None = Field(
+        None, description="'measured' (from the log), 'assumed' (minutes_per_run) or "
+        "null when the work time is unknown and nothing is priced.",
+    )
+    measured_runs: int = Field(0, description="Runs with a measured work time.")
+    work_seconds_per_run: float | None = Field(
+        None, description="Hands-on time per run used for pricing.",
+    )
+    total_work_seconds: float | None = Field(
+        None, description="work_seconds_per_run x frequency.",
+    )
+    avg_gap_to_next_seconds: float | None = Field(
+        None, description="Mean time from this activity to the next event in the case. "
+        "Mostly waiting, so it is never priced. Null when the activity only ends cases.",
+    )
+    score: float = Field(description="Ranking key: total_work_seconds, or runs when the "
+                         "work time is unknown.")
+    estimated_hours_saved: float | None = None
+    estimated_cost_saved: float | None = None
     readiness_score: float = 0.0
 
 
@@ -306,88 +382,183 @@ class AutomationCandidatesResponse(BaseModel):
     candidates: list[AutomationCandidate]
     hourly_cost_used: float
     automation_rate_used: float
-
-
-def _automation_candidates(df: pd.DataFrame, hourly_cost: float, automation_rate: float) -> dict:
-    dwell_df = _add_dwell(df).dropna(subset=["_dwell"])
-    agg = dwell_df.groupby(ACTIVITY_COL).agg(
-        frequency=("_dwell", "count"),
-        avg_duration=("_dwell", "mean"),
-        total_time=("_dwell", "sum"),
+    minutes_per_run_used: float | None = None
+    work_time_source: str = Field(
+        description="'start_timestamps', 'lifecycle' or 'none' (the log records "
+        "one timestamp per event, so it has no work time).",
     )
-    agg["score"] = agg["frequency"] * agg["avg_duration"]
-    agg_sorted = agg.sort_values("score", ascending=False).head(20)
+    total_cases: int
+    log_start: str | None = None
+    log_end: str | None = None
+    log_span_days: float = 0.0
+    assumptions: list[str]
 
-    # Pre-compute universe-level signals for readiness scoring.
-    all_freqs_series = agg["frequency"]
-    all_durs_series = agg["avg_duration"]
+
+def _automation_base(df: pd.DataFrame) -> dict:
+    """Per-activity runs, work time, gaps and readiness. Independent of the
+    price inputs, so it's cached once per log."""
+    if df.empty:
+        return {"activities": [], "work_time_source": "none", "total_cases": 0,
+                "log_start": None, "log_end": None, "log_span_days": 0.0}
+
+    work, is_run, source = _measured_work(df)
+    dwell_df = _add_dwell(df)
+    runs = pd.DataFrame({
+        "act": df[ACTIVITY_COL].to_numpy(),
+        "case": df[CASE_COL].to_numpy(),
+        "work": work,
+    })[is_run]
+    # _add_dwell may reorder rows (pandas path), so align the gap by index.
+    gap = dwell_df["_dwell"].reindex(df.index).to_numpy(dtype=np.float64)[is_run]
+    runs["gap"] = gap
+
+    per_act = runs.groupby("act").agg(
+        frequency=("act", "size"),
+        cases=("case", "nunique"),
+        measured_runs=("work", "count"),
+        avg_work=("work", "mean"),
+        avg_gap=("gap", "mean"),
+    )
+    # Rework: share of the cases containing the activity that run it twice or more.
+    per_case = runs.groupby(["act", "case"]).size()
+    rework_cases = (per_case > 1).groupby(level="act").sum()
+    rework_rates = (rework_cases / per_act["cases"] * 100).fillna(0.0).to_dict()
+
     total_cases = int(df[CASE_COL].nunique())
-
-    # Rework rate per activity: share of the cases containing the activity
-    # that run it more than once.
-    per_case = df.groupby([ACTIVITY_COL, CASE_COL]).size()
-    act_cases = per_case.groupby(level=0).size()
-    rework_cases = (per_case > 1).groupby(level=0).sum()
-    rework_rates_map = {str(a): float(v) for a, v in (rework_cases / act_cases * 100).items()}
-
-    # Case coverage per activity: how many distinct cases touch it.
-    act_case_counts = df.groupby(ACTIVITY_COL)[CASE_COL].nunique()
-
-    candidates: list[dict] = []
-    for act, row in agg_sorted.iterrows():
-        total_sec = float(row["total_time"])
-        hours_saved = (total_sec / 3600.0) * automation_rate
-        act_str = str(act)
-        variant_breadth = int(act_case_counts.get(act, 1))
-        candidates.append({
-            "activity": act_str,
+    all_freqs = per_act["frequency"]
+    all_durs = per_act["avg_gap"]
+    activities = []
+    for act, row in per_act.iterrows():
+        avg_gap = _none_if_nan(row["avg_gap"])
+        activities.append({
+            "activity": str(act),
             "frequency": int(row["frequency"]),
-            "avg_duration_seconds": float(row["avg_duration"]),
-            "total_time_seconds": total_sec,
-            "score": float(row["score"]),
-            "estimated_hours_saved": hours_saved,
-            "estimated_cost_saved": hours_saved * hourly_cost,
+            "cases": int(row["cases"]),
+            "measured_runs": int(row["measured_runs"]),
+            "avg_work_seconds": _none_if_nan(row["avg_work"]),
+            "avg_gap_to_next_seconds": avg_gap,
             "readiness_score": _compute_readiness_score(
                 freq=int(row["frequency"]),
-                avg_dur=float(row["avg_duration"]),
-                total_time=total_sec,
-                all_freqs=all_freqs_series,
-                all_durs=all_durs_series,
-                rework_rates=rework_rates_map,
-                case_count=variant_breadth,
+                avg_dur=avg_gap,
+                total_time=0.0,
+                all_freqs=all_freqs,
+                all_durs=all_durs,
+                rework_rates=rework_rates,
+                case_count=int(row["cases"]),
                 total_cases=total_cases,
-                variant_breadth=variant_breadth,
-                activity=act_str,
+                variant_breadth=int(row["cases"]),
+                activity=act,
             ),
         })
 
+    start, end = df[TIMESTAMP_COL].min(), df[TIMESTAMP_COL].max()
     return {
-        "candidates": candidates,
+        "activities": activities,
+        "work_time_source": source,
+        "total_cases": total_cases,
+        "log_start": start.isoformat() if pd.notna(start) else None,
+        "log_end": end.isoformat() if pd.notna(end) else None,
+        "log_span_days": float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0,
+    }
+
+
+def _price_candidates(
+    base: dict, hourly_cost: float, automation_rate: float, minutes_per_run: float | None,
+) -> dict:
+    """Rank the activities and price their work time with the caller's inputs."""
+    candidates = []
+    for a in base["activities"]:
+        if a["avg_work_seconds"] is not None:
+            per_run, basis = a["avg_work_seconds"], "measured"
+        elif minutes_per_run is not None:
+            per_run, basis = minutes_per_run * 60.0, "assumed"
+        else:
+            per_run, basis = None, None
+        total = per_run * a["frequency"] if per_run is not None else None
+        hours = total / 3600.0 * automation_rate if total is not None else None
+        candidates.append({
+            "activity": a["activity"],
+            "frequency": a["frequency"],
+            "cases": a["cases"],
+            "work_time_basis": basis,
+            "measured_runs": a["measured_runs"],
+            "work_seconds_per_run": per_run,
+            "total_work_seconds": total,
+            "avg_gap_to_next_seconds": a["avg_gap_to_next_seconds"],
+            "score": float(total if total is not None else a["frequency"]),
+            "estimated_hours_saved": hours,
+            "estimated_cost_saved": hours * hourly_cost if hours is not None else None,
+            "readiness_score": a["readiness_score"],
+        })
+    # Priced activities first, by work time; the rest by runs.
+    candidates.sort(key=lambda c: (c["total_work_seconds"] is None, -c["score"], c["activity"]))
+
+    source = base["work_time_source"]
+    assumptions: list[str] = []
+    if source == "start_timestamps":
+        assumptions.append("Work time per run is the time from each event's start "
+                           "timestamp to its completion timestamp.")
+    elif source == "lifecycle":
+        assumptions.append("Work time per run is the time from each 'start' event to "
+                           "its matching 'complete' event.")
+    else:
+        assumptions.append("The log records one timestamp per event, so it does not "
+                           "show how long anyone worked on a step. The time between "
+                           "events is mostly waiting and is not priced.")
+    if minutes_per_run is not None:
+        assumptions.append(f"Runs without a measured work time take {minutes_per_run:g} "
+                           "minutes of hands-on work each (your input).")
+    elif source == "none":
+        assumptions.append("Enter the hands-on minutes per run to estimate savings.")
+    assumptions.append(f"Savings = runs x work time per run x automatable share "
+                       f"({automation_rate:.0%}) x hourly cost ({hourly_cost:g} per hour).")
+    if base["total_cases"]:
+        assumptions.append(f"Totals cover the whole log ({base['total_cases']:,} cases over "
+                           f"{base['log_span_days']:.0f} days), not one year.")
+
+    return {
+        "candidates": candidates[:20],
         "hourly_cost_used": hourly_cost,
         "automation_rate_used": automation_rate,
+        "minutes_per_run_used": minutes_per_run,
+        "work_time_source": source,
+        "total_cases": base["total_cases"],
+        "log_start": base["log_start"],
+        "log_end": base["log_end"],
+        "log_span_days": base["log_span_days"],
+        "assumptions": assumptions,
     }
 
 
 @router.get("/automation-candidates/{event_log_id}", response_model=AutomationCandidatesResponse)
 async def automation_candidates(
     event_log_id: UUID,
-    hourly_cost: float = Query(50.0, description="Loaded hourly cost per resource in your currency"),
-    automation_rate: float = Query(0.7, description="Fraction of the activity that can be automated (0–1)"),
+    hourly_cost: float = Query(50.0, ge=0, description="Loaded hourly cost per resource in your currency"),
+    automation_rate: float = Query(0.7, ge=0, le=1, description="Fraction of the work that can be automated (0–1)"),
+    minutes_per_run: float | None = Query(
+        None, ge=0, le=60 * 24,
+        description="Hands-on minutes one run takes, for activities whose work time the log doesn't record",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Rank activities by their automation ROI.
+    """Rank activities by the work time automation could take over.
 
-    hours saved = total gap from the activity to the next event x
-    ``automation_rate``; cost saved = hours saved x ``hourly_cost``.
-    Each candidate also carries a ``readiness_score`` (0–100, see
-    ``_compute_readiness_score``).
+    hours saved = runs x work time per run x ``automation_rate``, and
+    cost saved = hours saved x ``hourly_cost``. Work time is measured from
+    the log when it has start timestamps or start/complete events, and is
+    ``minutes_per_run`` otherwise. Without either, candidates are ranked by
+    runs and the savings fields are null. The time between events is
+    reported as ``avg_gap_to_next_seconds`` and never priced.
+
+    Returns the top 20 candidates, each with a ``readiness_score`` (0–100,
+    see ``_compute_readiness_score``), plus the inputs and ``assumptions``
+    behind the numbers.
     """
-    params = {"hourly_cost": hourly_cost, "automation_rate": automation_rate}
-    return await _cached_compute(
-        event_log_id, "competitive_automation", params, db, current_user,
-        _automation_candidates, hourly_cost, automation_rate,
+    base = await _cached_compute(
+        event_log_id, "competitive_automation", None, db, current_user, _automation_base,
     )
+    return _price_candidates(base, hourly_cost, automation_rate, minutes_per_run)
 
 
 # ─── 3. Variant evolution over time (Minit) ──────────────────────────────

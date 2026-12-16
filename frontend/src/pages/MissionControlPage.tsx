@@ -83,14 +83,28 @@ export default function MissionControlPage() {
         }
         if (autoc && autoc.candidates.length > 0) {
           const top = autoc.candidates[0];
-          setTopCost(top.estimated_cost_saved);
-          combined.push({
-            severity: top.estimated_hours_saved > 40 ? 'critical' : 'warning',
-            title: `Automation opportunity: ${top.activity}`,
-            description: `${top.frequency.toLocaleString()} occurrences · ${top.estimated_hours_saved.toFixed(1)} hours/period could be saved by automating this activity.`,
-            impact: `Est. ${fmtMoney(top.estimated_cost_saved)} saved`,
-            category: 'automation',
-          });
+          // Savings are priced on measured work time only. A log with one
+          // timestamp per event has none, so the item names the candidate
+          // without a money figure.
+          if (top.estimated_cost_saved != null && top.estimated_hours_saved != null) {
+            setTopCost(top.estimated_cost_saved);
+            combined.push({
+              severity: top.estimated_hours_saved > 40 ? 'critical' : 'warning',
+              title: `Automation opportunity: ${top.activity}`,
+              description: `${top.frequency.toLocaleString()} runs · ${top.estimated_hours_saved.toFixed(1)} hours of hands-on work in this log could be automated (at ${Math.round(autoc.automation_rate_used * 100)}% automatable).`,
+              impact: `Est. ${fmtMoney(top.estimated_cost_saved)} at $${autoc.hourly_cost_used}/h, over the whole log`,
+              category: 'automation',
+            });
+          } else {
+            setTopCost(0);
+            combined.push({
+              severity: 'info',
+              title: `Automation candidate: ${top.activity}`,
+              description: `${top.frequency.toLocaleString()} runs. This log doesn't record how long each step takes to do, so the saving isn't priced. Enter the minutes per run on the Automation ROI page.`,
+              impact: null,
+              category: 'automation',
+            });
+          }
         }
         const order = { critical: 0, warning: 1, info: 2 } as const;
         combined.sort((a, b) => order[a.severity] - order[b.severity]);
@@ -154,7 +168,7 @@ export default function MissionControlPage() {
         <KPI label="Warnings" value={warnings.toString()} tone="warning" />
         <KPI label="Total items" value={items.length.toString()} />
         {topCost > 0 && (
-          <KPI label="Top automation ROI" value={fmtMoney(topCost)} tone="accent" />
+          <KPI label="Top automation estimate ($50/h)" value={fmtMoney(topCost)} tone="accent" />
         )}
       </div>
 

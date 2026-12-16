@@ -219,3 +219,85 @@ async def test_competitive_results_are_cached_until_the_log_changes(audit, monke
     _clear_cache_for_event_log(lid)
     with pytest.raises(AssertionError, match="recomputed"):
         await audit.raw("GET", f"/competitive/case-gantt/{lid}")
+
+
+# ─── Automation ROI prices work time only (A-503, A-515) ────────────────────
+
+
+def _work_log(with_lifecycle: bool) -> pd.DataFrame:
+    """A takes 10 min of work, B 30 min. B waits 2 days before C starts.
+    C has no start time in the start-column variant."""
+    t0 = pd.Timestamp("2024-03-04T09:00:00Z")
+    rows = []
+    for i in range(6):
+        base = t0 + pd.Timedelta(days=i)
+        steps = [("A", 0, 10), ("B", 60, 30), ("C", 60 + 2 * 24 * 60, 15)]
+        for act, start_min, work_min in steps:
+            start = base + pd.Timedelta(minutes=start_min)
+            end = start + pd.Timedelta(minutes=work_min)
+            if with_lifecycle:
+                rows.append({"case": f"c{i}", "activity": act, "lifecycle:transition": "start",
+                             "timestamp": start.isoformat(), "resource": "r"})
+                rows.append({"case": f"c{i}", "activity": act, "lifecycle:transition": "complete",
+                             "timestamp": end.isoformat(), "resource": "r"})
+            else:
+                rows.append({"case": f"c{i}", "activity": act, "timestamp": end.isoformat(),
+                             "start_timestamp": start.isoformat() if act != "C" else "",
+                             "resource": "r"})
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.asyncio
+async def test_automation_prices_measured_work_from_start_timestamps(audit):
+    lid = await audit.add_log(_work_log(with_lifecycle=False))
+    body = await audit.get(f"/competitive/automation-candidates/{lid}",
+                           hourly_cost=60, automation_rate=0.5)
+    assert body["work_time_source"] == "start_timestamps"
+    c = {x["activity"]: x for x in body["candidates"]}
+    assert c["B"]["work_time_basis"] == "measured"
+    assert c["B"]["work_seconds_per_run"] == pytest.approx(30 * 60)
+    assert c["B"]["estimated_hours_saved"] == pytest.approx(6 * 0.5 * 0.5)
+    assert c["B"]["estimated_cost_saved"] == pytest.approx(6 * 0.5 * 0.5 * 60)
+    # The 2-day wait after B is reported, not priced.
+    assert c["B"]["avg_gap_to_next_seconds"] == pytest.approx(2 * 86400 - 30 * 60 + 15 * 60)
+    # C has no start time: unpriced until the caller says how long a run takes.
+    assert c["C"]["work_time_basis"] is None and c["C"]["estimated_cost_saved"] is None
+    assert [x["activity"] for x in body["candidates"]] == ["B", "A", "C"]
+
+    with_minutes = await audit.get(f"/competitive/automation-candidates/{lid}",
+                                   hourly_cost=60, automation_rate=0.5, minutes_per_run=20)
+    c = {x["activity"]: x for x in with_minutes["candidates"]}
+    assert c["C"]["work_time_basis"] == "assumed"
+    assert c["C"]["total_work_seconds"] == pytest.approx(6 * 20 * 60)
+    # Measured activities keep their measured time.
+    assert c["B"]["work_seconds_per_run"] == pytest.approx(30 * 60)
+
+
+@pytest.mark.asyncio
+async def test_automation_pairs_lifecycle_start_and_complete(audit):
+    lid = await audit.add_log(_work_log(with_lifecycle=True))
+    body = await audit.get(f"/competitive/automation-candidates/{lid}")
+    assert body["work_time_source"] == "lifecycle"
+    c = {x["activity"]: x for x in body["candidates"]}
+    # One run per start/complete pair, not one per event.
+    assert {a: x["frequency"] for a, x in c.items()} == {"A": 6, "B": 6, "C": 6}
+    assert c["A"]["work_seconds_per_run"] == pytest.approx(10 * 60)
+    assert c["C"]["work_seconds_per_run"] == pytest.approx(15 * 60)
+    assert c["A"]["measured_runs"] == 6
+
+
+@pytest.mark.asyncio
+async def test_automation_states_its_assumptions_and_span(audit):
+    from tests.audit.ground_truth import synthetic as syn
+
+    df, _ = syn.bottleneck_log(10)
+    lid = await audit.add_log(df)
+    body = await audit.get(f"/competitive/automation-candidates/{lid}",
+                           hourly_cost=40, automation_rate=0.25)
+    text = " ".join(body["assumptions"])
+    assert "one timestamp per event" in text
+    assert "not one year" in text
+    assert "25%" in text and "40 per hour" in text
+    assert body["log_span_days"] == pytest.approx((9 * 86400 + 5 * 86400 + 2 * 3600) / 86400)
+    r = await audit.raw("GET", f"/competitive/automation-candidates/{lid}", automation_rate=1.5)
+    assert r.status_code == 422

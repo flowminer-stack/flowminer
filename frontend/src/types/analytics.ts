@@ -190,15 +190,26 @@ export interface WhatIfBottleneckResponse {
   cases_total: number;
 }
 
+/** Where the hands-on time per run comes from. */
+export type WorkTimeBasis = 'measured' | 'assumed';
+
 export interface AutomationCandidate {
   activity: string;
+  /** Runs: every occurrence (completed instances when the log has start/complete events). */
   frequency: number;
-  avg_duration_seconds: number;
-  total_time_seconds: number;
+  /** Cases that contain the activity. */
+  cases: number;
+  /** null when the log doesn't record work time and no minutes per run were given. */
+  work_time_basis: WorkTimeBasis | null;
+  measured_runs: number;
+  work_seconds_per_run: number | null;
+  total_work_seconds: number | null;
+  /** Time until the next event in the case. Mostly waiting; never priced. */
+  avg_gap_to_next_seconds: number | null;
   score: number;
-  estimated_hours_saved: number;
-  estimated_cost_saved: number;
-  /** 0–100 readiness score: volume percentile + duration + rework + variant breadth */
+  estimated_hours_saved: number | null;
+  estimated_cost_saved: number | null;
+  /** 0–100 readiness score: volume percentile + gap vs median + rework + case coverage */
   readiness_score: number;
 }
 
@@ -206,6 +217,14 @@ export interface AutomationCandidatesResponse {
   candidates: AutomationCandidate[];
   hourly_cost_used: number;
   automation_rate_used: number;
+  minutes_per_run_used: number | null;
+  /** 'none' means one timestamp per event: the log has no work time. */
+  work_time_source: 'start_timestamps' | 'lifecycle' | 'none';
+  total_cases: number;
+  log_start: string | null;
+  log_end: string | null;
+  log_span_days: number;
+  assumptions: string[];
 }
 
 // ─── Value Calculators (Initiatives) ─────────────────────────────────────────

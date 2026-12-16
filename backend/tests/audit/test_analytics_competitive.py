@@ -183,22 +183,36 @@ async def test_accelerated_path_parity_running_example(audit, monkeypatch):
 
 
 async def test_automation_candidates_formula(audit):
-    """Pins the formula: hours saved = total dwell after the activity x rate.
-    "Dwell" is the wall-clock gap to the next event, so B's 5-day wait counts
-    as 120 h of work per case (see A-503)."""
+    """Savings are priced on work time only (A-503). The planted log has one
+    timestamp per event, so it records no work time. Nothing is priced until
+    the caller gives the hands-on minutes per run, and B's 5-day wait before
+    C is reported as a gap, never as work."""
     df, _ = syn.bottleneck_log(30)
     lid = await audit.add_log(df)
     body = await audit.get(f"/competitive/automation-candidates/{lid}",
                            hourly_cost=50, automation_rate=0.7)
-    top = body["candidates"][0]
-    assert top["activity"] == "B"
-    assert top["frequency"] == 30
-    assert top["avg_duration_seconds"] == pytest.approx(5 * DAY)
-    assert top["total_time_seconds"] == pytest.approx(30 * 5 * DAY)
-    assert top["estimated_hours_saved"] == pytest.approx(30 * 120 * 0.7)
-    assert top["estimated_cost_saved"] == pytest.approx(30 * 120 * 0.7 * 50)
-    # D is always the last event, so it has no dwell and is not a candidate.
-    assert "D" not in {c["activity"] for c in body["candidates"]}
+    assert body["work_time_source"] == "none"
+    assert body["total_cases"] == 30
+    by_act = {c["activity"]: c for c in body["candidates"]}
+    b = by_act["B"]
+    assert b["frequency"] == 30 and b["cases"] == 30
+    assert b["avg_gap_to_next_seconds"] == pytest.approx(5 * DAY)
+    assert b["work_time_basis"] is None
+    assert b["estimated_hours_saved"] is None and b["estimated_cost_saved"] is None
+    # D ends every case. It still runs 30 times (A-515) and has no gap.
+    assert by_act["D"]["frequency"] == 30
+    assert by_act["D"]["avg_gap_to_next_seconds"] is None
+
+    priced = await audit.get(f"/competitive/automation-candidates/{lid}",
+                             hourly_cost=50, automation_rate=0.7, minutes_per_run=6)
+    assert priced["minutes_per_run_used"] == 6
+    assert {c["activity"] for c in priced["candidates"]} == {"A", "B", "C", "D"}
+    for c in priced["candidates"]:
+        # 30 runs x 6 min = 3 h of work; 70 % automatable; 50 per hour.
+        assert c["work_time_basis"] == "assumed"
+        assert c["total_work_seconds"] == pytest.approx(30 * 360)
+        assert c["estimated_hours_saved"] == pytest.approx(3 * 0.7)
+        assert c["estimated_cost_saved"] == pytest.approx(3 * 0.7 * 50)
 
 
 def test_readiness_score_penalises_rework():
