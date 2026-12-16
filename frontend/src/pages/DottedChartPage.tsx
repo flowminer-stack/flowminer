@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
-import { ScatterChart as ScatterIcon } from 'lucide-react';
+import { ChevronRight, ScatterChart as ScatterIcon } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import EChart, { safeHtml } from '@/components/common/EChart';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
@@ -22,8 +22,12 @@ import { useResolvedColors } from '@/components/viz/echartsViz';
 
 // Case timelines (Timelines.dc.html). One row per case, one mark per event,
 // lined up by time since arrival or by calendar date. The full dotted chart
-// (every sampled event, by case, activity or resource) sits below it.
+// (every sampled event, by case, activity or resource) is folded away below
+// it, for when the sample rows are not enough.
 
+/** Sample rows shown at first, as in the design. */
+const FIRST_ROWS = 9;
+/** Rows each "Show more" adds. */
 const PAGE_ROWS = 20;
 
 type YMode = 'case' | 'activity' | 'resource';
@@ -49,7 +53,7 @@ export default function DottedChartPage() {
   const [attempt, setAttempt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [mode, setMode] = useState<TimelineMode>('relative');
-  const [rows, setRows] = useState(PAGE_ROWS);
+  const [rows, setRows] = useState(FIRST_ROWS);
   const [yMode, setYMode] = useState<YMode>('case');
 
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
@@ -191,10 +195,11 @@ export default function DottedChartPage() {
           {shown.length < model.cases.length && (
             <div className="flex flex-wrap items-center gap-3 border-t border-line-divider px-5 py-2.5">
               <Button variant="secondary" size="sm" onClick={() => setRows((r) => Math.min(model.cases.length, r + PAGE_ROWS))}>
-                Show {Math.min(PAGE_ROWS, model.cases.length - shown.length)} more cases
+                Show more
+                <span className="sr-only"> cases</span>
               </Button>
-              {rows > PAGE_ROWS && (
-                <Button variant="ghost" size="sm" onClick={() => setRows(PAGE_ROWS)}>
+              {rows > FIRST_ROWS && (
+                <Button variant="ghost" size="sm" onClick={() => setRows(FIRST_ROWS)}>
                   Show fewer
                 </Button>
               )}
@@ -209,7 +214,7 @@ export default function DottedChartPage() {
             spread evenly over the whole time range. Every event of a case it reads is drawn.
           </p>
         )}
-        <EveryEvent data={data!} cases={model.cases} palette={model.palette} yMode={yMode} setYMode={setYMode} />
+        <EveryEvent data={data!} cases={model.cases} yMode={yMode} setYMode={setYMode} />
       </>
     );
   }
@@ -225,41 +230,69 @@ export default function DottedChartPage() {
 
 // ─── Every event (the dotted chart) ─────────────────────────────────────────
 
-function EveryEvent({
+/**
+ * The dotted chart, folded away by default: the timelines above are the
+ * design's answer, this is for checking every event. The chart only mounts
+ * once it is opened.
+ */
+function EveryEvent(props: {
+  data: DottedChartResponse;
+  cases: TimelineCase[];
+  yMode: YMode;
+  setYMode: (m: YMode) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="group overflow-hidden rounded-xl border border-line bg-surface-2"
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary className="flex cursor-pointer list-none items-baseline gap-2.5 px-5 py-3.5 hover:bg-surface-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-muted transition-transform group-open:rotate-90" />
+        <span className="whitespace-nowrap text-[14px] font-semibold text-fg">Every event</span>
+        <span className="min-w-0 text-[12px] text-fg-muted">
+          <span className="font-mono">{fmtInt(props.data.events.length)}</span> events as a dotted chart, by case, activity or
+          person
+        </span>
+      </summary>
+      {open && <EveryEventChart {...props} />}
+    </details>
+  );
+}
+
+function EveryEventChart({
   data,
   cases,
-  palette,
   yMode,
   setYMode,
 }: {
   data: DottedChartResponse;
   cases: TimelineCase[];
-  palette: ReturnType<typeof activityPalette>;
   yMode: YMode;
   setYMode: (m: YMode) => void;
 }) {
   const hasResources = data.resources.length > 0;
   const mode: YMode = yMode === 'resource' && !hasResources ? 'case' : yMode;
-  const seriesCss = [...palette.legend.map((l) => l.color), palette.colorFor('\u0000other')];
-  const tokens = useResolvedColors([
-    ...seriesCss,
+  const [dot, tick, grid, text, surface, border, info, track, infoSoft] = useResolvedColors([
+    'rgb(var(--c-fg2))',
     'rgb(var(--c-fgm))',
     'rgb(var(--c-divider))',
     'rgb(var(--c-fg2))',
     'rgb(var(--c-s2))',
     'rgb(var(--c-line))',
+    'rgb(var(--c-info))',
+    'rgb(var(--c-tint))',
+    'color-mix(in srgb, rgb(var(--c-info)) 24%, transparent)',
   ]);
-  const colors = tokens.slice(0, seriesCss.length);
-  const [tick, grid, text, surface, border] = tokens.slice(seriesCss.length);
 
   const option = useMemo((): EChartsOption => {
     const caseRow = new Map(cases.map((c, i) => [c.id, i]));
     const actRow = new Map(data.activities.map((a, i) => [a, i]));
     const resRow = new Map(data.resources.map((r, i) => [r, i]));
-    const slot = new Map(palette.legend.map((l, i) => [l.label, i]));
-    const otherSlot = palette.legend.length;
-    // [time, row, event index] per series, so the tooltip can find the event.
-    const buckets: [number, number, number][][] = Array.from({ length: otherSlot + 1 }, () => []);
+    // [time, row, event index], so the tooltip can find the event. One
+    // neutral colour: the rows already split activities or people, and the
+    // tooltip names the step.
+    const pts: [number, number, number][] = [];
     data.events.forEach((ev, i) => {
       const t = Date.parse(ev.timestamp);
       if (Number.isNaN(t)) return;
@@ -271,14 +304,16 @@ function EveryEvent({
             : ev.resource
               ? resRow.get(ev.resource) ?? 0
               : 0;
-      buckets[slot.get(ev.activity) ?? otherSlot].push([t, y, i]);
+      pts.push([t, y, i]);
     });
     // Stray events years away from the rest squash the chart, so start
     // zoomed to the 1st to 99th percentile of event times.
-    const times = buckets.flat().map((b) => b[0]).sort((a, b) => a - b);
+    const times = pts.map((b) => b[0]).sort((a, b) => a - b);
     const lo = times[Math.floor(times.length * 0.01)] ?? undefined;
     const hi = times[Math.min(times.length - 1, Math.ceil(times.length * 0.99))] ?? undefined;
     const pad = lo !== undefined && hi !== undefined ? (hi - lo) * 0.02 : 0;
+    const startValue = lo !== undefined ? lo - pad : undefined;
+    const endValue = hi !== undefined ? hi + pad : undefined;
     const categories = mode === 'activity' ? data.activities : mode === 'resource' ? data.resources : null;
     const events = data.events;
     return {
@@ -299,6 +334,7 @@ function EveryEvent({
       xAxis: {
         type: 'time',
         axisLine: { lineStyle: { color: grid } },
+        axisTick: { show: false },
         axisLabel: { color: tick, fontSize: 11 },
         splitLine: { show: true, lineStyle: { color: grid } },
       },
@@ -309,6 +345,7 @@ function EveryEvent({
             inverse: true,
             axisLabel: { color: tick, fontSize: 11, width: 136, overflow: 'truncate' },
             axisLine: { lineStyle: { color: grid } },
+            axisTick: { show: false },
             splitLine: { show: false },
           }
         : {
@@ -324,35 +361,50 @@ function EveryEvent({
             splitLine: { lineStyle: { color: grid } },
           },
       dataZoom: [
-        { type: 'inside', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined },
-        { type: 'slider', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined, height: 18, bottom: 12, borderColor: grid, textStyle: { color: tick, fontSize: 10 } },
+        { type: 'inside', xAxisIndex: 0, startValue, endValue },
+        {
+          type: 'slider',
+          xAxisIndex: 0,
+          startValue,
+          endValue,
+          height: 16,
+          bottom: 14,
+          backgroundColor: track,
+          borderColor: 'transparent',
+          fillerColor: infoSoft,
+          showDataShadow: false,
+          handleIcon: 'path://M0,0 h4 v16 h-4 Z',
+          handleSize: '100%',
+          handleStyle: { color: info, borderColor: info },
+          moveHandleSize: 0,
+          brushSelect: false,
+          textStyle: { color: tick, fontSize: 10 },
+          emphasis: { handleStyle: { color: info, borderColor: info } },
+          // The kept window reads as a filled bar on a tinted track.
+          selectedDataBackground: { lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 } },
+        },
       ],
-      series: buckets.map((pts, i) => ({
-        type: 'scatter',
-        name: i < otherSlot ? palette.legend[i].label : 'Other',
-        data: pts,
-        symbolSize: 4,
-        large: true,
-        largeThreshold: 1500,
-        itemStyle: { color: colors[i], opacity: 0.85 },
-      })),
+      series: [
+        {
+          type: 'scatter',
+          name: 'Events',
+          data: pts,
+          symbolSize: 4,
+          large: true,
+          largeThreshold: 1500,
+          itemStyle: { color: dot, opacity: 0.55 },
+        },
+      ],
     };
-  }, [data, cases, palette, mode, colors, tick, grid, text, surface, border]);
+  }, [data, cases, mode, dot, tick, grid, text, surface, border, info, track, infoSoft]);
 
   const rowsCount = mode === 'activity' ? data.activities.length : mode === 'resource' ? data.resources.length : cases.length;
   const height = mode === 'case' ? 520 : Math.max(280, Math.min(900, rowsCount * 22 + 90));
 
   return (
-    <VizCard labelledBy="every-event-h" className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-divider px-5 py-4">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 id="every-event-h" className="m-0 text-[15px] font-semibold text-fg">
-            Every event
-          </h2>
-          <span className="text-[12px] text-fg-muted">
-            <span className="font-mono">{fmtInt(data.events.length)}</span> events over calendar time. Scroll on the chart to zoom.
-          </span>
-        </div>
+    <div className="border-t border-line-divider">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <span className="text-[12px] text-fg-muted">Calendar time. Scroll on the chart, or drag the ends of the bar under it, to zoom.</span>
         <VizControl label="Rows">
           <SegmentedControl
             label="Rows"
@@ -376,10 +428,10 @@ function EveryEvent({
       <div
         role="img"
         aria-label={`Dotted chart of ${data.events.length} events over time, one row per ${mode}.`}
-        className="px-2 pt-2"
+        className="px-2"
       >
         <EChart option={option} height={height} />
       </div>
-    </VizCard>
+    </div>
   );
 }
