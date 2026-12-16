@@ -39,5 +39,6 @@ export * from './scorecards';
 export * from './versions';
 export * from './changeRequests';
 export * from './bi';
+export * from './blueprint';
 
 export { default } from './http';

@@ -184,6 +184,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Value & Prediction',
     items: [
+      hub('blueprint'),
       page('health', 'Process Health', 'One composite health score', HeartPulse, ['score', 'grade']),
       page('cases-at-risk', 'Cases at Risk', 'Predicted SLA breaches, live', ShieldAlert, ['sla', 'breach', 'prediction', 'risk', 'late']),
       page('automation-roi', 'Automation ROI', 'Where automation pays off, in $', Bot, ['savings', 'cost', 'money', 'rpa']),
