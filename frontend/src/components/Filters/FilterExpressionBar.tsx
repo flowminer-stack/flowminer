@@ -51,20 +51,14 @@ export default function FilterExpressionBar({ eventLogId }: { eventLogId: string
   };
 
   return (
-    <div className="rounded-lg border border-line bg-surface-1 p-3">
-      <div className="flex items-center gap-2">
-        <Terminal
-          size={13}
-          className="shrink-0 text-accent"
-          aria-label="Filter expression"
-        />
-        <span
-          className="hidden shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fg-faint sm:inline"
-          title="Power-user filter. Running an expression adds a chip to the universal filter, so it scopes the process map AND every analysis tab."
-        >
-          Expression
-        </span>
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={`expr-${eventLogId}`} className="text-[13px] text-fg-secondary">
+        Expression
+      </label>
+      <div className="flex items-center gap-2 rounded-lg border border-line-strong bg-surface-2 py-1 pl-2.5 pr-1 focus-within:border-fg-faint">
+        <Terminal size={13} className="shrink-0 text-fg-muted" aria-hidden />
         <input
+          id={`expr-${eventLogId}`}
           type="text"
           value={expr}
           onChange={(e) => setExpr(e.target.value)}
@@ -72,27 +66,29 @@ export default function FilterExpressionBar({ eventLogId }: { eventLogId: string
             if (e.key === 'Enter') run();
           }}
           placeholder='case.duration > 3d and activity = "Approve"'
-          className="flex-1 bg-transparent font-mono text-[11px] text-fg outline-none placeholder:text-fg-ghost"
+          title="Running an expression adds a filter chip, so it scopes the map and every analysis"
+          className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-fg outline-none placeholder:text-fg-muted"
         />
         <button
           type="button"
           onClick={run}
           disabled={running || !expr.trim()}
-          className="inline-flex items-center gap-1 rounded border border-line bg-surface-0 px-2 py-1 text-[10px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-40"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-2 text-[12px] text-fg hover:bg-surface-3 disabled:opacity-40"
         >
-          <Play size={10} />
+          <Play size={11} aria-hidden />
           {running ? 'Running…' : 'Run'}
         </button>
       </div>
       {matched !== null && (
-        <p className="mt-1.5 text-[10px] text-fg-muted">
-          Matched {matched} cases. Chip added — the map and every analysis tab now scope to them.
+        <p className="text-[12px] text-fg-muted">
+          Matched <span className="font-mono">{matched.toLocaleString()}</span> cases. A filter chip now scopes the map
+          and every analysis to them.
         </p>
       )}
       {warnings.length > 0 && (
-        <ul className="mt-1 text-[10px] text-warning">
+        <ul className="text-[12px] text-warning">
           {warnings.map((w, i) => (
-            <li key={i}>• {w}</li>
+            <li key={i}>{w}</li>
           ))}
         </ul>
       )}
