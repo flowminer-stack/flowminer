@@ -96,3 +96,51 @@ def test_expression_length_limit():
 def test_non_string_expression():
     with pytest.raises(UnsafeExpressionError):
         safe_eval(123, pd.DataFrame({"a": [1]}))  # type: ignore[arg-type]
+
+
+# ─── Resource limits (X-023) ─────────────────────────────────────────────────
+
+
+def test_safe_eval_refuses_huge_results():
+    import pandas as pd
+
+    from app.services.infra.safe_expression import UnsafeExpressionError, safe_eval
+
+    df = pd.DataFrame({"amount": [1, 2], "name": ["a", "b"]})
+    for payload in ("'a' * 10**8", "name * 1000", "'%0999999999d' % 1", "name % 1",
+                    "9**9**9", "2 ** 5000", "(10**999) ** 2", "amount ** 100000",
+                    "(10**999) * (10**999)"):
+        with pytest.raises(UnsafeExpressionError):
+            safe_eval(payload, df)
+
+
+def test_safe_eval_text_concatenation_is_capped():
+    import pandas as pd
+
+    from app.services.infra.safe_expression import MAX_TEXT_LENGTH, UnsafeExpressionError, safe_eval
+
+    df = pd.DataFrame({"long": ["x" * (MAX_TEXT_LENGTH // 2 + 1)]})
+    with pytest.raises(UnsafeExpressionError):
+        safe_eval("long + long", df)
+
+
+def test_safe_eval_keeps_ordinary_formulas_working():
+    import pandas as pd
+
+    from app.services.infra.safe_expression import safe_eval
+
+    df = pd.DataFrame({"amount": [2, 3], "first": ["a", "b"], "last": ["x", "y"]})
+    assert safe_eval("amount ** 2 * 10 % 7", df).tolist() == [5, 6]
+    assert safe_eval("first + ' ' + last", df).tolist() == ["a x", "b y"]
+    assert safe_eval("2 ** 10", df) == 1024
+    assert safe_eval("-amount / 4", df).tolist() == [-0.5, -0.75]
+
+
+def test_safe_eval_stops_at_the_time_limit(monkeypatch):
+    import pandas as pd
+
+    from app.services.infra import safe_expression
+
+    monkeypatch.setattr(safe_expression, "TIME_LIMIT_SECONDS", -1.0)
+    with pytest.raises(safe_expression.UnsafeExpressionError):
+        safe_expression.safe_eval("1 + 1", pd.DataFrame({"a": [1]}))

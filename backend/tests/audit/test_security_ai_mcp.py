@@ -64,7 +64,6 @@ async def test_injected_tool_call_cannot_switch_to_another_tenants_log(fake_llm)
     assert "Start" in r.text  # the outsider's own activities came back instead
 
 
-@pytest.mark.xfail(strict=True, reason="X-042: log data goes into the prompt as plain text, with no data boundary")
 async def test_x042_activity_names_reach_the_prompt_undelimited(fake_llm):
     """An uploaded activity name lands in the user prompt verbatim, in the same
     channel as the instructions. Today the tools can't leak data and the chat

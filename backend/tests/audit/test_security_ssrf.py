@@ -197,7 +197,6 @@ async def test_x031_etl_join_fetches_internal_url(internal):
 # ─── X-032: webhook URLs and the URL guard ───────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-032: alert webhook URLs are accepted at create time without the URL guard")
 async def test_x032_alert_accepts_internal_webhook_url():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -209,7 +208,6 @@ async def test_x032_alert_accepts_internal_webhook_url():
     assert r.status_code == 422, f"create answered {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-032: the URL guard resolves once; the HTTP client resolves again (DNS rebinding)")
 def test_x032_dns_rebinding_window(internal, monkeypatch):
     from app.services.infra.notifier import Notifier
 
@@ -231,7 +229,6 @@ def test_x032_dns_rebinding_window(internal, monkeypatch):
     assert not internal.hits, f"the webhook reached the loopback service: {internal.hits}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-032: the URL guard lets carrier-grade NAT 100.64.0.0/10 through")
 def test_x032_url_guard_allows_cgnat():
     from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
 

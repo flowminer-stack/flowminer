@@ -533,15 +533,52 @@ async def apply_timestamp_repair(
 # (ProM, Fluxicon Disco, Apromore, Celonis, pm4py).
 
 
+def _redaction_columns(event_log: EventLog, redaction: dict) -> dict[str, str]:
+    """Map the raw file's column names to the pseudonym labels ``anonymize_df``
+    uses, so a redacted download shows the same pseudonyms as the mining views.
+    """
+    from app.services.ingestion import ACTIVITY_COL, CASE_COL, RESOURCE_COL, TIMESTAMP_COL
+
+    standard = {
+        CASE_COL: event_log.case_id_column,
+        ACTIVITY_COL: event_log.activity_column,
+        TIMESTAMP_COL: event_log.timestamp_column,
+        RESOURCE_COL: event_log.resource_column,
+    }
+    columns: dict[str, str] = {}
+    for col in redaction.get("masked_columns") or []:
+        columns[standard.get(col) or col] = col
+    if redaction.get("anonymize_resources") and event_log.resource_column:
+        columns[event_log.resource_column] = "resource"
+    if redaction.get("anonymize_case_ids") and event_log.case_id_column:
+        columns[event_log.case_id_column] = "case"
+    return columns
+
+
+def _load_raw_frame(file_path: str, keep_str: list, redact_columns: dict[str, str] | None):
+    """The raw file as a frame, with ``redact_columns`` ({column: label})
+    pseudonymised."""
+    from app.services.anonymizer import pseudonymise_columns
+
+    df = ingestion_service._load_raw_dataframe(
+        file_path, preserve_str_cols=[c for c in keep_str if c]
+    )
+    if redact_columns:
+        df = pseudonymise_columns(df, redact_columns)
+    return df
+
+
 def _build_xes_file(
     file_path: str,
     case_col: str,
     activity_col: str,
     timestamp_col: str,
     resource_col: str | None,
+    redact_columns: dict[str, str] | None = None,
 ) -> str:
     """Convert a standard event-log file to IEEE XES (1849-2016) and return the
-    path to a freshly-written temp .xes file.
+    path to a freshly-written temp .xes file. ``redact_columns`` (from
+    ``_redaction_columns``) pseudonymises the columns the caller may not see.
 
     Blocking (pandas + pm4py) — call via ``run_in_threadpool``. The caller is
     responsible for deleting the returned temp file (we attach a BackgroundTask).
@@ -551,9 +588,7 @@ def _build_xes_file(
     import pandas as pd
     import pm4py
 
-    df = ingestion_service._load_raw_dataframe(
-        file_path, preserve_str_cols=[case_col, activity_col]
-    )
+    df = _load_raw_frame(file_path, [case_col, activity_col], redact_columns)
     missing = [c for c in (case_col, activity_col, timestamp_col) if c not in df.columns]
     if missing:
         raise ValueError(f"Mapped columns not present in the file: {missing}")
@@ -581,22 +616,103 @@ def _build_xes_file(
     return tmp_path
 
 
+_RAW_HIDDEN_DETAIL = (
+    "This project's privacy settings hide raw data from your role, "
+    "and this log can't be downloaded with those values hidden. Ask an admin for the file."
+)
+
+
+def _neutralised_csv_bytes(path: str):
+    """Stream a CSV file with formula-like cells neutralised (X-021).
+
+    Decodes as latin-1, which maps every byte to one character, so the file's
+    real encoding doesn't matter and unchanged cells keep their bytes.
+    """
+    from app.services.infra.spreadsheet import neutralise_csv_lines
+
+    with open(path, encoding="latin-1", newline="") as fh:
+        for chunk in neutralise_csv_lines(fh):
+            yield chunk.encode("latin-1")
+
+
+def _write_redacted_csv(event_log: EventLog, redaction: dict) -> str:
+    """Write the raw file, pseudonymised for the caller, as a temp CSV."""
+    import tempfile
+
+    from app.services.infra.spreadsheet import neutralise_cell
+
+    df = _load_raw_frame(
+        event_log.file_path,
+        [event_log.case_id_column, event_log.activity_column],
+        _redaction_columns(event_log, redaction),
+    )
+    for col in df.columns:
+        if df[col].dtype == object:
+            df[col] = df[col].map(neutralise_cell)
+    df.columns = [neutralise_cell(str(c)) for c in df.columns]
+    fd, tmp_path = tempfile.mkstemp(suffix=".csv")
+    os.close(fd)
+    df.to_csv(tmp_path, index=False)
+    return tmp_path
+
+
 @router.get("/{event_log_id}/download")
 async def download_event_log(
     event_log: EventLog = Depends(get_accessible_event_log),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Stream the ORIGINAL uploaded event-log file back to the caller, byte for
-    byte (the same CSV / XES / Parquet / OCEL the user uploaded).
+    """Stream the uploaded event-log file back to the caller.
 
     This is the primitive behind data portability and GDPR Art. 20 — a user can
-    always retrieve their own data, in the exact form they provided it.
+    always retrieve their own data. XES, Parquet and OCEL files come back byte
+    for byte. CSV files come back with cells that start with = + - @, tab or
+    carriage return prefixed by an apostrophe, so a spreadsheet doesn't run
+    them as formulas; plain numbers such as -5 are unchanged.
+
+    When the project's privacy settings hide raw data from the caller's role,
+    the download is a CSV of the file with those columns pseudonymised, the
+    same way the mining views show them. Logs that can't be pseudonymised
+    (OCEL, or no column mapping yet) are refused for that role.
     """
+    from fastapi.responses import StreamingResponse
+
+    from app.api._mining_deps import privacy_redaction
+
     if not event_log.file_path or not os.path.exists(event_log.file_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Event log file not found on disk",
         )
     filename = event_log.name or os.path.basename(event_log.file_path)
+    base = os.path.splitext(filename)[0] or "event-log"
+
+    redaction = await privacy_redaction(event_log.project_id, db, current_user)
+    if redaction is not None:
+        log_type = getattr(event_log.log_type, "value", event_log.log_type)
+        if log_type == "ocel" or not event_log.case_id_column:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_RAW_HIDDEN_DETAIL)
+        try:
+            tmp_path = await run_in_threadpool(_write_redacted_csv, event_log, redaction)
+        except Exception:
+            logger.exception("Redacted download failed for %s", event_log.id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Could not prepare the download.",
+            ) from None
+        return FileResponse(
+            tmp_path,
+            filename=f"{base}.csv",
+            media_type="text/csv",
+            background=BackgroundTask(os.remove, tmp_path),
+        )
+
+    if os.path.splitext(event_log.file_path)[1].lower() == ".csv":
+        return StreamingResponse(
+            _neutralised_csv_bytes(event_log.file_path),
+            media_type="text/csv",
+            headers={"Content-Disposition": _attachment(filename)},
+        )
     return FileResponse(
         event_log.file_path,
         filename=filename,
@@ -604,9 +720,21 @@ async def download_event_log(
     )
 
 
+def _attachment(filename: str) -> str:
+    """A Content-Disposition value, the way Starlette's FileResponse builds it."""
+    from urllib.parse import quote
+
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"attachment; filename*=utf-8''{quoted}"
+    return f'attachment; filename="{filename}"'
+
+
 @router.get("/{event_log_id}/export/xes")
 async def export_event_log_xes(
     event_log: EventLog = Depends(get_accessible_event_log),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
     """Export a standard event log as IEEE XES (1849-2016) for import into ProM,
     Fluxicon Disco, Apromore, Celonis, or pm4py.
@@ -640,6 +768,11 @@ async def export_event_log_xes(
             detail="XES export needs case ID, activity, and timestamp columns mapped first.",
         )
 
+    from app.api._mining_deps import privacy_redaction
+
+    # The export carries the same pseudonyms the caller sees in the mining
+    # views when the project's privacy settings hide raw data from them.
+    redaction = await privacy_redaction(event_log.project_id, db, current_user)
     try:
         tmp_path = await run_in_threadpool(
             _build_xes_file,
@@ -648,6 +781,7 @@ async def export_event_log_xes(
             event_log.activity_column,
             event_log.timestamp_column,
             event_log.resource_column,
+            _redaction_columns(event_log, redaction) if redaction else None,
         )
     except Exception as e:
         logger.exception("XES export failed for %s", event_log.id)

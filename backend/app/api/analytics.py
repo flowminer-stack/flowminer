@@ -305,6 +305,9 @@ async def _load_staging_dataframe(
     from app.config import settings
 
     upload_root = os.path.realpath(settings.UPLOAD_DIR)
+    if not os.path.isabs(staging_path):
+        # /log-builder/upload-raw hands out the name inside the staging dir.
+        staging_path = os.path.join(upload_root, "_builder_staging", staging_path)
     resolved = os.path.realpath(staging_path)
     try:
         if os.path.commonpath([resolved, upload_root]) != upload_root:

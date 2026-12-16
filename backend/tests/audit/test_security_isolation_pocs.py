@@ -189,7 +189,6 @@ async def test_x007_outsider_plants_project_in_another_team():
         "and the outsider, as its creator, reads whatever the team uploads to it")
 
 
-@pytest.mark.xfail(strict=True, reason="X-017: version history skips the access check for non-dashboard entities")
 async def test_x017_outsider_writes_version_history_of_another_tenants_log():
     world = await get_world()
     log_id = world.ids["event_log_id"]

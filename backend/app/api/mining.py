@@ -1978,7 +1978,8 @@ async def get_drift(
 
 from fastapi.responses import StreamingResponse
 import io
-import csv
+
+from app.services.infra.spreadsheet import csv_text, dataframe_to_xlsx
 
 
 # Analyses both export formats accept (A-216: one list for CSV and Excel).
@@ -2042,14 +2043,12 @@ async def export_csv(
     fieldnames: list[str] = []
     for row in rows:
         fieldnames.extend(k for k in row if k not in fieldnames)
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(rows)
+    # Cells that start with = + - @ get an apostrophe so a spreadsheet shows
+    # them as text instead of running them (X-021).
+    text = csv_text(rows, fieldnames)
 
-    buf.seek(0)
     return StreamingResponse(
-        iter([buf.getvalue()]),
+        iter([text]),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={analysis}_{event_log_id}.csv"},
     )
@@ -2068,12 +2067,11 @@ async def export_excel(
     rows = await _export_rows(analysis, df)
 
     export_df = pd.DataFrame(rows)
-    buf = io.BytesIO()
-    await _run_in_thread(export_df.to_excel, buf, index=False, engine="openpyxl")
-    buf.seek(0)
+    # Strings that look like formulas are stored as text cells (X-021).
+    content = await _run_in_thread(dataframe_to_xlsx, export_df)
 
     return StreamingResponse(
-        buf,
+        io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={analysis}_{event_log_id}.xlsx"},
     )

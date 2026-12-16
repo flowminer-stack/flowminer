@@ -16,7 +16,6 @@ import os
 import uuid as uuid_mod
 from uuid import UUID
 
-import aiofiles
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -161,12 +160,10 @@ async def upload_ocel(
     unique_filename = f"{uuid_mod.uuid4().hex}_{safe_filename}"
     file_path = os.path.join(ocel_dir, unique_filename)
 
-    async with aiofiles.open(file_path, "wb") as out_file:
-        while True:
-            chunk = await file.read(1024 * 1024)  # 1 MB chunks
-            if not chunk:
-                break
-            await out_file.write(chunk)
+    # Same MAX_UPLOAD_SIZE cap as /event-logs/upload (X-026).
+    from app.services.infra.uploads import save_upload
+
+    await save_upload(file, file_path)
 
     # Parse in a worker thread: a large OCEL takes seconds (A-416).
     try:

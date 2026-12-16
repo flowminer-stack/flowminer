@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pm4py
 
+from app.services.infra.uploads import check_decompressed_size
 from app.services.rust_accel import parse_xes as _rs_parse_xes
 
 logger = logging.getLogger(__name__)
@@ -164,8 +165,10 @@ class IngestionService:
                 rs_df = _rs_parse_xes(file_path)
                 df = rs_df if rs_df is not None else pm4py.read_xes(file_path)
             elif ext == ".parquet":
+                check_decompressed_size(file_path)
                 df = pd.read_parquet(file_path)
             elif ext in (".xlsx", ".xls"):
+                check_decompressed_size(file_path)
                 df = pd.read_excel(file_path, converters=converters)
             else:
                 raise ValueError(f"Unsupported file type: {ext}")

@@ -4,6 +4,7 @@ import { ocel } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import type { OCELFeaturesResponse } from '@/types';
+import { csvCell } from '@/utils/csv';
 
 // ─── OCEL-Native: Object Features ────────────────────────────────────────────
 
@@ -47,13 +48,9 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
 
   const handleDownload = () => {
     if (!data) return;
-    const header = data.columns.join(',');
+    const header = data.columns.map(csvCell).join(',');
     const csvRows = data.rows.map((row) =>
-      data.columns.map((c) => {
-        const v = row[c];
-        const s = v === null || v === undefined ? '' : String(v);
-        return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-      }).join(',')
+      data.columns.map((c) => csvCell(row[c])).join(',')
     );
     const blob = new Blob([header + '\n' + csvRows.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

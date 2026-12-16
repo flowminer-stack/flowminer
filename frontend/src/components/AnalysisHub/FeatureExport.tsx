@@ -3,17 +3,13 @@ import type { FeatureExportResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Download } from 'lucide-react';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { csvCell } from '@/utils/csv';
 
 interface Props { eventLogId: string; }
 
 function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
-  const escape = (v: unknown): string => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return s.includes(',') || s.includes('"') || s.includes('\n')
-      ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const header = columns.map(escape).join(',');
-  const body = rows.map((r) => columns.map((c) => escape(r[c])).join(',')).join('\n');
+  const header = columns.map(csvCell).join(',');
+  const body = rows.map((r) => columns.map((c) => csvCell(r[c])).join(',')).join('\n');
   return `${header}\n${body}`;
 }
 

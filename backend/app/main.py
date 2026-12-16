@@ -242,7 +242,6 @@ _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.change_requests", "/api/v1/change-requests", ["change-requests"]),
     ("app.api.usage", "/api/v1/usage", ["usage"]),
     ("app.api.scorecards", "/api/v1/scorecards", ["scorecards"]),
-    ("app.api.saml", "/api/v1/auth", ["saml"]),
     ("app.api.bi", "/api/v1/bi", ["bi"]),
     ("app.api.process_analytics", "/api/v1/competitive", ["competitive"]),
     ("app.api.governance", "/api/v1/governance", ["governance"]),
@@ -283,31 +282,39 @@ async def readiness_check():
     Load balancers should point at this one before routing real traffic.
     Returns 503 if any dependency is down so k8s / compose pull the pod
     out of rotation.
+
+    nginx proxies this route publicly, so the answer holds booleans only.
+    Error text can carry connection strings; it goes to the log instead.
     """
+    import asyncio
+
     from fastapi import HTTPException, status as http_status
     from sqlalchemy import text
 
-    from app.database import engine
+    import app.database as database
 
     checks = {"database": False, "redis": False}
 
     # DB check
     try:
-        async with engine.connect() as conn:
+        async with database.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         checks["database"] = True
     except Exception as e:
-        checks["database_error"] = str(e)
+        logger.warning("Readiness: database check failed: %s", e)
 
-    # Redis check
-    try:
+    # Redis check (the client is synchronous; keep it off the event loop)
+    def _ping_redis() -> None:
         import redis as _redis
 
         client = _redis.from_url(settings.REDIS_URL, decode_responses=True, socket_timeout=2)
         client.ping()
+
+    try:
+        await asyncio.to_thread(_ping_redis)
         checks["redis"] = True
     except Exception as e:
-        checks["redis_error"] = str(e)
+        logger.warning("Readiness: Redis check failed: %s", e)
 
     if not (checks["database"] and checks["redis"]):
         raise HTTPException(status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE, detail=checks)
