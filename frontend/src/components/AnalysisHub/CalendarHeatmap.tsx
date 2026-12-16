@@ -103,7 +103,9 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
     const [sd, sh] = sel ?? [Math.max(0, days.indexOf(data.peak_day)), data.peak_hour ?? busiest];
     const dayMax = Math.max(1, ...dayTotals);
     const hourMax = Math.max(1, ...hourTotals);
-    const cols = '44px repeat(24, minmax(0, 1fr)) 90px';
+    // On a phone the 24 hours are squeezed to fit the card and the per-day
+    // bars are left out; from sm up the grid has room for both.
+    const cols = 'grid [grid-template-columns:30px_repeat(24,minmax(0,1fr))] sm:[grid-template-columns:44px_repeat(24,minmax(0,1fr))_90px]';
     const batchy = peakDays >= 5 && spike >= 2;
     body = (
       <>
@@ -144,24 +146,24 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
           )}
         </div>
 
-        <VizCard label="Weekday by hour" className="px-[18px] py-4">
+        <VizCard label="Weekday by hour" className="px-3 py-4 sm:px-[18px]">
           <div className="overflow-x-auto">
-            <div className="flex min-w-[860px] flex-col gap-[3px]">
-              <div className="grid h-[54px] items-end gap-[3px]" style={{ gridTemplateColumns: cols }} aria-hidden>
+            <div className="flex flex-col gap-px sm:min-w-[760px] sm:gap-[3px]">
+              <div className={`${cols} h-[40px] items-end gap-px sm:h-[54px] sm:gap-[3px]`} aria-hidden>
                 <span />
                 {hourTotals.map((v, h) => (
                   <span
                     key={h}
                     title={`${hh(h)}:00, ${fmtInt(v)} events`}
                     className="block rounded-t-sm"
-                    style={{ height: Math.max(2, Math.round((v / hourMax) * 48)), background: infoTint(28) }}
+                    style={{ height: `${Math.max(4, Math.round((v / hourMax) * 89))}%`, background: infoTint(28) }}
                   />
                 ))}
-                <span className="pl-2 text-[11px] text-fg-muted">Per day</span>
+                <span className="hidden pl-2 text-[11px] text-fg-muted sm:inline">Per day</span>
               </div>
               {grid.map((row, di) => (
-                <div key={days[di]} className="grid items-center gap-[3px]" style={{ gridTemplateColumns: cols }}>
-                  <span className="text-[12px] font-medium text-fg-secondary">{days[di]}</span>
+                <div key={days[di]} className={`${cols} items-center gap-px sm:gap-[3px]`}>
+                  <span className="text-[11px] font-medium text-fg-secondary sm:text-[12px]">{days[di]}</span>
                   {row.map((v, h) => {
                     const on = di === sd && h === sh;
                     return (
@@ -172,7 +174,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
                         aria-label={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} events`}
                         title={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} events`}
                         onClick={() => setSel([di, h])}
-                        className="h-7 rounded p-0 hover:outline hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg focus-visible:outline-2 focus-visible:outline-accent"
+                        className="h-6 rounded-[2px] p-0 hover:outline sm:h-7 sm:rounded hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg focus-visible:outline-2 focus-visible:outline-accent"
                         style={{
                           background: heatFill(Math.sqrt(v / max)),
                           boxShadow: on ? '0 0 0 2px rgb(var(--c-fg))' : undefined,
@@ -180,7 +182,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
                       />
                     );
                   })}
-                  <span className="flex items-center gap-1.5 pl-2">
+                  <span className="hidden items-center gap-1.5 pl-2 sm:flex">
                     <span
                       aria-hidden
                       className="h-2 rounded-sm"
@@ -190,11 +192,14 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
                   </span>
                 </div>
               ))}
-              <div className="grid gap-[3px] pt-1" style={{ gridTemplateColumns: cols }} aria-hidden>
+              <div className={`${cols} gap-px pt-1 sm:gap-[3px]`} aria-hidden>
                 <span />
                 {hourTotals.map((_, h) => (
-                  <span key={h} className="text-center font-mono text-[10.5px] text-fg-muted">
-                    {h % 3 === 0 ? hh(h) : ''}
+                  <span
+                    key={h}
+                    className={`whitespace-nowrap text-center font-mono text-[10px] text-fg-muted sm:text-[10.5px]`}
+                  >
+                    {h % 6 === 0 ? hh(h) : <span className="hidden sm:inline">{h % 3 === 0 ? hh(h) : ''}</span>}
                   </span>
                 ))}
                 <span />
