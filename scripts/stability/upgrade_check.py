@@ -77,7 +77,15 @@ def seed() -> None:
     out["alert"] = al["id"]
     pw = secrets.token_urlsafe(16) + "A1!"
     mate = f"mate-{secrets.token_hex(3)}@example.com"
+    # From v0.2.0 registration closes after the first admin. Open it for the
+    # teammate and put the setting back afterwards.
+    was = c.get(API + "/auth/registration", headers=H)
+    reopened = was.status_code == 200 and not was.json().get("registration_open")
+    if reopened:
+        ok(c.put(API + "/auth/registration", headers=H, json={"registration_open": True, "default_role": "analyst"}), "open registration")
     ok(c.post(API + "/auth/register", json={"email": mate, "password": pw, "full_name": "Mate"}), "teammate")
+    if reopened:
+        ok(c.put(API + "/auth/registration", headers=H, json={"registration_open": False}), "close registration")
     team = ok(c.post(API + "/teams", headers=H, json={"name": "Ops"}), "team")
     ok(c.post(f"{API}/teams/{team['id']}/members", headers=H, json={"email": mate}), "team member")
     out.update(team=team["id"], mate_email=mate, mate_password=pw)
