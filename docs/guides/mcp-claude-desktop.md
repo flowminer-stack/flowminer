@@ -88,8 +88,17 @@ format.
 
 ## Set it up with Claude Desktop
 
-The server runs inside the backend container and talks to its database.
-Claude Desktop starts it with `docker exec`.
+The server needs the backend's code, database and upload volume. There are two
+ways to start it. Both give Claude Desktop a stdio server; pick by memory.
+
+- **A container of its own (recommended).** `docker compose run --rm` starts a
+  one-off container from the backend service: same image, settings and
+  volumes, but its own memory limit (the service's `mem_limit`, 3 GiB). A
+  heavy chat session can't push the API toward an out-of-memory kill.
+- **Inside the API container** with `docker exec`. No extra container, but the
+  server shares the API's 3 GiB limit. One server answering questions about a
+  1.6-million-event log has used 1.3 to 1.8 GiB, next to the API's own 1 GiB or
+  more. Fine for small logs; avoid it for large ones.
 
 1. Pick the FlowMiner user the server should act as. It only returns what that
    user can see in the web UI. The user must exist and be active.
@@ -97,10 +106,45 @@ Claude Desktop starts it with `docker exec`.
 2. Find the backend container's name. With the standard `docker compose`
    setup it is `flowminer-backend-1`; check with `docker ps`.
 
-3. Add this to Claude Desktop's config file. On macOS it is
+3. Add one of these to Claude Desktop's config file. On macOS it is
    `~/Library/Application Support/Claude/claude_desktop_config.json`, on
    Windows `%APPDATA%\Claude\claude_desktop_config.json`, on Linux
    `~/.config/Claude/claude_desktop_config.json`.
+
+   A container of its own. Replace `/srv/flowminer` with the folder that holds
+   your `docker-compose.yml` and `.env`:
+
+   ```json
+   {
+     "mcpServers": {
+       "flowminer": {
+         "command": "docker",
+         "args": [
+           "compose",
+           "--project-directory",
+           "/srv/flowminer",
+           "run",
+           "--rm",
+           "--no-deps",
+           "-T",
+           "-e",
+           "FLOWMINER_MCP_USER_EMAIL=you@example.com",
+           "backend",
+           "python",
+           "-m",
+           "app.mcp.server"
+         ]
+       }
+     }
+   }
+   ```
+
+   `-T` turns off the TTY, `--no-deps` uses the database and Redis that are
+   already running, and `--rm` removes the container when Claude Desktop
+   closes the session. Each session takes about a second longer to start
+   than with `docker exec`.
+
+   Inside the API container:
 
    ```json
    {
@@ -171,11 +215,22 @@ docker exec flowminer-backend-1 python -m app.cli user list
 
 **"No such container".** Use the name `docker ps` shows for the backend.
 
-**Slow answers on large logs.** Each call computes its result fresh, the same
-way the web UI does on a first visit, so a log that is slow in the web UI is
-slow over MCP too. On the 1.6-million-event BPIC 2019 log most tools answer in
-1 to 6 seconds; `get_conformance` and `get_insights` take about 15 seconds and
+**Slow answers on large logs.** The first answer about a log is computed the
+same way the web UI computes a first visit, so a log that is slow in the web
+UI is slow here too. On the 1.6-million-event BPIC 2019 log most tools answer
+in 1 to 4 seconds the first time; `get_insights` takes 10 to 15 seconds and
 `get_drift` up to 50.
+
+Results are then kept in FlowMiner's shared result cache (Redis) for 12 hours,
+for this session and later ones, so the same question answers in
+milliseconds. The server also reads what the web UI has already computed for
+bottlenecks, variants, rework, insights, statistics, drift, root causes and
+the process map, so chat and UI show the same numbers. Cached results are
+scoped by role, like the web UI's, and a new column mapping clears them. The
+access check runs on every call, cached or not.
+
+Heavy calls run one at a time in each server, so parallel questions about a
+large log wait for each other instead of adding up in memory.
 
 **"No LLM provider is configured".** `ask_natural_language` needs an LLM
 provider in FlowMiner's settings. The other tools don't.
