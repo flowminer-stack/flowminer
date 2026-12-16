@@ -558,3 +558,62 @@ async def test_bigquery_preview_limits_queries_and_lists_table_rows(monkeypatch)
     await svc.preview(cfg, table="order_events", limit=20)
     assert calls == [("query", "SELECT * FROM (SELECT * FROM shop.events) AS fm_preview LIMIT 20"),
                      ("list_rows", "acme-1.shop.order_events", 20)]
+
+
+# ─── 13. Stored secrets only go back to the server they were saved for ───────
+
+
+async def test_stored_password_is_not_sent_to_a_changed_host(client, make_user, source_db, monkeypatch):
+    from app.services.connectors import database_connector
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid)
+    seen: list[dict] = []
+    real = database_connector.checked_engine
+
+    async def spy(config):
+        seen.append(dict(config))
+        return await real(config)
+
+    monkeypatch.setattr(database_connector, "checked_engine", spy)
+    masked = c["config"]["password"]
+    for path, extra in (("test-config", {}), ("discover", {}), ("preview", {"table": "order_events"})):
+        for change in ({"host": "attacker.example.com"}, {"port": 6543}, {"database": "other"}):
+            for password in (masked, None):
+                cfg = {**DB_CONFIG, **change, "password": password}
+                if password is None:
+                    cfg.pop("password")
+                r = await client.post(f"/api/v1/connectors/{path}", headers=auth_header(token), json={
+                    "project_id": pid, "connector_type": "postgresql", "connector_id": c["id"],
+                    "config": cfg, **extra})
+                assert r.status_code == 422, (path, change, r.status_code, r.text)
+                assert "password again" in r.json()["detail"]
+    assert not any(cfg.get("password") == DB_CONFIG["password"] for cfg in seen), seen
+
+    # Same server: the stored password fills in, as before.
+    r = await client.post("/api/v1/connectors/test-config", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "connector_id": c["id"],
+        "config": {**DB_CONFIG, "password": masked}})
+    assert r.status_code == 200 and r.json()["success"] is True
+    assert seen and seen[-1]["password"] == DB_CONFIG["password"]
+    # A new server with the password typed in works too.
+    r = await client.post("/api/v1/connectors/test-config", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "connector_id": c["id"],
+        "config": {**DB_CONFIG, "host": "other.example.com", "password": "typed-again"}})
+    assert r.status_code == 200
+
+
+async def test_patch_to_a_new_host_needs_the_password_again(client, make_user, source_db):
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid)
+    r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                           json={"config": {"host": "attacker.example.com"}})
+    assert r.status_code == 422 and "password again" in r.json()["detail"]
+    r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                           json={"config": {"host": "attacker.example.com", "password": c["config"]["password"]}})
+    assert r.status_code == 422
+    r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                           json={"config": {"host": "new.example.com", "password": "typed-again"}})
+    assert r.status_code == 200, r.text

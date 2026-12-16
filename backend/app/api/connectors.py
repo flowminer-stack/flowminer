@@ -324,6 +324,7 @@ async def _resolve_unsaved(body: UnsavedConfig, db: AsyncSession, user: User):
         stored = await _load_connector(db, body.connector_id, user)
         if stored.project_id != body.project_id or stored.connector_type != ct:
             raise HTTPException(status_code=422, detail="connector_id belongs to another project or type")
+        _guard_stored_secrets(stored, config)
         config = _merge_config(stored, config)
     else:
         # Nothing stored to fall back to: a masked value is not a secret.
@@ -332,6 +333,45 @@ async def _resolve_unsaved(body: UnsavedConfig, db: AsyncSession, user: User):
     if ct.value in ("postgresql", "mysql", "sqlserver", "oracle") and not config.get("dialect"):
         config["dialect"] = ct.value
     return service, ct, config
+
+
+# Config keys that say which server a connector talks to. A stored secret is
+# only filled into a config whose values for these all match the stored ones,
+# so a caller can't point a saved connector at their own server and have its
+# password sent there.
+_IDENTITY_KEYS = frozenset({
+    "host", "port", "database", "url", "base_url", "instance_url", "instance",
+    "account", "domain", "subdomain", "shop_domain", "store", "project_id",
+    "tenant", "realm", "ashost", "sysnr", "client",
+})
+_NEW_SERVER_DETAIL = (
+    "The connection now points at a different server, so enter the password "
+    "again for the new server. Saved secrets are only sent to the server they "
+    "were saved for."
+)
+
+
+def _same_value(a, b) -> bool:
+    norm = lambda v: None if v in (None, "") else str(v).strip()  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def _guard_stored_secrets(connector: Connector, incoming: dict) -> None:
+    """Refuse (422) to fill a stored secret into a config that points at a
+    different server than the stored one. A secret counts as filled in when
+    the caller leaves it out or sends it back masked."""
+    from app.services.infra.secret_box import decrypt_connector_config
+
+    ctype = connector.connector_type.value
+    stored = decrypt_connector_config(connector.config or {}, ctype) or {}
+    moved = [k for k in _IDENTITY_KEYS if k in incoming and not _same_value(incoming[k], stored.get(k))]
+    if not moved:
+        return
+    secret = connector_secret_keys({**stored, **incoming}, ctype)
+    reused = [k for k in secret if stored.get(k) not in (None, "")
+              and (k not in incoming or is_masked(incoming.get(k)))]
+    if reused:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_NEW_SERVER_DETAIL)
 
 
 def _merge_config(connector: Connector, incoming: dict) -> dict:
@@ -644,6 +684,7 @@ async def update_connector(
         _refuse_ciphertext(body.config)
         incoming, legacy = split_legacy_mapping(body.config)
         service = _get_connector_service(connector.connector_type)
+        _guard_stored_secrets(connector, incoming)
         before = _merge_config(connector, {})
         merged = _merge_config(connector, incoming)
         await _validate_for_save(service, merged, connector.project_id)

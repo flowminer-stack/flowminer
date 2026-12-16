@@ -335,13 +335,13 @@ async def test_patch_merges_secrets_and_never_returns_them(client, make_user, so
     c = await _create(client, token, pid)
     assert c["config"]["password"].startswith("***")
     r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token), json={
-        "name": "Orders DB", "config": {"database": "orders2", "password": c["config"]["password"]},
+        "name": "Orders DB", "config": {"user": "flowminer_ro", "password": c["config"]["password"]},
         "schedule": "daily", "column_mapping": {"case_id_column": "order_id", "activity_column": "status",
                                                 "timestamp_column": "changed_at"}})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == "Orders DB" and body["schedule"] == "daily"
-    assert body["config"]["database"] == "orders2"
+    assert body["config"]["user"] == "flowminer_ro"
     assert body["config"]["table"] == "order_events"  # left out, kept
     assert "s3cret-pass-1234" not in r.text
 
@@ -349,9 +349,10 @@ async def test_patch_merges_secrets_and_never_returns_them(client, make_user, so
     test = await client.post(f"/api/v1/connectors/{c['id']}/test", headers=auth_header(token))
     assert test.json()["success"] is True
 
-    # Omitting the secret entirely also keeps it.
+    # Omitting the secret entirely also keeps it. (Changing the host, port
+    # or database needs the password again, see test_sync_review_fixes.)
     r2 = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
-                            json={"config": {"port": 5433}})
+                            json={"config": {"schema": "public"}})
     assert r2.json()["config"]["password"].startswith("***")
     # Clearing the schedule.
     r3 = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token), json={"schedule": None})

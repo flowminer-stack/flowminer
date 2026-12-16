@@ -43,7 +43,13 @@ a query when signing in.
 
 Request (nothing is saved). `connector_id` is optional: with it, a secret left
 out or sent masked is taken from that saved connector, so an edit form can
-retest without the password.
+retest without the password. That only happens while the config still points
+at the saved server: every connection field that is sent (`host`, `port`,
+`database`, `url`, `base_url`, `instance_url`, `account`, `subdomain`,
+`shop_domain`, `project_id`, `tenant`, `realm` and the like) must equal the
+saved value. If one differs and a saved secret would be filled in, the answer
+is a 422 asking to enter the password again for the new server, and nothing
+is sent anywhere. The same applies to `/discover`, `/preview` and `PATCH`.
 
 ```json
 {"project_id": "…", "connector_type": "postgresql", "connector_id": null,
@@ -131,7 +137,9 @@ schedule}`. The schedule is off unless one is sent. Mapping keys sent inside
 ```
 
 Config is merged into the stored one. A secret left out or sent masked keeps
-its stored value; a key sent as `null` is removed. A new mapping applies to
+its stored value, unless the edit changes the server (host, port, database,
+URL, account and the like): then every saved secret has to be sent again in
+plain text, or the answer is a 422. A key sent as `null` is removed. A new mapping applies to
 the connector's event log at once.
 
 When the edit changes what the connector reads (the table, query, object,
