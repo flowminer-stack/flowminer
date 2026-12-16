@@ -285,7 +285,6 @@ async def test_x025_viewer_downloads_raw_data_despite_privacy_config():
 # ─── X-026: upload size limits ───────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-026: OCEL and log-builder uploads skip MAX_UPLOAD_SIZE")
 async def test_x026_ocel_and_staging_uploads_ignore_size_limit(monkeypatch):
     from app.config import settings
 
@@ -305,7 +304,6 @@ async def test_x026_ocel_and_staging_uploads_ignore_size_limit(monkeypatch):
 # ─── X-027: upload-raw keeps the client's filename ───────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-027: upload-raw uses the raw filename; '../' gives a 500 with server paths")
 async def test_x027_upload_raw_filename_traversal_errors():
     world = await get_world()
     async with fresh_client(world) as c:
