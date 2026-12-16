@@ -6,6 +6,7 @@ import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import type { ClusterResponse } from '@/types';
 import { Button, SegmentedControl } from '@/components/ui';
+import { SetupAsideCard, SetupBullets } from '@/components/patterns';
 import { RequestError, useRequest } from './analysisKit';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { CATEGORY_COLORS, VizCard, fmtInt, shortDuration } from '@/components/viz/vizKit';
@@ -149,31 +150,27 @@ export default function CaseClustering({ eventLogId }: Props) {
           </div>
         </VizCard>
 
-        <aside
-          aria-label="What you will get"
-          className="flex min-w-[280px] flex-[0_1_340px] flex-col gap-3.5 rounded-xl border border-line bg-surface-2 p-[18px]"
-        >
-          <h2 className="m-0 text-[15px] font-semibold text-fg">You&apos;ll get, for each family</h2>
-          <div aria-hidden className="flex flex-col gap-2.5">
-            {[70, 46, 28].map((w, i) => (
-              <div key={w} className="flex items-center gap-2.5">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: CATEGORY_COLORS[i] }} />
-                <span className="h-2.5 flex-1 rounded-[3px] bg-tint" />
-                <span
-                  className="h-2.5 rounded-[3px]"
-                  style={{ width: w, background: `color-mix(in srgb, ${CATEGORY_COLORS[i]} 28%, rgb(var(--c-s2)))` }}
-                />
-              </div>
-            ))}
-          </div>
-          <ul className="m-0 flex list-disc flex-col gap-1.5 pl-[18px] text-[13px] leading-[1.45] text-fg-secondary">
-            <li>A name based on its defining steps.</li>
-            <li>Size and typical duration, side by side.</li>
-            <li>Its most common path.</li>
-          </ul>
-          <Link to={`/variants/${eventLogId}`} className="mt-auto text-[13px] text-fg hover:text-accent-strong">
-            Or browse the raw variants →
-          </Link>
+        <aside aria-label="What you will get" className="flex min-w-[280px] flex-[0_1_340px] flex-col">
+          <SetupAsideCard title="You'll get, for each family">
+            <div aria-hidden className="flex flex-col gap-2.5">
+              {[70, 46, 28].map((w, i) => (
+                <div key={w} className="flex items-center gap-2.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: CATEGORY_COLORS[i] }} />
+                  <span className="h-2.5 flex-1 rounded-[3px] bg-tint" />
+                  <span
+                    className="h-2.5 rounded-[3px]"
+                    style={{ width: w, background: `color-mix(in srgb, ${CATEGORY_COLORS[i]} 28%, rgb(var(--c-s2)))` }}
+                  />
+                </div>
+              ))}
+            </div>
+            <SetupBullets
+              items={['A name based on its defining steps.', 'Size and typical duration, side by side.', 'Its most common path.']}
+            />
+            <Link to={`/variants/${eventLogId}`} className="text-[13px] text-fg hover:text-accent-strong">
+              Or browse the raw variants →
+            </Link>
+          </SetupAsideCard>
         </aside>
       </div>
 
