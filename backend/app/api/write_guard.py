@@ -10,7 +10,9 @@ router-level dependency, so the rule lives here and not on each route:
 - GET, HEAD and OPTIONS pass. So do WebSocket handshakes, which carry no
   method; the WebSocket handlers check access themselves.
 - Any other method needs an active analyst or admin, unless the route is in
-  ``VIEWER_ALLOWED`` below.
+  ``VIEWER_ALLOWED`` below. A request made with an API key also needs a
+  ``read_write`` key (X-013); a ``read`` key gets the same routes a viewer
+  does.
 
 The allowlist is the documented set of non-GET routes a viewer (or an
 anonymous visitor) legitimately calls. It fails closed: a new POST route is
@@ -26,6 +28,7 @@ from fastapi.requests import HTTPConnection
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    assert_key_can_write,
     get_current_active_user,
     get_current_user,
     oauth2_scheme,
@@ -54,7 +57,8 @@ ANONYMOUS: dict[str, str] = {
     "POST /api/v1/webhooks/shopify/{connector_id}": "HMAC-signed Shopify webhook",
 }
 
-# The caller's own account. Nobody else's data changes.
+# The caller's own account. Nobody else's data changes. These routes refuse
+# API keys themselves (deps.get_session_user), whatever the key's scope.
 SELF_SERVICE: dict[str, str] = {
     "POST /api/v1/auth/logout": "revoke own token",
     "POST /api/v1/auth/mfa/enroll": "own MFA",
@@ -62,7 +66,7 @@ SELF_SERVICE: dict[str, str] = {
     "POST /api/v1/auth/mfa/disable": "own MFA",
     "PATCH /api/v1/users/me": "own profile",
     "POST /api/v1/users/me/change-password": "own password",
-    "POST /api/v1/api-keys": "own API key; it carries the owner's role",
+    "POST /api/v1/api-keys": "own API key, at most the owner's role",
     "DELETE /api/v1/api-keys/{key_id}": "revoke own API key",
 }
 
@@ -137,5 +141,6 @@ def require_write_role(prefix: str):
         user = await get_current_user(token=token, db=db)
         user = await get_current_active_user(user=user)
         await require_analyst(user=user)
+        assert_key_can_write(user)
 
     return _write_role_guard
