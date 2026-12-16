@@ -1,115 +1,47 @@
 import { useEffect, useState, useMemo } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { GitCompare, AlertCircle, ChevronDown } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
-import { useActiveProcessFilter } from '@/store/filterStore';
-import EmptyState from '@/components/common/EmptyState';
+import { useParams } from 'react-router-dom';
+import { GitCompare, GitCompareArrows } from 'lucide-react';
 import clsx from 'clsx';
-import { type ColumnDef } from '@tanstack/react-table';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { mining } from '@/api/client';
-import DataTable from '@/components/common/DataTable';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import ErrorState from '@/components/common/ErrorState';
+import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { VizPageHeader } from '@/components/viz/vizKit';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, Pill, Table, num, type PillTone } from '@/components/ui';
+import { formatDuration } from '@/utils/format';
 import type { ComparisonResponse, ComparisonEdge } from '@/types';
 
-// ─── Status badge styles ──────────────────────────────────────────────────────
-
-const statusConfig: Record<
-  string,
-  { label: string; className: string }
-> = {
-  added:     { label: 'Added',     className: 'bg-success/10 text-success' },
-  removed:   { label: 'Removed',   className: 'bg-danger/10 text-danger' },
-  increased: { label: 'Increased', className: 'bg-accent/10 text-accent' },
-  decreased: { label: 'Decreased', className: 'bg-warning/10 text-warning' },
-  unchanged: { label: 'Unchanged', className: 'bg-tint text-fg-muted' },
+const STATUS: Record<string, { label: string; tone: PillTone }> = {
+  added: { label: 'Only in B', tone: 'success' },
+  removed: { label: 'Only in A', tone: 'accent' },
+  increased: { label: 'More in B', tone: 'info' },
+  decreased: { label: 'Fewer in B', tone: 'warning' },
+  unchanged: { label: 'Same', tone: 'neutral' },
 };
 
-function StatusBadge({ status }: { status: string }) {
-  const cfg = statusConfig[status] ?? { label: status, className: 'bg-tint text-fg-muted' };
-  return (
-    <span className={clsx('rounded-full px-2 py-0.5 text-[10px] font-semibold', cfg.className)}>
-      {cfg.label}
-    </span>
-  );
+/** Row limit before "Show all". */
+const EDGE_ROWS = 15;
+
+function statLabel(key: string): string {
+  const s = key.replace(/_/g, ' ').replace(/\bseconds?\b/, '').trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// ─── Stat card ────────────────────────────────────────────────────────────────
-
-function StatCard({
-  title,
-  stats,
-  colorClass,
-}: {
-  title: string;
-  stats: Record<string, number>;
-  colorClass: string;
-}) {
-  return (
-    <div className="card flex-1 p-4">
-      <h3 className={clsx('mb-3 text-[12px] font-semibold', colorClass)}>{title}</h3>
-      <dl className="space-y-2">
-        {Object.entries(stats).map(([key, val]) => (
-          <div key={key} className="flex items-center justify-between">
-            <dt className="text-[12px] text-fg-muted capitalize">{key.replace(/_/g, ' ')}</dt>
-            <dd className="text-[12px] font-medium text-fg">{typeof val === 'number' && val % 1 !== 0 ? val.toFixed(2) : val.toLocaleString()}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
+function statValue(key: string, v: number): string {
+  if (/duration|time/.test(key)) return formatDuration(v);
+  return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(2);
 }
 
-// ─── Table columns ────────────────────────────────────────────────────────────
+function relChange(a: number, b: number): string {
+  if (a === 0) return b === 0 ? '0%' : 'new';
+  const v = Math.round(((b - a) / a) * 1000) / 10;
+  return `${v > 0 ? '+' : ''}${v}%`;
+}
 
-const edgeColumns: ColumnDef<ComparisonEdge, unknown>[] = [
-  {
-    accessorKey: 'source',
-    header: 'Source',
-    cell: (info) => (
-      <span className="rounded-md bg-tint px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
-        {info.getValue() as string}
-      </span>
-    ),
-  },
-  {
-    accessorKey: 'target',
-    header: 'Target',
-    cell: (info) => (
-      <span className="rounded-md bg-tint px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
-        {info.getValue() as string}
-      </span>
-    ),
-  },
-  {
-    accessorKey: 'frequency_a',
-    header: 'Freq A',
-    cell: (info) => (info.getValue() as number).toLocaleString(),
-  },
-  {
-    accessorKey: 'frequency_b',
-    header: 'Freq B',
-    cell: (info) => (info.getValue() as number).toLocaleString(),
-  },
-  {
-    accessorKey: 'diff',
-    header: 'Diff',
-    cell: (info) => {
-      const v = info.getValue() as number;
-      return (
-        <span className={clsx('font-medium tabular-nums', v > 0 ? 'text-success' : v < 0 ? 'text-danger' : 'text-fg-muted')}>
-          {v > 0 ? '+' : ''}{v.toLocaleString()}
-        </span>
-      );
-    },
-  },
-  {
-    accessorKey: 'status',
-    header: 'Status',
-    cell: (info) => <StatusBadge status={info.getValue() as string} />,
-  },
-];
-
-// ─── Main page ────────────────────────────────────────────────────────────────
+const inputClass =
+  'h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-muted focus:border-ink focus:outline-none';
 
 export default function ComparisonPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
@@ -121,18 +53,32 @@ export default function ComparisonPage() {
   const [result, setResult] = useState<ComparisonResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
 
-  // Populate split attribute from event log columns
+  // Columns a log can be split by. The case id and timestamp make poor groups,
+  // so they go last.
   const availableColumns = useMemo(() => {
     if (!preview) return [];
-    return preview.columns;
-  }, [preview]);
+    const skip = new Set([eventLog?.case_id_column, eventLog?.timestamp_column].filter(Boolean));
+    return [...preview.columns].sort((a, b) => Number(skip.has(a)) - Number(skip.has(b)));
+  }, [preview, eventLog]);
 
   useEffect(() => {
-    if (availableColumns.length > 0 && !splitAttribute) {
-      setSplitAttribute(availableColumns[0]);
-    }
+    if (availableColumns.length > 0 && !splitAttribute) setSplitAttribute(availableColumns[0]);
   }, [availableColumns, splitAttribute]);
+
+  // Values seen in the preview rows, offered as suggestions.
+  const suggestions = useMemo(() => {
+    if (!preview || !splitAttribute) return [];
+    const seen = new Map<string, number>();
+    for (const row of preview.sample_rows) {
+      const v = row[splitAttribute];
+      if (v === null || v === undefined || v === '') continue;
+      const s = String(v);
+      seen.set(s, (seen.get(s) ?? 0) + 1);
+    }
+    return [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([v]) => v);
+  }, [preview, splitAttribute]);
 
   // The filter chips scope both groups (A-007).
   const filters = useActiveProcessFilter(eventLogId);
@@ -142,13 +88,17 @@ export default function ComparisonPage() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setShowAll(false);
     try {
-      const res = await mining.compare({
-        event_log_id: eventLogId,
-        split_attribute: splitAttribute,
-        split_value_a: valueA,
-        split_value_b: valueB,
-      }, filters);
+      const res = await mining.compare(
+        {
+          event_log_id: eventLogId,
+          split_attribute: splitAttribute,
+          split_value_a: valueA,
+          split_value_b: valueB,
+        },
+        filters,
+      );
       setResult(res);
     } catch (e) {
       const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
@@ -158,201 +108,242 @@ export default function ComparisonPage() {
     }
   };
 
-  // Edge diff summary counts
   const edgeSummary = useMemo(() => {
     if (!result) return null;
-    const added = result.edges.filter((e) => e.status === 'added').length;
-    const removed = result.edges.filter((e) => e.status === 'removed').length;
-    const changed = result.edges.filter(
-      (e) => e.status === 'increased' || e.status === 'decreased',
-    ).length;
-    return { added, removed, changed };
+    const count = (s: string[]) => result.edges.filter((e) => s.includes(e.status)).length;
+    return { added: count(['added']), removed: count(['removed']), changed: count(['increased', 'decreased']) };
   }, [result]);
 
+  // Biggest changes first.
+  const edges = useMemo<ComparisonEdge[]>(
+    () => [...(result?.edges ?? [])].sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)),
+    [result],
+  );
+
   const canCompare = !!splitAttribute && !!valueA && !!valueB;
+  const statKeys = result ? [...new Set([...Object.keys(result.stats_a), ...Object.keys(result.stats_b)])] : [];
 
   return (
-    <div>
-      <PageHeader
-        filterScope="applied"
-        title="Process comparison"
-        icon={GitCompare}
-        backTo={-1}
-        description="Split the event log by an attribute value and compare two process variants side by side. Highlights added, removed, and frequency-changed flows."
-        subtitle={eventLog?.name ?? 'Event Log'}
+    <Page width="narrow" gap="md">
+      <VizPageHeader
+        eventLogId={eventLogId ?? ''}
+        title="Compare two groups"
+        subtitle="Split this log by an attribute and see which paths only one group takes."
         actions={
           eventLogId ? (
-            <Link
-              to={`/compare-logs/${eventLogId}`}
-              className="btn-secondary flex items-center gap-1.5"
-              title="Compare this log with another log"
-            >
-              <GitCompare size={14} />
-              Compare two logs
-            </Link>
+            <ButtonLink to={`/compare-logs/${eventLogId}`} icon={<GitCompareArrows size={15} />}>
+              Compare with another log
+            </ButtonLink>
           ) : undefined
         }
       />
+      <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
 
-      {/* Configuration panel */}
-      <div className="card mt-5 p-5">
-        <h2 className="text-[13px] font-semibold text-fg mb-4">Comparison configuration</h2>
-        <div className="flex flex-wrap items-end gap-4">
-          {/* Split by */}
-          <div className="min-w-[160px]">
-            <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">
-              Split by
-            </label>
-            <div className="relative">
-              <select
-                value={splitAttribute}
-                onChange={(e) => setSplitAttribute(e.target.value)}
-                aria-label="Split by"
-                className="input w-full appearance-none pr-8 text-[12px]"
-              >
-                {availableColumns.length === 0 && (
-                  <option value="">Loading columns...</option>
-                )}
-                {availableColumns.map((col) => (
-                  <option key={col} value={col}>
-                    {col}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={14}
-                className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-fg-faint"
-              />
-            </div>
-          </div>
-
-          {/* Group A value */}
-          <div className="min-w-[140px]">
-            <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">
-              Group A value
-            </label>
+      <Card aria-labelledby="cmp-setup-h">
+        <CardHeader
+          id="cmp-setup-h"
+          title="Groups"
+          subtitle="A group holds every case with at least one event where the attribute has that value. A case can be in both."
+        />
+        <form
+          className="flex flex-wrap items-end gap-3 px-5 py-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleCompare();
+          }}
+        >
+          <label className="flex min-w-[180px] flex-1 flex-col gap-1.5">
+            <span className="text-[12px] text-fg-muted">Split by</span>
+            <select
+              value={splitAttribute}
+              onChange={(e) => {
+                setSplitAttribute(e.target.value);
+                setValueA('');
+                setValueB('');
+              }}
+              className={clsx(inputClass, 'font-mono')}
+            >
+              {availableColumns.length === 0 && <option value="">Loading columns…</option>}
+              {availableColumns.map((col) => (
+                <option key={col} value={col}>
+                  {col}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex min-w-[160px] flex-1 flex-col gap-1.5">
+            <span className="text-[12px] text-fg-muted">Group A value</span>
             <input
-              type="text"
+              list="cmp-values"
               value={valueA}
               onChange={(e) => setValueA(e.target.value)}
-              placeholder="e.g. high"
-              className="input w-full text-[12px]"
+              placeholder={suggestions[0] ? `e.g. ${suggestions[0]}` : 'Value'}
+              className={inputClass}
             />
-          </div>
-
-          {/* Group B value */}
-          <div className="min-w-[140px]">
-            <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">
-              Group B value
-            </label>
+          </label>
+          <label className="flex min-w-[160px] flex-1 flex-col gap-1.5">
+            <span className="text-[12px] text-fg-muted">Group B value</span>
             <input
-              type="text"
+              list="cmp-values"
               value={valueB}
               onChange={(e) => setValueB(e.target.value)}
-              placeholder="e.g. low"
-              className="input w-full text-[12px]"
+              placeholder={suggestions[1] ? `e.g. ${suggestions[1]}` : 'Value'}
+              className={inputClass}
             />
+          </label>
+          <datalist id="cmp-values">
+            {suggestions.map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+          <Button type="submit" variant="primary" disabled={!canCompare || loading}>
+            {loading ? 'Comparing…' : 'Compare'}
+          </Button>
+        </form>
+        {suggestions.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line-divider px-5 py-3 text-[12px] text-fg-muted">
+            <span>Values in the first rows:</span>
+            {suggestions.slice(0, 8).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => (!valueA || valueB ? (setValueA(v), setValueB('')) : setValueB(v))}
+                className="rounded-full border border-line-strong bg-surface-2 px-2 py-0.5 font-mono text-[12px] text-fg-secondary hover:text-fg"
+                title="Use as group A, then as group B"
+              >
+                {v}
+              </button>
+            ))}
           </div>
+        )}
+      </Card>
 
-          {/* Compare button */}
-          <button
-            onClick={handleCompare}
-            disabled={!canCompare || loading}
-            className={clsx(
-              'btn-primary shrink-0',
-              (!canCompare || loading) && 'opacity-50 cursor-not-allowed',
-            )}
-          >
-            {loading ? (
-              <span className="flex items-center gap-2">
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-surface-0/30 border-t-surface-0" />
-                Comparing...
-              </span>
-            ) : (
-              'Compare'
-            )}
-          </button>
-        </div>
-        <p className="mt-3 text-[11px] text-fg-faint">
-          A group holds every case with at least one event where the attribute has that value, with all of the
-          case&apos;s events. A case can be in both groups.
-        </p>
-      </div>
+      {error && <ErrorState message={error} onRetry={handleCompare} compact />}
+      {loading && <LoadingSpinner size="md" text="Comparing the two groups…" />}
 
-      {/* Error */}
-      {error && (
-        <div className="mt-5 flex items-center gap-2 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3">
-          <AlertCircle size={16} className="shrink-0 text-danger" />
-          <p className="text-[12px] text-danger">{error}</p>
-        </div>
-      )}
-
-      {/* Results */}
-      {result && (
+      {result && !loading && (
         <>
-          {/* Side-by-side stats */}
-          <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Statistics comparison</h2>
-            <div className="flex gap-4">
-              <StatCard
-                title={`Group A: ${valueA}`}
-                stats={result.stats_a}
-                colorClass="text-accent"
-              />
-              <StatCard
-                title={`Group B: ${valueB}`}
-                stats={result.stats_b}
-                colorClass="text-warning"
-              />
-            </div>
-          </div>
+          <Card aria-labelledby="cmp-stats-h">
+            <CardHeader id="cmp-stats-h" title="Key numbers" />
+            <Table minWidth={520}>
+              <thead>
+                <tr>
+                  <th scope="col">Measure</th>
+                  <th scope="col" className="!text-right">
+                    A · <span className="font-mono">{valueA}</span>
+                  </th>
+                  <th scope="col" className="!text-right">
+                    B · <span className="font-mono">{valueB}</span>
+                  </th>
+                  <th scope="col" className="!text-right">
+                    B against A
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {statKeys.map((k) => {
+                  const a = result.stats_a[k] ?? 0;
+                  const b = result.stats_b[k] ?? 0;
+                  return (
+                    <tr key={k}>
+                      <th scope="row">{statLabel(k)}</th>
+                      <td className={num}>{statValue(k, a)}</td>
+                      <td className={num}>{statValue(k, b)}</td>
+                      <td className={clsx(num, 'text-fg-secondary')}>{relChange(a, b)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </Card>
 
-          {/* Summary */}
-          {edgeSummary && (
-            <div className="mt-5 flex flex-wrap gap-3">
-              <div className="flex items-center gap-1.5 rounded-full border border-success/20 bg-success/5 px-3 py-1.5">
-                <span className="text-[12px] font-medium text-success">
-                  {edgeSummary.added} edge{edgeSummary.added !== 1 ? 's' : ''} added
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 rounded-full border border-danger/20 bg-danger/5 px-3 py-1.5">
-                <span className="text-[12px] font-medium text-danger">
-                  {edgeSummary.removed} edge{edgeSummary.removed !== 1 ? 's' : ''} removed
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 rounded-full border border-line bg-tint px-3 py-1.5">
-                <span className="text-[12px] font-medium text-fg-secondary">
-                  {edgeSummary.changed} edge{edgeSummary.changed !== 1 ? 's' : ''} changed
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Edge diff table */}
-          <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Edge differences</h2>
-            <DataTable
-              data={result.edges}
-              columns={edgeColumns}
-              searchable
-              searchPlaceholder="Search edges..."
-              paginated
-              pageSize={15}
-              emptyMessage="No edge differences"
-              emptyDescription="Both groups have identical process flows."
+          <Card aria-labelledby="cmp-edges-h">
+            <CardHeader
+              id="cmp-edges-h"
+              title="Paths that differ"
+              subtitle="Biggest change in how often a path is taken first."
+              action={
+                edgeSummary && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <Pill tone="success">
+                      <span className="font-mono">{edgeSummary.added}</span> only in B
+                    </Pill>
+                    <Pill tone="accent">
+                      <span className="font-mono">{edgeSummary.removed}</span> only in A
+                    </Pill>
+                    <Pill>
+                      <span className="font-mono">{edgeSummary.changed}</span> changed
+                    </Pill>
+                  </div>
+                )
+              }
             />
-          </div>
+            {edges.length === 0 ? (
+              <EmptyState variant="inline" icon={GitCompare} title="No differences" description="Both groups take the same paths." />
+            ) : (
+              <>
+                <Table minWidth={680}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Path</th>
+                      <th scope="col" className="!text-right">
+                        In A
+                      </th>
+                      <th scope="col" className="!text-right">
+                        In B
+                      </th>
+                      <th scope="col" className="!text-right">
+                        Change
+                      </th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(showAll ? edges : edges.slice(0, EDGE_ROWS)).map((e) => {
+                      const st = STATUS[e.status] ?? { label: e.status, tone: 'neutral' as PillTone };
+                      return (
+                        <tr key={`${e.source}→${e.target}`}>
+                          <th scope="row" className="max-w-[360px]">
+                            <span className="block truncate" title={`${e.source} → ${e.target}`}>
+                              {e.source} <span className="text-fg-muted">→</span> {e.target}
+                            </span>
+                          </th>
+                          <td className={num}>{e.frequency_a.toLocaleString('en-US')}</td>
+                          <td className={num}>{e.frequency_b.toLocaleString('en-US')}</td>
+                          <td className={clsx(num, e.diff > 0 ? 'text-success' : e.diff < 0 ? 'text-accent-strong' : 'text-fg-muted')}>
+                            {e.diff > 0 ? '+' : ''}
+                            {e.diff.toLocaleString('en-US')}
+                          </td>
+                          <td>
+                            <Pill tone={st.tone} shape="tag">
+                              {st.label}
+                            </Pill>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+                {edges.length > EDGE_ROWS && (
+                  <div className="border-t border-line-divider px-5 py-2.5">
+                    <Button variant="ghost" size="sm" onClick={() => setShowAll((s) => !s)}>
+                      {showAll ? 'Show fewer' : `Show all ${edges.length.toLocaleString('en-US')}`}
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
         </>
       )}
 
       {!result && !loading && !error && (
         <EmptyState
-          className="mt-10"
           icon={GitCompare}
-          title="Configure and run a comparison"
-          description="Split the event log by an attribute value to compare two process variants."
+          title="Pick two groups to compare"
+          description="Choose an attribute and two of its values, such as two regions or two months, then press Compare."
         />
       )}
-    </div>
+    </Page>
   );
 }
