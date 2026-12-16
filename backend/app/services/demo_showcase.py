@@ -874,6 +874,80 @@ async def _seed_reports(db: AsyncSession, user: User, logs: _Logs) -> None:
     ))
 
 
+async def _seed_templates(db: AsyncSession, user: User, logs: _Logs) -> None:
+    """Two saved templates for the Templates page, built from the seeded
+    logs' activities. Templates are not tied to a project."""
+    from app.models.process_template import ProcessTemplate
+
+    specs = [
+        {
+            "name": "Sepsis ER pathway", "category": "healthcare",
+            "description": "Emergency care for suspected sepsis, from registration to release, as in the Sepsis demo log.",
+            "expected_activities": [
+                "ER Registration", "ER Triage", "ER Sepsis Triage", "Leucocytes", "CRP", "LacticAcid",
+                "IV Liquid", "IV Antibiotics", "Admission NC", "Release A",
+            ],
+            "kpis": [
+                {"name": "Triage to antibiotics", "metric": "avg_waiting_time", "target": 1, "unit": "hours"},
+                {"name": "Length of stay", "metric": "avg_cycle_time", "target": 504, "unit": "hours"},
+            ],
+            "anti_patterns": [
+                {"name": "Return to the ER", "pattern": "repeated_activity", "activity": "Return ER",
+                 "description": "Patient comes back to the ER after release"},
+                {"name": "Repeat lab draws", "pattern": "repeated_activity", "activity": "CRP",
+                 "description": "CRP drawn again without a change in treatment"},
+            ],
+        },
+        {
+            "name": "Three-way match purchasing", "category": "finance",
+            "description": "SAP purchase to pay with goods receipt before invoice, as in the BPI Challenge 2019 demo log.",
+            "expected_activities": [
+                "Create Purchase Order Item", "Record Goods Receipt", "Vendor creates invoice",
+                "Record Invoice Receipt", "Clear Invoice",
+            ],
+            "kpis": [
+                {"name": "Purchase order cycle time", "metric": "avg_cycle_time", "target": 1440, "unit": "hours"},
+                {"name": "Invoices before goods receipt", "metric": "custom", "target": 3, "unit": "percent"},
+            ],
+            "anti_patterns": [
+                {"name": "Invoice before goods receipt", "pattern": "wrong_order",
+                 "activity": "Record Invoice Receipt",
+                 "description": "Invoice booked before the goods arrive, so the three-way match is skipped"},
+                {"name": "Price change after order", "pattern": "unexpected_activity", "activity": "Change Price",
+                 "description": "Price edited after the purchase order went out"},
+            ],
+        },
+    ]
+    have = {r[0] for r in (await db.execute(select(ProcessTemplate.name))).all()}
+    for spec in specs:
+        if spec["name"] not in have:
+            db.add(ProcessTemplate(reference_model={}, is_builtin=False, **spec))
+
+
+async def _seed_flattened(db: AsyncSession, user: User, logs: _Logs) -> None:
+    """Flatten the OCEL once per object type, so visitors can open each
+    type's process view. The flatten POST is closed in the demo; the OCPM
+    page finds these through GET /ocel/{id}/flattened."""
+    if not logs.has(OCEL):
+        return
+    import pm4py
+
+    from app.api.ocel import _get_ocel_or_404, flattened_log_name, save_flattened_log
+
+    parent = logs.logs[OCEL]
+    have = {r[0] for r in (await db.execute(
+        select(EventLog.name).where(EventLog.project_id == parent.project_id, EventLog.hidden.is_(True))
+    )).all()}
+    ocel_obj = None
+    for object_type in sorted(pm4py.ocel_get_object_types(_get_ocel_or_404(str(parent.id)))):
+        if flattened_log_name(parent.name, object_type) in have:
+            continue
+        ocel_obj = ocel_obj or _get_ocel_or_404(str(parent.id))
+        flat_df = pm4py.ocel_flattening(ocel_obj, object_type)
+        if flat_df is not None and not flat_df.empty:
+            await save_flattened_log(db, parent, object_type, flat_df)
+
+
 # ─── entry point ────────────────────────────────────────────────────────
 
 
@@ -902,7 +976,8 @@ async def seed_showcase(db: AsyncSession, user: User) -> None:
     source = _Logs(projects, logs)
 
     for section in (_seed_rules, _seed_alerts, _seed_kpis, _seed_initiatives, _seed_tasks,
-                    _seed_dashboards, _seed_governance, _seed_log_versions, _seed_reports):
+                    _seed_dashboards, _seed_governance, _seed_log_versions, _seed_reports,
+                    _seed_templates, _seed_flattened):
         try:
             await section(db, user, source)
             await db.commit()

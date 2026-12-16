@@ -18,6 +18,7 @@ from app.models.custom_kpi import CustomKPI
 from app.models.dashboard import Dashboard
 from app.models.governance import Capability, GovernanceEntry, GovernanceTransition, LogVersion
 from app.models.initiative import Initiative
+from app.models.process_template import ProcessTemplate
 from app.models.scheduled_report import ScheduledReport
 from app.models.task import Task
 from app.services import demo_seeder
@@ -26,7 +27,7 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "examples"
 MODELS = (
     Project, EventLog, ActionRule, ActionRuleExecution, Alert, CustomKPI, Initiative, Task,
     CaseTag, Dashboard, GovernanceEntry, GovernanceTransition, Capability, LogVersion,
-    ScheduledReport,
+    ScheduledReport, ProcessTemplate,
 )
 
 
@@ -67,6 +68,10 @@ async def test_seeding_twice_adds_nothing(session):
     assert first["Capability"] == 10
     assert first["LogVersion"] == 2
     assert first["ScheduledReport"] == 1
+    assert first["ProcessTemplate"] == 2
+    # The OCEL flattened once per object type, as hidden logs.
+    hidden = (await session.execute(select(func.count()).select_from(EventLog).where(EventLog.hidden.is_(True)))).scalar_one()
+    assert hidden == 7
 
     await demo_seeder.seed_demo_data(session)
     assert await _counts(session) == first

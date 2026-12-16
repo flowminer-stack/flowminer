@@ -1590,8 +1590,22 @@ def reset_demo_data():
         async with async_session() as session:
             await _reset(session)
 
+    # Same advisory lock as API startup (app.main._startup_lock), so this
+    # top-up never runs alongside a booting API's seeder and adds rows twice.
+    from sqlalchemy import text
+
+    from app.database import sync_engine
+
     try:
-        _run_async(_inner())
+        if sync_engine.dialect.name == "postgresql":
+            with sync_engine.connect() as conn:
+                conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": 0x666C6F776D696E65})
+                try:
+                    _run_async(_inner())
+                finally:
+                    conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": 0x666C6F776D696E65})
+        else:
+            _run_async(_inner())
         return {"status": "reset"}
     except Exception as e:
         logger.exception("demo reset failed")
