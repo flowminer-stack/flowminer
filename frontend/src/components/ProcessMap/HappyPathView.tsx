@@ -212,7 +212,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
           </div>
         </div>
         <div className="overflow-x-auto px-5 pb-4">
-          <div className="flex flex-col" style={{ minWidth: 200 + steps * 110 }}>
+          <div className="flex flex-col" style={{ minWidth: 200 + steps * 92 }}>
             {shown.map((v, idx) => {
               const extra = v.activities.length - steps;
               return (

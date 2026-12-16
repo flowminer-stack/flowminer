@@ -185,11 +185,15 @@ export default function ProcessCityCanvas({
   const [view, setView] = useState<View>(DEFAULT_VIEW);
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageW, setStageW] = useState(800);
+  const [stageH, setStageH] = useState(STAGE_H);
 
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setStageW(Math.max(280, Math.round(e.contentRect.width))));
+    const ro = new ResizeObserver(([e]) => {
+      setStageW(Math.max(280, Math.round(e.contentRect.width)));
+      setStageH(Math.max(STAGE_H, Math.round(e.contentRect.height)));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -374,10 +378,10 @@ export default function ProcessCityCanvas({
   // Fit the city's footprint and tallest tower into the stage at zoom 1, for
   // any angle: the ground diagonal bounds the turned footprint.
   const diag = Math.hypot(city.half.x, city.half.z);
-  const fitW = (stageW - 60) / (2 * diag);
-  const fitH = (STAGE_H - 70) / (2 * diag * Math.sin(view.elevation) + MAX_TOWER * Math.cos(view.elevation) + 0.5);
-  const scale = Math.max(8, Math.min(fitW, fitH, 90));
-  const oy = STAGE_H / 2 + (MAX_TOWER * Math.cos(view.elevation) * scale * view.zoom) / 2 + 10;
+  const fitW = (stageW - 40) / (1.7 * diag);
+  const fitH = (stageH - 60) / (1.7 * diag * Math.sin(view.elevation) + MAX_TOWER * Math.cos(view.elevation) + 0.4);
+  const scale = Math.max(8, Math.min(fitW, fitH, 110));
+  const oy = stageH / 2 + (MAX_TOWER * Math.cos(view.elevation) * scale * view.zoom) / 2 + 10;
   const P = makeProjector(view, scale, stageW / 2, oy);
 
   const ground = [
@@ -513,7 +517,7 @@ export default function ProcessCityCanvas({
           className="relative flex-1 cursor-grab touch-none select-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent active:cursor-grabbing"
           style={{ minHeight: STAGE_H }}
         >
-          <svg width={stageW} height={STAGE_H} viewBox={`0 0 ${stageW} ${STAGE_H}`} className="absolute left-0 top-0">
+          <svg width={stageW} height={stageH} viewBox={`0 0 ${stageW} ${stageH}`} className="absolute left-0 top-0">
             <polygon points={pts(ground)} style={{ fill: TOKEN.surface3, stroke: TOKEN.line }} />
             {streets.map((e) => {
               const a = byId.get(e.source);
