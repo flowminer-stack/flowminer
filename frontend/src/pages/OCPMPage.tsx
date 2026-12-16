@@ -39,6 +39,9 @@ export default function OCPMPage() {
   const [discoverLoading, setDiscoverLoading] = useState(false);
 
   const [summary, setSummary] = useState<OCELSummary | null>(null);
+  // Object types that already have a flattened log open it directly, which
+  // also works for demo visitors, who can't create a new one.
+  const [flattened, setFlattened] = useState<Record<string, string>>({});
   const [dfg, setDfg] = useState<OCDFGResponse | null>(null);
   // Set when the OCEL in the URL can't be loaded (unknown id, no access).
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -199,8 +202,32 @@ export default function OCPMPage() {
     }
   }, [selectedEventLogId, selectedColumns, addNotification, navigate]);
 
+  useEffect(() => {
+    if (!summary?.ocel_id) {
+      setFlattened({});
+      return;
+    }
+    let live = true;
+    ocel
+      .listFlattened(summary.ocel_id)
+      .then((rows) => {
+        if (live) setFlattened(Object.fromEntries(rows.map((r) => [r.object_type, r.event_log_id])));
+      })
+      .catch(() => {
+        if (live) setFlattened({});
+      });
+    return () => {
+      live = false;
+    };
+  }, [summary?.ocel_id]);
+
   const handleFlatten = useCallback(async (objectType: string) => {
     if (!summary) return;
+    const existing = flattened[objectType];
+    if (existing) {
+      navigate(`/process/${existing}`);
+      return;
+    }
     try {
       const result = await ocel.flatten(summary.ocel_id, objectType);
       if (result?.event_log_id) {
@@ -215,7 +242,7 @@ export default function OCPMPage() {
         message: e instanceof Error ? e.message : 'Could not flatten OCEL',
       });
     }
-  }, [summary, navigate, addNotification]);
+  }, [summary, flattened, navigate, addNotification]);
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
@@ -235,8 +262,8 @@ export default function OCPMPage() {
                 key={type}
                 type="button"
                 onClick={() => handleFlatten(type)}
-                disabled={!!lock}
-                title={lock ?? `Open ${type} as its own log`}
+                disabled={!!lock && !flattened[type]}
+                title={lock && !flattened[type] ? lock : `Open ${type} as its own log`}
                 className="group flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-1"
               >
                 <span

@@ -63,6 +63,12 @@ export const ocel = {
     return r.data;
   },
 
+  /** Flattened logs that already exist for this OCEL log, one per object type. */
+  listFlattened: async (ocelId: string): Promise<FlattenResponse[]> => {
+    const r = await api.get<FlattenResponse[]>(`/ocel/${ocelId}/flattened`);
+    return r.data;
+  },
+
   flatten: async (ocelId: string, objectType: string): Promise<FlattenResponse> => {
     const r = await api.post<FlattenResponse>(`/ocel/${ocelId}/flatten/${encodeURIComponent(objectType)}`);
     return r.data;
