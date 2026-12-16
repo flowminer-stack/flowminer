@@ -13,6 +13,7 @@ import httpx
 import pandas as pd
 import re
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import guarded_client, http_error_message
 
@@ -125,6 +126,7 @@ class ZendeskConnector(BaseConnector):
             data = await self._get(client, next_url, headers)
             page = data.get("tickets", [])
             tickets.extend(page)
+            await report_rows(len(tickets))
             next_url = data.get("next_page")
 
         return tickets[:max_tickets]

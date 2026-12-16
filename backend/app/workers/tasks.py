@@ -570,172 +570,67 @@ def evaluate_alerts(project_id: str):
         session.close()
 
 
-@celery_app.task(bind=True, name="app.workers.tasks.sync_connector", max_retries=2)
-def sync_connector(self, connector_id: str):
-    """
-    Load a connector's configuration, fetch data using the appropriate
-    connector service, and create or update the associated EventLog.
+def _task_db_engine():
+    """An async engine for one task. NullPool because every task runs on a
+    fresh event loop, and pooled connections can't move between loops.
+    Tests replace this."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
 
-    Args:
-        connector_id: UUID string of the Connector record.
-    """
-    from app.models import Connector, ConnectorStatus, EventLog, EventLogStatus, SourceType
-    from app.services.connectors import get_connector_class
+    return create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
 
-    session = _get_sync_session()
 
+async def _run_sync_in_task(run_id: str | None = None, connector_id: str | None = None,
+                            trigger: str = "manual") -> dict:
+    """Open a session and run one connector sync through the shared runner
+    (app.services.connectors.sync_runner), the same code the API runs when
+    no worker is available."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import Connector
+    from app.services.connectors import sync_runner
+
+    engine = _task_db_engine()
     try:
-        connector = session.get(Connector, uuid.UUID(connector_id))
-        if connector is None:
-            logger.error(f"Connector {connector_id} not found")
-            return {"status": "error", "message": "Connector not found"}
-
-        # Dispatch via the connector registry — the SAME path the API uses, so
-        # the scheduled (cron) and manual sync can never diverge on which types
-        # are supported. (Previously this had its own if/elif that omitted
-        # jira/github/odoo/zendesk/api_endpoint, silently erroring those on
-        # their schedule.) Enterprise client libs stay lazily imported inside
-        # the connector methods, so constructing here never needs them.
-        cls = get_connector_class(connector.connector_type.value)
-        if cls is None:
-            connector.status = ConnectorStatus.error
-            connector.error_message = f"Unsupported connector type: {connector.connector_type}"
-            session.commit()
-            return {"status": "error", "message": connector.error_message}
-        service = cls()
-
-        # Incremental sync: pass the last successful sync timestamp down to
-        # the connector service so it can query only new/changed rows.
-        # Credentials are encrypted at rest — decrypt in-memory right before
-        # handing them to the service (never write the plaintext back).
-        from app.services.infra.secret_box import decrypt_connector_config
-        from app.services.connectors.incremental import compute_since, next_sync_state
-
-        decrypted_config = decrypt_connector_config(
-            connector.config, connector.connector_type.value
-        )
-        # Same checks as the API runs before a manual sync: allowed network
-        # targets only, and file connectors stay inside their project folder.
-        try:
-            decrypted_config = service.validate_config(
-                decrypted_config, project_id=connector.project_id, at_create=False
-            )
-        except ValueError as e:
-            connector.status = ConnectorStatus.error
-            connector.error_message = f"Sync refused: {e}"
-            session.commit()
-            return {"status": "error", "message": connector.error_message}
-        # Incremental connectors (meta.supports_incremental) get a `since`
-        # computed from persisted sync_state with an optional overlap window;
-        # others are called without it. Replaces the old try/except TypeError
-        # shim — capability is declared, not probed by catching exceptions.
-        supports_incremental = bool(
-            getattr(service, "meta", None) and service.meta.supports_incremental
-        )
-        since = compute_since(
-            supports_incremental=supports_incremental,
-            sync_state=connector.sync_state,
-            last_sync=connector.last_sync,
-            config=decrypted_config,
-        )
-        fetch_kwargs = {"since": since} if supports_incremental else {}
-        file_path = _run_async(
-            service.fetch_data(
-                config=decrypted_config,
-                column_mapping=connector.column_mapping,
-                **fetch_kwargs,
-            )
-        )
-
-        # Create EventLog record
-        event_log = EventLog(
-            project_id=connector.project_id,
-            name=f"Sync: {connector.name} ({datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')})",
-            file_path=file_path,
-            source_type=SourceType.connector,
-            status=EventLogStatus.ready,
-        )
-
-        # Apply column mapping if available
-        col_map = connector.column_mapping
-        if col_map:
-            event_log.case_id_column = col_map.get("case_id_column")
-            event_log.activity_column = col_map.get("activity_column")
-            event_log.timestamp_column = col_map.get("timestamp_column")
-            event_log.resource_column = col_map.get("resource_column")
-            event_log.cost_column = col_map.get("cost_column")
-
-        session.add(event_log)
-
-        # Update connector status + incremental high-watermark
-        now = datetime.now(timezone.utc)
-        connector.status = ConnectorStatus.active
-        connector.last_sync = now
-        connector.sync_state = next_sync_state(now)
-        connector.error_message = None
-
-        session.commit()
-
-        logger.info(
-            f"Connector {connector_id} synced successfully. "
-            f"Created EventLog {event_log.id}, file: {file_path}"
-        )
-
-        # Best-effort usage metering — feeds the /usage endpoint. Never let a
-        # metering failure fail the sync. Row counts aren't known until
-        # compute_event_log_stats runs, so meter 1 unit per successful sync if
-        # total_events isn't populated yet.
-        try:
-            from app.models import User
-            from app.services.infra.usage import record_usage
-
-            owner = session.get(User, connector.created_by)
-            qty = float(event_log.total_events or 1)
-            project_id = connector.project_id
-            _run_async(
-                record_usage(
-                    user=owner,
-                    kind="connector_sync",
-                    quantity=qty,
-                    resource_type="project",
-                    resource_id=str(project_id),
-                )
-            )
-        except Exception as e:
-            logger.debug("connector_sync usage metering failed: %s", e)
-
-        # If column mapping is set, trigger stats computation
-        if event_log.case_id_column:
-            compute_event_log_stats.delay(str(event_log.id))
-
-        return {
-            "status": "success",
-            "connector_id": connector_id,
-            "event_log_id": str(event_log.id),
-            "file_path": file_path,
-        }
-
-    except Exception as e:
-        logger.error(
-            f"Error syncing connector {connector_id}: {e}", exc_info=True
-        )
-
-        try:
-            connector = session.get(Connector, uuid.UUID(connector_id))
-            if connector is not None:
-                connector.status = ConnectorStatus.error
-                connector.error_message = str(e)[:500]
-                session.commit()
-        except Exception:
-            session.rollback()
-
-        try:
-            self.retry(exc=e, countdown=2 ** self.request.retries * 30)
-        except self.MaxRetriesExceededError:
-            return {"status": "error", "message": str(e)}
-
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            if run_id is None:
+                connector = await db.get(Connector, uuid.UUID(connector_id))
+                if connector is None:
+                    return {"status": "failed", "message": "Connector not found"}
+                if await sync_runner.active_run(db, connector.id) is not None:
+                    return {"status": "skipped", "message": "A sync is already running"}
+                run = await sync_runner.create_run(db, connector, trigger=trigger)
+                run_id = str(run.id)
+            run = await sync_runner.run_sync(db, run_id)
+            return sync_runner.run_payload(run)
     finally:
-        session.close()
+        await engine.dispose()
+
+
+@celery_app.task(name="app.workers.tasks.run_connector_sync")
+def run_connector_sync(run_id: str):
+    """Run a sync the API queued (POST /connectors/{id}/sync). The run row
+    carries the progress the UI polls. No automatic retry: the run records the
+    failure and the user, or the next scheduled run, tries again."""
+    try:
+        return _run_async(_run_sync_in_task(run_id=run_id))
+    except Exception as e:
+        logger.error("run_connector_sync %s crashed: %s", run_id, e, exc_info=True)
+        return {"status": "failed", "message": type(e).__name__}
+
+
+@celery_app.task(name="app.workers.tasks.sync_connector")
+def sync_connector(connector_id: str):
+    """Scheduled sync of one connector. Creates a run and goes through the
+    same runner as a manual sync, so both apply the column mapping (falling
+    back to the connector's default) and refresh the connector's one event
+    log. Connector types resolve through get_connector_class in the runner,
+    the same registry the API uses."""
+    try:
+        return _run_async(_run_sync_in_task(connector_id=connector_id, trigger="scheduled"))
+    except Exception as e:
+        logger.error("sync_connector %s crashed: %s", connector_id, e, exc_info=True)
+        return {"status": "failed", "message": type(e).__name__}
 
 
 @celery_app.task(name="app.workers.tasks.scheduled_alert_check")
@@ -1178,78 +1073,19 @@ def dispatch_all_action_rules():
 
 
 def _connector_schedule_due(schedule: str, last_sync, now: datetime) -> bool:
-    """Decide whether a connector with the given stored ``schedule`` string is
-    due for a sync.
+    """Whether a connector with this ``schedule`` is due. See
+    app.services.connectors.schedule for the accepted forms."""
+    from app.services.connectors.schedule import is_due
 
-    The ``schedule`` column is a free-form string. Parsing order:
-
-    1. If it looks like a cron expression and ``croniter`` is importable, use
-       croniter against ``last_sync`` (or ``now`` on first run) — due when the
-       next scheduled fire time is <= now.
-    2. Otherwise interpret a simple interval: a bare integer = seconds, or the
-       keywords ``hourly`` / ``daily`` / ``weekly`` (and ``"<N>m"`` minutes).
-       Due when ``now - last_sync >= interval`` (or always on first run).
-
-    First run (``last_sync is None``) is always due so a freshly scheduled
-    connector starts syncing without waiting a full interval.
-    """
-    spec = (schedule or "").strip().lower()
-    if not spec:
-        return False
-
-    # First run — always due.
-    if last_sync is None:
-        return True
-    if last_sync.tzinfo is None:
-        last_sync = last_sync.replace(tzinfo=timezone.utc)
-
-    # 1. Cron expression (5 whitespace-separated fields) via croniter if present.
-    if len(spec.split()) == 5:
-        try:
-            from croniter import croniter  # type: ignore
-
-            itr = croniter(spec, last_sync)
-            next_fire = itr.get_next(datetime)
-            if next_fire.tzinfo is None:
-                next_fire = next_fire.replace(tzinfo=timezone.utc)
-            return next_fire <= now
-        except ImportError:
-            logger.debug(
-                "croniter not installed — cannot evaluate cron schedule '%s'", spec
-            )
-            return False
-        except Exception as e:  # malformed cron, etc.
-            logger.warning("Invalid cron schedule '%s': %s", spec, e)
-            return False
-
-    # 2. Simple interval parsing.
-    interval_seconds: float | None = None
-    keyword_map = {"hourly": 3600.0, "daily": 86400.0, "weekly": 604800.0}
-    if spec in keyword_map:
-        interval_seconds = keyword_map[spec]
-    elif spec.isdigit():
-        interval_seconds = float(spec)
-    elif spec.endswith("m") and spec[:-1].isdigit():
-        interval_seconds = float(spec[:-1]) * 60.0
-    elif spec.endswith("s") and spec[:-1].isdigit():
-        interval_seconds = float(spec[:-1])
-    elif spec.endswith("h") and spec[:-1].isdigit():
-        interval_seconds = float(spec[:-1]) * 3600.0
-
-    if interval_seconds is None:
-        logger.warning("Unparseable connector schedule '%s' — not syncing", spec)
-        return False
-
-    return (now - last_sync).total_seconds() >= interval_seconds
+    return is_due(schedule, last_sync, now)
 
 
 @celery_app.task(name="app.workers.tasks.scan_connector_schedules")
 def scan_connector_schedules():
-    """Periodic task: find connectors with a non-null ``schedule`` and a healthy
-    (non-error) status, and enqueue the existing ``sync_connector`` task for any
-    that are due. Due-ness is computed from ``Connector.last_sync`` via
-    ``_connector_schedule_due`` (cron via croniter when available, else a simple
-    interval); first runs are always due.
+    """Periodic task: enqueue ``sync_connector`` for each scheduled connector
+    that is due. Only active connectors count: one never tested or synced
+    (inactive) waits for a person to run it first, and one whose last sync
+    failed (error) waits until someone fixes it.
     """
     from app.models import Connector, ConnectorStatus
 
@@ -1258,7 +1094,7 @@ def scan_connector_schedules():
         connectors = session.execute(
             select(Connector).where(
                 Connector.schedule.is_not(None),
-                Connector.status != ConnectorStatus.error,
+                Connector.status == ConnectorStatus.active,
             )
         ).scalars().all()
 

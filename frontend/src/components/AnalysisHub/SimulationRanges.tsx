@@ -5,7 +5,9 @@ import advancedAnalyses, { type MonteCarloBand, type MonteCarloResponse } from '
 import ModificationCard from '@/components/Simulation/ModificationCard';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { SimulationModification } from '@/types';
-import { Note, RequestError, RequestProgress, duration, useRequest } from './analysisKit';
+import { Button, Table, num } from '@/components/ui';
+import { SetupAsideCard, SetupBullets, SetupFirst, SetupPreview } from '@/components/patterns';
+import { AnalysisCard, Note, RequestError, RequestProgress, duration, useRequest } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -64,108 +66,144 @@ export default function SimulationRanges({ eventLogId }: Props) {
     : [];
   const validMods = mods.length > 0 && mods.every((m) => !!m.activity);
 
+  const numberField = (id: string, label: string, value: number, min: number, max: number, set: (n: number) => void) => (
+    <label htmlFor={id} className="flex h-10 items-center gap-2 rounded-[9px] border border-line-strong bg-surface-2 px-3 text-[14px]">
+      <span className="text-fg-secondary">{label}</span>
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => set(Math.max(min, Math.min(max, parseInt(e.target.value, 10) || min)))}
+        className="w-20 border-0 bg-transparent font-mono text-[14px] text-fg outline-none"
+      />
+    </label>
+  );
+
   return (
-    <div className="space-y-4">
-      <Note>
-        Runs the what-if replay from the Simulate page many times and shows how much the result moves between runs.
-        Each run replays a different random sample of the log&apos;s cases with your changes, and varies every
-        duration change by about 8%. The range covers that sampling and wobble only. It does not cover what the
-        replay doesn&apos;t model, such as queues, staff limits or new paths. For one detailed run, use{' '}
-        <Link to={`/simulate/${eventLogId}`} className="text-accent hover:underline">Simulate</Link>.
-      </Note>
-
-      <div className="space-y-2">
-        {mods.map((m, i) => (
-          <ModificationCard
-            key={i}
-            mod={m}
-            activities={activities}
-            onChange={(next) => setMods((prev) => prev.map((x, j) => (j === i ? next : x)))}
-            onDelete={() => setMods((prev) => prev.filter((_, j) => j !== i))}
-          />
-        ))}
-        <button
-          onClick={() => setMods((prev) => [...prev, { type: 'duration_scale', activity: activities[0] ?? '', value: 0.8 }])}
-          className="btn-secondary text-[11px]"
-          disabled={activities.length === 0}
-        >
-          <Plus size={12} /> Add a change
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3 text-[11px]">
-        <div>
-          <label htmlFor="r006-mc-traces" className="mb-1 block font-medium text-fg-secondary">Cases per run</label>
-          <input
-            id="r006-mc-traces"
-            type="number"
-            min={1}
-            max={MAX_TRACES}
-            value={numTraces}
-            onChange={(e) => setNumTraces(Math.max(1, Math.min(MAX_TRACES, parseInt(e.target.value, 10) || 1)))}
-            className="w-24 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
-          />
-        </div>
-        <div>
-          <label htmlFor="r006-mc-runs" className="mb-1 block font-medium text-fg-secondary">Runs</label>
-          <input
-            id="r006-mc-runs"
-            type="number"
-            min={3}
-            max={MAX_RUNS}
-            value={runs}
-            onChange={(e) => setRuns(Math.max(3, Math.min(MAX_RUNS, parseInt(e.target.value, 10) || 3)))}
-            className="w-20 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
-          />
-        </div>
-        <button onClick={start} disabled={req.loading || !validMods} className="btn-primary text-[11px]">
-          <Dices size={12} /> Run {runs} times
-        </button>
-        {!validMods && <span className="text-fg-faint">Add at least one change with an activity.</span>}
-      </div>
-      {caseCount > 0 && numTraces >= caseCount && (
-        <Note>
-          The log has {caseCount.toLocaleString()} cases, so every run replays all of them. Duration and frequency
-          changes still vary between runs; removing an activity gives the same answer every time.
-        </Note>
-      )}
+    <div className="flex flex-col gap-3.5">
+      <SetupFirst
+        id="sim-ranges-h"
+        title="See how much a what-if result moves"
+        description={
+          <>
+            Runs the what-if replay from the Simulate page many times. Each run replays a different random sample of
+            the log&apos;s cases with your changes, and varies every duration change by about 8%. The range covers
+            that sampling and wobble only, not queues, staff limits or new paths. For one detailed run, use{' '}
+            <Link to={`/simulate/${eventLogId}`} className="font-medium text-accent-strong hover:underline">Simulate</Link>.
+          </>
+        }
+        steps={[
+          {
+            title: 'Describe the change',
+            hint: 'Make a step faster or slower, rarer, or remove it.',
+            children: (
+              <div className="flex flex-col gap-2">
+                {mods.map((m, i) => (
+                  <ModificationCard
+                    key={i}
+                    mod={m}
+                    activities={activities}
+                    onChange={(next) => setMods((prev) => prev.map((x, j) => (j === i ? next : x)))}
+                    onDelete={() => setMods((prev) => prev.filter((_, j) => j !== i))}
+                  />
+                ))}
+                <Button
+                  size="sm"
+                  className="self-start"
+                  icon={<Plus size={14} />}
+                  onClick={() => setMods((prev) => [...prev, { type: 'duration_scale', activity: activities[0] ?? '', value: 0.8 }])}
+                  disabled={activities.length === 0}
+                >
+                  Add a change
+                </Button>
+              </div>
+            ),
+          },
+          {
+            title: 'How many runs?',
+            hint: 'More cases per run and more runs give a steadier range but take longer.',
+            children: (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  {numberField('r006-mc-traces', 'Cases per run', numTraces, 1, MAX_TRACES, setNumTraces)}
+                  {numberField('r006-mc-runs', 'Runs', runs, 3, MAX_RUNS, setRuns)}
+                </div>
+                {caseCount > 0 && numTraces >= caseCount && (
+                  <Note>
+                    The log has {caseCount.toLocaleString()} cases, so every run replays all of them. Duration and
+                    frequency changes still vary between runs. Removing an activity gives the same answer every time.
+                  </Note>
+                )}
+              </>
+            ),
+          },
+          {
+            title: 'Run the simulation',
+            hint: validMods ? `Replays the log ${runs} times.` : 'Add at least one change with an activity first.',
+            state: req.loading ? 'running' : data ? 'done' : 'todo',
+            children: (
+              <Button
+                variant="primary"
+                size="lg"
+                className="self-start"
+                icon={<Dices size={15} />}
+                onClick={start}
+                disabled={req.loading || !validMods}
+              >
+                Run {runs} times
+              </Button>
+            ),
+          },
+        ]}
+        aside={
+          <SetupAsideCard title="Once run, you'll see">
+            <SetupPreview />
+            <SetupBullets
+              items={[
+                'The change in average case time, as a low, middle and high value.',
+                'Rework and distinct paths after the change, with the same range.',
+              ]}
+            />
+          </SetupAsideCard>
+        }
+      />
 
       {req.loading && (
         <RequestProgress label={`Replaying the log ${body?.runs ?? runs} times`} hint="More cases per run and more runs take longer." elapsedSec={req.elapsedSec} />
       )}
       {req.error && <RequestError message={req.error} onRetry={call} />}
       {data && !req.loading && (
-        <div className="space-y-2">
-          <p className="text-[11px] text-fg-muted">
-            {data.iterations_succeeded} of {data.iterations_attempted} runs finished. Middle 90% of runs, with the median
-            in between.
-          </p>
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full text-[11px]">
-              <thead className="bg-surface-2 text-left text-fg-faint">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Measure</th>
-                  <th className="px-3 py-2 font-medium">Low (5th pct.)</th>
-                  <th className="px-3 py-2 font-medium">Median</th>
-                  <th className="px-3 py-2 font-medium">High (95th pct.)</th>
+        <AnalysisCard
+          title="Range across runs"
+          subtitle={`${data.iterations_succeeded} of ${data.iterations_attempted} runs finished. Middle 90% of runs, with the median in between.`}
+          padded={false}
+        >
+          <Table minWidth={560}>
+            <thead>
+              <tr>
+                <th scope="col">Measure</th>
+                <th scope="col" className="!text-right">Low (5th pct.)</th>
+                <th scope="col" className="!text-right">Median</th>
+                <th scope="col" className="!text-right">High (95th pct.)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label}>
+                  <th scope="row" className="text-fg">
+                    {r.label}
+                    <span className="block text-[12px] text-fg-muted">{r.help}</span>
+                  </th>
+                  <td className={num + ' text-fg-secondary'}>{r.fmt(r.band.p05)}</td>
+                  <td className={num + ' font-medium text-fg'}>{r.fmt(r.band.p50)}</td>
+                  <td className={num + ' text-fg-secondary'}>{r.fmt(r.band.p95)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.label} className="border-t border-line">
-                    <td className="px-3 py-1.5 text-fg-secondary" title={r.help}>
-                      {r.label}
-                      <span className="block text-[10px] text-fg-faint">{r.help}</span>
-                    </td>
-                    <td className="px-3 py-1.5 tabular-nums text-fg-muted">{r.fmt(r.band.p05)}</td>
-                    <td className="px-3 py-1.5 tabular-nums font-medium text-fg">{r.fmt(r.band.p50)}</td>
-                    <td className="px-3 py-1.5 tabular-nums text-fg-muted">{r.fmt(r.band.p95)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+              ))}
+            </tbody>
+          </Table>
+        </AnalysisCard>
       )}
     </div>
   );

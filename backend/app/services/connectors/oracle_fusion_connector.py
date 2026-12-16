@@ -40,6 +40,7 @@ class OracleFusionConnector(BaseConnector):
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("base_url",)
+    object_field = "resource"
 
     async def test_connection(self, config: dict) -> dict:
         base = config["base_url"].rstrip("/")

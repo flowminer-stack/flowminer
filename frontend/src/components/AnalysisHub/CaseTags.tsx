@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { Plus, Tags, X } from 'lucide-react';
 import advancedAnalyses, { type CaseTag } from '@/api/advancedAnalyses';
 import { useCanWrite } from '@/store';
-import { Note, RequestError, RequestProgress, requestErrorText, useRequest } from './analysisKit';
+import { Button, EmptyState } from '@/components/ui';
+import { AnalysisCard, Note, RequestError, RequestProgress, requestErrorText, useRequest } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -60,40 +61,48 @@ export default function CaseTags({ eventLogId }: Props) {
     }
   };
 
+  const field = 'input h-9 py-0 text-[13px]';
+  const fieldLabel = 'flex flex-col gap-1 text-[12px] text-fg-muted';
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3.5">
       <Note>
         Labels on single cases, for example &quot;escalated&quot; or &quot;checked by audit&quot;. Action rules with the
         &quot;Tag case&quot; action add tags here too (see{' '}
-        <Link to="/action-rules" className="text-accent hover:underline">Action rules</Link>). Tags are notes for
-        people: no analysis or filter reads them yet. FlowMiner doesn&apos;t check that the case ID exists in the log.
+        <Link to="/action-rules" className="font-medium text-accent-strong hover:underline">Action rules</Link>). Tags are
+        notes for people. No analysis or filter reads them yet. FlowMiner doesn&apos;t check that the case ID exists in
+        the log.
       </Note>
 
       {canWrite && (
-        <div className="flex flex-wrap items-end gap-2 text-[11px]">
-          <div>
-            <label htmlFor="r006-tag-case" className="mb-1 block font-medium text-fg-secondary">Case ID</label>
-            <input id="r006-tag-case" value={caseId} onChange={(e) => setCaseId(e.target.value)}
-              className="w-36 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent" />
+        <AnalysisCard title="Tag a case">
+          <div className="flex flex-wrap items-end gap-2.5">
+            <label htmlFor="r006-tag-case" className={fieldLabel}>
+              Case ID
+              <input id="r006-tag-case" value={caseId} onChange={(e) => setCaseId(e.target.value)} className={field + ' w-36 font-mono'} />
+            </label>
+            <label htmlFor="r006-tag-name" className={fieldLabel}>
+              Tag
+              <input id="r006-tag-name" value={tag} onChange={(e) => setTag(e.target.value)} list="r006-tag-names" className={field + ' w-40'} />
+              <datalist id="r006-tag-names">
+                {groups.map(([name]) => <option key={name} value={name} />)}
+              </datalist>
+            </label>
+            <label htmlFor="r006-tag-note" className={fieldLabel + ' min-w-[10rem] flex-1'}>
+              Note (optional)
+              <input
+                id="r006-tag-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && add()}
+                className={field}
+              />
+            </label>
+            <Button variant="primary" size="md" icon={<Plus size={14} />} onClick={add} disabled={saving || !caseId.trim() || !tag.trim()}>
+              Add tag
+            </Button>
           </div>
-          <div>
-            <label htmlFor="r006-tag-name" className="mb-1 block font-medium text-fg-secondary">Tag</label>
-            <input id="r006-tag-name" value={tag} onChange={(e) => setTag(e.target.value)} list="r006-tag-names"
-              className="w-36 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent" />
-            <datalist id="r006-tag-names">
-              {groups.map(([name]) => <option key={name} value={name} />)}
-            </datalist>
-          </div>
-          <div className="min-w-[10rem] flex-1">
-            <label htmlFor="r006-tag-note" className="mb-1 block font-medium text-fg-secondary">Note (optional)</label>
-            <input id="r006-tag-note" value={note} onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && add()}
-              className="w-full rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent" />
-          </div>
-          <button onClick={add} disabled={saving || !caseId.trim() || !tag.trim()} className="btn-primary text-[11px]">
-            <Plus size={12} /> Add tag
-          </button>
-        </div>
+        </AnalysisCard>
       )}
       {actionError && <RequestError message={actionError} />}
 
@@ -101,34 +110,47 @@ export default function CaseTags({ eventLogId }: Props) {
       {req.error && <RequestError message={req.error} onRetry={load} />}
       {req.data && (
         groups.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <Tags size={28} className="mb-2 text-fg-ghost" />
-            <p className="text-[12px] text-fg-muted">No case in this log has a tag yet.</p>
-          </div>
+          <EmptyState icon={Tags} title="No tags yet" description="No case in this log has a tag yet." />
         ) : (
-          <div className="space-y-3">
+          <>
             {req.data.length >= LIST_CAP && <Note>Showing the {LIST_CAP} newest tags.</Note>}
-            {groups.map(([name, list]) => (
-              <div key={name} className="rounded-lg border border-line bg-surface-2 p-3">
-                <p className="mb-2 text-[11px] font-semibold text-fg">
-                  {name} <span className="font-normal text-fg-faint">{list.length} {list.length === 1 ? 'case' : 'cases'}</span>
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  {list.map((t) => (
-                    <span key={t.id} className="inline-flex items-center gap-1 rounded bg-surface-1 px-1.5 py-0.5 text-[10px] text-fg-secondary" title={t.note ?? undefined}>
-                      <span className="font-mono">{t.case_id}</span>
-                      {t.note && <span className="text-fg-faint">({t.note})</span>}
-                      {canWrite && (
-                        <button onClick={() => remove(t.id)} className="text-fg-faint hover:text-danger" aria-label={`Remove ${name} from case ${t.case_id}`}>
-                          <X size={10} />
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
+            <AnalysisCard title="Tags, most used first" padded={false}>
+              <ul className="m-0 list-none p-0">
+                {groups.map(([name, list]) => (
+                  <li key={name} className="flex flex-col gap-2 border-b border-line-divider px-[18px] py-3.5 last:border-b-0">
+                    <p className="text-[14px] font-medium text-fg">
+                      {name}{' '}
+                      <span className="text-[12px] font-normal text-fg-muted">
+                        <span className="font-mono">{list.length}</span> {list.length === 1 ? 'case' : 'cases'}
+                      </span>
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {list.map((t) => (
+                        <span
+                          key={t.id}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-tint px-2 py-0.5 text-[12.5px] text-fg-secondary"
+                          title={t.note ?? undefined}
+                        >
+                          <span className="font-mono">{t.case_id}</span>
+                          {t.note && <span className="text-fg-muted">({t.note})</span>}
+                          {canWrite && (
+                            <button
+                              type="button"
+                              onClick={() => remove(t.id)}
+                              className="rounded text-fg-muted hover:text-accent-strong"
+                              aria-label={`Remove ${name} from case ${t.case_id}`}
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </AnalysisCard>
+          </>
         )
       )}
     </div>

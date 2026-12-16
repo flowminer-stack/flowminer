@@ -189,6 +189,86 @@ class BaseConnector(ABC):
         """
         pass
 
+    # ── Discovery, preview and setup checks ─────────────────────────────────
+    #
+    # Defaults that work for every connector through get_schema and
+    # fetch_data. The database connector overrides them with cheaper,
+    # read-only versions (row estimates, LIMIT queries, a TCP probe).
+
+    # The config key that picks the table or object to read (Salesforce
+    # object_type, ServiceNow table ...). Preview sets it to the picked name.
+    object_field: ClassVar[str | None] = None
+    # Config keys that cap how many records a fetch reads. A preview sets them
+    # to the preview size so it doesn't pull the whole source.
+    limit_fields: ClassVar[tuple[str, ...]] = (
+        "limit", "max_results", "max_items", "max_tickets", "max_orders", "max_records",
+    )
+
+    async def probe_reach(self, config: dict) -> str | None:
+        """Check that the server answers before signing in. Return a short
+        message ("Reached in 42 ms") or None when the connector has no
+        separate reach check (sign-in then covers it). Raise ConnectionError
+        with a safe message when the server can't be reached."""
+        return None
+
+    async def discover(self, config: dict) -> list[dict]:
+        """Tables or objects the credentials can read:
+        ``[{name, columns: [{name, type}], row_count, looks_like_event_log}]``.
+        ``row_count`` is an estimate, or None where counting isn't cheap."""
+        from app.services.connectors.column_roles import looks_like_event_log
+
+        schema = await self.get_schema(config)
+        out: list[dict] = []
+        for t in (schema or {}).get("tables", []) or []:
+            if not isinstance(t, dict) or not t.get("name"):
+                continue
+            cols = [
+                c if isinstance(c, dict) else {"name": str(c), "type": ""}
+                for c in t.get("columns", []) or []
+            ]
+            out.append({
+                "name": str(t["name"]),
+                "columns": cols,
+                "row_count": t.get("row_count"),
+                "looks_like_event_log": looks_like_event_log(cols),
+            })
+        for key in ("endpoints", "resources", "views"):
+            for item in (schema or {}).get(key, []) or []:
+                name = item.get("name") if isinstance(item, dict) else item
+                if name:
+                    out.append({"name": str(name), "columns": [], "row_count": None,
+                                "looks_like_event_log": False})
+        return out
+
+    async def preview(
+        self, config: dict, *, table: str | None = None, query: str | None = None, limit: int = 20
+    ):
+        """Up to ``limit`` rows as a DataFrame, read without saving anything.
+
+        The default runs a capped fetch into a temporary file, reads its first
+        rows and deletes it.
+        """
+        import os
+
+        from app.services.log_builder import _load_dataframe
+
+        cfg = dict(config)
+        if table and self.object_field:
+            cfg[self.object_field] = table
+        if query:
+            cfg["query"] = query
+        for key in self.limit_fields:
+            cfg[key] = limit
+        path = await self.fetch_data(config=cfg, column_mapping={})
+        try:
+            df = _load_dataframe(path)
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        return df.head(limit)
+
     async def create_record(self, config: dict, payload: dict) -> dict:
         """Write-back: create a record (issue / ticket / incident / case) in the
         source system. Only connectors that declare

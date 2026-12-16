@@ -415,6 +415,20 @@ async def _seed_via_api(c: AsyncClient, world: World) -> None:
     await make("connector_id", "POST", "/api/v1/connectors", store=ids, json={
         "project_id": P, "name": f"{CANARY} connector", "connector_type": "api_endpoint",
         "config": {"url": "https://events.sweep.example.com/events", "note": CANARY}})
+    if ids.get("connector_id"):
+        # A finished sync run of the connector, for the sync-runs routes. A
+        # real sync can't run here (no network), so the row goes in directly.
+        from app.models import ConnectorSyncRun
+
+        engine = create_async_engine(world.async_url, poolclass=NullPool)
+        run_id = uuid.uuid4()
+        async with AsyncSession(engine, expire_on_commit=False) as s:
+            s.add(ConnectorSyncRun(id=run_id, connector_id=uuid.UUID(ids["connector_id"]),
+                                   status="failed", trigger="manual", rows_fetched=0,
+                                   message=f"{CANARY} run"))
+            await s.commit()
+        await engine.dispose()
+        ids["run_id"] = str(run_id)
     await make("annotation_id", "POST", "/api/v1/annotations", store=ids, json={
         "project_id": P, "event_log_id": L, "activity_name": ACTIVITIES[0], "content": f"{CANARY} note"})
     await make("report_id", "POST", "/api/v1/scheduled-reports", store=ids, json={

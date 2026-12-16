@@ -97,12 +97,12 @@ export function useRequest<T>(eventLogId: string, cacheKey: string): RequestStat
  *  to expect. */
 export function RequestProgress({ label, hint, elapsedSec }: { label: string; hint?: string; elapsedSec: number }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+    <div role="status" className="flex flex-col items-center justify-center gap-3 py-12 text-center">
       <LoadingSpinner size="md" />
       <div>
-        <p className="text-[12px] font-medium text-fg-muted">{label}</p>
-        {elapsedSec > 0 && <p className="mt-1 text-[11px] tabular-nums text-fg-faint">{elapsedSec} s so far</p>}
-        {hint && elapsedSec >= 8 && <p className="mx-auto mt-2 max-w-sm text-[11px] text-fg-faint">{hint}</p>}
+        <p className="text-[13px] font-medium text-fg-secondary">{label}</p>
+        {elapsedSec > 0 && <p className="mt-1 font-mono text-[12px] tabular-nums text-fg-muted">{elapsedSec} s so far</p>}
+        {hint && elapsedSec >= 8 && <p className="mx-auto mt-2 max-w-sm text-[12px] text-fg-muted">{hint}</p>}
       </div>
     </div>
   );
@@ -111,11 +111,15 @@ export function RequestProgress({ label, hint, elapsedSec }: { label: string; hi
 /** An inline failure message with a retry button. */
 export function RequestError({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2">
-      <p className="flex-1 text-[12px] text-fg-secondary">{message}</p>
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-danger/30 bg-danger/5 px-4 py-3">
+      <p className="flex-[1_1_300px] text-[13px] leading-normal text-fg-secondary">{message}</p>
       {onRetry && (
-        <button onClick={onRetry} className="btn-secondary shrink-0 text-[11px]">
-          <RefreshCw size={11} /> Try again
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[7px] border border-line-strong bg-surface-2 px-3 text-[12px] font-medium text-fg hover:bg-surface-3"
+        >
+          <RefreshCw size={12} aria-hidden /> Try again
         </button>
       )}
     </div>
@@ -124,16 +128,55 @@ export function RequestError({ message, onRetry }: { message: string; onRetry?: 
 
 /** A short note under a result: what the numbers mean and their limits. */
 export function Note({ children }: { children: React.ReactNode }) {
-  return <p className="text-[11px] leading-relaxed text-fg-faint">{children}</p>;
+  return <p className="text-[12px] leading-relaxed text-fg-muted">{children}</p>;
 }
 
 /** One labelled number in a row of facts. */
 export function Fact({ label, value, title }: { label: string; value: React.ReactNode; title?: string }) {
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-3 py-2" title={title}>
-      <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{label}</p>
-      <p className="mt-0.5 text-[13px] font-semibold tabular-nums text-fg">{value}</p>
+    <div className="flex flex-col gap-0.5 rounded-[10px] border border-line bg-surface-2 px-3.5 py-2.5" title={title}>
+      <p className="text-[12px] text-fg-muted">{label}</p>
+      <p className="font-mono text-[15px] font-medium tabular-nums text-fg">{value}</p>
     </div>
+  );
+}
+
+/** A row of Facts that wraps on narrow screens. */
+export function FactRow({ children }: { children: React.ReactNode }) {
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5">{children}</div>;
+}
+
+/**
+ * The white card each hub analysis puts its result in: an optional 15px
+ * heading row with controls on the right, then the body.
+ */
+export function AnalysisCard({
+  title,
+  subtitle,
+  action,
+  children,
+  padded = true,
+}: {
+  title?: React.ReactNode;
+  subtitle?: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  /** Pad the body. Turn off for a card that holds a table. */
+  padded?: boolean;
+}) {
+  return (
+    <section className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2">
+      {(title || action) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line-divider px-[18px] py-3.5">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            {title && <h2 className="m-0 text-[15px] font-semibold text-fg">{title}</h2>}
+            {subtitle && <span className="text-[12px] text-fg-muted">{subtitle}</span>}
+          </div>
+          {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+        </div>
+      )}
+      {padded ? <div className="px-[18px] py-4">{children}</div> : children}
+    </section>
   );
 }
 

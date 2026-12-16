@@ -1,78 +1,141 @@
+import { useMemo, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { PerformanceDFGResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { useProcessMap } from '@/hooks/useProcessMining';
+import { ButtonLink, EmptyState } from '@/components/ui';
+import { heatColor, HEAT_GRADIENT } from '@/components/MapViz/vizColor';
+import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 
-interface Props { eventLogId: string; }
+interface Props {
+  eventLogId: string;
+}
 
 function fmtDuration(s: number): string {
-  if (!s && s !== 0) return '—';
+  if (!Number.isFinite(s)) return 'n/a';
   if (s < 60) return `${s.toFixed(0)}s`;
   if (s < 3600) return `${(s / 60).toFixed(1)}m`;
   if (s < 86400) return `${(s / 3600).toFixed(1)}h`;
   return `${(s / 86400).toFixed(1)}d`;
 }
 
-function heatColor(val: number, min: number, max: number): string {
-  if (max === min) return 'bg-accent/10 text-accent';
-  const t = (val - min) / (max - min);
-  if (t < 0.33) return 'bg-success/10 text-success';
-  if (t < 0.66) return 'bg-warning/10 text-warning';
-  return 'bg-danger/12 text-danger';
+function shortName(a: string): string {
+  return a.length > 9 ? `${a.slice(0, 8)}…` : a;
 }
 
+/**
+ * Performance map as a hand-off matrix: the average time between every pair
+ * of steps. Rows are where a case is, columns where it goes next. Colour is on
+ * a log scale so minutes and months both read.
+ */
 export default function PerformanceDFG({ eventLogId }: Props) {
-  const { data, loading, error, retry } = useAnalysisData<PerformanceDFGResponse>(
-    eventLogId, 'performance_dfg', miningApi.getPerformanceDFG, 'Failed to load performance DFG',
+  const { data, loading, error, retry, filters } = useAnalysisData<PerformanceDFGResponse>(
+    eventLogId,
+    'performance_dfg',
+    miningApi.getPerformanceDFG,
+    'Failed to load the performance map',
     { applyFilters: true },
   );
+  // Order rows and columns by where the steps typically happen. The
+  // directly-follows map is usually cached already; until it arrives the
+  // server's order is used.
+  const { discovery } = useProcessMap(eventLogId, 'dfg', filters);
+  const [sel, setSel] = useState<string | null>(null);
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
+  const model = useMemo(() => {
+    if (!data) return null;
+    const lookup = new Map<string, number>();
+    let max = 0;
+    for (const e of data.edges) {
+      lookup.set(`${e.source}||${e.target}`, e.avg_duration);
+      if (e.avg_duration > max) max = e.avg_duration;
+    }
+    let order = [...data.activities];
+    if (discovery) {
+      const rank = typicalRanks(discovery.nodes, discovery.edges);
+      order = order.sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
+    }
+    const slowest = [...data.edges].sort((a, b) => b.avg_duration - a.avg_duration);
+    return { lookup, maxLog: Math.log10(1 + max / 60), order, slowest };
+  }, [data, discovery]);
+
+  if (loading)
+    return (
+      <div className="flex items-center justify-center py-16">
+        <LoadingSpinner size="md" />
+      </div>
+    );
   if (error) return <ErrorState compact message={error} onRetry={retry} />;
-  if (!data || data.activities.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No performance data available.</p>;
+  if (!data || !model || data.activities.length === 0)
+    return <EmptyState variant="inline" title="No hand-offs to show" description="This log has no cases with two or more steps." />;
 
-  const { activities, edges } = data;
-  const lookup = new Map<string, number>();
-  let min = Infinity, max = -Infinity;
-  for (const e of edges) {
-    lookup.set(`${e.source}||${e.target}`, e.avg_duration);
-    if (e.avg_duration < min) min = e.avg_duration;
-    if (e.avg_duration > max) max = e.avg_duration;
-  }
+  const t = (seconds: number) => (model.maxLog > 0 ? Math.log10(1 + seconds / 60) / model.maxLog : 0);
+  const selKey = sel && model.lookup.has(sel) ? sel : model.slowest[0] ? `${model.slowest[0].source}||${model.slowest[0].target}` : null;
+  const [selFrom, selTo] = selKey ? selKey.split('||') : ['', ''];
+  const selVal = selKey ? model.lookup.get(selKey) : undefined;
+  const top = model.slowest[0];
 
   return (
-    <div className="overflow-auto">
-      <p className="mb-3 text-[11px] text-fg-muted">Average transition time between activity pairs. Darker/red cells indicate slower transitions that may need optimization.</p>
-      <div className="overflow-auto rounded-lg border border-line">
-        <table className="min-w-full text-[11px]">
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[14px] text-fg-secondary">
+          Average time between every pair of steps. Rows are where a case is, columns where it goes next.
+        </p>
+        <div className="flex items-center gap-2.5 text-[12px] text-fg-secondary">
+          <span>Faster</span>
+          <span aria-hidden className="h-2.5 w-40 rounded-[3px]" style={{ background: HEAT_GRADIENT }} />
+          <span>Slower</span>
+          <span className="text-fg-muted">· log scale</span>
+        </div>
+      </div>
+
+      <section aria-label="Hand-off matrix" className="overflow-x-auto rounded-xl border border-line bg-surface-2 py-3 pl-3 pr-2">
+        <table className="border-separate text-[11.5px]" style={{ borderSpacing: 3 }}>
           <thead>
-            <tr className="border-b border-line bg-surface-1">
-              <th className="sticky left-0 z-10 bg-surface-1 px-3 py-2 text-left font-semibold text-fg-faint">Source ↓ / Target →</th>
-              {activities.map((a) => (
-                <th key={a} className="px-2 py-2 text-center font-medium text-fg-secondary whitespace-nowrap max-w-[80px] truncate" title={a}>
-                  {a.length > 10 ? a.slice(0, 10) + '…' : a}
+            <tr>
+              <th scope="col" className="w-[118px] pb-1.5 pr-1.5 text-left text-[11px] font-medium text-fg-muted">
+                From ↓ · To →
+              </th>
+              {model.order.map((a) => (
+                <th key={a} scope="col" title={a} className="whitespace-nowrap pb-1.5 text-center font-medium text-fg-secondary">
+                  {shortName(a)}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {activities.map((src, ri) => (
-              <tr key={src} className={ri % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                <td className="sticky left-0 z-10 border-r border-line bg-inherit px-3 py-1.5 font-medium text-fg-secondary whitespace-nowrap max-w-[120px] truncate" title={src}>
-                  {src.length > 14 ? src.slice(0, 14) + '…' : src}
-                </td>
-                {activities.map((tgt) => {
-                  const val = lookup.get(`${src}||${tgt}`);
+            {model.order.map((src) => (
+              <tr key={src}>
+                <th scope="row" title={src} className="max-w-[180px] truncate whitespace-nowrap pr-2 text-left text-[12px] font-medium text-fg">
+                  {src}
+                </th>
+                {model.order.map((tgt) => {
+                  const key = `${src}||${tgt}`;
+                  const v = model.lookup.get(key);
+                  if (v === undefined)
+                    return (
+                      <td key={tgt} className="p-0">
+                        <span className="block h-[30px] w-14 rounded bg-surface-0" aria-label={`${src} to ${tgt}: never`} />
+                      </td>
+                    );
+                  const tv = t(v);
+                  const on = key === selKey;
                   return (
-                    <td key={tgt} className="px-2 py-1.5 text-center">
-                      {val !== undefined ? (
-                        <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${heatColor(val, min, max)}`}>
-                          {fmtDuration(val)}
-                        </span>
-                      ) : (
-                        <span className="text-fg-ghost">·</span>
-                      )}
+                    <td key={tgt} className="p-0">
+                      <button
+                        type="button"
+                        onClick={() => setSel(key)}
+                        aria-pressed={on}
+                        aria-label={`${src} to ${tgt}: ${fmtDuration(v)}`}
+                        className={`h-[30px] w-14 rounded font-mono text-[10.5px] hover:outline hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg ${
+                          tv > 0.62 ? 'text-white' : 'text-fg'
+                        } ${on ? 'ring-2 ring-fg' : ''}`}
+                        style={{ background: heatColor(tv) }}
+                      >
+                        {fmtDuration(v)}
+                      </button>
                     </td>
                   );
                 })}
@@ -80,6 +143,59 @@ export default function PerformanceDFG({ eventLogId }: Props) {
             ))}
           </tbody>
         </table>
+      </section>
+
+      <div className="flex flex-wrap gap-3.5">
+        <section aria-label="Selected hand-off" className="flex flex-[1_1_360px] flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
+          <span className="text-[12px] text-fg-muted">Selected hand-off</span>
+          {selKey ? (
+            <>
+              <h3 className="text-[18px] font-semibold tracking-[-0.01em] text-fg">
+                {selFrom} → {selTo}
+              </h3>
+              <span className={`font-mono text-[26px] font-semibold ${selVal !== undefined && t(selVal) > 0.62 ? 'text-accent-strong' : 'text-fg'}`}>
+                {selVal !== undefined ? fmtDuration(selVal) : 'Never'}
+              </span>
+              <span className="text-[13px] text-fg-secondary">Average time from one to the next, when cases go that way.</span>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                <ButtonLink variant="primary" size="sm" to={`/process/${eventLogId}?tab=map`}>
+                  Show on map
+                </ButtonLink>
+                <ButtonLink size="sm" to={`/process/${eventLogId}?tab=cases`}>
+                  See cases
+                </ButtonLink>
+              </div>
+            </>
+          ) : (
+            <span className="text-[13px] text-fg-secondary">Pick a cell to see the hand-off.</span>
+          )}
+        </section>
+        <section aria-label="Slowest hand-offs" className="flex flex-[1_1_420px] flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
+          <h3 className="text-[15px] font-semibold text-fg">Slowest hand-offs</h3>
+          {top && (
+            <p className="mb-1 text-[13px] leading-normal text-fg-secondary">
+              The slowest is {top.source} to {top.target}, at {fmtDuration(top.avg_duration)} on average. Pick a row to
+              select it in the matrix.
+            </p>
+          )}
+          {model.slowest.slice(0, 5).map((e) => {
+            const key = `${e.source}||${e.target}`;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSel(key)}
+                aria-pressed={key === selKey}
+                className="-mx-2 flex min-h-[28px] items-center gap-2.5 rounded-md px-2 text-left text-[13px] text-fg hover:bg-surface-3"
+              >
+                <span className="flex-1">
+                  {e.source} → {e.target}
+                </span>
+                <span className="font-mono font-medium">{fmtDuration(e.avg_duration)}</span>
+              </button>
+            );
+          })}
+        </section>
       </div>
     </div>
   );

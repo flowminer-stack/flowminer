@@ -42,6 +42,7 @@ class AribaConnector(BaseConnector):
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("base_url",)
+    object_field = "view"
 
     def _auth(self, config: dict) -> CompositeAuth:
         base = config["base_url"].rstrip("/")
