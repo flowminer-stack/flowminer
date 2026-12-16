@@ -228,6 +228,21 @@ setUnauthorizedHandler(() => useAuthStore.getState().expireSession());
 export const useCanWrite = () =>
   useAuthStore((s) => !s.demoMode && (s.user?.role === 'admin' || s.user?.role === 'analyst'));
 
+/**
+ * Why a write action is off for this user, or null when it's allowed. Use it
+ * to show a disabled button with this text as its title instead of hiding the
+ * action, so demo visitors can see what the product does:
+ *
+ *   const lock = useWriteLock();
+ *   <Button disabled={!!lock} title={lock ?? undefined}>New task</Button>
+ */
+export const useWriteLock = (): string | null =>
+  useAuthStore((s) => {
+    if (s.demoMode) return 'Off in the demo. Self-host FlowMiner to try this with your own data.';
+    if (s.user && s.user.role !== 'admin' && s.user.role !== 'analyst') return 'Viewers can look but not change anything.';
+    return null;
+  });
+
 /** Only a project's creator or an admin may delete it (team members can't). */
 export const useCanDeleteProject = () => {
   const user = useAuthStore((s) => s.user);
