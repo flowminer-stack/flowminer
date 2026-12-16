@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Activity, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { Activity, Eye, EyeOff, AlertCircle, Lock } from 'lucide-react';
 import { auth } from '@/api/client';
 import { useAuthStore } from '@/store';
+import type { RegistrationState } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
 
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -15,6 +17,17 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [registration, setRegistration] = useState<RegistrationState | null>(null);
+
+  useEffect(() => {
+    auth
+      .registration()
+      .then(setRegistration)
+      .catch(() => setRegistration(null));
+  }, []);
+
+  const firstAdmin = registration?.needs_first_admin === true;
+  const closed = registration !== null && !registration.registration_open;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -25,8 +38,8 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
+    if (password.length < 10) {
+      setError('Password must be at least 10 characters.');
       return;
     }
 
@@ -36,11 +49,7 @@ export default function RegisterPage() {
       await login({ email, password });
       navigate('/projects');
     } catch (err) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Registration failed. Please try again.');
-      }
+      setError(apiErrorMessage(err, 'Registration failed. Try again.'));
     } finally {
       setLoading(false);
     }
@@ -85,7 +94,7 @@ export default function RegisterPage() {
 
         <p className="text-[12px] text-fg-ghost">
           Open-source process mining for everyone.{' '}
-          <span className="text-fg-faint">MIT licensed — embed, fork, self-host freely. No lock-in.</span>
+          <span className="text-fg-faint">MIT licensed. Embed it, fork it, host it yourself.</span>
         </p>
       </div>
 
@@ -103,11 +112,23 @@ export default function RegisterPage() {
           </div>
 
           <h2 className="text-xl font-bold tracking-tight text-fg">
-            Create your account
+            {firstAdmin ? 'Create the admin account' : 'Create your account'}
           </h2>
           <p className="mt-1 text-[13px] text-fg-muted">
-            Get started with FlowMiner in seconds
+            {firstAdmin
+              ? 'This is the first account on this install, so it becomes the admin.'
+              : 'Get started with FlowMiner in a minute.'}
           </p>
+
+          {closed && (
+            <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-line bg-tint px-3.5 py-3" role="status">
+              <Lock size={14} className="mt-0.5 shrink-0 text-fg-muted" />
+              <p className="text-[13px] text-fg-secondary">
+                Registration is closed on this server. Ask an admin to invite you. The
+                invitation has a link that sets up your account.
+              </p>
+            </div>
+          )}
 
           {error && (
             <div className="mt-5 flex items-center gap-2 rounded-lg border border-danger/20 bg-danger/5 px-3 py-2.5">
@@ -116,6 +137,7 @@ export default function RegisterPage() {
             </div>
           )}
 
+          {!closed && (
           <form onSubmit={handleSubmit} className="mt-7 space-y-4">
             <div>
               <label htmlFor="fullName" className="block text-[12px] font-medium text-fg-muted">
@@ -161,12 +183,13 @@ export default function RegisterPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   autoComplete="new-password"
-                  placeholder="At least 8 characters"
+                  placeholder="At least 10 characters"
                   className="input pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-faint hover:text-fg-muted"
                 >
                   {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -205,6 +228,7 @@ export default function RegisterPage() {
               )}
             </button>
           </form>
+          )}
 
           <p className="mt-7 text-center text-[12px] text-fg-muted">
             Already have an account?{' '}

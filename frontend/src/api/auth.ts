@@ -1,16 +1,71 @@
 import api from './http';
-import type { Token, LoginRequest, RegisterRequest, User } from '@/types';
+import type {
+  ApiKeyRecord,
+  ApiKeyScope,
+  MfaEnrollment,
+  NewApiKey,
+  RegistrationState,
+  Token,
+  LoginRequest,
+  RegisterRequest,
+  User,
+} from '@/types';
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
+/** The API's answer when the password was right and a TOTP code is needed. */
+export const MFA_REQUIRED = 'MFA code required';
+
 export const auth = {
+  // JSON sign-in, so an MFA code can travel with the password.
   login: async (data: LoginRequest): Promise<Token> => {
-    const formData = new URLSearchParams();
-    formData.append('username', data.email);
-    formData.append('password', data.password);
-    const response = await api.post<Token>('/auth/login', formData, {
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    const response = await api.post<Token>('/auth/login/json', {
+      email: data.email,
+      password: data.password,
+      mfa_code: data.mfa_code || undefined,
     });
+    return response.data;
+  },
+
+  // Public: whether registration is open, whether the install still needs
+  // its first admin, and whether the server can send email.
+  registration: async (): Promise<RegistrationState> => {
+    const response = await api.get<RegistrationState>('/auth/registration', { timeout: 15000 });
+    return response.data;
+  },
+
+  // Admin only.
+  updateRegistration: async (
+    data: Partial<Pick<RegistrationState, 'registration_open' | 'default_role'>>,
+  ): Promise<RegistrationState> => {
+    const response = await api.put<RegistrationState>('/auth/registration', data);
+    return response.data;
+  },
+
+  forgotPassword: async (email: string): Promise<void> => {
+    await api.post('/auth/forgot-password', { email });
+  },
+
+  resetPassword: async (token: string, newPassword: string): Promise<void> => {
+    await api.post('/auth/reset-password', { token, new_password: newPassword });
+  },
+
+  verifyEmail: async (token: string): Promise<void> => {
+    await api.post('/auth/verify-email', { token });
+  },
+
+  // Returns a fresh token: the change signs out every other session,
+  // including the one this tab was using.
+  changePassword: async (currentPassword: string, newPassword: string): Promise<Token> => {
+    const response = await api.post<Token>('/users/me/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+    return response.data;
+  },
+
+  updateMe: async (data: { full_name?: string; email?: string; current_password?: string }): Promise<User> => {
+    const response = await api.patch<User>('/users/me', data);
     return response.data;
   },
 
@@ -53,6 +108,50 @@ export const auth = {
   demoLogin: async (): Promise<Token> => {
     const response = await api.post<Token>('/auth/demo');
     return response.data;
+  },
+};
+
+// ─── MFA (TOTP) ───────────────────────────────────────────────────────────
+
+export const mfa = {
+  // A new secret and QR code. Nothing is stored until verify succeeds.
+  enroll: async (): Promise<MfaEnrollment> => {
+    const response = await api.post<MfaEnrollment>('/auth/mfa/enroll');
+    return response.data;
+  },
+
+  verify: async (secret: string, code: string): Promise<void> => {
+    await api.post('/auth/mfa/verify', { secret, code });
+  },
+
+  // Needs a current code or the account password.
+  disable: async (proof: { code?: string; password?: string }): Promise<void> => {
+    await api.post('/auth/mfa/disable', proof);
+  },
+};
+
+// ─── API keys ────────────────────────────────────────────────────────────
+
+export const apiKeys = {
+  list: async (): Promise<ApiKeyRecord[]> => {
+    const response = await api.get<ApiKeyRecord[]>('/api-keys');
+    return response.data;
+  },
+
+  create: async (data: {
+    name: string;
+    scope: ApiKeyScope;
+    expires_in_days?: number | null;
+  }): Promise<NewApiKey> => {
+    const response = await api.post<NewApiKey>('/api-keys', {
+      ...data,
+      expires_in_days: data.expires_in_days || undefined,
+    });
+    return response.data;
+  },
+
+  revoke: async (id: string): Promise<void> => {
+    await api.delete(`/api-keys/${id}`);
   },
 };
 
