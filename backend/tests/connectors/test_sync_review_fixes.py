@@ -375,3 +375,29 @@ async def test_failing_scheduled_connector_shows_its_next_retry(client, make_use
     if nxt.tzinfo and not created.tzinfo:
         created = created.replace(tzinfo=nxt.tzinfo)
     assert abs((nxt - created) - timedelta(hours=1)) < timedelta(seconds=5)
+
+
+# ─── 8. Schedules more often than every 5 minutes are refused ────────────────
+
+
+@pytest.mark.parametrize("spec", ["0", "0s", "0m", "0h", "60", "299s", "4m", "* * * * *", "*/2 * * * *", "0-4 * * * *"])
+def test_schedules_under_five_minutes_are_refused(spec):
+    from app.services.connectors.schedule import InvalidSchedule, normalize_schedule
+
+    with pytest.raises(InvalidSchedule, match="5 minutes"):
+        normalize_schedule(spec)
+
+
+@pytest.mark.parametrize("spec", ["5m", "300", "300s", "1h", "hourly", "*/5 * * * *", "0 6 * * *"])
+def test_schedules_of_five_minutes_or_more_are_kept(spec):
+    from app.services.connectors.schedule import normalize_schedule
+
+    assert normalize_schedule(spec) == spec
+
+
+async def test_api_refuses_a_zero_interval(client, make_user, source_db):
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid)
+    r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token), json={"schedule": "0m"})
+    assert r.status_code == 422 and "5 minutes" in r.json()["detail"]

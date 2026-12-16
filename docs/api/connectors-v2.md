@@ -142,7 +142,10 @@ sync is then a full one that replaces the log instead of appending rows from
 a different source to it. A scheduled connector is due at once. Changing a
 password, name or schedule keeps the cursor. Schedules: `null` or `"off"`, `hourly`,
 `daily`, `weekly`, `30m` or `2h` style intervals, or a five-field cron
-expression in UTC. Anything else is a 422.
+expression in UTC. Anything else is a 422. So is a schedule that would run
+more often than every 5 minutes (`0m`, `60`, `4m`, `* * * * *`,
+`0-4 * * * *`): the detail reads "Scheduled syncs can run at most every 5
+minutes. Use 5m or longer."
 
 ## Sources list: `GET ?project_id=…`
 
