@@ -16,6 +16,7 @@ import type { ProcessNode, ProcessEdge, Annotation } from '../../types';
 import { useUIStore } from '../../store';
 import { useMediaQuery, XL_QUERY } from '../../hooks/useMediaQuery';
 import ExportMenu from './ExportMenu';
+import { mapPalette, timeTier, type MapMetric, type StepSeverity } from './mapTheme';
 
 // Register cytoscape extensions once. Guard against double-registration
 // (Vite HMR re-runs this module), which otherwise throws.
@@ -66,31 +67,36 @@ interface ProcessMapProps {
   // Activity-frequency threshold (Apromore triple slider): hide nodes
   // whose frequency falls below this percentile (0-100, default 0 = show all).
   activityThreshold?: number;
+  // What the map encodes. 'frequency': line weight and labels are case
+  // counts, a bar under each step shows how often it runs. 'time': colour
+  // is the average wait before a step or on a path.
+  metric?: MapMetric;
+  // Bottleneck rating per activity label, for the time mode node colours.
+  severities?: Record<string, StepSeverity>;
+  // The page draws its own zoom buttons; keep only fit, minimap and export.
+  hideZoomControls?: boolean;
+  // Bring this node (and its neighbours) into view. Change `n` to repeat a
+  // request for the same node. For selections made outside the canvas.
+  focusRequest?: { id: string; n: number } | null;
 }
 
 /* ── Theme-aware cytoscape styles ─────────────────────────────────────── */
 
-export function getCyStyles(isDark: boolean): any[] {
-  const bg = isDark ? '#1e1e22' : '#ffffff';
-  const nodeBg = isDark ? '#242428' : '#ffffff';
-  const nodeBorder = isDark ? '#3a3a40' : '#d4d7dc';
-  const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
-  const edgeTextBg = isDark ? '#1a1a1e' : '#f7f8fa';
-  const edgeTextColor = isDark ? '#71717a' : '#6c7283';
-  // Start/end markers are vibrant solid fills so they pop as the process'
-  // entry/exit. The fill is light enough that the label must be DARK to read
-  // (white-on-green / white-on-salmon was barely legible). Light theme uses
-  // darker fills, so white text reads there.
-  const startColor = isDark ? '#34d399' : '#059669';
-  const startBg = isDark ? '#34d399' : '#059669';
-  const startText = isDark ? '#0a1f17' : '#ffffff';
-  const endColor = isDark ? '#f87171' : '#dc2626';
-  const endBg = isDark ? '#f87171' : '#dc2626';
-  const endText = isDark ? '#2a0c0c' : '#ffffff';
-  const selectColor = isDark ? '#06b6d4' : '#4f63b2';
-  const selectBg = isDark ? 'rgba(6, 182, 212, 0.06)' : 'rgba(79, 99, 178, 0.06)';
+// A 4x4 solid square, stretched into the 3px bar under a step in frequency
+// mode. Cytoscape draws node backgrounds from images, so a data URI is the
+// cheapest way to get a partial-width bar without a DOM overlay per node.
+function barImage(color: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="${color}"/></svg>`,
+  )}`;
+}
 
-  void bg; // used for export
+const NODE_WIDTH = 148;
+const SANS = 'Geist, ui-sans-serif, system-ui, sans-serif';
+const MONO = '"Geist Mono", ui-monospace, monospace';
+
+export function getCyStyles(isDark: boolean): any[] {
+  const p = mapPalette(isDark);
 
   return [
     {
@@ -98,338 +104,305 @@ export function getCyStyles(isDark: boolean): any[] {
       style: {
         'label': 'data(label)',
         'text-wrap': 'wrap',
-        'text-max-width': '110px',
-        'font-size': '12px',
-        'font-family': 'Manrope, system-ui, sans-serif',
+        'text-max-width': `${NODE_WIDTH - 20}px`,
+        'font-size': '12.5px',
+        'font-family': SANS,
         'font-weight': 500,
-        'background-color': nodeBg,
+        'line-height': 1.25,
+        'background-color': p.nodeBg,
         'border-width': 1,
-        'border-color': nodeBorder,
-        'border-opacity': 0.8,
-        'shape': 'roundrectangle',
+        'border-color': p.nodeBorder,
+        'shape': 'round-rectangle',
+        'corner-radius': 9,
         'width': 'data(width)',
         'height': 'data(height)',
-        'padding': '8px',
         'text-valign': 'center',
         'text-halign': 'center',
-        'color': nodeText,
-        'text-background-color': nodeBg,
-        'text-background-opacity': 0,
-        // Activity labels always render (no min-zoomed-font-size) — at a
+        'color': p.nodeText,
+        // Activity labels always render (no min-zoomed-font-size). At a
         // default fit the graph can sit at a low zoom and the names must
-        // still be visible without clicking. Edge freq-labels keep the LOD.
+        // still be visible without clicking. Edge labels keep the LOD.
         'transition-property': 'border-color border-width opacity background-color',
         'transition-duration': '0.15s',
       } as any,
     },
     {
-      selector: 'node.start',
+      // Frequency mode: an ink bar along the bottom, as wide as the step is
+      // busy relative to the busiest step. Its width comes per node.
+      selector: 'node.freq',
       style: {
-        'border-color': startColor,
-        'border-width': 1.5,
-        'border-style': 'solid',
-        'shape': 'roundrectangle',
-        'background-color': startBg,
-        'color': startText,
-        'font-weight': 700,
-      },
+        'background-image': barImage(p.bar),
+        'background-fit': 'none',
+        'background-height': 3,
+        'background-position-x': 0,
+        'background-position-y': '100%',
+        'background-clip': 'node',
+        'background-image-containment': 'inside',
+        'background-width': 'data(barW)',
+      } as any,
     },
     {
-      selector: 'node.end',
-      style: {
-        'border-color': endColor,
-        'border-width': 1.5,
-        'border-style': 'solid',
-        'shape': 'roundrectangle',
-        'background-color': endBg,
-        'color': endText,
-        'font-weight': 700,
-      },
+      selector: 'node.sev-low',
+      style: { 'color': p.nodeTextMuted, 'border-color': p.nodeBorderMuted },
+    },
+    {
+      selector: 'node.sev-medium',
+      style: { 'background-color': p.medBg, 'border-color': p.medBorder, 'color': p.medText },
+    },
+    {
+      selector: 'node.sev-critical',
+      style: { 'background-color': p.critBg, 'border-color': p.critBorder, 'color': p.critText },
     },
     {
       selector: 'node.has-annotation',
-      style: {
-        'border-style': 'dashed',
-      },
+      style: { 'border-style': 'dashed' },
     },
     {
       selector: 'node:selected',
       style: {
-        'border-color': selectColor,
+        'border-color': p.select,
         'border-width': 2,
-        'background-color': selectBg,
-        // Reset to the standard contrasting text — the selected fill is a
-        // dark/light tint, so a start/end node's dark label would vanish.
-        'color': nodeText,
-      },
+        'underlay-color': p.select,
+        'underlay-opacity': 0.08,
+        'underlay-padding': 6,
+        'underlay-shape': 'round-rectangle',
+      } as any,
     },
     {
       selector: 'node.dimmed',
-      style: {
-        'opacity': 0.12,
-      },
-    },
-    {
-      // Disco-style "highlight slow activities" paint — applied to any
-      // node whose avg_duration (time from the previous step) exceeds the
-      // visible-node median
-      // when the user toggles the highlight-slow mode on.
-      selector: 'node.slow',
-      style: {
-        'border-color': isDark ? '#f59e0b' : '#d97706',
-        'border-width': 2,
-        'background-color': isDark
-          ? 'rgba(245, 158, 11, 0.12)'
-          : 'rgba(217, 119, 6, 0.08)',
-        'color': nodeText,
-      },
+      style: { 'opacity': 0.18 },
     },
     {
       selector: 'edge',
       style: {
         'curve-style': 'bezier',
-        'target-arrow-shape': 'vee',
-        'arrow-scale': 0.8,
-        'line-color': isDark ? '#3a3a40' : '#d4d7dc',
-        'target-arrow-color': isDark ? '#3a3a40' : '#d4d7dc',
-        'width': 1.5,
+        'target-arrow-shape': 'triangle',
+        'arrow-scale': 0.75,
+        'line-color': p.edgeLow,
+        'target-arrow-color': p.edgeLow,
+        'width': 2,
         // Opaque base edges render >2x faster than semi-transparent ones
         // (the canvas must read back existing pixels to composite alpha).
-        // The .dimmed class still drives dimming via its own opacity.
         'opacity': 1,
         'label': 'data(label)',
-        'min-zoomed-font-size': 9,
-        'font-size': '9px',
-        'font-family': 'JetBrains Mono, monospace',
-        'font-weight': 500,
-        'text-rotation': 'autorotate',
-        'text-background-color': edgeTextBg,
-        'text-background-opacity': 0.85,
-        'text-background-padding': '3px',
-        'text-background-shape': 'roundrectangle',
-        'color': edgeTextColor,
-        'text-margin-y': -8,
+        'min-zoomed-font-size': 8,
+        'font-size': '11px',
+        'font-family': MONO,
+        'font-weight': 400,
+        'color': p.edgeLabel,
+        // A halo in the stage colour, like the artboard's paint-order stroke.
+        'text-outline-color': p.stage,
+        'text-outline-width': 3,
+        'text-outline-opacity': 1,
         'transition-property': 'line-color opacity width',
         'transition-duration': '0.15s',
       } as any,
     },
     {
-      // Only apply data-mapped color when the data field is present
-      selector: 'edge[color]',
-      style: {
-        'line-color': 'data(color)',
-        'target-arrow-color': 'data(color)',
-      },
+      // Self-loops (rework on the same step) sit above the node's corner.
+      selector: 'edge:loop',
+      style: { 'control-point-step-size': 56, 'loop-direction': '-30deg', 'loop-sweep': '-50deg' } as any,
     },
     {
-      // Only apply data-mapped width when the data field is present
+      selector: 'edge[color]',
+      style: { 'line-color': 'data(color)', 'target-arrow-color': 'data(color)' },
+    },
+    {
       selector: 'edge[width]',
+      style: { 'width': 'data(width)' },
+    },
+    {
+      selector: 'edge.tier-strong',
+      style: { 'line-color': p.edgeStrong, 'target-arrow-color': p.edgeStrong },
+    },
+    {
+      selector: 'edge.tier-mid',
+      style: { 'line-color': p.edgeMid, 'target-arrow-color': p.edgeMid },
+    },
+    {
+      selector: 'edge.time-quiet',
+      style: { 'line-color': p.edgeQuiet, 'target-arrow-color': p.edgeQuiet },
+    },
+    {
+      selector: 'edge.time-slow',
+      style: { 'line-color': p.edgeSlow, 'target-arrow-color': p.edgeSlow, 'color': p.slowLabel },
+    },
+    {
+      selector: 'edge.time-slowest',
       style: {
-        'width': 'data(width)',
-      },
+        'line-color': p.edgeSlowest,
+        'target-arrow-color': p.edgeSlowest,
+        'color': p.slowLabel,
+        'font-weight': 600,
+      } as any,
     },
     {
       // Activities the model runs in parallel: the edge is a real hand-off
       // in the log, but the model sets no order between the two.
       selector: 'edge.parallel',
-      style: {
-        'line-style': 'dashed',
-      },
+      style: { 'line-style': 'dashed' },
     },
     {
       selector: 'edge:selected',
       style: {
-        'line-color': selectColor,
-        'target-arrow-color': selectColor,
-        'width': 3,
+        'line-color': p.select,
+        'target-arrow-color': p.select,
+        'width': 3.5,
         'opacity': 1,
       },
     },
     {
       selector: 'edge.dimmed',
-      style: {
-        'opacity': 0.05,
-      },
+      style: { 'opacity': 0.08 },
     },
     {
-      // Semantic zoom: at overview scale we toggle this class on every
-      // edge to drop the frequency labels entirely (beyond what
-      // min-zoomed-font-size does), cutting render cost and clutter where
-      // the most elements are on screen. Removed as the user zooms in.
+      // Semantic zoom: at overview scale every edge gets this class, which
+      // drops the labels (beyond what min-zoomed-font-size does), cutting
+      // render cost and clutter where the most elements are on screen.
       selector: 'edge.lod-far',
-      style: {
-        'text-opacity': 0,
-      },
+      style: { 'text-opacity': 0 },
     },
   ];
 }
 
-/* ── Softer performance colors ────────────────────────────────────────── */
-
-function softenColor(hex: string, isDark: boolean): string {
-  // Map the harsh backend colors to softer variants
-  const map: Record<string, [string, string]> = {
-    '#22c55e': ['#4ade80', '#34d399'],  // green
-    '#eab308': ['#d4a017', '#fbbf24'],  // yellow
-    '#ef4444': ['#e57373', '#f87171'],  // red
-  };
-  const pair = map[hex?.toLowerCase()];
-  if (pair) return isDark ? pair[1] : pair[0];
-  // For unknown colors, return a muted default
-  if (!hex || hex === '#3f3f46' || hex === '#94a3b8') {
-    return isDark ? '#52525b' : '#94a3af';
-  }
-  return hex;
-}
-
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
-function scaleValue(
-  value: number,
-  min: number,
-  max: number,
-  outMin: number,
-  outMax: number,
-): number {
+function scaleValue(value: number, min: number, max: number, outMin: number, outMax: number): number {
   if (max === min) return (outMin + outMax) / 2;
   return outMin + ((value - min) / (max - min)) * (outMax - outMin);
+}
+
+// Rough line count for a wrapped label at 12.5px in the node's text width,
+// so long activity names get a taller box instead of spilling out.
+function labelLines(name: string): number {
+  const perLine = Math.floor((NODE_WIDTH - 20) / 6.9);
+  return Math.min(3, Math.max(1, Math.ceil(name.length / perLine)));
+}
+
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
 }
 
 function getFilteredElements(
   nodes: ProcessNode[],
   edges: ProcessEdge[],
   complexity: number,
-  annotations?: Annotation[],
-  isDark = true,
+  annotations: Annotation[] | undefined,
+  metric: MapMetric,
   labelMode: 'absolute' | 'relative' = 'absolute',
-  highlightSlow = false,
   hiddenActivities?: Set<string>,
   activityThreshold = 0,
+  severities?: Record<string, StepSeverity>,
 ) {
   if (nodes.length === 0) return { cyNodes: [], cyEdges: [], visibleNodeCount: 0, visibleEdgeCount: 0 };
 
   // Activity-frequency threshold (Apromore triple slider). Hide any
   // non-start/non-end activity whose frequency falls below the given
-  // percentile of the frequency distribution. Start/end nodes are
-  // always kept so the graph stays anchored.
+  // percentile of the frequency distribution.
   if (activityThreshold > 0) {
     const sorted = [...nodes.map((n) => n.frequency)].sort((a, b) => a - b);
     const idx = Math.floor((activityThreshold / 100) * sorted.length);
     const cutoff = sorted[idx] ?? 0;
-    nodes = nodes.filter(
-      (n) => n.is_start || n.is_end || n.frequency >= cutoff,
-    );
+    nodes = nodes.filter((n) => n.is_start || n.is_end || n.frequency >= cutoff);
     const kept = new Set(nodes.map((n) => n.id));
     edges = edges.filter((e) => kept.has(e.source) && kept.has(e.target));
   }
 
-  // Hide-events filter (Celonis): drop nodes whose id or label the
-  // user has chosen to hide, then drop edges that touch them.
+  // Hide-events filter (Celonis): drop nodes whose id or label the user
+  // has chosen to hide, then drop edges that touch them.
   if (hiddenActivities && hiddenActivities.size > 0) {
-    nodes = nodes.filter(
-      (n) => !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label),
-    );
+    nodes = nodes.filter((n) => !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label));
     const kept = new Set(nodes.map((n) => n.id));
     edges = edges.filter((e) => kept.has(e.source) && kept.has(e.target));
   }
 
-  // Top-paths simplification: rank edges by frequency and keep the strongest
-  // up to the detail level, with a bounded start/end connectivity guarantee.
-  // (See simplifyGraph — this replaces the old "keep every start/end edge"
-  // backbone that swallowed dense real-world logs like BPIC2019 whole.)
-  const { nodes: visibleNodes, edges: connectedEdges } = simplifyGraph(nodes, edges, {
-    complexity,
-  });
+  // Top-paths simplification: keep the strongest edges up to the detail
+  // level, with a bounded start/end connectivity guarantee.
+  const { nodes: visibleNodes, edges: connectedEdges } = simplifyGraph(nodes, edges, { complexity });
 
-  const freqs = visibleNodes.map((n) => n.frequency);
-  const minFreq = Math.min(...freqs);
-  const maxFreq = Math.max(...freqs);
-
+  const maxFreq = Math.max(1, ...visibleNodes.map((n) => n.frequency));
   const edgeFreqs = connectedEdges.map((e) => e.frequency);
   const minEdgeFreq = Math.min(...edgeFreqs);
   const maxEdgeFreq = Math.max(...edgeFreqs);
+  const sortedEdgeFreqs = [...edgeFreqs].sort((a, b) => a - b);
+  const strongCut = quantile(sortedEdgeFreqs, 0.75);
+  const midCut = quantile(sortedEdgeFreqs, 0.4);
 
-  const annotatedNodeIds = new Set(
-    (annotations || []).filter((a) => a.activity_name).map((a) => a.activity_name),
-  );
+  const annotatedNodeIds = new Set((annotations || []).filter((a) => a.activity_name).map((a) => a.activity_name));
 
-  // Median time-from-previous-step across visible nodes — drives the
-  // highlight-slow mode (Disco). Cheap to compute once up front.
-  const dwellMedian = (() => {
-    const ds = visibleNodes
-      .map((n) => n.avg_duration ?? 0)
-      .filter((d) => d > 0)
-      .sort((a, b) => a - b);
-    if (ds.length === 0) return 0;
-    return ds[Math.floor(ds.length / 2)];
-  })();
-
-  // Total frequency across visible nodes — used to render relative
-  // percentages when labelMode === 'relative'.
   const totalFreq = visibleNodes.reduce((s, n) => s + n.frequency, 0) || 1;
+  const freqMode = metric === 'frequency';
 
   const cyNodes = visibleNodes.map((node) => {
-    // Tighter, more uniform sizing
-    const w = scaleValue(node.frequency, minFreq, maxFreq, 100, 140);
-    const h = scaleValue(node.frequency, minFreq, maxFreq, 38, 50);
     const classes: string[] = [];
     if (node.is_start) classes.push('start');
     if (node.is_end) classes.push('end');
     if (annotatedNodeIds.has(node.id)) classes.push('has-annotation');
-    if (
-      highlightSlow &&
-      dwellMedian > 0 &&
-      (node.avg_duration ?? 0) > dwellMedian
-    ) {
-      classes.push('slow');
-    } else if (highlightSlow) {
-      classes.push('dimmed');
+
+    let metricLabel: string;
+    let barW = 0;
+    if (freqMode) {
+      classes.push('freq');
+      const runs =
+        labelMode === 'relative'
+          ? `${((node.frequency / totalFreq) * 100).toFixed(1)}%`
+          : formatNumber(node.frequency);
+      metricLabel = `${runs} runs`;
+      barW = Math.max(2, Math.round((node.frequency / maxFreq) * NODE_WIDTH));
+    } else {
+      classes.push(`sev-${severities?.[node.label] ?? 'low'}`);
+      metricLabel = node.avg_duration == null ? 'no wait measured' : `${formatDuration(node.avg_duration)} wait`;
     }
 
-    const freqLabel =
-      labelMode === 'relative'
-        ? `${((node.frequency / totalFreq) * 100).toFixed(1)}%`
-        : formatNumber(node.frequency);
-
-    return {
+    const lines = labelLines(node.label);
+    const el: Record<string, unknown> = {
       data: {
         id: node.id,
-        label: `${node.label}\n${freqLabel}`,
-        width: w,
-        height: h,
+        label: `${node.label}\n${metricLabel}`,
+        width: NODE_WIDTH,
+        height: 18 + (lines + 1) * 15,
+        barW,
         nodeData: node,
       },
       classes: classes.join(' '),
     };
+    return el;
   });
 
   const totalEdgeFreq = connectedEdges.reduce((s, e) => s + e.frequency, 0) || 1;
 
   const cyEdges = connectedEdges.map((edge) => {
-    // Thinner edges: 1-4px instead of 1-8px
-    const w = scaleValue(edge.frequency, minEdgeFreq, maxEdgeFreq, 1, 4);
-    const label =
-      labelMode === 'relative'
-        ? `${((edge.frequency / totalEdgeFreq) * 100).toFixed(1)}%`
-        : formatNumber(edge.frequency);
-
-    const data: Record<string, unknown> = {
-      id: `${edge.source}->${edge.target}`,
-      source: edge.source,
-      target: edge.target,
-      label,
-      width: w,
-      edgeData: edge,
-    };
-    // Performance heat-coloring is opt-in via the "slow" toggle. Unconditional
-    // red/yellow edges made every dense log read as an alarm before the user
-    // asked any performance question — neutral is the honest default.
-    if (highlightSlow) {
-      const color = softenColor(edge.performance_color || '', isDark);
-      if (color) data.color = color;
+    const classes: string[] = [];
+    let label: string;
+    let width: number;
+    if (freqMode) {
+      width = scaleValue(edge.frequency, minEdgeFreq, maxEdgeFreq, 2.2, 6);
+      label =
+        labelMode === 'relative'
+          ? `${((edge.frequency / totalEdgeFreq) * 100).toFixed(1)}%`
+          : formatNumber(edge.frequency);
+      if (edge.frequency >= strongCut) classes.push('tier-strong');
+      else if (edge.frequency >= midCut) classes.push('tier-mid');
+    } else {
+      const tier = timeTier(edge.avg_duration);
+      classes.push(`time-${tier}`);
+      width = tier === 'slowest' ? 6 : tier === 'slow' ? 3 : 2;
+      label = edge.avg_duration == null ? '' : formatDuration(edge.avg_duration);
     }
+    if (edge.relation === 'parallel') classes.push('parallel');
 
-    return edge.relation === 'parallel' ? { data, classes: 'parallel' } : { data };
+    return {
+      data: {
+        id: `${edge.source}->${edge.target}`,
+        source: edge.source,
+        target: edge.target,
+        label,
+        width,
+        edgeData: edge,
+      },
+      classes: classes.join(' '),
+    };
   });
 
   return { cyNodes, cyEdges, visibleNodeCount: visibleNodes.length, visibleEdgeCount: connectedEdges.length };
@@ -484,7 +457,7 @@ function focusOnNode(cy: Core, node: NodeSingular) {
 // Fit the whole graph in the viewport. A wide or dense map fits at a zoom where
 // labels are unreadable, so below FLOOR the zoom stops there and the graph is
 // centred (pan to see the rest). Above it, every node is on screen.
-const FIT_FLOOR = 0.45;
+const FIT_FLOOR = 0.85;
 function frameGraph(cy: Core) {
   cy.fit(undefined, 50);
   if (cy.zoom() < FIT_FLOOR) {
@@ -513,7 +486,13 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   onContextMenu,
   showHoverTooltip = true,
   activityThreshold = 0,
+  metric = 'frequency',
+  severities,
+  hideZoomControls = false,
+  focusRequest,
 }) => {
+  // The old "highlight slow" toggle is the time mode now.
+  const effectiveMetric: MapMetric = highlightSlow ? 'time' : metric;
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const [isReady, setIsReady] = useState(false);
@@ -542,7 +521,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   const navInitedRef = useRef(false);
   // Default the minimap open so the bird's-eye view is there without the user
   // having to discover the toggle (consistent across all graphs).
-  const [showMinimap, setShowMinimap] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(false);
   // Below xl the map is short and the thumbnail would cover a large part of
   // it, so the minimap only shows on wide screens.
   const wideEnoughForMinimap = useMediaQuery(XL_QUERY);
@@ -558,6 +537,19 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   const [hover, setHover] = useState<
     { node: ProcessNode; x: number; y: number } | null
   >(null);
+
+  // A focus request waits here until the node exists and its layout is done.
+  const pendingFocusRef = useRef<string | null>(null);
+  const centerPending = useCallback((cy: Core) => {
+    const id = pendingFocusRef.current;
+    if (!id) return;
+    const node = cy.getElementById(id);
+    if (node.length === 0) return;
+    pendingFocusRef.current = null;
+    userMovedRef.current = true;
+    cy.stop();
+    cy.animate({ center: { eles: node } }, { duration: 300, easing: 'ease-in-out-cubic' });
+  }, []);
 
   const runLayout = useCallback(
     (cy: Core, fit: boolean) => {
@@ -632,7 +624,9 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           const vw = cy.width();
           const vh = cy.height();
           const tooSmall = rw < vw * 0.3 && rh < vh * 0.3;
-          const tooBig = rw > vw * 1.6 || rh > vh * 1.6;
+          // A graph wider than the view at the readable floor is framed
+          // as well as it can be already, so only a zoomed-in view counts.
+          const tooBig = (rw > vw * 1.6 || rh > vh * 1.6) && z > FIT_FLOOR * 1.05;
           if (tooSmall || tooBig) shouldFit = true;
         }
         if (shouldFit) {
@@ -645,11 +639,19 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           // A fresh layout is framed again, and the user has not moved it yet.
           userMovedRef.current = false;
         }
+        centerPending(cy);
       });
       cy.layout(opts).run();
     },
-    [layoutDirection, layoutName],
+    [layoutDirection, layoutName, centerPending],
   );
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!focusRequest) return;
+    pendingFocusRef.current = focusRequest.id;
+    if (cy && isReady && cy.nodes().nonempty()) centerPending(cy);
+  }, [focusRequest, isReady, centerPending]);
 
   // Initialize cytoscape
   useEffect(() => {
@@ -785,13 +787,13 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         edges,
         complexity,
         annotations,
-        isDark,
+        effectiveMetric,
         labelMode,
-        highlightSlow,
         hiddenActivities,
         activityThreshold,
+        severities,
       ),
-    [nodes, edges, complexity, annotations, isDark, labelMode, highlightSlow, hiddenActivities, activityThreshold],
+    [nodes, edges, complexity, annotations, effectiveMetric, labelMode, hiddenActivities, activityThreshold, severities],
   );
 
   // Update elements
@@ -1028,61 +1030,60 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   );
 
   return (
-    <div className="relative w-full h-full min-h-0 rounded-lg overflow-hidden bg-surface-2">
-      {/* Floating controls — bottom-right for less visual clutter */}
-      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-line bg-surface-2/95 backdrop-blur-md p-0.5 shadow-sm">
+    <div className="relative h-full min-h-0 w-full overflow-hidden">
+      {/* Floating controls, bottom-right */}
+      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-line bg-surface-2 p-0.5 shadow-sm">
+        {!hideZoomControls && (
+          <>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              className="rounded-md p-2 text-fg-secondary transition-colors hover:bg-tint hover:text-fg"
+              title="Zoom in"
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={14} aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              className="rounded-md p-2 text-fg-secondary transition-colors hover:bg-tint hover:text-fg"
+              title="Zoom out"
+              aria-label="Zoom out"
+            >
+              <ZoomOut size={14} aria-hidden />
+            </button>
+            <div className="mx-0.5 h-5 w-px bg-line" />
+          </>
+        )}
         <button
-          onClick={handleZoomIn}
-          className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
-          title="Zoom in"
-          aria-label="Zoom in"
-        >
-          <ZoomIn size={14} />
-        </button>
-        <button
-          onClick={handleZoomOut}
-          className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
-          title="Zoom out"
-          aria-label="Zoom out"
-        >
-          <ZoomOut size={14} />
-        </button>
-        <div className="w-px h-5 bg-line mx-0.5" />
-        <button
+          type="button"
           onClick={handleFit}
-          className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
+          className="rounded-md p-2 text-fg-secondary transition-colors hover:bg-tint hover:text-fg"
           title="Fit to screen"
           aria-label="Fit to screen"
         >
-          <Maximize2 size={14} />
+          <Maximize2 size={14} aria-hidden />
         </button>
         <button
+          type="button"
           onClick={() => setShowMinimap((v) => !v)}
-          className={`p-2 rounded-md transition-colors ${
-            showMinimap
-              ? 'bg-accent/10 text-accent'
-              : 'text-fg-muted hover:bg-tint hover:text-fg'
+          className={`rounded-md p-2 transition-colors ${
+            showMinimap ? 'bg-tint text-fg' : 'text-fg-secondary hover:bg-tint hover:text-fg'
           }`}
           title={showMinimap ? 'Hide minimap' : 'Show minimap'}
           aria-label="Minimap"
           aria-pressed={showMinimap}
         >
-          <MapIcon size={14} />
+          <MapIcon size={14} aria-hidden />
         </button>
-        <ExportMenu
-          cyRef={cyRef}
-          nodes={nodes}
-          edges={edges}
-          isDark={isDark}
-        />
+        <ExportMenu cyRef={cyRef} nodes={nodes} edges={edges} isDark={isDark} />
       </div>
 
-      {/* Minimap (cytoscape-navigator) — bird's-eye overview for jumping
-          around large graphs without the zoom-out/zoom-in loop. Always in
-          the DOM (the navigator resolves it by id) but hidden until toggled.
-          The `cytoscape-navigator` class is needed for the library's inner
-          canvas/thumbnail CSS; the inline styles override its default
-          position:fixed 400x400 so it sits as a 180x120 box top-right. */}
+      {/* Minimap (cytoscape-navigator). Always in the DOM (the navigator
+          resolves it by id) but hidden until toggled. The library class is
+          needed for its inner canvas CSS; the inline styles override its
+          default position:fixed 400x400 so it sits as a 180x120 box. */}
       <div
         id="processmap-minimap"
         ref={minimapRef}
@@ -1097,37 +1098,34 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           width: 180,
           height: 120,
           zIndex: 10,
-          background: isDark ? '#1e1e22' : '#ffffff',
+          background: mapPalette(isDark).stage,
           display: showMinimap && wideEnoughForMinimap ? 'block' : 'none',
         }}
       />
 
       {/* Annotation count */}
       {annotations && annotations.length > 0 && (
-        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface-2/95 backdrop-blur-md px-2.5 py-1.5 text-[10px] text-fg-muted">
-          <MessageSquare size={11} className="text-accent" />
-          <span>{annotations.length} annotation{annotations.length !== 1 ? 's' : ''}</span>
+        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 py-1.5 text-[11px] text-fg-muted">
+          <MessageSquare size={11} className="text-accent-strong" aria-hidden />
+          <span>
+            {annotations.length} annotation{annotations.length !== 1 ? 's' : ''}
+          </span>
         </div>
       )}
 
-      {/* Empty state */}
       {nodes.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-center">
-            <Maximize2 className="w-7 h-7 text-fg-ghost mx-auto mb-2" />
-            <p className="text-[12px] font-medium text-fg-muted">No process data</p>
-            <p className="text-[10px] text-fg-faint mt-0.5">Upload an event log to discover the process map</p>
+            <p className="text-[13px] font-medium text-fg">No process data</p>
+            <p className="mt-0.5 text-[12px] text-fg-muted">Upload an event log to discover the process map.</p>
           </div>
         </div>
       )}
 
-      {/* Cytoscape canvas.
-          A11y: cytoscape renders to a <canvas>, which is opaque to
-          screen readers. We label the container as an image/graph and
-          pair it with a visually-hidden text summary (below) so AT
-          users get the node/edge counts. ``touch-action: none`` hands
-          all touch gestures to cytoscape so pinch-to-zoom and pan work
-          on mobile without the browser hijacking them for page scroll. */}
+      {/* Cytoscape canvas. The canvas is opaque to screen readers, so the
+          container is labelled and paired with a hidden text summary.
+          touch-action: none hands touch gestures to cytoscape so pinch and
+          pan work on phones without the page scrolling. */}
       <div
         ref={containerRef}
         role="group"
@@ -1140,67 +1138,53 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         } and ${visibleEdgeCount} ${
           visibleEdgeCount === 1 ? 'transition' : 'transitions'
         }. Arrow keys pan, plus and minus zoom, 0 fits the whole map. On touch devices, pinch to zoom and drag to pan.`}
-        className="w-full h-full rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        className="h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         style={{ touchAction: 'none' }}
       />
 
-      {/* Visually-hidden summary for screen readers — kept in sync with
-          the rendered graph so non-visual users get the headline
-          counts the canvas can't expose. */}
       <p className="sr-only" aria-live="polite">
-        Discovered process map with {visibleNodeCount}{' '}
-        {visibleNodeCount === 1 ? 'activity' : 'activities'} and{' '}
-        {visibleEdgeCount}{' '}
-        {visibleEdgeCount === 1 ? 'transition' : 'transitions'} currently
-        visible.
+        Discovered process map with {visibleNodeCount} {visibleNodeCount === 1 ? 'activity' : 'activities'} and{' '}
+        {visibleEdgeCount} {visibleEdgeCount === 1 ? 'transition' : 'transitions'} currently visible.
       </p>
 
-      {/* Rich hover tooltip (Disco-style) — absolutely positioned
-          relative to the map container. Shows abs/rel frequency, mean
-          duration, and start/end flags so the user gets the headline
-          stats without clicking. */}
+      {/* Hover tooltip with the step's numbers, so a glance needs no click. */}
       {hover && showHoverTooltip && (
         <div
-          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full rounded-md border border-line bg-surface-0 px-2.5 py-1.5 text-[11px] shadow-lg"
-          style={{ left: hover.x, top: hover.y - 8 }}
+          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] shadow-md"
+          style={{ left: hover.x, top: hover.y - 30 }}
         >
-          <div className="font-semibold text-fg">{hover.node.label}</div>
-          <div className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[10px] text-fg-muted">
-            <span>Frequency</span>
-            <span className="tabular-nums text-fg-secondary">
-              {formatNumber(hover.node.frequency)}
-            </span>
+          <div className="font-medium text-fg">{hover.node.label}</div>
+          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11.5px]">
+            <dt className="text-fg-muted">Runs</dt>
+            <dd className="m-0 text-right font-mono tabular-nums text-fg">{formatNumber(hover.node.frequency)}</dd>
             {hover.node.avg_duration != null && (
               <>
-                <span title="Average time from the previous event in the same case to this activity: the wait for the step plus the work on it">
-                  Avg time from previous step
-                </span>
-                <span className="tabular-nums text-fg-secondary">
-                  {formatDuration(hover.node.avg_duration)}
-                </span>
+                <dt
+                  className="text-fg-muted"
+                  title="Average time from the previous event in the same case to this step: the wait plus the work"
+                >
+                  Avg wait
+                </dt>
+                <dd className="m-0 text-right font-mono tabular-nums text-fg">{formatDuration(hover.node.avg_duration)}</dd>
               </>
             )}
             {hover.node.median_duration != null && (
               <>
-                <span>Median from previous step</span>
-                <span className="tabular-nums text-fg-secondary">
+                <dt className="text-fg-muted">Median</dt>
+                <dd className="m-0 text-right font-mono tabular-nums text-fg">
                   {formatDuration(hover.node.median_duration)}
-                </span>
+                </dd>
               </>
             )}
-            {hover.node.is_start && (
+            {(hover.node.is_start || hover.node.is_end) && (
               <>
-                <span className="text-success">Role</span>
-                <span className="text-success">start</span>
+                <dt className="text-fg-muted">Role</dt>
+                <dd className="m-0 text-right text-fg">
+                  {hover.node.is_start && hover.node.is_end ? 'start and end' : hover.node.is_start ? 'start' : 'end'}
+                </dd>
               </>
             )}
-            {hover.node.is_end && (
-              <>
-                <span className="text-danger">Role</span>
-                <span className="text-danger">end</span>
-              </>
-            )}
-          </div>
+          </dl>
         </div>
       )}
     </div>
