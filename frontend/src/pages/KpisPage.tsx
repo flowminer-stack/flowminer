@@ -691,7 +691,7 @@ function SummaryStrip({ kpis }: SummaryStripProps) {
       </div>
       <div className="card p-4">
         <div className="flex items-center gap-3">
-          <div className="rounded-md bg-warning/10 p-2">
+          <div className="rounded-md border border-warning-line bg-warning-soft p-2">
             <AlertTriangle size={18} className="text-warning" />
           </div>
           <div>

@@ -11,6 +11,7 @@ import type { ReworkResponse, ActivityRework } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
 import { Button, EmptyState, Pill, SegmentedControl, Table, buttonClasses, num } from '@/components/ui';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
+import LogExportShare from '@/components/Filters/LogExportShare';
 import {
   DetailActions,
   DetailHeader,
@@ -143,16 +144,23 @@ export default function ReworkPage() {
   );
 
   useLogHeaderActions(
-    data && rows.length > 0 ? (
-      <Button
-        variant="secondary"
-        icon={<Download size={14} />}
-        onClick={() => downloadCsv(`rework_${eventLog?.name ?? eventLogId}.csv`, rows, expected)}
-      >
-        Export
-      </Button>
+    eventLogId ? (
+      <LogExportShare
+        eventLogId={eventLogId}
+        items={
+          data && rows.length > 0
+            ? [
+                {
+                  label: 'Rework CSV',
+                  icon: Download,
+                  onSelect: () => downloadCsv(`rework_${eventLog?.name ?? eventLogId}.csv`, rows, expected),
+                },
+              ]
+            : []
+        }
+      />
     ) : null,
-    [data, rows, expected, eventLog?.name],
+    [eventLogId, data, rows, expected, eventLog?.name],
   );
 
   const trackFix = useCallback(

@@ -70,7 +70,7 @@ export default function AnalysisSection({
   return (
     <div className="flex flex-col gap-4">
       {error && (
-        <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-warning">
+        <div className="rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[11px] text-warning-strong">
           {error}
         </div>
       )}

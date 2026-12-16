@@ -45,6 +45,12 @@
   --c-success: 31 107 69;     /* #1F6B45 */
   --c-warning: 122 79 0;      /* #7A4F00 */
   --c-info: 47 111 176;       /* #2F6FB0 */
+  /* Warning surfaces (callouts, "worth checking" tiles): a pale amber fill,
+     an amber rule and dark amber text, as in the artboards. A tint of
+     --c-warning over white comes out tan, so these are their own values. */
+  --c-warning-soft: 255 248 232;   /* #FFF8E8 */
+  --c-warning-line: 240 217 168;   /* #F0D9A8 */
+  --c-warning-strong: 92 61 0;     /* #5C3D00, 10:1 on the soft fill */
 
   /* The redesign is flat: cards have a border, no shadow. Popovers and
      dialogs keep a soft shadow so they lift off the page. */
@@ -98,6 +104,9 @@
   --c-success: 91 196 138;    /* #5BC48A */
   --c-warning: 224 176 74;    /* #E0B04A */
   --c-info: 127 174 224;      /* #7FAEE0 */
+  --c-warning-soft: 42 33 16;      /* #2A2110 */
+  --c-warning-line: 92 70 28;      /* #5C461C */
+  --c-warning-strong: 240 200 120; /* #F0C878, 10:1 on the soft fill */
 
   --shadow-xs: 0 1px 2px rgba(0,0,0,0.25);
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.25);
@@ -344,6 +353,20 @@
   .fm-table tr > :last-child {
     @apply pr-5;
   }
+  /* A table that scrolls sideways keeps its first column in view (Table
+     adds .fm-table-pin only while it overflows). Rows get the card colour at
+     zero specificity, so a row's own bg-* class still wins, and the pinned
+     cell inherits whatever the row has. A 1px rule marks its edge. */
+  .fm-table-pin :where(thead tr, tbody tr) {
+    background-color: rgb(var(--c-s2));
+  }
+  .fm-table-pin tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: inherit;
+    box-shadow: inset -1px 0 0 rgb(var(--c-divider));
+  }
 
   /* ─── Breadcrumb (back navigation) ─────────────────────────────────── */
   .breadcrumb {
@@ -565,6 +588,9 @@
     --c-success: 31 107 69;
     --c-warning: 122 79 0;
     --c-info: 47 111 176;
+    --c-warning-soft: 255 248 232;
+    --c-warning-line: 240 217 168;
+    --c-warning-strong: 92 61 0;
     --chart-grid: #ECEDE9;
     --chart-tick: #5A5F5C;
     --chart-tooltip-bg: #FFFFFF;

@@ -68,6 +68,10 @@ export default {
         },
         warning: {
           DEFAULT: 'rgb(var(--c-warning) / <alpha-value>)',
+          // Callout surfaces: bg-warning-soft, border-warning-line, text-warning-strong.
+          soft: 'rgb(var(--c-warning-soft) / <alpha-value>)',
+          line: 'rgb(var(--c-warning-line) / <alpha-value>)',
+          strong: 'rgb(var(--c-warning-strong) / <alpha-value>)',
         },
         info: {
           DEFAULT: 'rgb(var(--c-info) / <alpha-value>)',

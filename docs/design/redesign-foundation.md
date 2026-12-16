@@ -52,7 +52,8 @@ still work, so pages that were never touched follow the new palette.
 | `#FFF4EE` | soft accent background | `bg-accent-soft` |
 | `#1F6B45` on `#E8F4EC` | good | `text-success bg-success/10` |
 | `#2F6FB0` / `#1E3F6E` on `#EAF1FA` | info, object-centric | `text-info bg-info/10` |
-| `#5C3D00` on `#FFF8E8` | warning | `text-warning bg-warning/10` |
+| `#7A4F00` | warning text, small warning pill | `text-warning`, `<Pill tone="warning">` |
+| `#5C3D00` on `#FFF8E8`, `#F0D9A8` rule | warning surface: callout, "worth checking" tile | `text-warning-strong bg-warning-soft border-warning-line` |
 | `#A9AEAA`, `#C9CCC7` | target ticks, dashed borders | `bg-fg-faint`, `border-line-strong` |
 
 Notes:
@@ -67,6 +68,9 @@ Notes:
   `#242522`, text `#EDEDEA`, accent `#E0561C` (text `#F2884F`). Ink inverts to
   a light fill with dark text. Every text tier is 4.5:1 or better on the
   ground, cards, hover and tint in both themes.
+- Don't build a warning surface from `bg-warning/10`. A tint of the amber text
+  colour comes out tan. `Callout tone="warning"` and `VizNotice tone="warning"`
+  already use the soft tokens.
 - Chart colours for ECharts and Recharts read `--chart-grid`, `--chart-tick`
   and the `--chart-tooltip-*` variables.
 - Shared CSS classes (`.btn-primary`, `.btn-secondary`, `.card`, `.badge-*`,
@@ -109,8 +113,12 @@ sit inside it: `/process`, `/variants`, `/bottlenecks`, `/rework`,
 3. Actions, ending in the primary "Ask about this log" (`data-tour="ask-ai"`).
 4. The log tabs: Map, Variants, Performance, Conformance, Cases, and All
    analyses on the right.
-5. Sub-view pills on Performance (Bottlenecks, Rework, Root cause) and Cases
-   (All cases, At risk).
+5. Sub-view pills on Performance (Bottlenecks, Rework, Root cause, Timing,
+   Automation candidates) and Cases (All cases, At risk, Outliers, Tagged).
+   Timing and Automation candidates are `/bottlenecks/:id?view=timing` and
+   `?view=automation`. Outliers and Tagged open the hub analyses
+   `density-clusters` and `case-tags`, and `logTabFor` lights up Cases for
+   them.
 6. The page.
 
 Tabs map to routes like this. Map is `/process/:id?tab=map`, Variants is
@@ -124,18 +132,62 @@ block. Use `<LogFrame fill />` for a page that needs a fixed-height canvas.
 The page itself then starts below the tabs, so drop its own title row, back
 link and log name. Start with the filter bar or the page's own sub-heading.
 
-A page inside the frame adds header buttons (Export, Share) or tab badges with
-`useLogHeaderActions(node, deps, badges)`, exported from `LogFrame.tsx`. The
-slot clears when the page unmounts.
-`useLogHeaderActions(<ExportButtons ... />, [filters], { performance: <Pill tone="critical" shape="count">3</Pill> })`
+Every log tab shows the same header actions: Export, Share, then Ask about
+this log. `components/Filters/LogExportShare.tsx` draws Export and Share.
+Share copies the page link (filters included); there is no share backend.
+A page that sets nothing gets the plain pair, whose Export menu offers the
+event log file. A page with its own downloads passes them to the Export menu
+through `useLogHeaderActions(node, deps, badges)`, exported from
+`LogFrame.tsx`; the slot clears when the page unmounts. Other page actions
+(Track as initiative, Rescore) go in the page body, next to what they act on,
+not in the log header.
+`useLogHeaderActions(<LogExportShare eventLogId={id} analysis="variants" filters={filters} items={[{ label: 'PDF report', icon: Download, onSelect: exportPdf }]} />, [filters])`
 
 `LogPageHeader` is exported too, for a page that needs the header outside the
 layout route. Props are `logId`, `active`, `meta`, `actions` (buttons before
 Ask), `badges` and `hideTabs`.
 
-Single-analysis pages (Drift, Calendar, the viz artboards) use a different
-header. That is a `PageHeader level="sub"` with the breadcrumb
+Single-analysis pages with their own route (Drift, Case timelines) use a
+different header. That is a `PageHeader level="sub"` with the breadcrumb
 `sepsis.csv / All analyses` and width `narrow`.
+
+### Analysis header and its actions slot
+
+The analyses that open inside the All analyses tab (`?tab=analysis&analysis=<id>`,
+`components/AnalysisHub`) sit under the log header, so their header has no
+breadcrumb. `AnalysisView` in `AnalysisHub.tsx` draws a 24px h2 title, the
+subtitle, and an empty actions slot on the right of the title. The title is
+the item's `label` and the subtitle its `subtitle` (falling back to
+`description`, the shorter line on the catalogue card). Both use the
+artboard's wording: Workload, Timing variability, Eventually-follows, Case
+clusters, Performance map, Calendar.
+
+A module puts its controls into the slot with `AnalysisHeaderActions` from
+`components/AnalysisHub/analysisHeader.tsx`:
+
+```tsx
+import { AnalysisHeaderActions } from './analysisHeader';
+
+return (
+  <div className="flex flex-col gap-4">
+    <AnalysisHeaderActions>
+      <SegmentedControl label="Clock" variant="muted" ... />
+    </AnalysisHeaderActions>
+    ...
+  </div>
+);
+```
+
+The children render through a portal, so they keep the module's state and
+handlers. Outside the hub (no slot provider) they render in place as a
+right-aligned row, so a module still works when something else mounts it.
+Render `AnalysisHeaderActions` once per module, in every state that should
+show controls (it is fine to leave it out while loading). CalendarHeatmap and
+CaseOverlap use it.
+
+`subtitleInModule: true` on an item hides the header subtitle while a module
+still prints its own line. PerformanceDFG has it; remove the flag once its
+line moves out.
 
 ## Components
 
@@ -181,11 +233,20 @@ with a white active segment (map toolbar, viz pages). Sizes are `md` 30px and
 
 **Table** wraps a `<table className="fm-table">` in a sideways scroller. Rows
 get 1px rules, a 12px muted header and hover. Use `<th scope="row">` for the
-name cell and the `num` class string for number cells.
+name cell and the `num` class string for number cells. When the box is
+narrower than `minWidth`, a fade on the right edge shows there is more, and
+the first column stays in view if it takes less than half the box
+(`pinFirst={false}` turns that off). Use `Table` rather than a bare
+`fm-table` so narrow screens get both.
 `<Table minWidth={660}><thead>...</thead><tbody><tr><th scope="row">...</th><td className={num}>1,050</td></tr></tbody></Table>`
 
 **SectionTabs** is link navigation between sibling views. `underline` is the
-log tab bar style and `pills` the sub-view row.
+log tab bar style and `pills` the sub-view row. The underline bar scrolls
+sideways on narrow screens, with a fade on the cut-off side, and scrolls the
+current tab into view.
+
+**ScrollFade** and `useScrollEdges(ref)` are the fades Table and SectionTabs
+use, for any other sideways scroller.
 `<SectionTabs label="Case views" variant="pills" active="all" tabs={[...]} />`
 
 **FilterBar** is the scope bar under the log tabs: funnel, "Scope", your
@@ -219,7 +280,3 @@ box and `inline` sits inside a card.
 - The map's edge greys (`#8A8F8B`, `#B9BDB8`) and the time-mode oranges
   (`#E8936A`) belong to the process map renderer. Add chart tokens when that
   page is redesigned.
-- The artboards' "Export" and "Share" buttons in the log header are left to
-  each page, through `useLogHeaderActions`. Share has no backend yet.
-- "Outliers" and "Tagged" case views have no routes, so the Cases pills show
-  only All cases and At risk.

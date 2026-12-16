@@ -10,13 +10,35 @@ import { Button } from '@/components/ui/Button';
 import { SectionTabs, type SectionTab } from '@/components/ui/SectionTabs';
 import { usePageHeader } from '@/components/ui/usePageHeader';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import LogExportShare from '@/components/Filters/LogExportShare';
 import { useActiveContextStore } from './useActiveContext';
 
 /** The log tabs, in the redesign's order. */
 export type LogTabId = 'map' | 'variants' | 'performance' | 'conformance' | 'cases' | 'analyses';
 
 /** Sub-views shown as pills under the tabs, per tab. */
-export type LogSubviewId = 'bottlenecks' | 'rework' | 'root-cause' | 'all-cases' | 'at-risk';
+export type LogSubviewId =
+  | 'bottlenecks'
+  | 'rework'
+  | 'root-cause'
+  | 'timing'
+  | 'automation'
+  | 'all-cases'
+  | 'at-risk'
+  | 'outliers'
+  | 'tagged';
+
+/** Hub analyses that are also a Cases pill. They open in the hub but light up Cases. */
+const CASE_ANALYSES: Record<string, LogSubviewId> = {
+  'density-clusters': 'outliers',
+  'case-tags': 'tagged',
+};
+
+/** BottlenecksPage views picked with ?view=, each its own Performance pill. */
+const BOTTLENECK_VIEWS: Record<string, LogSubviewId> = {
+  timing: 'timing',
+  automation: 'automation',
+};
 
 /** Which tab (and pill) a log route belongs to. Pages not listed fall under "All analyses". */
 const ROUTE_TABS: Record<string, { tab: LogTabId; subview?: LogSubviewId }> = {
@@ -37,8 +59,14 @@ export function logTabFor(pathname: string, search: URLSearchParams): { tab: Log
   if (segment === 'process') {
     const t = search.get('tab');
     if (t === 'cases') return { tab: 'cases', subview: 'all-cases' };
-    if (t === 'analysis') return { tab: 'analyses' };
+    if (t === 'analysis') {
+      const sub = CASE_ANALYSES[search.get('analysis') ?? ''];
+      return sub ? { tab: 'cases', subview: sub } : { tab: 'analyses' };
+    }
     return { tab: 'map' };
+  }
+  if (segment === 'bottlenecks') {
+    return { tab: 'performance', subview: BOTTLENECK_VIEWS[search.get('view') ?? ''] ?? 'bottlenecks' };
   }
   return ROUTE_TABS[segment] ?? { tab: 'analyses' };
 }
@@ -67,10 +95,14 @@ const SUBVIEWS: Partial<Record<LogTabId, { id: LogSubviewId; label: string; to: 
     { id: 'bottlenecks', label: 'Bottlenecks', to: (id) => `/bottlenecks/${id}` },
     { id: 'rework', label: 'Rework', to: (id) => `/rework/${id}` },
     { id: 'root-cause', label: 'Root cause', to: (id) => `/root-cause/${id}` },
+    { id: 'timing', label: 'Timing', to: (id) => `/bottlenecks/${id}?view=timing` },
+    { id: 'automation', label: 'Automation candidates', to: (id) => `/bottlenecks/${id}?view=automation` },
   ],
   cases: [
     { id: 'all-cases', label: 'All cases', to: (id) => `/process/${id}?tab=cases` },
     { id: 'at-risk', label: 'At risk', to: (id) => `/cases-at-risk/${id}` },
+    { id: 'outliers', label: 'Outliers', to: (id) => `/process/${id}?tab=analysis&analysis=density-clusters` },
+    { id: 'tagged', label: 'Tagged', to: (id) => `/process/${id}?tab=analysis&analysis=case-tags` },
   ],
 };
 
@@ -186,7 +218,13 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
 
   return (
     <div className={clsx('mx-auto flex w-full max-w-[1320px] flex-col gap-3.5', fill && 'h-canvas-page')}>
-      <LogPageHeader logId={eventLogId} actions={slot.actions} badges={slot.badges} />
+      {/* Every log tab gets Export and Share. A page that sets no actions gets
+          the plain pair, whose Export menu offers the event log file. */}
+      <LogPageHeader
+        logId={eventLogId}
+        actions={slot.actions ?? <LogExportShare eventLogId={eventLogId} />}
+        badges={slot.badges}
+      />
       {pills && subview && (
         <SectionTabs
           label={tab === 'performance' ? 'Performance views' : 'Case views'}

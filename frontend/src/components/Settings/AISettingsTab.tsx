@@ -155,7 +155,7 @@ export default function AISettingsTab() {
                 'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
                 llmConfig.is_configured
                   ? 'border-success/30 bg-success/10 text-success'
-                  : 'border-warning/30 bg-warning/10 text-warning',
+                  : 'border-warning-line bg-warning-soft text-warning-strong',
               )}
             >
               {llmConfig.is_configured ? (

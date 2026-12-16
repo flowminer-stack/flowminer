@@ -214,7 +214,7 @@ export function VizNotice({
     <div
       className={clsx(
         'flex flex-col gap-1 rounded-[10px] border px-4 py-3.5',
-        tone === 'warning' ? 'border-warning/30 bg-warning/10 text-warning' : 'border-line bg-surface-2 text-fg-secondary',
+        tone === 'warning' ? 'border-warning-line bg-warning-soft text-warning-strong' : 'border-line bg-surface-2 text-fg-secondary',
         className,
       )}
     >

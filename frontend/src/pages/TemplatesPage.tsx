@@ -320,7 +320,7 @@ export default function TemplatesPage() {
                   {selectedTemplate.anti_patterns.map((pattern, index) => (
                     <div
                       key={index}
-                      className="rounded-lg border border-warning/30 bg-warning/10 p-3"
+                      className="rounded-lg border border-warning-line bg-warning-soft p-3"
                     >
                       <div className="flex items-center gap-2">
                         <AlertTriangle

@@ -60,7 +60,7 @@ export default function FilterScopeNotice({ eventLogId, applied = false, subject
   return (
     <div
       className={clsx(
-        'mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2',
+        'mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-warning-line bg-warning-soft px-3 py-2',
         className,
       )}
       data-filter-scope="ignored"

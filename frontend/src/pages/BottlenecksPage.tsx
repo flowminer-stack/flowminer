@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { Gauge, Info, Search, ShieldAlert } from 'lucide-react';
+import { Info } from 'lucide-react';
 import clsx from 'clsx';
 import { useActiveProcessFilter } from '@/store/filterStore';
-import RelatedAnalyses from '@/components/common/RelatedAnalyses';
 import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData, useQueueAnalysis } from '@/hooks/useProcessMining';
 import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
@@ -47,17 +46,20 @@ const FLAG_BAR: Record<Flag, string> = {
   low: 'bg-line-strong',
 };
 
+// The design's flag chip: 11px semibold, 5px corners, 2px by 7px padding.
+const CHIP = 'px-[7px] py-0.5 leading-[14px]';
+
 function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
   const label = FLAG_LABEL[flag] + (long && flag !== 'few' && flag !== 'low' ? ' bottleneck' : '');
-  if (flag === 'critical') return <Pill tone="critical" shape="tag">{label}</Pill>;
-  if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag">{label}</Pill>;
+  if (flag === 'critical') return <Pill tone="critical" shape="tag" className={CHIP}>{label}</Pill>;
+  if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'few')
     return (
-      <Pill shape="tag" className="border border-dashed border-fg-faint bg-transparent">
+      <Pill shape="tag" className={clsx(CHIP, 'border border-dashed border-fg-faint bg-surface-2 py-px')}>
         {label}
       </Pill>
     );
-  return <Pill shape="tag">{label}</Pill>;
+  return <Pill shape="tag" className={CHIP}>{label}</Pill>;
 }
 
 export default function BottlenecksPage() {
@@ -73,6 +75,8 @@ export default function BottlenecksPage() {
   const filters = useActiveProcessFilter(eventLogId);
   const { data: queueData, loading: queueLoading } = useQueueAnalysis(eventLogId, filters);
   const [searchParams] = useSearchParams();
+  // Timing and Automation candidates are their own Performance pills (LogFrame).
+  const view = searchParams.get('view') === 'timing' ? 'timing' : searchParams.get('view') === 'automation' ? 'automation' : 'list';
   const [selected, setSelected] = useState<string | null>(searchParams.get('activity'));
   const [showAll, setShowAll] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -166,8 +170,8 @@ export default function BottlenecksPage() {
 
   return (
     <div className="flex flex-col gap-3.5">
-      {singleTimestamp && (
-        <div className="flex flex-wrap items-center gap-2.5 self-end rounded-[9px] border border-info/30 bg-info/10 py-[7px] pl-3 pr-2 text-[13px] text-info xl:-mt-[50px]">
+      {singleTimestamp && view !== 'automation' && (
+        <div className="flex flex-wrap items-center gap-2.5 self-end rounded-[9px] border border-info/30 bg-info/10 py-[7px] pl-3 pr-2 text-[13px] text-info">
           <Info size={15} aria-hidden className="shrink-0" />
           <span>Wait and work are measured together: this log has one timestamp per event.</span>
           {eventLog?.project_id && (
@@ -183,7 +187,7 @@ export default function BottlenecksPage() {
         </div>
       )}
 
-      {error && !bottlenecksLoading ? (
+      {view === 'list' && (error && !bottlenecksLoading ? (
         <EmptyState
           title="Bottlenecks could not be loaded"
           description={error}
@@ -327,7 +331,11 @@ export default function BottlenecksPage() {
                 </span>
               </div>
 
-              <WhatIfBox eventLogId={eventLogId} activity={current.activity} />
+              <WhatIfBox
+                eventLogId={eventLogId}
+                activity={current.activity}
+                simulateHref={`/simulate/${eventLogId}?focus=${encodeURIComponent(current.activity)}&kind=des`}
+              />
 
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-fg-secondary">Main hand-offs into this step</span>
@@ -376,27 +384,15 @@ export default function BottlenecksPage() {
                     Explain with AI
                   </Button>
                 </div>
-                <ButtonLink
-                  to={`/simulate/${eventLogId}?focus=${encodeURIComponent(current.activity)}&kind=des`}
-                  variant="ghost"
-                  size="sm"
-                  className="self-center"
-                >
-                  Simulate a fix
-                </ButtonLink>
               </div>
             </aside>
           )}
         </div>
-      )}
+      ))}
 
-      <QueueAnalysis data={queueData} loading={queueLoading} />
+      {view === 'timing' && <QueueAnalysis data={queueData} loading={queueLoading} />}
 
-      {eventLogId && <AutomationCandidates eventLogId={eventLogId} />}
-
-      {eventLogId && <CaseGantt eventLogId={eventLogId} />}
-
-      {waitingTimes.length > 0 && (
+      {view === 'timing' && waitingTimes.length > 0 && (
         <Card aria-labelledby="wt-h">
           <CardHeader
             id="wt-h"
@@ -437,30 +433,9 @@ export default function BottlenecksPage() {
         </Card>
       )}
 
-      {eventLogId && (
-        <RelatedAnalyses
-          items={[
-            {
-              label: 'Root cause',
-              hint: 'Find the case attributes that predict slow cases',
-              icon: Search,
-              to: `/root-cause/${eventLogId}`,
-            },
-            {
-              label: 'Cases at risk',
-              hint: 'See which open cases are about to miss their target',
-              icon: ShieldAlert,
-              to: `/cases-at-risk/${eventLogId}`,
-            },
-            {
-              label: 'Mission control',
-              hint: 'Priorities, the at-risk feed and savings in one place',
-              icon: Gauge,
-              to: `/mission-control/${eventLogId}`,
-            },
-          ]}
-        />
-      )}
+      {view === 'timing' && eventLogId && <CaseGantt eventLogId={eventLogId} />}
+
+      {view === 'automation' && eventLogId && <AutomationCandidates eventLogId={eventLogId} />}
     </div>
   );
 }

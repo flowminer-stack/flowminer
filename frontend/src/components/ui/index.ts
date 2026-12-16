@@ -10,6 +10,7 @@ export type { PillProps, PillTone, DotTone } from './Pill';
 export { SegmentedControl } from './SegmentedControl';
 export type { SegmentOption, SegmentedControlProps } from './SegmentedControl';
 export { Table, num, mono } from './Table';
+export { ScrollFade, useScrollEdges } from './ScrollFade';
 export { EmptyState } from './EmptyState';
 export type { EmptyStateProps } from './EmptyState';
 export { PageHeader } from './PageHeader';

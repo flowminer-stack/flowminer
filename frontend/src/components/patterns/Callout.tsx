@@ -24,7 +24,7 @@ export function Callout({
       role="note"
       className={clsx(
         'flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border px-4 py-3',
-        tone === 'info' ? 'border-info/30 bg-info/5 text-info' : 'border-warning/30 bg-warning/10 text-warning',
+        tone === 'info' ? 'border-info/30 bg-info/5 text-info' : 'border-warning-line bg-warning-soft text-warning-strong',
         className,
       )}
     >
@@ -43,6 +43,6 @@ export function Callout({
 export function calloutButtonClass(tone: 'info' | 'warning' = 'info'): string {
   return clsx(
     'inline-flex h-[30px] shrink-0 items-center rounded-[7px] border bg-surface-2 px-3 text-[12px] font-medium transition-colors hover:bg-surface-3',
-    tone === 'info' ? 'border-info/30 text-info' : 'border-warning/40 text-warning',
+    tone === 'info' ? 'border-info/30 text-info' : 'border-warning-line text-warning-strong',
   );
 }
