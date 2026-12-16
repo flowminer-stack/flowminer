@@ -7,6 +7,8 @@ import type { Project, EventLogPreview, ColumnMapping } from '@/types';
 import FileUpload from '@/components/common/FileUpload';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
+import { PageError } from '@/components/common/PageStates';
+import { describeApiError } from '@/utils/apiError';
 import { useUIStore, useEventLogsStore, useAuthStore, useCanWrite } from '@/store';
 import DataQualityCard from '@/components/DataQuality/DataQualityCard';
 import ColumnMapper from '@/components/ColumnMapper/ColumnMapper';
@@ -26,6 +28,7 @@ export default function UploadPage() {
   const canWrite = useCanWrite();
 
   const [, setProject] = useState<Project | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('upload');
   const [eventLogId, setEventLogId] = useState<string | null>(null);
   const [uploadedLogType, setUploadedLogType] = useState<string>('standard');
@@ -50,10 +53,11 @@ export default function UploadPage() {
 
   useEffect(() => {
     if (!projectId) return;
-    projectsApi.get(projectId).then(setProject).catch(() => {
-      navigate('/projects');
+    projectsApi.get(projectId).then(setProject).catch((e) => {
+      // Say what happened instead of sending the user to the list unexplained.
+      setProjectError(describeApiError(e, 'Could not load this project.').message);
     });
-  }, [projectId, navigate]);
+  }, [projectId]);
 
   const handleUpload = async (file: File) => {
     if (!projectId) return;
@@ -249,6 +253,10 @@ export default function UploadPage() {
   ];
 
   const currentStepIndex = steps.findIndex((s) => s.id === step);
+
+  if (projectError) {
+    return <PageError title="Upload event log" icon={Upload} backTo="/projects" backLabel="Projects" message={projectError} />;
+  }
 
   if (demoMode) {
     return (

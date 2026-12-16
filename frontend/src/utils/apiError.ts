@@ -53,6 +53,8 @@ export type ApiErrorKind =
   | 'unknown';
 
 export interface ApiErrorInfo {
+  /** The server's own text, when it sent one. Stores that keep it find this error by it. */
+  served?: string;
   kind: ApiErrorKind;
   status?: number;
   /** One short sentence for the user. */
@@ -161,6 +163,7 @@ export function describeApiError(err: unknown, fallback?: string): ApiErrorInfo 
   const info: ApiErrorInfo = {
     kind,
     status,
+    served: served ?? undefined,
     message,
     details: lines.length > 0 ? lines.join('\n') : undefined,
     retryable: kind === 'server' || kind === 'network' || kind === 'timeout' || kind === 'rate_limited',
@@ -172,6 +175,8 @@ export function describeApiError(err: unknown, fallback?: string): ApiErrorInfo 
 export function rememberApiError(info: ApiErrorInfo): void {
   if (KINDS_BY_SENTENCE.size > 200) KINDS_BY_SENTENCE.clear();
   KINDS_BY_SENTENCE.set(info.message, info);
+  // Several stores keep the server's raw text, not the plain sentence.
+  if (info.served) KINDS_BY_SENTENCE.set(info.served, info);
 }
 
 /** What the interceptor learned about a message a page now holds as a string. */

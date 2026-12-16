@@ -106,7 +106,10 @@ export const TIME_MODE_LABELS: Record<TimeMode, string> = {
 
 function shortTime(value: string | null | undefined): string {
   if (!value) return '…';
-  return value.replace('T', ' ').replace(/:00(\.000)?(Z|[+-]00:?00)?$/, '').slice(0, 16);
+  // "2014-10-22T00:00:00.000Z" reads "2014-10-22". Keep the time of day
+  // when it isn't midnight: "2014-10-22 13:30".
+  const stamped = value.replace('T', ' ').slice(0, 16);
+  return stamped.replace(/ 00:00$/, '');
 }
 
 export function timeChipLabel(start?: string | null, end?: string | null, mode?: TimeMode | null): string {

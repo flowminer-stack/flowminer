@@ -29,6 +29,8 @@ import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWr
 import type { Project, EventLog } from '@/types';
 import { Skeleton } from '@/components/common/LoadingSpinner';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { PageError } from '@/components/common/PageStates';
+import { describeApiError } from '@/utils/apiError';
 import PageHeader from '@/components/common/PageHeader';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 
@@ -221,18 +223,21 @@ export default function ProjectDetailPage() {
 
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!projectId) return;
+    setLoadError(null);
     const loadProject = async () => {
       setLoading(true);
       try {
         const p = await projectsApi.get(projectId);
         setProject(p);
         setCurrentProject(p);
-      } catch {
-        addNotification({ type: 'error', title: 'Failed to load project' });
-        navigate('/projects');
+      } catch (e) {
+        // Stay on the page and say what happened. A bad link used to bounce
+        // to the list with no explanation (U-025).
+        setLoadError(describeApiError(e, 'Could not load this project.').message);
       } finally {
         setLoading(false);
       }
@@ -270,6 +275,10 @@ export default function ProjectDetailPage() {
     }, 3000);
     return () => clearInterval(interval);
   }, [projectId, hasProcessing, fetchEventLogs, addNotification]);
+
+  if (loadError) {
+    return <PageError title="Project" backTo="/projects" backLabel="Projects" message={loadError} />;
+  }
 
   if (loading || !project) {
     return <ProjectDetailSkeleton />;
