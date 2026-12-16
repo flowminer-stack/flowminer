@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -42,6 +42,8 @@ export default function Modal({
   disableBackdropClose = false,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const previouslyFocused = useRef<HTMLElement | null>(null);
   // Latest onClose held in a ref so the keydown listener can be installed
   // exactly once per open instead of being torn down on every parent re-render.
@@ -82,25 +84,33 @@ export default function Modal({
     document.addEventListener('keydown', handleKeyDown);
 
     // Focus the first meaningful field (skip the Close button) on open.
+    // preventScroll keeps the browser from scrolling that field into view,
+    // which used to open tall dialogs partway down. The body is also put
+    // back at the top, so the title and first row are the first thing seen.
     requestAnimationFrame(() => {
       const root = dialogRef.current;
       if (!root) return;
+      const focusQuietly = (el: HTMLElement | null) => {
+        el?.focus({ preventScroll: true });
+        if (bodyRef.current) bodyRef.current.scrollTop = 0;
+      };
       const autoFocus = root.querySelector<HTMLElement>('[autofocus]');
       if (autoFocus) {
-        autoFocus.focus();
+        focusQuietly(autoFocus);
         return;
       }
       const field = root.querySelector<HTMLElement>(
         'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
       );
       if (field) {
-        field.focus();
+        focusQuietly(field);
         return;
       }
-      const firstFocusable = root.querySelector<HTMLElement>(
-        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      focusQuietly(
+        root.querySelector<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
       );
-      firstFocusable?.focus();
     });
 
     const previous = previouslyFocused.current;
@@ -126,7 +136,7 @@ export default function Modal({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={title ? 'modal-title' : undefined}
+        aria-labelledby={title ? titleId : undefined}
         className={clsx(
           'relative w-full animate-slide-up rounded-2xl border border-line bg-surface-2',
           sizeClasses[size],
@@ -135,7 +145,7 @@ export default function Modal({
       >
         {title && (
           <div className="flex items-center justify-between border-b border-line px-5 py-4">
-            <h2 id="modal-title" className="text-[15px] font-bold tracking-tight text-fg">
+            <h2 id={titleId} className="text-[15px] font-bold tracking-tight text-fg">
               {title}
             </h2>
             <button
@@ -158,7 +168,9 @@ export default function Modal({
           </button>
         )}
 
-        <div className="max-h-[70vh] overflow-y-auto px-5 py-5">{children}</div>
+        <div ref={bodyRef} data-modal-body className="max-h-[70vh] overflow-y-auto px-5 py-5">
+          {children}
+        </div>
 
         {footer && (
           <div className="flex items-center justify-end gap-2 border-t border-line/60 bg-surface-1/50 px-5 py-3.5 rounded-b-2xl">

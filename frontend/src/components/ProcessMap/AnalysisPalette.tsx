@@ -21,6 +21,12 @@ import {
   Share2,
   Gauge,
   Command,
+  Map as MapIcon,
+  Cpu,
+  Route,
+  Wand2,
+  CalendarRange,
+  Upload,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
@@ -31,6 +37,10 @@ import { useUIStore } from '@/store';
  * Every analysis from both catalogs, grouped by intent:
  *   - kind: 'page' opens the full-page route  /${path}/${eventLogId}
  *   - kind: 'hub'  opens the in-page tab       /process/${eventLogId}?tab=analysis&analysis=${id}
+ *   - kind: 'project' opens a project tool     /${path}/${projectId}
+ *
+ * scripts/check-nav-coverage.mjs fails the build when a route in App.tsx is
+ * in neither this registry nor navConfig.ts, so a new page can't ship unreachable.
  *
  * The global command palette (components/Layout/CommandPalette.tsx) renders
  * this registry next to entity search results. It is mounted once by Layout
@@ -48,8 +58,9 @@ export type AnalysisPaletteItem = {
   /** Search aliases: the words users actually type (jargon, synonyms). */
   keywords?: string[];
 } & (
-  | { kind: 'page'; path: string }
+  | { kind: 'page'; path: string; /** Query string to append, for example `?tab=map`. */ search?: string }
   | { kind: 'hub'; id: string }
+  | { kind: 'project'; path: string }
 );
 
 export type AnalysisPaletteGroup = {
@@ -85,12 +96,33 @@ function page(
   description: string,
   icon: LucideIcon,
   keywords?: string[],
+  search?: string,
 ): PaletteItem {
-  return { kind: 'page', key: path, path, label, description, icon, keywords };
+  return { kind: 'page', key: path, path, label, description, icon, keywords, search };
+}
+
+/** Build a 'project' palette item: a tool that works on a project, not a log. */
+function projectTool(
+  path: string,
+  label: string,
+  description: string,
+  icon: LucideIcon,
+  keywords?: string[],
+): PaletteItem {
+  return { kind: 'project', key: path, path, label, description, icon, keywords };
 }
 
 // Intent-first groups. Every full-page analysis AND every hub item is reachable.
 export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
+  {
+    label: 'Explore',
+    items: [
+      // ?tab=map: a link that says "Process Map" must open the 2D map, never
+      // the City tab that large logs otherwise auto-land on.
+      page('process', 'Process Map', 'The discovered flow of your process', MapIcon, ['flow', 'dfg', 'diagram', 'graph', 'model'], '?tab=map'),
+      page('process-city', 'Process City', 'Your process as a 3D city', Building2, ['3d', 'skyline', 'city']),
+    ],
+  },
   {
     label: 'Monitor',
     items: [
@@ -157,18 +189,22 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     ],
   },
   {
-    label: 'Object-Centric',
-    items: [
-      page('process-city', 'Process City', 'Your process as a 3D city', Building2, ['3d', 'ocel', 'object-centric']),
-    ],
-  },
-  {
     label: 'Advanced & Data',
     items: [
       page('lineage', 'Data Lineage', 'What depends on this log', Share2, ['dependencies', 'provenance']),
       hub('features'),
       hub('sql-sandbox'),
       hub('ask'),
+    ],
+  },
+  {
+    label: 'Project tools',
+    items: [
+      projectTool('task-mining', 'Task Mining', 'Discover repeated desktop tasks from recordings', Cpu, ['desktop', 'recordings', 'rpa', 'user actions']),
+      projectTool('journeys', 'Journey Maps', 'Customer and employee journeys across logs', Route, ['customer journey', 'touchpoints', 'experience']),
+      projectTool('builder', 'Log Builder', 'Join tables and build an event log', Wand2, ['etl', 'transform', 'join', 'build', 'tables', 'ocel']),
+      projectTool('scheduled-reports', 'Scheduled Reports', 'Recurring report emails', CalendarRange, ['email', 'schedule', 'recurring']),
+      projectTool('upload', 'Upload data', 'Add an event log to a project', Upload, ['import', 'csv', 'xes', 'file', 'add log']),
     ],
   },
 ];
@@ -191,11 +227,13 @@ export function analysisHintKey(item: AnalysisPaletteItem): string {
   return item.kind === 'hub' ? item.id : item.path;
 }
 
-/** Route that opens `item` on the given event log. */
-export function analysisPath(item: AnalysisPaletteItem, eventLogId: string): string {
-  return item.kind === 'page'
-    ? `/${item.path}/${eventLogId}`
-    : `/process/${eventLogId}?tab=analysis&analysis=${item.id}`;
+/**
+ * Route that opens `item`. `targetId` is an event log id for analyses, and a
+ * project id for project tools.
+ */
+export function analysisPath(item: AnalysisPaletteItem, targetId: string): string {
+  if (item.kind === 'hub') return `/process/${targetId}?tab=analysis&analysis=${item.id}`;
+  return `/${item.path}/${targetId}${item.kind === 'page' ? item.search ?? '' : ''}`;
 }
 
 /**
@@ -215,7 +253,7 @@ export function AnalysisPaletteButton({ className }: { className?: string }) {
     >
       <BarChart3 size={13} />
       Analyze
-      <kbd className="ml-1 hidden items-center gap-0.5 rounded border border-line bg-surface-1 px-1 py-px text-[9px] font-medium text-fg-faint sm:inline-flex">
+      <kbd className="ml-1 hidden items-center gap-0.5 rounded border border-line bg-surface-1 px-1 py-px text-[11px] font-medium text-fg-muted sm:inline-flex">
         {isMac ? <Command size={9} /> : 'Ctrl'}K
       </kbd>
     </button>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { Link, useParams } from 'react-router-dom';
 import { Activity, HeartPulse, Clock, ShieldCheck, Repeat, Gauge, TrendingUp } from 'lucide-react';
 import {
@@ -36,6 +37,13 @@ const BAND_COLOR: Record<Band, string> = {
   good: '#10b981', // emerald
   warn: '#f59e0b', // amber
   bad: '#f43f5e', // rose
+};
+// Text in a band's colour uses the theme's status tokens, which meet 4.5:1.
+// BAND_COLOR is for fills and the large score.
+const BAND_TEXT: Record<Band, string> = {
+  good: 'rgb(var(--c-success))',
+  warn: 'rgb(var(--c-warning))',
+  bad: 'rgb(var(--c-danger))',
 };
 const BAND_LABEL: Record<Band, string> = { good: 'Healthy', warn: 'Needs attention', bad: 'At risk' };
 
@@ -252,6 +260,7 @@ export default function ProcessHealthPage() {
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="card relative flex flex-col items-center justify-center p-6 lg:col-span-1">
           <div className="relative h-[260px] w-full">
+            <ChartA11y className="h-full w-full">
             <ResponsiveContainer width="100%" height="100%">
               <RadialBarChart
                 innerRadius="42%"
@@ -265,12 +274,13 @@ export default function ProcessHealthPage() {
                 <RadialBar background dataKey="value" cornerRadius={6} angleAxisId={0} />
               </RadialBarChart>
             </ResponsiveContainer>
+            </ChartA11y>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
               <span className="text-5xl font-bold tabular-nums" style={{ color: BAND_COLOR[b] }}>
                 {score}
               </span>
               <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted">/ 100</span>
-              <span className="mt-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: BAND_COLOR[b], backgroundColor: BAND_COLOR[b] + '1a' }}>
+              <span className="mt-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: BAND_TEXT[b], backgroundColor: BAND_COLOR[b] + '1a' }}>
                 {BAND_LABEL[b]}
               </span>
             </div>
@@ -291,7 +301,7 @@ export default function ProcessHealthPage() {
                     {pct == null ? (
                       <span className="text-fg-faint">unavailable</span>
                     ) : (
-                      <span className="font-semibold tabular-nums" style={{ color: BAND_COLOR[db as Band] }}>{pct}%</span>
+                      <span className="font-semibold tabular-nums" style={{ color: BAND_TEXT[db as Band] }}>{pct}%</span>
                     )}
                   </div>
                   <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-tint">

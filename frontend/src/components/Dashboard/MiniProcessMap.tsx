@@ -95,13 +95,20 @@ export default function MiniProcessMap({
   const markerId = `fm-dfg-arrow-${useId().replace(/:/g, '')}`;
 
   return (
-    <div ref={ref} className="flex h-full w-full overflow-auto" data-scroll-area>
+    <div
+      ref={ref}
+      className="flex h-full w-full overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+      data-scroll-area
+      tabIndex={0}
+      role="region"
+      aria-label="Process map. Scroll to see the whole map."
+    >
       <svg
         viewBox={`0 0 ${laid.width} ${laid.height}`}
         width={laid.width * scale}
         height={laid.height * scale}
         className="m-auto block shrink-0"
-        role="img"
+        role="group"
         aria-label={`Process map with ${data.nodes.length} activities`}
       >
         <defs>

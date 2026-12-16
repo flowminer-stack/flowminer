@@ -49,6 +49,8 @@ import FilterExpressionBar from '@/components/Filters/FilterExpressionBar';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { useFilterStore, useActiveFilterCount, chipsFromProcessFilter } from '@/store/filterStore';
 import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
+import { useMediaQuery, XL_QUERY } from '@/hooks/useMediaQuery';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
 import type { ProcessNode } from '@/types';
 import CaseExplorer from '@/components/CaseExplorer/CaseExplorer';
 import AnimationController from '@/components/ProcessMap/AnimationController';
@@ -219,6 +221,12 @@ export default function ProcessViewPage() {
   // Progressive disclosure for the map strip: algorithm/layout/noise/renderer
   // are set-once choices, not per-session toggles — they live in a popover.
   const [mapOptionsOpen, setMapOptionsOpen] = useState(false);
+  // Below xl there is no room for every bar above the map, so the filter
+  // expression bar folds behind a button and the map keeps the height.
+  const wideScreen = useMediaQuery(XL_QUERY);
+  const [expressionOpen, setExpressionOpen] = useState(false);
+  useEscapeKey(() => setExportMenuOpen(false), exportMenuOpen);
+  useEscapeKey(() => setMapOptionsOpen(false), mapOptionsOpen);
 
   // ── Download DMN (decision rules) ────────────────────────────────
   const [downloadingDmn, setDownloadingDmn] = useState(false);
@@ -494,14 +502,15 @@ export default function ProcessViewPage() {
   const labelOf = (id: string) => discovery?.nodes.find((n) => n.id === id)?.label ?? id;
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
+    <div className="flex h-canvas-page flex-col">
       {/* ── Top bar: back + title + tabs + analysis ─────────────────────── */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3">
         <button
           onClick={() => navigate(-1)}
+          aria-label="Go back"
           className="btn-ghost p-1.5 shrink-0"
         >
-          <ArrowLeft size={15} />
+          <ArrowLeft size={15} aria-hidden />
         </button>
 
         {/* Title + stats */}
@@ -546,7 +555,12 @@ export default function ProcessViewPage() {
         </div>
 
         {/* View tabs */}
-        <div className="flex rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5" style={{ boxShadow: 'var(--shadow-xs)' }}>
+        <div
+          role="group"
+          aria-label="View"
+          className="flex max-w-full overflow-x-auto rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5"
+          style={{ boxShadow: 'var(--shadow-xs)' }}
+        >
           {[
             { id: 'map' as Tab, label: 'Map', icon: Map },
             { id: 'city' as Tab, label: 'City', icon: Building2 },
@@ -558,16 +572,20 @@ export default function ProcessViewPage() {
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
+              aria-pressed={tab === t.id}
+              title={t.label}
               className={clsx(
-                'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-semibold transition-all duration-100',
+                'flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-semibold transition-all duration-100',
                 tab === t.id
                   ? 'bg-surface-2 text-fg shadow-sm'
                   : 'text-fg-muted hover:bg-surface-3/60 hover:text-fg',
               )}
               style={tab === t.id ? { boxShadow: 'var(--shadow-xs)' } : undefined}
             >
-              <t.icon size={12} />
-              {t.label}
+              <t.icon size={12} aria-hidden />
+              {/* Icon-only between md and xl so the title, the tabs and the
+                  action buttons share one row. */}
+              <span className="md:max-xl:sr-only">{t.label}</span>
             </button>
           ))}
         </div>
@@ -607,7 +625,7 @@ export default function ProcessViewPage() {
           </button>
           {exportMenuOpen && (
             <>
-              <div className="fixed inset-0 z-20" onClick={() => setExportMenuOpen(false)} />
+              <div className="fixed inset-0 z-20" onClick={() => setExportMenuOpen(false)} aria-hidden="true" />
               <div className="absolute right-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-surface-1 py-1 shadow-xl">
                 {[
                   {
@@ -676,9 +694,10 @@ export default function ProcessViewPage() {
             <span className="text-[13px] font-semibold text-fg">Data Quality</span>
             <button
               onClick={() => setQualityOpen(false)}
+              aria-label="Close data quality"
               className="rounded p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
             >
-              <X size={13} />
+              <X size={13} aria-hidden />
             </button>
           </div>
           {/* Quality checks always read the whole log. */}
@@ -736,7 +755,7 @@ export default function ProcessViewPage() {
               <ProcessCityCanvas
                 nodes={discovery.nodes}
                 edges={discovery.edges}
-                heightClass="h-[calc(100vh-19rem)]"
+                heightClass="h-canvas-city"
               />
               <p className="mt-2 text-[11px] text-fg-faint">
                 Skyline shows every activity; streets are simplified to the busiest paths. Prefer the classic flow diagram?{' '}
@@ -792,7 +811,7 @@ export default function ProcessViewPage() {
                 </button>
                 {mapOptionsOpen && (
                   <>
-                    <div className="fixed inset-0 z-20" onClick={() => setMapOptionsOpen(false)} />
+                    <div className="fixed inset-0 z-20" onClick={() => setMapOptionsOpen(false)} aria-hidden="true" />
                     <div className="absolute left-0 top-full z-30 mt-1 w-[300px] rounded-lg border border-line bg-surface-1 p-3 shadow-xl space-y-3">
                       <div>
                         <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-fg-faint">Algorithm</p>
@@ -821,6 +840,7 @@ export default function ProcessViewPage() {
                               value={noiseThreshold}
                               onChange={(e) => setNoiseThreshold(parseFloat(e.target.value))}
                               className="flex-1 accent-accent cursor-pointer"
+                              aria-label="Noise filter"
                               title={
                                 algorithm === 'heuristic'
                                   ? `Noise filter: hide edges below ${(noiseThreshold * 100).toFixed(0)}% of the busiest edge (0% hides nothing)`
@@ -872,9 +892,9 @@ export default function ProcessViewPage() {
               <div className="h-4 w-px bg-line hidden sm:block" />
 
               {/* Detail group */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-fg-faint w-10 shrink-0">Detail</span>
-                <div className="segment-group">
+              <div className="flex min-w-0 max-w-full items-center gap-1.5 max-md:flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-fg-faint w-10 shrink-0 max-xl:sr-only">Detail</span>
+                <div className="segment-group max-w-full overflow-x-auto">
                   {detailLevels.map((step) => (
                     <button
                       key={step.value}
@@ -899,7 +919,7 @@ export default function ProcessViewPage() {
                   Clean
                 </button>
                 <span
-                  className="text-[10px] tabular-nums text-fg-faint hidden sm:inline"
+                  className="text-[10px] tabular-nums text-fg-faint hidden sm:inline max-xl:hidden"
                   title={
                     discovery
                       ? `Showing ${visibleCounts.nodes} of ${discovery.nodes.length} activities and ${visibleCounts.edges} of ${discovery.edges.length} paths${hasFilters ? ' in the filtered cases' : ''}`
@@ -909,11 +929,13 @@ export default function ProcessViewPage() {
                   {visibleCounts.nodes}N · {visibleCounts.edges}E
                 </span>
                 {discovery && discovery.nodes.length > 0 && (
-                  <ComplexityScoreBadge
-                    activityCount={discovery.nodes.length}
-                    edgeCount={discovery.edges.length}
-                    gatewayCount={gatewayCount}
-                  />
+                  <span className="contents max-md:hidden">
+                    <ComplexityScoreBadge
+                      activityCount={discovery.nodes.length}
+                      edgeCount={discovery.edges.length}
+                      gatewayCount={gatewayCount}
+                    />
+                  </span>
                 )}
                 {/* Plain-language "what am I looking at?" guide for the
                     current map (finding #15). Reads the live algorithm /
@@ -930,13 +952,14 @@ export default function ProcessViewPage() {
                         : 'border-line bg-surface-1 text-fg-muted hover:border-line-strong hover:text-fg',
                     )}
                     title="Ask AI to explain what this map shows, given the current algorithm, noise filter, and detail level"
+                    aria-label="What does this map mean?"
                   >
                     {narrationLoading ? (
                       <div className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
                     ) : (
                       <HelpCircle size={11} />
                     )}
-                    What does this map mean?
+                    <span className="max-xl:hidden">What does this map mean?</span>
                   </button>
                 )}
               </div>
@@ -957,6 +980,7 @@ export default function ProcessViewPage() {
                     onChange={(e) => setPathQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') runPathSearch(); }}
                     placeholder="A -> B"
+                    aria-label="Find paths, for example A -> B"
                     title="Find paths: A -> B (A directly followed by B), A -> ? (anything after A), A -> <end> (cases that end with A)"
                     className="w-24 bg-transparent text-[11px] text-fg placeholder:text-fg-faint focus:outline-none"
                   />
@@ -983,7 +1007,7 @@ export default function ProcessViewPage() {
                   )}
                 >
                   <Layers size={12} />
-                  Group activities
+                  <span className="max-md:sr-only">Group activities</span>
                   {groupRules.length > 0 && (
                     <span className="rounded-full bg-accent/20 px-1.5 py-px text-[10px] font-bold text-accent">
                       {groupRules.length}
@@ -1002,7 +1026,7 @@ export default function ProcessViewPage() {
                   )}
                 >
                   <Filter size={12} />
-                  Filter
+                  <span className="max-md:sr-only">Filter</span>
                   {activeChipCount > 0 && (
                     <span className="rounded-full bg-accent/20 px-1.5 py-px text-[10px] font-bold text-accent">
                       {activeChipCount}
@@ -1021,7 +1045,7 @@ export default function ProcessViewPage() {
                     )}
                   >
                     <Play size={12} />
-                    Replay
+                    <span className="max-md:sr-only">Replay</span>
                   </button>
                 )}
               </div>
@@ -1038,9 +1062,10 @@ export default function ProcessViewPage() {
                 </span>
                 <button
                   onClick={() => setGroupOpen(false)}
+                  aria-label="Close group activities"
                   className="rounded p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
                 >
-                  <X size={12} />
+                  <X size={12} aria-hidden />
                 </button>
               </div>
               <p className="mt-1 text-[11px] text-fg-faint">
@@ -1054,6 +1079,7 @@ export default function ProcessViewPage() {
                   onChange={(e) => setGroupPattern(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') addGroupRule(); }}
                   placeholder="regex e.g. ^(Create|Submit)"
+                  aria-label="Activity name pattern (regex)"
                   className="w-48 rounded-lg border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
                 />
                 <span className="text-[11px] text-fg-faint">→</span>
@@ -1062,6 +1088,7 @@ export default function ProcessViewPage() {
                   onChange={(e) => setGroupLabel(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') addGroupRule(); }}
                   placeholder="bucket label"
+                  aria-label="Bucket label"
                   className="w-36 rounded-lg border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
                 />
                 <button
@@ -1101,9 +1128,10 @@ export default function ProcessViewPage() {
                       <span className="font-semibold text-fg">{r.bucket}</span>
                       <button
                         onClick={() => setGroupRules((prev) => prev.filter((_, j) => j !== i))}
+                        aria-label={`Remove rule ${r.pattern}`}
                         className="ml-0.5 rounded text-fg-faint hover:text-danger"
                       >
-                        <X size={10} />
+                        <X size={10} aria-hidden />
                       </button>
                     </span>
                   ))}
@@ -1155,9 +1183,10 @@ export default function ProcessViewPage() {
                 </span>
                 <button
                   onClick={() => { setPathResults(null); setPathError(null); }}
+                  aria-label="Close path matches"
                   className="rounded p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
                 >
-                  <X size={12} />
+                  <X size={12} aria-hidden />
                 </button>
               </div>
 
@@ -1205,7 +1234,10 @@ export default function ProcessViewPage() {
           )}
 
           {/* Map + side panel */}
-          <div className="mt-2 flex flex-1 flex-col md:flex-row gap-3 overflow-hidden min-h-0">
+          {/* The row never shrinks below a readable map. When the bars above
+              leave less room than that, the stage scrolls instead of squeezing
+              the map. On a phone the map gets a share of the screen of its own. */}
+          <div className="mt-2 flex flex-1 flex-col gap-3 overflow-hidden md:min-h-[26rem] max-md:flex-none max-md:overflow-visible md:flex-row">
             {/* Filter panel (left sidebar) */}
             {filterOpen && eventLogId && (
               <div className="w-full md:w-56 shrink-0 max-h-64 md:max-h-none overflow-hidden rounded-xl border border-line bg-surface-1" style={{ boxShadow: 'var(--shadow-sm)' }}>
@@ -1214,7 +1246,7 @@ export default function ProcessViewPage() {
             )}
 
             {/* Process map */}
-            <div className="flex flex-col flex-1 overflow-hidden rounded-xl border border-line bg-surface-2" style={{ boxShadow: 'var(--shadow-sm)' }}>
+            <div className="flex flex-col flex-1 overflow-hidden rounded-xl border border-line bg-surface-2 max-md:h-[65dvh] max-md:min-h-[20rem] max-md:flex-none" style={{ boxShadow: 'var(--shadow-sm)' }}>
               <div className="relative flex-1 overflow-hidden">
                 {mapLoading ? (
                   <div className="flex h-full items-center justify-center">
@@ -1247,7 +1279,7 @@ export default function ProcessViewPage() {
                         users can flip display modes without losing
                         the current viewport. */}
                     <div
-                      className="flex items-center gap-2 border-b border-line bg-surface-1/50 px-2 py-1.5"
+                      className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1/50 px-2 py-1.5"
                       data-tour="process-map-toolbar"
                     >
                       {/* Renderer toggle moved into the "Map options" popover
@@ -1262,21 +1294,39 @@ export default function ProcessViewPage() {
                         hiddenActivities={hiddenActivities}
                         setHiddenActivities={setHiddenActivities}
                       />
+                      {!wideScreen && eventLogId && (
+                        <button
+                          type="button"
+                          onClick={() => setExpressionOpen((o) => !o)}
+                          aria-expanded={expressionOpen}
+                          title="Filter cases with an expression, for example case.duration > 3d"
+                          className={clsx(
+                            'ml-auto shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors',
+                            expressionOpen
+                              ? 'border-accent/40 bg-accent/10 text-accent'
+                              : 'border-line bg-surface-1 text-fg-muted hover:border-line-strong hover:text-fg',
+                          )}
+                        >
+                          Expression
+                        </button>
+                      )}
                     </div>
                     {/* Apromore-style filter expression bar + chip
                         breadcrumb. The expression bar parses a small
                         DSL on the backend and pushes matching cases
                         into the shared filter store as a chip. */}
-                    {eventLogId && (
+                    {eventLogId && (wideScreen || expressionOpen) && (
                       <div className="mx-2 mt-1.5">
                         <FilterExpressionBar eventLogId={eventLogId} />
                       </div>
                     )}
+                    {(wideScreen || activeChipCount > 0) && (
                     <FilterChipBar
                       className="mx-2 mt-1.5"
                       eventLogId={eventLogId ?? undefined}
                       attributeColumns={eventLog?.additional_columns ?? []}
                     />
+                    )}
                     <div className="flex-1">
                       {renderEngine === 'sigma' ? (
                         // WebGL renderer. No cyRef — the renderer has its own
@@ -1366,9 +1416,10 @@ export default function ProcessViewPage() {
                 <div className="relative">
                   <button
                     onClick={() => setAnimationOpen(false)}
+                    aria-label="Close replay"
                     className="absolute right-2 top-1/2 -translate-y-1/2 z-10 rounded p-1 text-fg-muted hover:bg-tint hover:text-fg transition-colors"
                   >
-                    <X size={11} />
+                    <X size={11} aria-hidden />
                   </button>
                   <AnimationController
                     eventLogId={eventLogId}

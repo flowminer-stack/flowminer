@@ -304,6 +304,7 @@ export default function CasesAtRiskPage() {
               type="number"
               min={1}
               step={1}
+              aria-label="Service level target in hours"
               value={slaInput}
               onChange={(e) => setSlaInput(e.target.value)}
               onBlur={applySla}
@@ -329,6 +330,7 @@ export default function CasesAtRiskPage() {
           </label>
           <input
             type="range"
+            aria-label="Risk threshold"
             min={0}
             max={0.95}
             step={0.05}
@@ -347,6 +349,7 @@ export default function CasesAtRiskPage() {
           <div className="flex items-center gap-2">
             <input
               type="datetime-local"
+              aria-label="Cutoff (as of)"
               value={asOf}
               onChange={(e) => setAsOf(e.target.value)}
               className="input py-1.5 text-[12px]"

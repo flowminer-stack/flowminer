@@ -146,6 +146,7 @@ export default function AuditLogPage() {
           <div>
             <label className="mb-1 block text-[11px] font-medium text-fg-muted">Resource type</label>
             <select
+              aria-label="Resource type"
               className="input w-full text-[11px]"
               value={filters.resource_type}
               onChange={(e) => setFilters({ ...filters, resource_type: e.target.value })}
@@ -158,6 +159,7 @@ export default function AuditLogPage() {
           <div>
             <label className="mb-1 block text-[11px] font-medium text-fg-muted">Action</label>
             <select
+              aria-label="Action"
               className="input w-full text-[11px]"
               value={filters.action}
               onChange={(e) => setFilters({ ...filters, action: e.target.value })}

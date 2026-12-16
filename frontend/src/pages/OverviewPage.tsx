@@ -1009,7 +1009,7 @@ function LogHealthTable({
           No ready standard event logs to measure. Object-centric logs are not part of this rollup.
         </p>
       ) : (
-        <div className={clsx('mt-3 overflow-x-auto transition-opacity', refreshing && 'opacity-60')}>
+        <div className={clsx('relative mt-3 overflow-x-auto transition-opacity', refreshing && 'opacity-60')}>
           <table className="w-full min-w-[860px] text-[12px]">
             <thead>
               <tr className="border-y border-line/70 bg-surface-1/60 text-[11px] text-fg-muted">

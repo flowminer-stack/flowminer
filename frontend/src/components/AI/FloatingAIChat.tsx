@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Sparkles,
@@ -21,6 +21,8 @@ import type {
 } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
 import { useUIStore } from '@/store';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { Markdown } from '@/components/common/Markdown';
 import type { LlmUnavailable } from '@/types';
 import AiUnavailableNotice from './AiUnavailableNotice';
@@ -118,6 +120,13 @@ export default function FloatingAIChat() {
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // The panel is a modal dialog: Escape closes it, Tab stays inside it and
+  // focus returns to the Ask AI button afterwards.
+  const closePanel = useCallback(() => setOpen(false), [setOpen]);
+  useEscapeKey(closePanel, open);
+  useDialogFocus(panelRef, open);
 
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
@@ -191,7 +200,13 @@ export default function FloatingAIChat() {
           onClick={() => setOpen(false)}
           aria-hidden="true"
         />
-        <div className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl">
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ask AI"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+        >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <div className="flex items-center gap-2">
               <Sparkles size={14} className="text-accent" />
@@ -201,9 +216,9 @@ export default function FloatingAIChat() {
               type="button"
               onClick={() => setOpen(false)}
               className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-              aria-label="Close"
+              aria-label="Close Ask AI"
             >
-              <X size={14} />
+              <X size={14} aria-hidden />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto px-4 py-4">
@@ -372,7 +387,13 @@ export default function FloatingAIChat() {
         onClick={() => setOpen(false)}
         aria-hidden="true"
       />
-      <div className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl">
+      <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ask AI"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+        >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <div className="flex items-center gap-2">
@@ -386,9 +407,9 @@ export default function FloatingAIChat() {
                 type="button"
                 onClick={() => setOpen(false)}
                 className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-                aria-label="Close"
+                aria-label="Close Ask AI"
               >
-                <X size={14} />
+                <X size={14} aria-hidden />
               </button>
             </div>
 
@@ -556,7 +577,9 @@ export default function FloatingAIChat() {
                     }
                   }}
                   placeholder="Ask anything about this log…"
+                  aria-label="Question about this log"
                   disabled={loading}
+                  data-autofocus
                   autoFocus
                   className="flex-1 rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg outline-none placeholder:text-fg-ghost focus:border-accent disabled:opacity-50"
                 />

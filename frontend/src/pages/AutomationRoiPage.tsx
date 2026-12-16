@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams } from 'react-router-dom';
 import { Sparkles, Coins, Bot, ShieldCheck, Clock } from 'lucide-react';
 import FeatureGuide from '@/components/common/FeatureGuide';
@@ -373,7 +374,7 @@ export default function AutomationRoiPage() {
           {/* Bubble chart + ranked list */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="card p-4 lg:col-span-2">
-              <div className="h-[460px] w-full">
+              <ChartA11y className="h-[460px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ScatterChart margin={{ top: 16, right: 24, bottom: 36, left: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--c-line) / 0.5)" />
@@ -438,7 +439,7 @@ export default function AutomationRoiPage() {
                     </Scatter>
                   </ScatterChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartA11y>
               <p className="mt-1 pl-2 text-center text-[10px] text-fg-faint">
                 {measuredLog
                   ? 'X: measured work time per run (log scale)'

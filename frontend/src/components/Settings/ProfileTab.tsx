@@ -115,7 +115,7 @@ export default function ProfileTab() {
 
         <div className="mt-8 space-y-5">
           <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
+            <label htmlFor="profile-full-name" className="block text-[12px] font-medium text-fg-muted">
               Full name
             </label>
             <div className="relative mt-1.5">
@@ -124,6 +124,7 @@ export default function ProfileTab() {
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
               />
               <input
+                id="profile-full-name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
@@ -133,7 +134,7 @@ export default function ProfileTab() {
           </div>
 
           <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
+            <label htmlFor="profile-email" className="block text-[12px] font-medium text-fg-muted">
               Email address
             </label>
             <div className="relative mt-1.5">
@@ -142,6 +143,7 @@ export default function ProfileTab() {
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
               />
               <input
+                id="profile-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

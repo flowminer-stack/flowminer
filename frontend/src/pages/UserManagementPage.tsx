@@ -355,10 +355,10 @@ export default function UserManagementPage() {
 
                   <td className="px-4 py-3">
                     <select
+                      aria-label={`Role for ${user.email}`}
                       value={user.role}
                       onChange={(e) => handleRoleChange(user, e.target.value)}
                       disabled={busy || isCurrentUser}
-                      aria-label={`Role of ${user.full_name}`}
                       title={ROLE_HELP[user.role as Role]}
                       className={clsx(
                         'rounded px-2 py-1 text-[11px] font-semibold outline-none transition-colors',
