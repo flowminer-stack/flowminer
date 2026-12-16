@@ -73,15 +73,44 @@ def allowed_networks() -> tuple:
     return _parse_networks(os.environ.get(ALLOWED_NETWORKS_ENV, ""))
 
 
+_ALLOWLIST_HINT = (
+    f". To allow it, an admin can add the address or its network to {ALLOWED_NETWORKS_ENV}."
+)
+
+
+def _with_allowlist_hint(err: UnsafeUrlError) -> UnsafeUrlError:
+    """Name the setting that opens a private address (B10). Cloud metadata
+    and other always-blocked addresses get no hint: the setting can't open
+    them."""
+    import re
+
+    from app.services.infra.url_guard import _never_allowed
+
+    msg = str(err)
+    if "non-public" not in msg or ALLOWED_NETWORKS_ENV in msg:
+        return err
+    for token in re.findall(r"[0-9A-Fa-f:.]+", msg):
+        try:
+            ip = ipaddress.ip_address(token.strip(".:"))
+        except ValueError:
+            continue
+        if _never_allowed(ip):
+            return err
+    return UnsafeUrlError(msg + _ALLOWLIST_HINT)
+
+
 def check_url(url: str, *, at_create: bool = False) -> str:
     """Raise ``UnsafeUrlError`` unless ``url`` is an allowed http(s) target.
 
     ``at_create`` accepts a host name that does not resolve yet: the check
     runs again, without that allowance, before every request.
     """
-    return validate_public_url(
-        url, allow_networks=allowed_networks(), allow_unresolved=at_create
-    )
+    try:
+        return validate_public_url(
+            url, allow_networks=allowed_networks(), allow_unresolved=at_create
+        )
+    except UnsafeUrlError as e:
+        raise _with_allowlist_hint(e) from None
 
 
 def check_host(host: str, *, at_create: bool = False) -> list[str]:
@@ -96,9 +125,12 @@ def check_host(host: str, *, at_create: bool = False) -> list[str]:
     # DSN syntax in it could smuggle a second host past this check.
     if any(ch in host for ch in "/?#@ \t\r\n,;\\") or (":" in host and not _is_ipv6(host)):
         raise UnsafeUrlError(f"Invalid host: {host!r}")
-    return _check_host(
-        host, allow_networks=allowed_networks(), allow_unresolved=at_create
-    )
+    try:
+        return _check_host(
+            host, allow_networks=allowed_networks(), allow_unresolved=at_create
+        )
+    except UnsafeUrlError as e:
+        raise _with_allowlist_hint(e) from None
 
 
 async def acheck_url(url: str) -> str:

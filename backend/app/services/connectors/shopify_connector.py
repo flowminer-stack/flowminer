@@ -35,6 +35,7 @@ from typing import Optional
 import httpx
 import pandas as pd
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import (
     guarded_client,
@@ -279,6 +280,7 @@ class ShopifyConnector(BaseConnector):
             body = resp.json()
             page = body.get("orders", [])
             orders.extend(page)
+            await report_rows(len(orders))
 
             # Parse Link header for next cursor
             next_url = None

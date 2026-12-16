@@ -62,7 +62,9 @@ class PaginationConfig(_Base):
 class ApiEndpointConfig(_Base):
     url: str = Field(title="URL", description="Endpoint URL to fetch from")
     method: Literal["GET", "POST"] = Field(default="GET", title="HTTP method")
-    headers: dict[str, str] = Field(default_factory=dict, title="Headers")
+    headers: dict[str, str] | str = Field(
+        default_factory=dict, title="Headers", description="An object, or the same as a JSON string"
+    )
     body: Optional[dict] = Field(default=None, title="Request body (POST)")
     data_path: str = Field(default="", title="Records path", description="Dotted path to the records array, e.g. data.items")
     pagination: PaginationConfig = Field(default_factory=PaginationConfig, title="Pagination")
@@ -81,7 +83,13 @@ class DatabaseConfig(_Base):
     user: str = Field(default="", title="User")
     password: SecretStr = Field(default=SecretStr(""), title="Password")
     table: Optional[str] = Field(default=None, title="Table", description="Table to read (or use Query)")
-    query: Optional[str] = Field(default=None, title="Query", description="Single read-only SELECT/WITH statement")
+    query: Optional[str] = Field(
+        default=None,
+        title="Query",
+        description="One read-only SELECT or WITH statement. Write :since where the last "
+        "sync time goes, for example WHERE changed_at > :since. An incremental sync binds "
+        "the last sync time, a full sync binds 1970-01-01.",
+    )
     incremental_column: Optional[str] = Field(default=None, title="Incremental column")
     db_schema: Optional[str] = Field(default=None, alias="schema", title="Schema")
     driver: Optional[str] = Field(default=None, title="ODBC driver", description="SQL Server only")
@@ -141,7 +149,7 @@ class ServiceNowConfig(_Base):
     password: SecretStr = Field(title="Password")
     table: str = Field(default="incident", title="Table")
     query: Optional[str] = Field(default=None, title="Encoded query")
-    limit: int = Field(default=10000, title="Max records")
+    limit: int = Field(default=10000, title="Max records", description="max_records is accepted too")
 
 
 class SalesforceConfig(_Base):
@@ -150,8 +158,15 @@ class SalesforceConfig(_Base):
     client_id: Optional[str] = Field(default=None, title="OAuth client ID")
     client_secret: Optional[SecretStr] = Field(default=None, title="OAuth client secret")
     refresh_token: Optional[SecretStr] = Field(default=None, title="OAuth refresh token")
+    username: Optional[str] = Field(
+        default=None, title="Username", description="For the username and password sign-in, with client ID and secret"
+    )
+    password: Optional[SecretStr] = Field(default=None, title="Password")
+    security_token: Optional[SecretStr] = Field(default=None, title="Security token")
     soql_query: Optional[str] = Field(default=None, title="SOQL query")
-    object_type: Optional[str] = Field(default=None, title="Object type", description="e.g. Case, Opportunity")
+    object_type: Optional[str] = Field(
+        default="Opportunity", title="Object type", description="Opportunity, Case or Lead. sobject is accepted too."
+    )
 
 
 class OdooConfig(_Base):

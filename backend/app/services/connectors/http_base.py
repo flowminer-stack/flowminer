@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from app.services.connectors.progress import report_rows
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Optional
 
@@ -329,6 +330,7 @@ async def paginate(
         body = resp.json()
         records = extract(body) or []
         rows.extend(records)
+        await report_rows(len(rows))
         if len(rows) >= max_records:
             return rows[:max_records]
         if not records:

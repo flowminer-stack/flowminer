@@ -7,10 +7,13 @@ import asyncio
 import logging
 import os
 import re
+import socket
+import time
 import uuid
+from datetime import datetime, timezone
 
 import pandas as pd
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, literal_column, select, table as sa_table, text
 from sqlalchemy.engine import URL
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
@@ -57,6 +60,48 @@ CONNECT_FAILED_MESSAGE = (
     "Could not connect to the database. Check the host, port, database name "
     "and credentials, and that the server accepts connections from FlowMiner."
 )
+
+
+DEFAULT_PORTS = {"postgresql": 5432, "postgres": 5432, "mysql": 3306, "mariadb": 3306,
+                 "mssql": 1433, "sqlserver": 1433, "oracle": 1521}
+
+# A full sync of a query that filters on ``:since`` reads everything after
+# this date.
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def check_read_only_query(query: str) -> str:
+    """Return the query without a trailing ';'. Refuse anything but one
+    read-only SELECT or WITH statement."""
+    stripped = (query or "").strip().rstrip(";")
+    if ";" in stripped:
+        raise ValueError("connector query may not contain ';' — single statement only.")
+    first = stripped.lstrip().split(None, 1)[0].upper() if stripped else ""
+    if first not in {"SELECT", "WITH"}:
+        raise ValueError("connector query must start with SELECT or WITH.")
+    return stripped
+
+
+def _query_params(query: str, since) -> dict | None:
+    """Bind ``:since`` when the query uses it: the last sync time on an
+    incremental sync, 1970-01-01 on a full one."""
+    if re.search(r"(?<!:):since\b", query):
+        return {"since": since if since is not None else _EPOCH}
+    return None
+
+
+def _tcp_probe(ip: str, port: int, timeout: float) -> float:
+    """Open and close a TCP connection. Return the time it took in ms."""
+    start = time.monotonic()
+    with socket.create_connection((ip, port), timeout=timeout):
+        pass
+    return (time.monotonic() - start) * 1000
+
+
+def _table_ref(name: str):
+    _assert_safe_ident(name, "table name")
+    schema, _, tname = name.rpartition(".")
+    return sa_table(tname, schema=schema or None)
 
 
 class DatabaseConnectError(ConnectionError):
@@ -158,6 +203,45 @@ def open_connection(engine, log_label: str):
         raise DatabaseConnectError(CONNECT_FAILED_MESSAGE) from None
 
 
+def _row_estimates(conn, db_schema: str | None) -> dict:
+    """Row counts per table where the database keeps an estimate. Never a
+    full COUNT(*) on a real server: that can take minutes on a large table."""
+    name = conn.dialect.name
+    try:
+        if name == "postgresql":
+            rows = conn.execute(text(
+                "SELECT c.relname, c.reltuples FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relkind IN ('r', 'p') AND n.nspname = COALESCE(:s, current_schema())"
+            ), {"s": db_schema}).all()
+        elif name == "mysql":
+            rows = conn.execute(text(
+                "SELECT table_name, table_rows FROM information_schema.tables "
+                "WHERE table_schema = COALESCE(:s, DATABASE())"
+            ), {"s": db_schema}).all()
+        elif name == "mssql":
+            rows = conn.execute(text(
+                "SELECT t.name, SUM(p.rows) FROM sys.tables t "
+                "JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) "
+                "GROUP BY t.name"
+            )).all()
+        elif name == "sqlite":
+            rows = []
+            for (tname,) in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).all():
+                count = conn.execute(select(literal_column("count(*)")).select_from(sa_table(tname))).scalar()
+                rows.append((tname, count))
+        else:
+            return {}
+    except Exception as e:  # no permission on the catalog: no estimates
+        logger.info("Row estimates unavailable: %s", e)
+        return {}
+    out = {}
+    for tname, count in rows:
+        if count is not None and float(count) >= 0:
+            out[str(tname)] = int(float(count))
+    return out
+
+
 class DatabaseConnector(BaseConnector):
     """Connector for SQL database data sources (PostgreSQL, MySQL, SQL Server)."""
 
@@ -176,6 +260,86 @@ class DatabaseConnector(BaseConnector):
     )
 
     host_fields = ("host",)
+    object_field = "table"
+
+    def validate_config(self, config: dict, *, project_id=None, at_create: bool = False) -> dict:
+        config = super().validate_config(config, project_id=project_id, at_create=at_create)
+        if config.get("query"):
+            check_read_only_query(str(config["query"]))
+        return config
+
+    async def probe_reach(self, config: dict) -> str | None:
+        import ipaddress
+
+        ips = await acheck_host(str(config.get("host") or "localhost"))
+        if not ips or not ipaddress.ip_address(ips[0]).is_global:
+            # An allowlisted private address: a separate reach check would
+            # tell open ports from closed ones on the internal network, which
+            # the connect errors are careful not to do. Sign-in covers it.
+            return None
+        dialect = str(config.get("dialect", "postgresql")).lower()
+        try:
+            port = int(config.get("port") or DEFAULT_PORTS.get(dialect, 5432))
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid port: {config.get('port')!r}") from None
+        host = config.get("host") or "localhost"
+        try:
+            ms = await asyncio.to_thread(_tcp_probe, ips[0], port, 5.0)
+        except OSError as e:
+            logger.info("Database reach check failed: %s", e)
+            raise ConnectionError(f"Couldn't reach {host} on port {port}.") from None
+        return f"Reached {host} in {ms:.0f} ms."
+
+    async def discover(self, config: dict) -> list[dict]:
+        from app.services.connectors.column_roles import looks_like_event_log
+
+        engine = await checked_engine(config)
+        db_schema = config.get("schema") or None
+
+        def _run() -> list[dict]:
+            with open_connection(engine, "Database discovery") as conn:
+                inspector = inspect(conn)
+                estimates = _row_estimates(conn, db_schema)
+                out = []
+                for name in inspector.get_table_names(schema=db_schema):
+                    cols = [{"name": c["name"], "type": str(c["type"])}
+                            for c in inspector.get_columns(name, schema=db_schema)]
+                    out.append({
+                        "name": name,
+                        "columns": cols,
+                        "row_count": estimates.get(name),
+                        "looks_like_event_log": looks_like_event_log(cols),
+                    })
+            engine.dispose()
+            return out
+
+        return await asyncio.to_thread(_run)
+
+    async def preview(self, config: dict, *, table: str | None = None, query: str | None = None,
+                      limit: int = 20):
+        table = table or (None if query else config.get("table"))
+        query = query or (None if table else config.get("query"))
+        if not table and not query:
+            raise ValueError("Pick a table or write a query to preview.")
+        engine = await checked_engine(config)
+
+        def _run():
+            try:
+                if query:
+                    q = check_read_only_query(query)
+                    stmt = select(literal_column("*")).select_from(
+                        text(q).columns().subquery("fm_preview")
+                    ).limit(limit)
+                    params = _query_params(q, None) or {}
+                    with open_connection(engine, "Database preview") as conn:
+                        return pd.read_sql(stmt, conn, params=params or None)
+                stmt = select(literal_column("*")).select_from(_table_ref(table)).limit(limit)
+                with open_connection(engine, "Database preview") as conn:
+                    return pd.read_sql(stmt, conn)
+            finally:
+                engine.dispose()
+
+        return await asyncio.to_thread(_run)
 
     async def test_connection(self, config: dict) -> dict:
         """
@@ -278,25 +442,11 @@ class DatabaseConnector(BaseConnector):
             incremental_col = config.get("incremental_column")
 
             if query:
-                # User-supplied raw SQL. Restrict to a single read-only
+                # User-supplied raw SQL. Restricted to a single read-only
                 # SELECT/WITH statement so a connector operator cannot
                 # escalate into arbitrary DDL/DML on the upstream DB.
-                # Multi-statement queries are refused outright.
-                stripped = query.strip().rstrip(";")
-                if ";" in stripped:
-                    raise ValueError(
-                        "connector query may not contain ';' — single "
-                        "statement only."
-                    )
-                first = stripped.lstrip().split(None, 1)[0].upper() if stripped else ""
-                if first not in {"SELECT", "WITH"}:
-                    raise ValueError(
-                        "connector query must start with SELECT or WITH."
-                    )
-                params: dict = {}
-                if incremental_col and since is not None:
-                    params["since"] = since
-                df = pd.read_sql(text(stripped), engine, params=params or None)
+                stripped = check_read_only_query(query)
+                df = pd.read_sql(text(stripped), engine, params=_query_params(stripped, since))
             elif table:
                 # Validate the table name as a plain identifier — the
                 # old code f-stringed an arbitrary value inside double

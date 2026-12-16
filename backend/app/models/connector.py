@@ -1,7 +1,7 @@
 import enum
 import uuid
 
-from sqlalchemy import Column, DateTime, Enum as SQLEnum, ForeignKey, String, Text
+from sqlalchemy import Column, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.sql import func
 
@@ -60,5 +60,59 @@ class Connector(Base):
     # Written after each successful sync; used (with an optional overlap window)
     # to compute the next `since`. See services/connectors/incremental.py.
     sync_state = Column(JSON, nullable=True)
+    # The one event log this connector keeps up to date. Every sync refreshes
+    # it in place, so its id (and the dashboards and links built on it) stays
+    # the same. Set on the first successful sync.
+    event_log_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("event_logs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class SyncRunStatus(str, enum.Enum):
+    queued = "queued"
+    running = "running"
+    succeeded = "succeeded"
+    failed = "failed"
+
+
+class ConnectorSyncRun(Base):
+    """One manual or scheduled sync of a connector.
+
+    The API creates the row, a worker (or the request itself when no worker
+    is available) runs it, and the UI polls it for ``stage`` and
+    ``rows_fetched``. Status and stage are plain strings so a new stage needs
+    no database migration.
+    """
+
+    __tablename__ = "connector_sync_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    connector_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("connectors.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status = Column(String(16), nullable=False, default=SyncRunStatus.queued.value)
+    # connecting | fetching | building_log | computing_stats | done
+    stage = Column(String(32), nullable=True)
+    rows_fetched = Column(Integer, nullable=False, default=0)
+    # manual | scheduled
+    trigger = Column(String(16), nullable=False, default="manual")
+    message = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    event_log_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("event_logs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_connector_sync_runs_connector_created", "connector_id", "created_at"),
+    )

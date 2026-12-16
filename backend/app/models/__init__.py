@@ -6,7 +6,13 @@ from app.models.project import Project
 from app.models.event_log import EventLog, EventLogStatus, SourceType, LogType
 from app.models.dashboard import Dashboard
 from app.models.alert import Alert, AlertCondition, NotificationChannel
-from app.models.connector import Connector, ConnectorType, ConnectorStatus
+from app.models.connector import (
+    Connector,
+    ConnectorStatus,
+    ConnectorSyncRun,
+    ConnectorType,
+    SyncRunStatus,
+)
 from app.models.annotation import Annotation
 from app.models.process_template import ProcessTemplate
 from app.models.scheduled_report import ScheduledReport, ReportFrequency, ReportFormat
@@ -49,6 +55,8 @@ __all__ = [
     "Connector",
     "ConnectorType",
     "ConnectorStatus",
+    "ConnectorSyncRun",
+    "SyncRunStatus",
     "Annotation",
     "ProcessTemplate",
     "ScheduledReport",

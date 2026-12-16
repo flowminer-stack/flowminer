@@ -33,6 +33,12 @@ OVERRIDES: dict[str, dict] = {
     "POST /api/v1/connectors": {"json": {"connector_type": "api_endpoint",
                                          "config": {"url": "https://events.sweep.example.com/x"}}},
     "PUT /api/v1/connectors/{connector_id}": {"json": {"name": "renamed"}},
+    # The setup flow on an unsaved config. connector_id (filled from the id
+    # map) makes the route load that saved connector's secrets, so the
+    # outsider pairing their own project with it must be refused.
+    "POST /api/v1/connectors/test-config": {"json": {"connector_type": "api_endpoint", "config": {}}},
+    "POST /api/v1/connectors/discover": {"json": {"connector_type": "api_endpoint", "config": {}}},
+    "POST /api/v1/connectors/preview": {"json": {"connector_type": "api_endpoint", "config": {}}},
     "PATCH /api/v1/annotations/{annotation_id}/assign": {},
     "POST /api/v1/ocel/upload": {"files_ocel": True},
     "POST /api/v1/ocel/convert/{event_log_id}": {"json": {"object_type_columns": ["region"]}},

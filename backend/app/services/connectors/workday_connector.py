@@ -41,6 +41,7 @@ class WorkdayConnector(BaseConnector):
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("base_url",)
+    object_field = "endpoint"
 
     def _auth(self, config: dict) -> OAuthClientCredentials:
         base = config["base_url"].rstrip("/")
