@@ -256,6 +256,7 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
               disabled={cursor === 0 && !isPlaying}
               className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-tint hover:text-fg disabled:opacity-30"
               title="Reset"
+              aria-label="Reset"
             >
               <SkipBack size={13} />
             </button>
@@ -263,27 +264,27 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
               onClick={handlePlayPause}
               className={clsx(
                 'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
-                isPlaying
-                  ? 'bg-accent text-white hover:bg-accent/90'
-                  : 'bg-tint text-fg hover:bg-tint/80',
+                'bg-ink text-ink-fg hover:bg-ink/85',
               )}
               title={isPlaying ? 'Pause' : 'Play'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isPlaying ? <Pause size={13} /> : <Play size={13} />}
             </button>
           </div>
 
           {/* Speed */}
-          <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface-1 p-0.5">
+          <div role="group" aria-label="Speed" className="flex items-center gap-0.5 rounded-[7px] bg-surface-4 p-0.5">
             {SPEEDS.map((s) => (
               <button
                 key={s}
                 onClick={() => setSpeed(s)}
+                aria-pressed={speed === s}
                 className={clsx(
-                  'rounded px-2 py-0.5 text-[10px] font-semibold transition-colors',
+                  'rounded-[5px] px-2 py-0.5 font-mono text-[11px] transition-colors',
                   speed === s
-                    ? 'bg-accent text-white'
-                    : 'text-fg-muted hover:bg-tint hover:text-fg',
+                    ? 'bg-surface-2 font-medium text-fg shadow-card'
+                    : 'text-fg-secondary hover:text-fg',
                 )}
               >
                 {s}x
@@ -298,12 +299,13 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
             max={Math.max(0, events.length - 1)}
             value={cursor}
             onChange={handleScrub}
-            className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-tint accent-accent [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-accent"
+            aria-label="Position in the replay"
+            className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-tint accent-fg [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink"
           />
 
           {/* Timestamp */}
           {currentEvent && (
-            <div className="flex shrink-0 items-center gap-1.5 text-[10px] text-fg-muted">
+            <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-muted">
               <Calendar size={10} />
               <span className="font-mono">{formatTs(currentEvent.timestamp)}</span>
             </div>
@@ -311,13 +313,13 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
 
           {/* Current activity */}
           {currentEvent && (
-            <div className="shrink-0 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
+            <div className="shrink-0 rounded-[5px] bg-tint px-2 py-0.5 text-[11px] font-medium text-fg-secondary">
               {currentEvent.activity}
             </div>
           )}
 
           {/* Event counter */}
-          <div className="flex shrink-0 items-center gap-1 text-[10px] text-fg-muted">
+          <div className="flex shrink-0 items-center gap-1 text-[11px] text-fg-muted">
             <Gauge size={11} />
             <span className="tabular-nums">
               <span className="font-semibold text-fg-secondary">
@@ -336,16 +338,16 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
             )}
           </div>
 
-          {/* The full-screen Animation Theater is the richer version of this
+          {/* The full replay page is the richer version of this
               inline replay (windowed heatmap, finer scrubbing) — cross-linked
               so the two replay surfaces explain each other. */}
           <Link
             to={`/animation/${eventLogId}`}
-            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-            title="Open the full-screen Animation Theater"
+            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
+            title="Open the full replay page"
           >
-            <Maximize2 size={11} />
-            Theater
+            <Maximize2 size={11} aria-hidden />
+            Full replay
           </Link>
         </>
       )}
