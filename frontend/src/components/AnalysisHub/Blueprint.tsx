@@ -133,6 +133,13 @@ function evidenceHref(item: { evidence: BlueprintItem['evidence'] }): string {
   return q ? `${item.evidence.route}?${q}` : item.evidence.route;
 }
 
+/** The log name without its file extension ("sepsis.csv.gz" gives "sepsis"),
+ * made safe for a file name. */
+function fileStem(logName: string): string {
+  const stem = logName.replace(/(\.(csv|tsv|txt|xes|xlsx?|json|jsonocel|xmlocel|sqlite|parquet))+(\.(gz|zip))?$/i, '');
+  return (stem || logName).replace(/[^A-Za-z0-9._-]+/g, '_');
+}
+
 function downloadCsv(data: BlueprintResponse, logName: string) {
   const cur = data.rates.currency ?? '';
   const header = [
@@ -162,7 +169,7 @@ function downloadCsv(data: BlueprintResponse, logName: string) {
     `# Log span ${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} days. ${data.span.note}`,
     `# Factors: ${data.factors.map((f) => `${f.label} ${Math.round(f.value * 100)}% (${f.source})`).join('; ')}`,
   ].map((l) => csvCell(l));
-  triggerDownload([...meta, header.join(','), ...rows].join('\n'), `blueprint_${logName.replace(/[^A-Za-z0-9._-]+/g, '_')}.csv`, 'text/csv;charset=utf-8');
+  triggerDownload([...meta, header.join(','), ...rows].join('\n'), `blueprint_${fileStem(logName)}.csv`, 'text/csv;charset=utf-8');
 }
 
 export default function Blueprint({ eventLogId }: Props) {

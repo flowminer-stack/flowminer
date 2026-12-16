@@ -17,6 +17,7 @@ cost column, and never fills one in.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 from xml.sax.saxutils import escape as xml_escape
@@ -109,6 +110,16 @@ async def _blueprint(
 
 def _factor_query(name: str, label: str):
     return Query(None, ge=0, le=1, description=f"{label}, 0 to 1. Default {bp.DEFAULT_FACTORS[name]}.")
+
+
+_LOG_EXTENSIONS = re.compile(
+    r"(\.(csv|tsv|txt|xes|xlsx?|json|jsonocel|xmlocel|sqlite|parquet))+(\.(gz|zip))?$", re.I,
+)
+
+
+def _file_stem(name: str) -> str:
+    """The log name without its file extension: "sepsis.csv" gives "sepsis"."""
+    return _LOG_EXTENSIONS.sub("", name) or name
 
 
 @router.get("/blueprint/{event_log_id}")
@@ -331,7 +342,7 @@ async def get_blueprint_pdf(
     )
     await _run_in_thread(doc.build, story)
     buf.seek(0)
-    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in (event_log.name or "log"))[:60]
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in _file_stem(event_log.name or "log"))[:60]
     return StreamingResponse(
         buf,
         media_type="application/pdf",

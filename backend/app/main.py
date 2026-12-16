@@ -148,7 +148,7 @@ app.add_middleware(
         "x-request-id",
         "x-requested-with",
     ],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "Content-Disposition"],
     max_age=600,
 )
 

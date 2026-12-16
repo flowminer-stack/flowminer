@@ -375,3 +375,5 @@ async def test_endpoint_pdf(client, db_session, make_user, tmp_path):
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/pdf"
     assert r.content.startswith(b"%PDF")
+    # Named after the log, without its file extension.
+    assert r.headers["content-disposition"] == 'attachment; filename="blueprint_blueprint.pdf"'
