@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_PASS: str = ""
     SMTP_FROM: str = "alerts@flowminer.io"
+    # Alert and action-rule emails go only to people with an account on this
+    # instance, plus any address in these comma-separated domains
+    # (e.g. "example.com,partner.example.org"). Stops the instance from
+    # mailing arbitrary addresses (X-045).
+    ALERT_EMAIL_ALLOWED_DOMAINS: str = ""
 
     # Observability
     SENTRY_DSN: str = ""

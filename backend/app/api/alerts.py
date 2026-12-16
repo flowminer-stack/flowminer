@@ -66,6 +66,44 @@ def _check_channel_ready(alert) -> tuple[bool, str | None]:
     return False, f"Unknown notification channel: {channel}."
 
 
+async def _check_recipients(recipients: list[str] | None, db: AsyncSession) -> list[str]:
+    """Return the normalised recipient list, or refuse addresses that are
+    neither users of this instance nor in ALERT_EMAIL_ALLOWED_DOMAINS (X-045).
+
+    The notifier checks again before each send, so alerts saved before this
+    check existed can't mail arbitrary addresses either.
+    """
+    from sqlalchemy import func
+
+    from app.services.infra.notifier import normalise_email, refused_recipients
+
+    recipients = [r for r in (recipients or []) if isinstance(r, str) and r.strip()]
+    if len(recipients) > 50:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An alert can email at most 50 people.",
+        )
+    wanted = {a for a in (normalise_email(r) for r in recipients) if a}
+    known: set[str] = set()
+    if wanted:
+        rows = await db.execute(
+            select(func.lower(User.email)).where(
+                func.lower(User.email).in_(wanted), User.is_active.is_(True)
+            )
+        )
+        known = set(rows.scalars().all())
+    refused = refused_recipients(recipients, known)
+    if refused:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Alerts can only email people who have an account here, or addresses "
+                "in a domain your admin has allowed. Not allowed: " + ", ".join(refused[:10])
+            ),
+        )
+    return [normalise_email(r) for r in recipients]
+
+
 async def _check_webhook_url(url: str | None) -> None:
     """Refuse a webhook URL that points at a private or internal address.
 
@@ -149,6 +187,7 @@ async def create_alert(
         )
 
     await _check_webhook_url(body.webhook_url)
+    recipients = await _check_recipients(body.email_recipients, db)
 
     alert = Alert(
         project_id=body.project_id,
@@ -159,7 +198,7 @@ async def create_alert(
         threshold=body.threshold,
         notification_channel=channel_enum,
         webhook_url=body.webhook_url,
-        email_recipients=body.email_recipients or [],
+        email_recipients=recipients,
         created_by=current_user.id,
     )
     db.add(alert)
@@ -229,7 +268,7 @@ async def update_alert(
         await _check_webhook_url(body.webhook_url)
         alert.webhook_url = body.webhook_url
     if body.email_recipients is not None:
-        alert.email_recipients = body.email_recipients
+        alert.email_recipients = await _check_recipients(body.email_recipients, db)
 
     await db.commit()
     await db.refresh(alert)

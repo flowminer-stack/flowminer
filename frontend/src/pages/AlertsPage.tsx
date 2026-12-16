@@ -23,6 +23,7 @@ import PageHeader from '@/components/common/PageHeader';
 import AlertConfig from '@/components/Alerts/AlertConfig';
 import { useUIStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { apiErrorMessage } from '@/utils/apiError';
 
 const channelIcons: Record<string, typeof Mail> = {
   email: Mail,
@@ -139,8 +140,12 @@ export default function AlertsPage() {
         title: 'Alert created',
         message: `Alert "${data.name}" has been created successfully.`,
       });
-    } catch {
-      addNotification({ type: 'error', title: 'Failed to create alert' });
+    } catch (err) {
+      addNotification({
+        type: 'error',
+        title: 'Failed to create alert',
+        message: apiErrorMessage(err, 'The alert was not saved.'),
+      });
     }
   };
 

@@ -12,6 +12,74 @@ from app.services.infra.url_guard import UnsafeUrlError, public_client, validate
 logger = logging.getLogger(__name__)
 
 
+# ─── Who alert emails may go to (X-045) ──────────────────────────────────────
+#
+# Alert and action-rule emails carry a subject and body the alert's author
+# chose. Sent to any address, that makes the instance a spam relay. They go
+# only to people with an active account on this instance, and to addresses
+# in the domains listed in ALERT_EMAIL_ALLOWED_DOMAINS. The alert routes
+# check when an alert is saved; ``_send_email`` checks again before sending,
+# which covers alerts saved earlier and action-rule emails.
+
+_MAX_RECIPIENTS = 50
+
+
+def normalise_email(address) -> str | None:
+    """The lower-cased address, or None when it isn't one plain address."""
+    if not isinstance(address, str):
+        return None
+    addr = address.strip().lower()
+    if not addr or len(addr) > 254 or addr.count("@") != 1:
+        return None
+    if any(ch.isspace() or ch in ',;<>()"\\' for ch in addr) or not addr.isprintable():
+        return None
+    local, domain = addr.split("@")
+    if not local or not domain or domain.startswith(".") or domain.endswith("."):
+        return None
+    return addr
+
+
+def allowed_email_domains() -> set[str]:
+    from app.config import settings
+
+    raw = getattr(settings, "ALERT_EMAIL_ALLOWED_DOMAINS", "") or ""
+    return {d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip()}
+
+
+def refused_recipients(addresses, user_emails) -> list[str]:
+    """The addresses that are neither instance users nor in an allowed
+    domain. ``user_emails`` holds the lower-cased emails of active users."""
+    domains = allowed_email_domains()
+    known = {e.lower() for e in user_emails}
+    refused = []
+    for raw in addresses or []:
+        addr = normalise_email(raw)
+        if addr is None:
+            refused.append(str(raw))
+        elif addr not in known and addr.split("@", 1)[1] not in domains:
+            refused.append(addr)
+    return refused
+
+
+def _instance_user_emails_sync(addresses) -> set[str]:
+    """Lower-cased emails of active users among ``addresses``."""
+    from sqlalchemy import func, select
+
+    from app.database import SessionLocal
+    from app.models import User
+
+    wanted = {a for a in (normalise_email(x) for x in addresses or []) if a}
+    if not wanted:
+        return set()
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(func.lower(User.email)).where(
+                func.lower(User.email).in_(wanted), User.is_active.is_(True)
+            )
+        ).scalars().all()
+    return set(rows)
+
+
 def _safe_webhook_url(url: str | None, alert_id) -> str | None:
     """Run a user-supplied webhook URL through the SSRF guard. Returns
     the validated URL on success, ``None`` on failure (the caller logs
@@ -95,9 +163,25 @@ class Notifier:
             )
             return
 
-        recipients = alert.email_recipients or []
+        recipients = list(alert.email_recipients or [])[:_MAX_RECIPIENTS]
         if not recipients:
             logger.warning("Alert %s has no email recipients configured", alert.id)
+            return
+        try:
+            refused = set(refused_recipients(recipients, _instance_user_emails_sync(recipients)))
+        except Exception as exc:
+            logger.error("Alert %s: could not check email recipients, not sending: %s", alert.id, exc)
+            return
+        if refused:
+            logger.warning(
+                "Alert %s: not emailing %d address(es) outside this instance's users "
+                "and ALERT_EMAIL_ALLOWED_DOMAINS", alert.id, len(refused),
+            )
+        recipients = [
+            addr for addr in (normalise_email(r) for r in recipients)
+            if addr and addr not in refused
+        ]
+        if not recipients:
             return
 
         status_label = "TRIGGERED" if result["triggered"] else "OK"
