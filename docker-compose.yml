@@ -263,8 +263,13 @@ services:
     logging: *logging
     <<: *hardening
     # Same as db: the entrypoint chowns /data, then drops to the redis user.
+    # DAC_OVERRIDE and FOWNER let it walk an existing volume, whose
+    # appendonlydir is 0700 and owned by redis. Without them Redis never
+    # starts on an upgraded install (a fresh volume has no such directory).
     cap_add:
       - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
       - SETGID
       - SETUID
     command:
