@@ -5,6 +5,7 @@ import type { SNAResponse } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import { EmptyState, SegmentedControl } from '@/components/ui';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
 
 interface Props { eventLogId: string; }
@@ -67,9 +68,9 @@ export default function SNAView({ eventLogId }: Props) {
         How resources interact with each other. Handover shows work passing between people. Working together shows
         who shares cases.
       </Note>
-      <div>
-        <SegmentedControl label="Network type" showLabel variant="muted" value={snaType} onChange={setSnaType} options={SNA_TYPES} />
-      </div>
+      <AnalysisHeaderActions>
+        <SegmentedControl label="Network type" variant="muted" value={snaType} onChange={setSnaType} options={SNA_TYPES} />
+      </AnalysisHeaderActions>
 
       {loading ? (
         <RequestProgress label="Building the network" elapsedSec={0} />
