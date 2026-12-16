@@ -206,7 +206,6 @@ async def test_stochastic_conformance_perfect_match(audit):
     assert body["log_variants_count"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="A-113: stochastic 'EMD' ranks variants alphabetically, so renaming an activity changes the score")
 @pytest.mark.asyncio
 async def test_stochastic_emd_does_not_depend_on_activity_names(audit):
     # Same structure twice: half the cases follow the model, a quarter skip

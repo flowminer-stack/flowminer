@@ -331,7 +331,7 @@ export default function StochasticConformancePanel({
             matches the model — a 0.1% deviation is distinguished from a 30%
             deviation.{' '}
             <HintTooltip
-              text="Earth Mover's Distance (Wasserstein distance) between the empirical log distribution and the model's sampled stochastic language. Ref: Polyvyanyy et al., Information Systems 2021."
+              text="Earth Mover's Distance between the log's variant distribution and 1,000 traces sampled from the model. Moving probability from one trace to another costs their edit distance over activities, divided by the longer trace's length. 0 means the same distribution, 1 means nothing in common. Ref: Leemans, Syring and van der Aalst, BPM Forum 2019."
             >
               <span className="inline-flex cursor-help items-center gap-0.5 text-fg-faint">
                 <Info size={11} /> Reference

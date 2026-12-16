@@ -342,3 +342,45 @@ async def test_heuristic_statistics_describe_the_filtered_graph(audit):
     assert stats["total_activities"] == len(body["nodes"])
     assert set(stats["start_activities"]) <= labels and set(stats["end_activities"]) <= labels
     assert discovered_dfg(body)  # node ids still resolve to labels
+
+
+# ─── Stochastic conformance (A-113) ──────────────────────────────────────────
+
+
+def _lev(a, b) -> int:
+    d = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, d[0] = d[0], i
+        for j, y in enumerate(b, 1):
+            cur = d[j]
+            d[j] = min(d[j] + 1, d[j - 1] + 1, prev + (x != y))
+            prev = cur
+    return d[len(b)]
+
+
+def test_vectorised_levenshtein_matches_the_textbook_recurrence():
+    from app.services.mining.stochastic_emd import _normalized_levenshtein
+
+    rng = random.Random(11)
+    for _ in range(200):
+        a = [rng.randint(0, 3) for _ in range(rng.randint(0, 8))]
+        others = [[rng.randint(0, 3) for _ in range(rng.randint(0, 8))] for _ in range(4)]
+        expected = [_lev(a, b) / max(len(a), len(b)) if max(len(a), len(b)) else 0.0 for b in others]
+        assert list(_normalized_levenshtein(a, others)) == pytest.approx(expected)
+
+
+def test_variant_emd_on_planted_distributions():
+    from app.services.mining.stochastic_emd import variant_emd
+
+    abc = ("A", "B", "C")
+    assert variant_emd({abc: 1.0}, {abc: 1.0}) == pytest.approx(0.0)
+    # Half the log skips B (distance 1/3), the model only allows ABC.
+    assert variant_emd({abc: 0.5, ("A", "C"): 0.5}, {abc: 1.0}) == pytest.approx(0.5 / 3)
+    # Moving to a trace with nothing in common costs the full distance.
+    assert variant_emd({("X", "Y"): 1.0}, {abc: 1.0}) == pytest.approx(1.0)
+    # Renaming activities consistently on both sides changes nothing.
+    log = {abc: 0.4, ("A", "C"): 0.3, ("A", "D", "C"): 0.3}
+    model = {abc: 0.7, ("A", "D", "B", "C"): 0.3}
+    rename = {"A": "zz", "B": "0", "C": "m", "D": "a"}
+    renamed = lambda dist: {tuple(rename[x] for x in v): p for v, p in dist.items()}  # noqa: E731
+    assert variant_emd(renamed(log), renamed(model)) == pytest.approx(variant_emd(log, model))

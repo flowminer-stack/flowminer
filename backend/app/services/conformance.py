@@ -977,60 +977,19 @@ class ConformanceService:
         }
 
         # ------------------------------------------------------------------
-        # Step 4 — Compute EMD between log and model distributions.
-        #
-        # We use scipy.stats.wasserstein_distance on a 1-D rank encoding of
-        # trace variants. The rank encoding is an approximation because it
-        # collapses the metric space of trace sequences to a total order,
-        # losing edit-distance geometry (see NOTE below) — but it is the
-        # documented approximation for this metric and is exact for logs with
-        # a single dominant variant.
-        #
-        # The previous pm4py earth_mover path was removed: it materialised
-        # each variant into (frequency * 10 000) pm4py EventLog/Trace/Event
-        # objects before calling emd_algo.apply — up to ~10M Python objects
-        # per call — and the pm4py EMD module is deprecated and unavailable on
-        # the pinned pm4py build, so that branch was already dead code that
-        # never ran. The scipy path below produced the actual result.
+        # Step 4 — EMD between the log and model distributions, with the
+        # normalised Levenshtein distance between traces as ground cost
+        # (app.services.mining.stochastic_emd). It used to be a 1-D
+        # Wasserstein distance over alphabetically ranked variants, so
+        # renaming an activity changed the score.
         # ------------------------------------------------------------------
+        from app.services.mining.stochastic_emd import variant_emd
 
-        # Union support: all variants seen in log or model.
         all_variants = list(set(log_dist.keys()) | set(model_dist.keys()))
-
-        emd_distance = 1.0  # pessimistic default
-
-        # Approximate EMD via scipy Wasserstein distance on a rank-encoded
-        # 1-D representation of trace variants.
-        # NOTE: This is an APPROXIMATION — the rank encoding assigns each
-        # distinct variant an integer index (sorted deterministically), so
-        # the "distance" between variants is their rank difference rather
-        # than their actual edit distance.  For logs with many similar
-        # variants this will underestimate transport cost; for logs with
-        # a single dominant variant it is exact.  A full trace-edit-distance
-        # weighted EMD would require O(|V|²) alignment calls, which is
-        # impractical at the log sizes this endpoint serves.
         try:
-            from scipy.stats import wasserstein_distance as _wdist
-
-            # Stable sort so ranks are deterministic across runs.
-            sorted_variants = sorted(all_variants)
-            rank_map = {v: i for i, v in enumerate(sorted_variants)}
-
-            log_values = [rank_map[v] for v in sorted_variants]
-            log_weights = [log_dist.get(v, 0.0) for v in sorted_variants]
-            model_weights = [model_dist.get(v, 0.0) for v in sorted_variants]
-
-            # Wasserstein distance on rank indices; normalise by max rank
-            # so the result is in [0, 1].
-            max_rank = max(len(sorted_variants) - 1, 1)
-            raw_w = _wdist(log_values, log_values, log_weights, model_weights)
-            emd_distance = float(max(0.0, min(1.0, raw_w / max_rank)))
-        except Exception as _scipy_err:
-            logger.warning(
-                "scipy Wasserstein fallback also failed (%s); "
-                "returning worst-case EMD=1.0",
-                _scipy_err,
-            )
+            emd_distance = variant_emd(log_dist, model_dist)
+        except Exception as _emd_err:
+            logger.warning("Stochastic EMD failed (%s); returning worst-case EMD=1.0", _emd_err)
             emd_distance = 1.0
 
         stochastic_fitness = 1.0 - emd_distance
