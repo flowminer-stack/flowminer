@@ -1,14 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import {
-  Target,
-  AlertCircle,
-  TrendingDown,
-  Sparkles,
-  Clock,
-  Gauge,
-} from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
+import { Target, TrendingDown, Sparkles } from 'lucide-react';
+import { Card, CardBody, CardHeader, EmptyState, Page, PageHeader, Pill, SegmentedControl, StatCard } from '@/components/ui';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import DataQualityBanner from '@/components/DataQuality/DataQualityBanner';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import { Markdown } from '@/components/common/Markdown';
@@ -20,10 +14,9 @@ import {
 } from '@/api/client';
 import type { InsightsResponse, CaseListResponse, LlmUnavailable } from '@/types';
 
-// Appian Process HQ-style "mission control" — a top-level command
-// view that ranks the open process problems by severity and puts the
-// user one click away from acting on them. No new backend: it composes
-// existing insights + automation-candidates into a single priority feed.
+// Mission control ranks the open problems in one log by severity. It has no
+// backend of its own. It merges the insights and the top automation
+// candidate into one list.
 
 function fmtMoney(v: number): string {
   if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
@@ -65,6 +58,7 @@ export default function MissionControlPage() {
   const [topCost, setTopCost] = useState<number>(0);
   const [sla, setSla] = useState<SlaSummary | null>(null);
   const [slaDays, setSlaDays] = useState(7);
+  const logName = useActiveContextStore((s) => (s.log && s.log.id === eventLogId ? s.log.name : null));
 
   useEffect(() => {
     if (!eventLogId) return;
@@ -206,166 +200,144 @@ export default function MissionControlPage() {
 
   const critical = items.filter((i) => i.severity === 'critical').length;
   const warnings = items.filter((i) => i.severity === 'warning').length;
+  const breadcrumb = [
+    { label: logName ?? 'Event log', to: `/process/${eventLogId}`, mono: true },
+    { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
+  ];
 
   return (
-    <div>
+    <Page width="narrow">
       <PageHeader
+        level="sub"
+        breadcrumb={breadcrumb}
         title="Mission control"
-        icon={Target}
-        description="Priority feed of the biggest process problems you can act on right now"
-        backTo={-1}
+        subtitle="The biggest problems in this log, worst first."
       />
 
       {eventLogId && <DataQualityBanner eventLogId={eventLogId} />}
 
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <KPI label="Critical" value={critical.toString()} tone="danger" />
-        <KPI label="Warnings" value={warnings.toString()} tone="warning" />
-        <KPI label="Total items" value={items.length.toString()} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+        <StatCard label="Critical" value={critical} emphasis={critical > 0} footnote="Fix these first." />
+        <StatCard label="Warnings" value={warnings} footnote="Worth a look this week." />
+        <StatCard label="All findings" value={items.length} footnote="Insights plus the top automation candidate." />
         {topCost > 0 && (
-          <KPI label="Top automation estimate ($50/h)" value={fmtMoney(topCost)} tone="accent" />
+          <StatCard label="Top automation saving" value={fmtMoney(topCost)} footnote="Priced at the hourly rate on the Automation ROI page." />
         )}
       </div>
 
-      <div className="mt-6 rounded-lg border border-accent/30 bg-accent/5 p-4">
-        <div className="mb-1 flex items-center gap-2">
-          <Sparkles size={14} className="text-accent" />
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-            Executive briefing
-          </span>
-        </div>
-        {briefing.state === 'loading' && (
-          <p className="flex items-center gap-1.5 text-[12px] text-fg-muted">
-            <span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line border-t-accent" />
-            Writing the briefing…
-          </p>
-        )}
-        {briefing.state === 'ready' && (
-          <div className="text-[12px] leading-relaxed text-fg-secondary">
-            <Markdown text={briefing.markdown} variant="compact" />
-          </div>
-        )}
-        {briefing.state === 'unavailable' && <AiUnavailableNotice info={briefing.info} />}
-      </div>
-
-      {/* SLA burn-down (ABBYY Timeline parity) */}
-      {sla && (
-        <div className="mt-6 rounded-lg border border-line bg-surface-1 p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Gauge size={14} className="text-accent" />
-              <h3 className="text-[14px] font-semibold text-fg">SLA burn-down</h3>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[12px] text-fg-muted">Threshold</span>
-              <div className="segment-group">
-                {[7, 14, 30].map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setSlaDays(d)}
-                    className={`segment-btn ${slaDays === d ? 'segment-btn-active' : ''}`}
-                  >
-                    {d}d
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="flex-1">
-              <div className="flex h-3 overflow-hidden rounded-full bg-surface-2">
-                <div
-                  className="bg-success"
-                  style={{ width: `${(sla.withinSla / Math.max(sla.total, 1)) * 100}%` }}
-                  title={`${sla.withinSla} within SLA`}
-                />
-                <div
-                  className="bg-danger"
-                  style={{ width: `${(sla.breached / Math.max(sla.total, 1)) * 100}%` }}
-                  title={`${sla.breached} breached`}
-                />
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[10px] text-fg-faint">
-                <span className="text-success">{sla.withinSla} within SLA</span>
-                <span className="text-danger">{sla.breached} breached</span>
-              </div>
-            </div>
-          </div>
-          {sla.slowestCases.length > 0 && (
-            <div className="mt-4">
-              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-fg-muted">
-                <Clock size={11} className="text-warning" />
-                Top 5 slowest cases (at-risk)
-              </div>
-              <div className="space-y-1">
-                {sla.slowestCases.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between rounded border border-line bg-surface-0 px-3 py-1.5 text-[11px]"
-                  >
-                    <span className="truncate font-mono text-fg-secondary">{c.id}</span>
-                    <span className="tabular-nums text-danger">
-                      {c.durationHours.toFixed(1)}h
-                    </span>
-                  </div>
-                ))}
-              </div>
+      <Card aria-labelledby="brief-h">
+        <CardHeader
+          id="brief-h"
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Sparkles size={15} className="text-fg-muted" aria-hidden />
+              Briefing
+            </span>
+          }
+          subtitle="Written by the AI from this log's numbers."
+        />
+        <CardBody>
+          {briefing.state === 'loading' && (
+            <p className="flex items-center gap-2 text-[13px] text-fg-muted">
+              <span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line border-t-fg-muted" aria-hidden />
+              Writing the briefing…
+            </p>
+          )}
+          {briefing.state === 'ready' && (
+            <div className="text-[13px] leading-relaxed text-fg-secondary">
+              <Markdown text={briefing.markdown} variant="compact" />
             </div>
           )}
-        </div>
-      )}
+          {briefing.state === 'unavailable' && <AiUnavailableNotice info={briefing.info} />}
+        </CardBody>
+      </Card>
 
-      <div className="mt-6 space-y-2">
-        {items.map((it, i) => (
-          <div
-            key={i}
-            className={`flex items-start gap-3 rounded-lg border p-3 ${
-              it.severity === 'critical'
-                ? 'border-danger/30 bg-danger/5'
-                : it.severity === 'warning'
-                  ? 'border-warning/30 bg-warning/5'
-                  : 'border-line bg-surface-1'
-            }`}
-          >
-            <AlertCircle
-              size={14}
-              className={
-                it.severity === 'critical'
-                  ? 'text-danger'
-                  : it.severity === 'warning'
-                    ? 'text-warning'
-                    : 'text-accent'
+      <div className="flex flex-wrap items-start gap-3.5">
+        <Card aria-labelledby="feed-h" className="flex-[2_1_560px] px-5 pb-2 pt-4">
+          <h2 id="feed-h" className="mb-1.5 text-[16px] font-semibold text-fg">
+            Needs attention
+          </h2>
+          {items.length === 0 ? (
+            <EmptyState
+              variant="inline"
+              title="Nothing needs attention"
+              description="FlowMiner found no bottlenecks, rework or automation candidates worth flagging in this log."
+            />
+          ) : (
+            <ul>
+              {items.map((it, i) => (
+                <li key={i} className="flex items-start gap-3 border-b border-line-divider py-3 last:border-b-0">
+                  <Pill tone={SEVERITY[it.severity].tone} shape="tag" className="mt-[3px] shrink-0">
+                    {SEVERITY[it.severity].label}
+                  </Pill>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <p className="m-0 text-[14px] font-medium text-fg">{it.title}</p>
+                    <p className="m-0 text-[12px] leading-normal text-fg-muted">{it.description}</p>
+                    {it.impact && (
+                      <p className="m-0 mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-accent-strong">
+                        <TrendingDown size={12} aria-hidden /> {it.impact}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        {sla && (
+          <Card aria-labelledby="sla-h" className="flex-[1_1_300px]">
+            <CardHeader
+              id="sla-h"
+              title="SLA burn-down"
+              subtitle={`Cases that finished within ${slaDays} days.`}
+              action={
+                <SegmentedControl
+                  label="SLA threshold"
+                  size="sm"
+                  value={String(slaDays)}
+                  onChange={(v) => setSlaDays(Number(v))}
+                  options={[7, 14, 30].map((d) => ({ value: String(d), label: `${d}d` }))}
+                />
               }
             />
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold text-fg">{it.title}</p>
-              <p className="mt-0.5 text-[11px] text-fg-muted">{it.description}</p>
-              {it.impact && (
-                <div className="mt-1 inline-flex items-center gap-1 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                  <TrendingDown size={9} /> {it.impact}
+            <CardBody>
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-tint" role="img" aria-label={`${sla.withinSla} of ${sla.total} cases within SLA`}>
+                <div className="bg-success" style={{ width: `${(sla.withinSla / Math.max(sla.total, 1)) * 100}%` }} />
+                <div className="bg-accent" style={{ width: `${(sla.breached / Math.max(sla.total, 1)) * 100}%` }} />
+              </div>
+              <div className="mt-2 flex items-center justify-between font-mono text-[12px]">
+                <span className="text-success">{sla.withinSla.toLocaleString()} within</span>
+                <span className="text-accent-strong">{sla.breached.toLocaleString()} breached</span>
+              </div>
+              {sla.slowestCases.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="m-0 mb-1.5 text-[12px] font-medium text-fg-muted">Slowest cases</h3>
+                  <ul>
+                    {sla.slowestCases.map((c) => (
+                      <li key={c.id} className="flex items-center justify-between gap-3 border-b border-line-divider py-2 text-[13px] last:border-b-0">
+                        <span className="truncate font-mono text-fg-secondary">{c.id}</span>
+                        <span className="font-mono tabular-nums text-fg">{fmtHours(c.durationHours)}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
-            </div>
-          </div>
-        ))}
+            </CardBody>
+          </Card>
+        )}
       </div>
-    </div>
+    </Page>
   );
 }
 
-function KPI({ label, value, tone = 'neutral' }: { label: string; value: string; tone?: 'neutral' | 'danger' | 'warning' | 'accent' }) {
-  const cls =
-    tone === 'danger'
-      ? 'text-danger'
-      : tone === 'warning'
-        ? 'text-warning'
-        : tone === 'accent'
-          ? 'text-accent'
-          : 'text-fg';
-  return (
-    <div className="rounded-lg border border-line bg-surface-1 px-4 py-3">
-      <div className="text-[10px] uppercase tracking-wide text-fg-faint">{label}</div>
-      <div className={`text-[22px] font-bold tabular-nums ${cls}`}>{value}</div>
-    </div>
-  );
+const SEVERITY = {
+  critical: { tone: 'critical', label: 'Critical' },
+  warning: { tone: 'warning', label: 'Warning' },
+  info: { tone: 'neutral', label: 'Info' },
+} as const;
+
+function fmtHours(h: number): string {
+  if (h >= 48) return `${(h / 24).toFixed(1)}d`;
+  return `${h.toFixed(1)}h`;
 }
