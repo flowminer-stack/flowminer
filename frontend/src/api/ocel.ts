@@ -139,14 +139,18 @@ export const ocel = {
   // events and annotate existing events with current object state.
   // `stateColumn` is the object attribute carrying the state label;
   // `objectType` optionally restricts enrichment to one object type.
+  // Without `persist` it only computes. With `persist: true` the enriched
+  // log is saved as a new OCEL log in the same project (derived_ocel_id);
+  // the source log is never changed. Saving needs the analyst role.
   getStateAware: async (
     ocelId: string,
     stateColumn: string,
     objectType?: string,
+    persist = false,
   ): Promise<StateAwareResponse> =>
     (
       await api.post<StateAwareResponse>(`/ocel/${ocelId}/state-aware`, null, {
-        params: { state_column: stateColumn, object_type: objectType },
+        params: { state_column: stateColumn, object_type: objectType, persist },
       })
     ).data,
 };

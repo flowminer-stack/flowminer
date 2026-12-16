@@ -2294,6 +2294,13 @@ class StateAwareResponse(BaseModel):
     state_column: str | None = None
     object_type_filter: str | None = None
     note: str | None = None
+    derived_ocel_id: str | None = Field(
+        None,
+        description=(
+            "With persist=true: the OCEL event log the enriched log was saved to, "
+            "in the same project. The uploaded log is never changed."
+        ),
+    )
 
 
 @router.post("/{ocel_id}/state-aware", response_model=StateAwareResponse)
@@ -2302,13 +2309,12 @@ async def ocel_state_aware(
     state_column: str = Query(..., description="Object attribute column that carries the state label"),
     object_type: str | None = Query(None, description="Optional — restrict to a single object type"),
     persist: bool = Query(
-        True,
+        False,
         description=(
-            "When true (default) the enriched OCEL — with the synthetic "
-            "state-transition events materialised — replaces the stored log "
-            "in memory and on disk, so downstream OC-DFG / OPerA / "
-            "improvement-report runs actually see the new events. Set false "
-            "to compute the summary without mutating the stored log."
+            "When true, save the enriched OCEL (with the synthetic state-transition "
+            "events) as a separate OCEL event log in the same project and return its "
+            "id as derived_ocel_id. Running it again updates that log. The source "
+            "log is never modified. Needs the analyst role."
         ),
     ),
     current_user: User = Depends(get_current_active_user),
@@ -2318,34 +2324,39 @@ async def ocel_state_aware(
 
     Implements the **State-Aware OCPM** extension of OCEL 2.0 from
     Kretzschmann, Berti & van der Aalst (EDOC 2025). Materializes
-    every state change of the selected object attribute as a
-    synthetic event and annotates every existing event with the
-    current state of each related object.
+    every state change of the selected object attribute (the initial
+    value plus every OCEL 2.0 attribute change) as a synthetic event and
+    annotates every existing event with the current state of each related
+    object.
 
-    This unlocks lifecycle-driven analysis — inventory cycles,
-    patient care pathways, order lifecycle — on existing OCEL 2.0
-    logs without any custom preprocessing, and is backward-compatible
-    with every OCEL 2.0 reader (the new events are regular events
-    with a distinguished activity name prefix).
-
-    Unless ``persist=false``, the enriched OCEL is written back to the
-    EventLog's file on disk AND replaces the in-memory cache entry, so a
-    subsequent ``_get_ocel_or_404`` (in this process or after a restart)
-    returns the enriched log and downstream analyses run on it.
+    By default this only computes the summary. With ``persist=true`` the
+    enriched log is saved as a new OCEL event log next to the source. The
+    old behaviour (persist on by default, overwriting the uploaded file and
+    adding the synthetic events again on every click) corrupted the user's
+    upload (A-408).
     """
+    from app.models import UserRole
     from app.services.ocel_state_aware import enrich_ocel_with_state_transitions
-    import asyncio as _asyncio
 
+    if persist and current_user.role not in (UserRole.admin, UserRole.analyst):
+        # The route is on the viewer (and demo) allowlist for the read-only
+        # summary; saving a log is a write.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Saving the enriched log needs the analyst role. Run it without saving to see the summary.",
+        )
     await _assert_ocel_access(ocel_id, db, current_user)
-    ocel = _get_ocel_or_404(ocel_id)
+
+    source = (await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))).scalar_one_or_none()
+    ocel = await _run_in_thread(_get_ocel_or_404, ocel_id)
 
     try:
-        result = await _asyncio.to_thread(
+        result = await _run_in_thread(
             enrich_ocel_with_state_transitions,
             ocel,
             state_column,
             object_type,
-            persist,  # materialize — only build the new OCEL when we'll persist it
+            persist,  # materialize: only build the new OCEL when it will be saved
         )
     except ValueError as e:
         raise HTTPException(
@@ -2360,85 +2371,24 @@ async def ocel_state_aware(
         )
 
     # ``materialized_ocel`` is the enriched pm4py OCEL object; it is not
-    # JSON-serialisable and is absent from StateAwareResponse, so pop it out
-    # of the dict before constructing the response either way.
+    # JSON-serialisable and is absent from StateAwareResponse.
     enriched_ocel = result.pop("materialized_ocel", None)
 
-    if persist and enriched_ocel is not None:
-        try:
-            await _asyncio.to_thread(
-                _persist_enriched_ocel_sync, ocel_id, enriched_ocel
+    if persist:
+        if enriched_ocel is None:
+            result["note"] = "No state transitions found, so no enriched log was saved."
+        else:
+            suffix = f"{state_column}, {object_type}" if object_type else state_column
+            saved = await _save_generated_ocel(
+                db,
+                project_id=source.project_id,
+                name=f"{source.name} (state-aware: {suffix})",
+                ocel_obj=enriched_ocel,
             )
-        except Exception as e:
-            # Persistence is best-effort: the summary is still valid even if
-            # the write-back failed, but surface a hint to the caller.
-            logger.error(
-                "State-aware enrichment computed but persisting failed for %s: %s",
-                ocel_id, e, exc_info=True,
-            )
-            result["note"] = (
-                (result.get("note") + " | " if result.get("note") else "")
-                + f"enrichment NOT persisted ({e})"
-            )
+            result["derived_ocel_id"] = str(saved.id)
+            result["note"] = f"Saved as the OCEL log \"{saved.name}\". The source log is unchanged."
 
     return StateAwareResponse(**result)
-
-
-def _persist_enriched_ocel_sync(ocel_id: str, enriched_ocel) -> None:
-    """Write the enriched OCEL back to disk and refresh the in-memory cache
-    and EventLog totals so every later reload sees the materialised events.
-
-    Synchronous (dispatched to a thread): uses the sync engine, mirroring
-    ``_resolve_ocel_disk_path_sync`` / ``_get_ocel_or_404``. Writes to the
-    EventLog's existing ``file_path`` when there is a backing row (so the
-    next disk reload returns the enriched log) and always updates the
-    in-memory store so same-process analyses see it immediately.
-    """
-    from sqlalchemy.orm import Session as SyncSession
-    from app.database import sync_engine
-
-    # Always refresh the in-memory cache first — same-process downstream
-    # analyses (OC-DFG / OPerA / improvement-report) read from here.
-    _ocel_store[ocel_id] = enriched_ocel
-
-    event_count, object_count = _ocel_counts(enriched_ocel)
-    try:
-        activities_count = len(
-            set(enriched_ocel.events["ocel:activity"].astype(str).tolist())
-        )
-    except Exception:
-        activities_count = 0
-
-    with SyncSession(sync_engine) as db:
-        event_log = db.query(EventLog).filter(
-            EventLog.id == UUID(ocel_id),
-            EventLog.log_type == LogType.ocel.value,
-        ).first()
-
-        if event_log is None or not event_log.file_path:
-            # Synthetic conversion id (no backing row / no file): the
-            # in-memory refresh above is the only durable place to put it.
-            logger.info(
-                "State-aware: ocel %s has no EventLog file_path; "
-                "enriched log kept in memory only",
-                ocel_id,
-            )
-            return
-
-        # Overwrite the existing file in place so file_path stays valid and
-        # the next disk reload returns the enriched OCEL.
-        write_ocel_to_disk(enriched_ocel, event_log.file_path)
-
-        # Keep the row's totals consistent with the now-enriched log.
-        event_log.total_events = event_count
-        event_log.total_cases = object_count
-        event_log.total_activities = activities_count
-        db.add(event_log)
-        db.commit()
-        logger.info(
-            "State-aware: persisted enriched OCEL %s to %s (%d events, %d objects)",
-            ocel_id, event_log.file_path, event_count, object_count,
-        )
 
 
 # ---------------------------------------------------------------------------

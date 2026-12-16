@@ -200,6 +200,8 @@ export interface StateAwareResponse {
   state_column: string | null;
   object_type_filter: string | null;
   note: string | null;
+  /** Set when persist=true saved the enriched log as a new OCEL log. */
+  derived_ocel_id?: string | null;
 }
 
 // ─── OCPM improvement report ───────────────────────────────────────────────

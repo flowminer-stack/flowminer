@@ -31,6 +31,28 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+# Synthetic events this module adds carry an eid with this prefix and an
+# activity containing ``::state``. They are dropped before enriching, so
+# running the enrichment on an already enriched log gives the same result
+# instead of stacking a second copy of every transition (A-408).
+SYNTHETIC_EID_PREFIX = "state::"
+SYNTHETIC_QUALIFIER = "state_transition"
+
+
+def _strip_synthetic(events_df: pd.DataFrame, relations_df: pd.DataFrame, eid_col: str,
+                     activity_col: str, rel_eid_col: str | None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    eids = events_df[eid_col].astype(str)
+    synthetic = eids.str.startswith(SYNTHETIC_EID_PREFIX) & events_df[activity_col].astype(str).str.contains(
+        "::state", regex=False
+    )
+    if not synthetic.any():
+        return events_df, relations_df
+    dropped = set(eids[synthetic])
+    events_df = events_df[~synthetic]
+    if rel_eid_col is not None:
+        relations_df = relations_df[~relations_df[rel_eid_col].astype(str).isin(dropped)]
+    return events_df, relations_df
+
 
 def _pick_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
     for c in candidates:
@@ -95,11 +117,20 @@ def enrich_ocel_with_state_transitions(
         raise ValueError(
             "OCEL objects table must contain both an oid and a type column"
         )
+    raw_changes = getattr(ocel, "object_changes", None)
+    in_changes = (
+        isinstance(raw_changes, pd.DataFrame)
+        and "ocel:field" in raw_changes.columns
+        and state_column in raw_changes.columns
+    )
     if state_column not in objects_df.columns:
-        raise ValueError(
-            f"State column '{state_column}' not present in OCEL objects table. "
-            f"Available: {list(objects_df.columns)}"
-        )
+        if not in_changes:
+            raise ValueError(
+                f"State column '{state_column}' not present in OCEL objects table. "
+                f"Available: {list(objects_df.columns)}"
+            )
+        # The attribute only ever appears as a change: no initial values.
+        objects_df = objects_df.assign(**{state_column: None})
 
     eid_col = _pick_column(events_df, ["ocel:eid", "ocel_eid", "eid"])
     activity_col = _pick_column(events_df, ["ocel:activity", "concept:name", "activity"])
@@ -110,6 +141,16 @@ def enrich_ocel_with_state_transitions(
     rel_oid_col = _pick_column(relations_df, ["ocel:oid", "ocel_oid", "oid"])
     rel_eid_col = _pick_column(relations_df, ["ocel:eid", "ocel_eid", "eid"])
     rel_type_col = _pick_column(relations_df, ["ocel:type", "ocel_type", "type"])
+
+    events_df, relations_df = _strip_synthetic(events_df, relations_df, eid_col, activity_col, rel_eid_col)
+
+    # OCEL 2.0 keeps an object's first attribute values in ``ocel.objects``
+    # and every later value in ``ocel.object_changes`` (one row per change,
+    # ``ocel:field`` names the attribute). Reading only ``ocel.objects`` saw
+    # initial states and missed every change (A-405).
+    changes_df = (
+        raw_changes[raw_changes["ocel:field"].astype(str) == state_column] if in_changes else None
+    )
 
     # Restrict to target object type(s)
     if object_type is not None:
@@ -163,11 +204,11 @@ def enrich_ocel_with_state_transitions(
             })
             current_state_by_oid[oid] = new_state_str
     else:
-        # Mode 2: object rows are terminal snapshots, so derive
-        # "initial state" transitions at the first event of each
-        # object (per relations). This still gives SA-OCPM its core
-        # feature: every state change that's visible in the log is
-        # materialized as an event.
+        # Mode 2 (OCEL 2.0): ``ocel.objects`` holds each object's initial
+        # value and ``ocel.object_changes`` every later one. The initial
+        # state becomes a transition just before the object's first event;
+        # each change that alters the value becomes a transition at its
+        # own timestamp.
         if rel_oid_col is None or rel_eid_col is None:
             logger.warning(
                 "OCEL has no temporal object snapshots and no usable relations; "
@@ -208,27 +249,49 @@ def enrich_ocel_with_state_transitions(
             right_on="_obj_oid",
             how="inner",
         )
-        # Pick the earliest event per object as the "state appears" moment
-        first_events = merged.sort_values("_ev_ts").drop_duplicates(
-            subset=[rel_oid_col], keep="first"
-        )
-        for _, row in first_events.iterrows():
-            oid = str(row[rel_oid_col])
-            otype = str(row["_obj_type"])
-            new_state = row["_obj_state"]
-            if pd.isna(new_state):
+        # Each object's history: its initial value, placed just before its
+        # first event (or first change), then every recorded change.
+        merged["_ev_ts"] = pd.to_datetime(merged["_ev_ts"], errors="coerce", utc=True)
+        first_seen = merged.groupby(rel_oid_col)["_ev_ts"].min()
+        first_seen.index = first_seen.index.astype(str)
+        scope_types = dict(zip(objects_scope[oid_col].astype(str), objects_scope[type_col].astype(str)))
+        initial = dict(zip(objects_scope[oid_col].astype(str), objects_scope[state_column]))
+
+        history: dict[str, list[tuple[pd.Timestamp, str, bool]]] = {}
+        if changes_df is not None:
+            scoped = changes_df[changes_df["ocel:oid"].astype(str).isin(scope_types)]
+            scoped = scoped.assign(_ts=pd.to_datetime(scoped["ocel:timestamp"], errors="coerce", utc=True))
+            for oid, ts, value in zip(scoped["ocel:oid"].astype(str), scoped["_ts"], scoped[state_column]):
+                if pd.isna(ts) or pd.isna(value):
+                    continue
+                history.setdefault(oid, []).append((ts, str(value), False))
+
+        for oid, otype in scope_types.items():
+            value = initial.get(oid)
+            if value is None or pd.isna(value):
                 continue
-            new_state_str = str(new_state)
-            distinct_states.setdefault(otype, set()).add(new_state_str)
-            state_transitions.append({
-                "oid": oid,
-                "object_type": otype,
-                "from_state": None,
-                "to_state": new_state_str,
-                "timestamp": pd.to_datetime(row["_ev_ts"]) - timedelta(microseconds=1),
-                "activity": f"{otype}::state={new_state_str}",
-            })
-            current_state_by_oid[oid] = new_state_str
+            starts = [t for t in (first_seen.get(oid), *(h[0] for h in history.get(oid, []))) if t is not None and not pd.isna(t)]
+            if not starts:
+                continue  # no event and no change: nowhere to place it in time
+            history.setdefault(oid, []).append((min(starts) - timedelta(microseconds=1), str(value), True))
+
+        for oid in sorted(history):
+            otype = scope_types[oid]
+            prev: str | None = None
+            for ts, new_state_str, is_initial in sorted(history[oid], key=lambda h: (h[0], not h[2])):
+                if new_state_str == prev:
+                    continue
+                distinct_states.setdefault(otype, set()).add(new_state_str)
+                state_transitions.append({
+                    "oid": oid,
+                    "object_type": otype,
+                    "from_state": prev,
+                    "to_state": new_state_str,
+                    "timestamp": ts,
+                    "activity": f"{otype}::state={new_state_str}" if prev is None else f"{otype}::state→{new_state_str}",
+                })
+                current_state_by_oid[oid] = new_state_str
+                prev = new_state_str
 
     # State-aware annotation of regular events: for each event, look
     # up the current state (as of the event's timestamp) of every
@@ -247,7 +310,7 @@ def enrich_ocel_with_state_transitions(
             if not history:
                 return None
             last = None
-            ts_parsed = pd.to_datetime(ts)
+            ts_parsed = pd.to_datetime(ts, utc=True)
             for when, state in history:
                 if when <= ts_parsed:
                     last = state
@@ -294,7 +357,8 @@ def enrich_ocel_with_state_transitions(
             if otype is None:
                 continue
             event_state_annotations.setdefault(eid, {})[f"state_{otype}"] = state
-            annotated_events += 1
+        # Distinct events, not event-object links (A-406).
+        annotated_events = len(event_state_annotations)
     else:
         event_state_annotations = {}
 
@@ -380,9 +444,9 @@ def _materialize_enriched_ocel(
     event_rows: list[dict[str, Any]] = []
     relation_rows: list[dict[str, Any]] = []
     for idx, tr in enumerate(state_transitions):
-        eid = f"state::{idx}"
+        eid = f"{SYNTHETIC_EID_PREFIX}{idx}"
         while eid in existing_eids:
-            eid = f"state::{idx}::{len(existing_eids)}"
+            eid = f"{SYNTHETIC_EID_PREFIX}{idx}::{len(existing_eids)}"
         existing_eids.add(eid)
 
         ts = tr["timestamp"]
@@ -401,7 +465,7 @@ def _materialize_enriched_ocel(
             if rel_has_ts:
                 rel_row["ocel:timestamp"] = ts
             if rel_has_qual:
-                rel_row["ocel:qualifier"] = "state_transition"
+                rel_row["ocel:qualifier"] = SYNTHETIC_QUALIFIER
             relation_rows.append(rel_row)
 
     if event_rows:
@@ -434,10 +498,16 @@ def _materialize_enriched_ocel(
             new_relations["ocel:timestamp"], errors="coerce", utc=True
         )
 
+    # Carry every other table over unchanged. Leaving them out dropped the
+    # attribute changes and object-to-object relations from the saved log.
     enriched = OCEL(
         events=new_events,
         objects=new_objects,
         relations=new_relations,
         globals=getattr(ocel, "globals", None),
+        parameters=getattr(ocel, "parameters", None),
+        o2o=getattr(ocel, "o2o", None),
+        e2e=getattr(ocel, "e2e", None),
+        object_changes=getattr(ocel, "object_changes", None),
     )
     return enriched

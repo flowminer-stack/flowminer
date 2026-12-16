@@ -117,3 +117,34 @@ async def test_opera_501_comes_before_loading_the_log(planted, monkeypatch):
     assert r.status_code == 501
     detail = r.json()["detail"]
     assert "not available in this build" in detail and "pip" not in detail
+
+
+# ─── A-408: saving a state-aware log is a write ───────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_save_a_state_aware_log(planted, make_user):
+    """state-aware stays on the viewer allowlist for the read-only summary,
+    so the handler itself refuses persist=true to a viewer."""
+    from app.models import UserRole
+    from tests.conftest import auth_header
+
+    audit, oid, _ = planted
+    _viewer, token = await make_user(role=UserRole.viewer)
+    r = await audit.client.post(
+        f"/api/v1/ocel/{oid}/state-aware",
+        params={"state_column": "status", "persist": "true"},
+        headers=auth_header(token),
+    )
+    assert r.status_code == 403, r.text
+
+
+@pytest.mark.asyncio
+async def test_state_aware_without_changes_saves_nothing(planted):
+    """No attribute -> 400; an attribute without values on the chosen type
+    -> a note and no derived log."""
+    audit, oid, _ = planted
+    r = await audit.raw("POST", f"/ocel/{oid}/state-aware", state_column="nope")
+    assert r.status_code == 400
+    body = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", object_type="invoice", persist="true")
+    assert body["derived_ocel_id"] is None and "no enriched log" in body["note"]

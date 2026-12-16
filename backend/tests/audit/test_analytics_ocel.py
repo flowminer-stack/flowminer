@@ -282,7 +282,6 @@ async def test_activity_object_type_averages(planted):
     assert rows["Ship"]["item"] == pytest.approx(1.0)  # e6 has 2 items, e8 has none
 
 
-@pytest.mark.xfail(strict=True, reason="A-405: state-aware ignores OCEL 2.0 object attribute changes")
 @pytest.mark.asyncio
 async def test_state_aware_sees_object_attribute_changes(planted):
     audit, oid, _ = planted
@@ -293,7 +292,6 @@ async def test_state_aware_sees_object_attribute_changes(planted):
     assert changes[0]["timestamp"].startswith("2024-01-03T09:00:00")
 
 
-@pytest.mark.xfail(strict=True, reason="A-406: state-aware 'annotated events' counts event-object links")
 @pytest.mark.asyncio
 async def test_state_aware_annotated_events_counts_events(planted):
     audit, oid, _ = planted
@@ -303,27 +301,44 @@ async def test_state_aware_annotated_events_counts_events(planted):
     assert body["annotated_events"] == 8
 
 
-@pytest.mark.xfail(strict=True, reason="A-407: state-aware persist leaves cached OCEL results stale")
 @pytest.mark.asyncio
 async def test_state_aware_persist_refreshes_cached_results(planted, mirrored_sync_db):
+    """A-407. Persisting used to overwrite the source log without clearing
+    its cached results, so the summary and the OC-DFG described different
+    logs. Now the enriched log is saved separately and its cache is
+    dropped every time it is rewritten."""
+    from app.api.ocel import _ocel_cache_set
+
     audit, oid, _ = planted
     await mirror_rows(audit, mirrored_sync_db, oid)
     before = await audit.get(f"/ocel/{oid}/summary")
     assert before["event_count"] == 9
-    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")  # persist defaults to true
-    after = await audit.get(f"/ocel/{oid}/summary")
-    dfg = await audit.get(f"/ocel/{oid}/discover")
-    dfg_acts = {n["label"] for n in dfg["nodes"]}
-    # Summary and OC-DFG must describe the same log.
-    assert dfg_acts <= set(after["activities"]), dfg_acts - set(after["activities"])
+    first = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", persist="true")
+    derived = first["derived_ocel_id"]
+    # Summary and OC-DFG must describe the same log, for the source and
+    # for the enriched copy.
+    for log_id in (oid, derived):
+        after = await audit.get(f"/ocel/{log_id}/summary")
+        dfg = await audit.get(f"/ocel/{log_id}/discover")
+        dfg_acts = {n["label"] for n in dfg["nodes"]}
+        assert dfg_acts <= set(after["activities"]), dfg_acts - set(after["activities"])
+    assert (await audit.get(f"/ocel/{oid}/summary"))["event_count"] == 9
+    # A stale entry for the derived log is dropped when it is rewritten.
+    _ocel_cache_set(derived, "ocel_summary", {**before, "ocel_id": derived, "event_count": -1})
+    again = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", persist="true")
+    assert again["derived_ocel_id"] == derived
+    assert (await audit.get(f"/ocel/{derived}/summary"))["event_count"] == 15
 
 
-@pytest.mark.xfail(strict=True, reason="A-408: repeated state-aware persist keeps adding synthetic events")
 @pytest.mark.asyncio
 async def test_state_aware_persist_is_idempotent(planted, mirrored_sync_db):
-    """The OCPM page calls state-aware without ``persist``, so it defaults to
-    true and rewrites the uploaded file. A second click must not add the
-    synthetic events again."""
+    """A-408. The OCPM page called state-aware without ``persist``, which
+    defaulted to true and rewrote the uploaded file, adding the synthetic
+    events again on every click (9, 14, 19 events). Now the default only
+    computes, and persist writes a separate log, the same one each time,
+    built from the source without earlier synthetic events."""
+    import uuid
+
     from sqlalchemy.orm import Session
 
     from app.models import EventLog
@@ -331,13 +346,23 @@ async def test_state_aware_persist_is_idempotent(planted, mirrored_sync_db):
     audit, oid, _ = planted
     await mirror_rows(audit, mirrored_sync_db, oid)
     with Session(mirrored_sync_db) as s:
-        path = s.get(EventLog, __import__("uuid").UUID(oid)).file_path
-    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")
-    first = len(read_pm4py(type(PLANTED)(path)).events)
-    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")
-    second = len(read_pm4py(type(PLANTED)(path)).events)
-    assert first == 9 + 5  # 5 objects carry a status
-    assert second == first
+        path = s.get(EventLog, uuid.UUID(oid)).file_path
+    await audit.post(f"/ocel/{oid}/state-aware", state_column="status")  # the default: no write
+    assert len(read_pm4py(type(PLANTED)(path)).events) == 9
+    ids, sizes = [], []
+    for _ in range(2):
+        body = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", persist="true")
+        ids.append(body["derived_ocel_id"])
+        audit.db_session.expire_all()
+        derived = await audit.db_session.get(EventLog, uuid.UUID(body["derived_ocel_id"]))
+        sizes.append(len(read_pm4py(type(PLANTED)(derived.file_path)).events))
+    assert len(read_pm4py(type(PLANTED)(path)).events) == 9  # the upload is untouched
+    assert ids[0] == ids[1]
+    # 5 initial states (o1, o2, i1, i2, i3) plus o1's change to "invoiced".
+    assert sizes == [9 + 6, 9 + 6]
+    # Enriching the enriched log again doesn't stack a second copy.
+    again = await audit.post(f"/ocel/{ids[0]}/state-aware", state_column="status")
+    assert again["new_events_count"] == 6
 
 
 @pytest.mark.asyncio

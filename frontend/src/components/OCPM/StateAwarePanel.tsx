@@ -1,6 +1,8 @@
 import { useCallback, useState } from 'react';
-import { RefreshCw, PackageOpen } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { RefreshCw, PackageOpen, Save, ArrowRight } from 'lucide-react';
 import { ocel } from '@/api/client';
+import { useCanWrite } from '@/store';
 import type { StateAwareResponse } from '@/types';
 
 // ─── State-Aware OCPM Panel ───────────────────────────────────────────────────
@@ -12,7 +14,11 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const canSave = useCanWrite();
 
+  // Computes the enrichment and shows it. Nothing is written.
   const run = useCallback(() => {
     const col = stateColumn.trim();
     if (!col) return;
@@ -20,6 +26,7 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
     setError(null);
     setUnavailable(null);
     setData(null);
+    setSavedId(null);
     ocel.getStateAware(ocelId, col, objectType || undefined)
       .then((d) => setData(d))
       .catch((e) => {
@@ -32,6 +39,22 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
         }
       })
       .finally(() => setLoading(false));
+  }, [ocelId, stateColumn, objectType]);
+
+  // Saves the enriched log as a separate OCEL log in the same project. The
+  // log on this page stays as uploaded; saving again updates the same copy.
+  const save = useCallback(() => {
+    const col = stateColumn.trim();
+    if (!col) return;
+    setSaving(true);
+    setError(null);
+    ocel.getStateAware(ocelId, col, objectType || undefined, true)
+      .then((d) => {
+        setData(d);
+        setSavedId(d.derived_ocel_id ?? null);
+      })
+      .catch((e) => setError(e?.response?.data?.detail ?? e.message ?? 'Request failed'))
+      .finally(() => setSaving(false));
   }, [ocelId, stateColumn, objectType]);
 
   return (
@@ -75,9 +98,13 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
           disabled={loading || !stateColumn.trim()}
           className="btn-primary text-[12px]"
         >
-          {loading ? <><RefreshCw size={13} className="animate-spin" /> Enriching…</> : 'Enrich with state transitions'}
+          {loading ? <><RefreshCw size={13} className="animate-spin" /> Enriching…</> : 'Preview state transitions'}
         </button>
       </div>
+      <p className="-mt-2 text-[10px] text-fg-faint">
+        The preview changes nothing. Saving writes the enriched log as a new OCEL log in this project;
+        the log on this page stays as uploaded.
+      </p>
 
       {unavailable && (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-line bg-surface-1 px-6 py-10 text-center">
@@ -110,6 +137,20 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
           </div>
 
           {data.note && <p className="text-[10px] text-fg-faint">{data.note}</p>}
+
+          {canSave && data.new_events_count > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button onClick={save} disabled={saving} className="btn-ghost text-[12px]">
+                {saving ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
+                {savedId ? 'Save again' : 'Save as a new OCEL log'}
+              </button>
+              {savedId && (
+                <Link to={`/ocpm/${savedId}`} className="flex items-center gap-1 text-[12px] font-medium text-accent hover:underline">
+                  Open the enriched log <ArrowRight size={12} />
+                </Link>
+              )}
+            </div>
+          )}
 
           {/* Distinct states per object type */}
           {Object.keys(data.distinct_states).length > 0 && (
