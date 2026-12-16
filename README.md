@@ -80,7 +80,7 @@ plugin (not the legacy `docker-compose` Python package).
 
 ```bash
 # 1. Clone
-git clone https://github.com/<you>/flowminer.git
+git clone https://github.com/flowminer-stack/flowminer.git
 cd flowminer
 
 # 2. Generate a .env with strong secrets

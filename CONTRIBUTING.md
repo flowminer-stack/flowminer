@@ -15,13 +15,13 @@ Requirements:
 - Docker Engine 20.10+ with the Compose V2 plugin
   (`docker compose`, not the legacy `docker-compose`)
 - ~8 GB RAM free for the containers
-- A copy of this repo
+- A fork of this repo, or a clone of `flowminer-stack/flowminer`
 
 Steps:
 
 ```bash
-# 1. Clone
-git clone https://github.com/<you>/flowminer.git
+# 1. Clone your fork (replace YOUR-GITHUB-NAME), or flowminer-stack/flowminer
+git clone https://github.com/YOUR-GITHUB-NAME/flowminer.git
 cd flowminer
 
 # 2. Create your .env from the template

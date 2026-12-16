@@ -166,7 +166,7 @@ FlowMiner aims for Disco's time-to-first-map with a server tool's
 collaboration and persistence:
 
 ```bash
-git clone https://github.com/<you>/flowminer.git
+git clone https://github.com/flowminer-stack/flowminer.git
 cd flowminer
 make init-env
 make up
@@ -241,15 +241,13 @@ MIT:
   care pathways, order lifecycles) on logs that were never instrumented
   for it. The output stays backward-compatible with any OCEL 2.0 reader.
 
-**OPerA performance overlays** — projecting timing and frequency
-metrics (synchronization time, pooling time, lagging time, flow time)
-onto the object-centric Petri net the way Celonis does — are **shipped**
-via the optional `ocpa` package. The endpoint
-`GET /api/v1/ocel/{id}/opera-performance` returns per-arc and
-per-activity statistics using token-based replay with variable-arc
-semantics; install `ocpa` alongside the backend to enable it. The
-discovery, the lifecycle analysis, the state enrichment, and the
-performance overlay are all here.
+**OPerA performance overlays** (synchronization, pooling, lagging and
+flow time projected onto the object-centric Petri net) are **not
+available** in this build. They depend on the `ocpa` package, which
+FlowMiner leaves out on purpose: installing it pulls in an older pm4py
+that can't read OCEL 2.0 files. `GET /api/v1/ocel/{id}/opera-performance`
+says so instead of computing anything. Discovery, lifecycle analysis and
+state enrichment for object-centric logs are all here.
 
 ---
 
@@ -264,9 +262,8 @@ To keep this credible, the cases where you should *not* pick FlowMiner:
   contract end to end. That is the managed-service value proposition,
   and it is a real one — it is just not what an MIT, self-hosted tool
   provides.
-- You need OPerA-grade performance overlays on object-centric models
-  but cannot add the optional `ocpa` dependency — the overlay requires
-  it and will not run without it.
+- You need OPerA performance overlays on object-centric models.
+  FlowMiner doesn't compute them today (see above).
 
 For everyone else — teams who want real depth, want to keep their data,
 and do not want a six-figure contract or a copyleft obligation — that is
