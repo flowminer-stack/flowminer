@@ -3,12 +3,13 @@ Salesforce connector: extract event data from Salesforce CRM via REST API.
 
 Config keys:
     - instance_url: str — e.g., "https://yourorg.my.salesforce.com"
-    - access_token: str — OAuth bearer token (or use client_id/client_secret/refresh_token)
-    - client_id: str — OAuth client ID
-    - client_secret: str — OAuth client secret
-    - refresh_token: str — OAuth refresh token
+    - access_token: str — OAuth bearer token, or one of the two flows below
+    - client_id, client_secret, refresh_token — OAuth refresh-token flow
+    - client_id, client_secret, username, password (+ optional
+      security_token) — OAuth username-password flow
     - soql_query: str — SOQL query to extract event data
-    - object_type: str — Salesforce object (e.g., "Case", "Opportunity", "Task")
+    - object_type: str — Salesforce object (Opportunity by default, or Case,
+      Lead, ...). ``sobject`` is accepted as another name for it.
 """
 
 import logging
@@ -18,6 +19,7 @@ import uuid
 
 import pandas as pd
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import (
     guarded_client,
@@ -31,6 +33,26 @@ UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 _OBJECT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 
 
+DEFAULT_OBJECT = "Opportunity"
+
+# Fields read for an object when no SOQL query is given. They include the
+# columns the default mapping below points at.
+_DEFAULT_FIELDS = {
+    "opportunity": "Id, Name, StageName, Amount, CreatedDate, LastModifiedDate, OwnerId",
+    "case": "Id, CaseNumber, Subject, Status, CreatedDate, LastModifiedDate, OwnerId",
+    "lead": "Id, Name, Status, CreatedDate, LastModifiedDate, OwnerId",
+}
+_FALLBACK_FIELDS = "Id, Subject, Status, CreatedDate, LastModifiedDate, OwnerId"
+
+
+def _normalise(config: dict) -> dict:
+    """Accept the names older forms used: ``sobject`` for ``object_type``."""
+    config = dict(config or {})
+    if not config.get("object_type") and config.get("sobject"):
+        config["object_type"] = config["sobject"]
+    return config
+
+
 def _object_name(value) -> str:
     """Salesforce sObject names go into the URL path: plain identifiers only."""
     if not isinstance(value, str) or not _OBJECT_RE.match(value):
@@ -42,6 +64,7 @@ class SalesforceConnector(BaseConnector):
 
     meta = ConnectorMeta(id="salesforce", label="Salesforce", category="crm", mapping_mode="auto", supports_write_back=True, write_back_label="Create Salesforce record")
     url_fields = ("instance_url",)
+    object_field = "object_type"
 
     async def _get_token(self, config: dict) -> tuple[str, str]:
         """Get access token, refreshing if needed.
@@ -52,19 +75,44 @@ class SalesforceConnector(BaseConnector):
         if config.get("access_token"):
             return config["instance_url"].rstrip("/"), config["access_token"]
 
-        # OAuth refresh flow
-        async with guarded_client(timeout=30) as client:
-            resp = await client.post(f"{config['instance_url'].rstrip('/')}/services/oauth2/token", data={
+        if config.get("refresh_token"):
+            form = {
                 "grant_type": "refresh_token",
+                "client_id": config.get("client_id", ""),
+                "client_secret": config.get("client_secret", ""),
+                "refresh_token": config["refresh_token"],
+            }
+        elif config.get("username") and config.get("password"):
+            # Username-password flow: the connected app's client id and
+            # secret, and the password with the security token appended.
+            if not (config.get("client_id") and config.get("client_secret")):
+                raise ValueError(
+                    "Signing in with a username and password also needs the "
+                    "connected app's client_id and client_secret."
+                )
+            form = {
+                "grant_type": "password",
                 "client_id": config["client_id"],
                 "client_secret": config["client_secret"],
-                "refresh_token": config["refresh_token"],
-            })
+                "username": config["username"],
+                "password": f"{config['password']}{config.get('security_token') or ''}",
+            }
+        else:
+            raise ValueError(
+                "Give an access_token, a refresh_token with client_id and "
+                "client_secret, or a username and password with client_id and "
+                "client_secret."
+            )
+        async with guarded_client(timeout=30) as client:
+            resp = await client.post(
+                f"{config['instance_url'].rstrip('/')}/services/oauth2/token", data=form
+            )
         resp.raise_for_status()
         data = resp.json()
         return str(data["instance_url"]).rstrip("/"), data["access_token"]
 
     async def test_connection(self, config: dict) -> dict:
+        config = _normalise(config)
         try:
             instance_url, token = await self._get_token(config)
             async with guarded_client() as client:
@@ -75,15 +123,23 @@ class SalesforceConnector(BaseConnector):
                 )
                 resp.raise_for_status()
             return {"success": True, "message": "Connected to Salesforce"}
+        except ValueError as e:
+            return {"success": False, "message": str(e)}
         except Exception as e:
             return {"success": False, "message": http_error_message(e)}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
+        config = _normalise(config)
         instance_url, token = await self._get_token(config)
         query = config.get("soql_query", "")
         if not query:
-            obj = _object_name(config.get("object_type", "Task"))
-            query = f"SELECT Id, Subject, Status, CreatedDate, LastModifiedDate, OwnerId FROM {obj} ORDER BY CreatedDate DESC LIMIT 10000"
+            obj = _object_name(config.get("object_type") or DEFAULT_OBJECT)
+            fields = _DEFAULT_FIELDS.get(obj.lower(), _FALLBACK_FIELDS)
+            try:
+                limit = max(1, min(int(config.get("limit") or 10000), 50000))
+            except (TypeError, ValueError):
+                limit = 10000
+            query = f"SELECT {fields} FROM {obj} ORDER BY CreatedDate DESC LIMIT {limit}"
 
         headers = {"Authorization": f"Bearer {token}"}
         records = []
@@ -94,6 +150,7 @@ class SalesforceConnector(BaseConnector):
             resp.raise_for_status()
             data = resp.json()
             records.extend(data.get("records", []))
+            await report_rows(len(records))
 
             # Handle pagination
             while data.get("nextRecordsUrl"):
@@ -101,6 +158,7 @@ class SalesforceConnector(BaseConnector):
                 resp.raise_for_status()
                 data = resp.json()
                 records.extend(data.get("records", []))
+                await report_rows(len(records))
 
         # Remove Salesforce metadata from records
         for r in records:
@@ -115,8 +173,9 @@ class SalesforceConnector(BaseConnector):
         return file_path
 
     async def get_schema(self, config: dict) -> dict:
+        config = _normalise(config)
         instance_url, token = await self._get_token(config)
-        obj = _object_name(config.get("object_type", "Task"))
+        obj = _object_name(config.get("object_type") or DEFAULT_OBJECT)
         async with guarded_client() as client:
             resp = await client.get(
                 f"{instance_url}/services/data/v59.0/sobjects/{obj}/describe",
@@ -130,7 +189,7 @@ class SalesforceConnector(BaseConnector):
     def get_default_column_mapping(self, config: dict) -> dict | None:
         # Default to the most common process-mining object so an unconfigured
         # connector still declares a usable (tenant-tunable) mapping.
-        obj = config.get("object_type", "opportunity").lower()
+        obj = str(_normalise(config).get("object_type") or DEFAULT_OBJECT).lower()
         if obj == "case":
             return {
                 "case_id_column": "CaseNumber",
@@ -149,6 +208,7 @@ class SalesforceConnector(BaseConnector):
 
     async def create_record(self, config: dict, payload: dict) -> dict:
         """Write-back: create a Salesforce record (default: Case) from a process-mining action."""
+        config = _normalise(config)
         instance_url, token = await self._get_token(config)
 
         object_type = _object_name(
