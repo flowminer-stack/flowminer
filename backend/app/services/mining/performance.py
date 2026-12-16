@@ -278,33 +278,78 @@ def get_batches(df: pd.DataFrame) -> dict:
     return {"batches": batches}
 
 
+_CONCURRENCY_POINTS = 300
+
+
+def _concurrency(df: pd.DataFrame) -> dict:
+    """Work in progress over time: how many cases are open at once.
+
+    A case is open from its first to its last event, both included. Returns
+    the peak, the time-weighted average over the log's span and a series of
+    up to ``_CONCURRENCY_POINTS`` evenly spaced samples for a chart.
+    """
+    if df.empty:
+        return {"max_overlap": 0, "avg_overlap": 0.0, "concurrency": []}
+    grp = df.groupby(CASE_COL, sort=False)[TIMESTAMP_COL]
+
+    def _ns(ts: pd.Series) -> np.ndarray:
+        if ts.dt.tz is not None:
+            ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+        return np.sort(ts.to_numpy().astype("datetime64[ns]").astype(np.int64))
+
+    starts = _ns(grp.min())
+    ends = _ns(grp.max())
+
+    # Peak: sweep the start and end instants. At equal times starts come
+    # first, so a case that ends exactly when another starts overlaps it
+    # (the same inclusive rule as pm4py's per-case overlap).
+    times = np.concatenate([starts, ends])
+    steps = np.concatenate([np.ones(len(starts), dtype=np.int64), -np.ones(len(ends), dtype=np.int64)])
+    order = np.lexsort((-steps, times))
+    peak = int(np.cumsum(steps[order]).max())
+
+    span_ns = int(ends.max() - starts.min())
+    total_open_ns = float((ends - starts).sum())
+    avg = total_open_ns / span_ns if span_ns > 0 else float(peak)
+
+    samples = np.linspace(starts.min(), ends.max(), num=min(_CONCURRENCY_POINTS, max(2, len(starts))))
+    open_at = np.searchsorted(starts, samples, side="right") - np.searchsorted(ends, samples, side="left")
+    series = [
+        {"timestamp": pd.Timestamp(int(t), tz="UTC").isoformat(), "open_cases": int(n)}
+        for t, n in zip(samples, open_at)
+    ]
+    return {"max_overlap": peak, "avg_overlap": round(avg, 3), "concurrency": series}
+
+
 def get_case_overlap(df: pd.DataFrame) -> dict:
     """
-    Compute the number of concurrently active cases at each point in time.
+    Concurrency of cases.
 
-    Returns:
-        dict with keys: overlaps (list[int]), max_overlap (int),
-        avg_overlap (float)
+    - ``max_overlap``, ``avg_overlap`` and ``concurrency``: the number of
+      cases open at the same time (work in progress), its peak, its
+      time-weighted average and a sampled series over the log's span.
+    - ``overlaps``: for each case, how many cases (itself included) were open
+      at some point during its lifetime (pm4py's ``get_case_overlap``), with
+      ``max_case_overlap`` and ``avg_case_overlap``. These are not
+      concurrency: a case that runs for a year overlaps every case in it.
+
+    The per-case numbers were labelled "concurrent cases over time" before
+    (A-208); on a log where at most 6 cases are ever open they said 11.
     """
-    # Rust fast path
     rs_result = _rs_case_overlap(df)
     if rs_result is not None:
-        return rs_result
+        overlap_list = [int(x) for x in rs_result.get("overlaps") or []]
+    else:
+        import pm4py
+        overlap_list = [int(x) for x in pm4py.get_case_overlap(
+            df,
+            activity_key=ACTIVITY_COL,
+            timestamp_key=TIMESTAMP_COL,
+            case_id_key=CASE_COL,
+        )]
 
-    import pm4py
-    overlap = pm4py.get_case_overlap(
-        df,
-        activity_key=ACTIVITY_COL,
-        timestamp_key=TIMESTAMP_COL,
-        case_id_key=CASE_COL,
-    )
-
-    overlap_list = [int(x) for x in overlap]
-    max_overlap = max(overlap_list) if overlap_list else 0
-    avg_overlap = float(sum(overlap_list) / len(overlap_list)) if overlap_list else 0.0
-
-    return {
-        "overlaps": overlap_list,
-        "max_overlap": max_overlap,
-        "avg_overlap": round(avg_overlap, 3),
-    }
+    out = _concurrency(df)
+    out["overlaps"] = overlap_list
+    out["max_case_overlap"] = max(overlap_list) if overlap_list else 0
+    out["avg_case_overlap"] = round(float(sum(overlap_list) / len(overlap_list)), 3) if overlap_list else 0.0
+    return out

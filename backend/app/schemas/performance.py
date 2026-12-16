@@ -132,10 +132,22 @@ class BatchResponse(BaseModel):
 # --- Case Overlap ---
 
 
+class ConcurrencyPoint(BaseModel):
+    timestamp: str
+    open_cases: int
+
+
 class CaseOverlapResponse(BaseModel):
-    overlaps: list[int]
-    max_overlap: int
-    avg_overlap: float
+    overlaps: list[int] = Field(
+        ..., description="Per case: how many cases (itself included) were open at some point during its lifetime"
+    )
+    max_overlap: int = Field(..., description="Peak number of cases open at the same time")
+    avg_overlap: float = Field(..., description="Time-weighted average number of cases open at once")
+    max_case_overlap: int = Field(default=0, description="Largest value in overlaps")
+    avg_case_overlap: float = Field(default=0.0, description="Mean of overlaps")
+    concurrency: list[ConcurrencyPoint] = Field(
+        default_factory=list, description="Open cases at evenly spaced times across the log (at most 300 points)"
+    )
 
 
 # --- Performance Spectrum ---

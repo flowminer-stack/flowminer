@@ -51,7 +51,18 @@ export interface BatchInfo { activity: string; resource: string; batch_type: str
 export interface BatchResponse { batches: BatchInfo[]; }
 
 // Case Overlap
-export interface CaseOverlapResponse { overlaps: number[]; max_overlap: number; avg_overlap: number; }
+export interface CaseOverlapResponse {
+  /** Per case: how many cases (itself included) were open at some point during its lifetime. */
+  overlaps: number[];
+  /** Peak number of cases open at the same time. */
+  max_overlap: number;
+  /** Time-weighted average number of cases open at once. */
+  avg_overlap: number;
+  max_case_overlap?: number;
+  avg_case_overlap?: number;
+  /** Open cases at evenly spaced times across the log. */
+  concurrency?: { timestamp: string; open_cases: number }[];
+}
 
 // Org Roles
 export interface OrgRole { activities: string[]; resources: string[]; }

@@ -357,7 +357,11 @@ async def test_batches_need_a_resource_column(audit):
 
 
 async def test_case_overlap_matches_pm4py_per_case_count(audit):
-    """FlowMiner returns pm4py's per-case overlap count (the case itself included)."""
+    """``overlaps`` is pm4py's per-case overlap count (the case itself included).
+
+    Its max and mean moved to max_case_overlap / avg_case_overlap when
+    max_overlap / avg_overlap became true concurrency (A-208).
+    """
     df, exp = syn.bottleneck_log()
     lid = await audit.add_log(df, name="bn.csv")
     body = await audit.get(f"/mining/case-overlap/{lid}")
@@ -365,10 +369,9 @@ async def test_case_overlap_matches_pm4py_per_case_count(audit):
     span = exp["case_duration_seconds"]
     expected = [sum(1 for t in starts if abs(t - s) <= span) for s in starts]
     assert body["overlaps"] == expected
-    assert body["max_overlap"] == 11 and body["avg_overlap"] == 10.0
+    assert body["max_case_overlap"] == 11 and body["avg_case_overlap"] == 10.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-208: 'concurrent cases' is a per-case overlap count; true peak concurrency is 6, API says 11")
 async def test_case_overlap_peak_is_true_concurrency(audit):
     df, exp = syn.bottleneck_log()
     lid = await audit.add_log(df, name="bn.csv")

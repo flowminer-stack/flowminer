@@ -373,6 +373,8 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
         pass
 
     # ── 11. Concurrent case load ─────────────────────────────────────────
+    # max_overlap / avg_overlap are cases open at the same time (peak and
+    # time-weighted average), not pm4py's per-case overlap counts (A-208).
     try:
         overlap_result = engine.get_case_overlap(df)
         max_overlap = overlap_result.get('max_overlap', 0)
@@ -383,7 +385,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'workload',
                 'severity': 'warning',
                 'title': f'Peak concurrent load reaches {ratio:.1f}x the average',
-                'description': f'The process typically handles {avg_overlap:.0f} cases simultaneously, but peaks at {max_overlap} concurrent cases. This workload spike likely contributes to bottlenecks and waiting times.',
+                'description': f'On average {avg_overlap:.1f} cases are open at the same time, but at the peak {max_overlap} are. This workload spike likely contributes to bottlenecks and waiting times.',
                 'metric_value': max_overlap,
                 'recommendation': 'Investigate whether these spikes are predictable (e.g., month-end). If so, pre-emptive resource allocation or case prioritization could smooth throughput.',
             })

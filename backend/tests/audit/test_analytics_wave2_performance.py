@@ -250,3 +250,44 @@ async def test_insights_duration_spread_ignores_single_event_variants(audit):
     body = await audit.get(f"/mining/insights/{lid}")
     spread = [i for i in body["insights"] if i["title"] == "Large duration spread between variants"]
     assert spread and spread[0]["metric_value"] == pytest.approx(10 * DAY / HOUR)
+
+
+# ─── case overlap (A-208) ────────────────────────────────────────────────────
+
+
+async def test_case_overlap_average_and_series_are_work_in_progress(audit):
+    """bottleneck_log: 30 cases, one a day, each open 5 days 2 hours.
+
+    Time-weighted average = 30 x 5.083 days of open case time over a span of
+    29 + 5.083 days = 4.474. The series never exceeds the peak of 6.
+    """
+    df, exp = syn.bottleneck_log()
+    lid = await audit.add_log(df, name="bn.csv")
+    body = await audit.get(f"/mining/case-overlap/{lid}")
+    case_days = exp["case_duration_seconds"] / DAY
+    assert body["avg_overlap"] == pytest.approx(30 * case_days / (29 + case_days), abs=1e-3)
+    series = body["concurrency"]
+    assert 2 <= len(series) <= 300
+    assert max(p["open_cases"] for p in series) <= body["max_overlap"] == 6
+    assert series[0]["open_cases"] == 1 and series[-1]["open_cases"] == 1
+    assert pd.Timestamp(series[0]["timestamp"]) == syn.T0
+
+
+async def test_case_overlap_insight_uses_concurrency(audit):
+    """Ten short cases on day 0 and one more each day after: peak 11, average
+    well under 2, so the workload insight fires with the true numbers."""
+    rows = []
+    for i in range(10):
+        rows += [{"case": f"burst{i}", "activity": a, "timestamp": syn._iso(syn.T0 + timedelta(hours=h)),
+                  "resource": "r"} for h, a in ((0, "A"), (1, "B"))]
+    for d in range(1, 60):
+        t = syn.T0 + timedelta(days=d)
+        rows += [{"case": f"day{d}", "activity": a, "timestamp": syn._iso(t + timedelta(hours=h)), "resource": "r"}
+                 for h, a in ((0, "A"), (1, "B"))]
+    lid = await audit.add_log(pd.DataFrame(rows), name="burst.csv")
+    overlap = await audit.get(f"/mining/case-overlap/{lid}")
+    assert overlap["max_overlap"] == 10
+    body = await audit.get(f"/mining/insights/{lid}")
+    load = [i for i in body["insights"] if i["title"].startswith("Peak concurrent load")]
+    assert load and load[0]["metric_value"] == 10
+    assert f"{overlap['avg_overlap']:.1f} cases are open" in load[0]["description"]
