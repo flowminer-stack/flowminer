@@ -415,13 +415,6 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
             })}
           </tbody>
         </table>
-        {visible.length > limit && (
-          <div className="flex justify-center border-t border-line-divider py-3">
-            <Button size="sm" onClick={() => setLimit((n) => n + PAGE)}>
-              Show {Math.min(PAGE, visible.length - limit)} more
-            </Button>
-          </div>
-        )}
       </div>
     );
   }
@@ -484,10 +477,16 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
               </span>
             )}
           </span>
-          <span>
-            Showing <span className="font-mono">{visible.length.toLocaleString()}</span> of{' '}
-            <span className="font-mono">{totalCases.toLocaleString()}</span>
-            {truncated && <> · the list holds the first {cases.length.toLocaleString()}</>}
+          <span className="ml-auto flex items-center gap-3">
+            <span>
+              Showing {Math.min(limit, visible.length).toLocaleString()} of {totalCases.toLocaleString()}
+              {truncated && <> · the list holds the first {cases.length.toLocaleString()}</>}
+            </span>
+            {visible.length > limit && (
+              <Button size="sm" onClick={() => setLimit((n) => n + PAGE)}>
+                Show more
+              </Button>
+            )}
           </span>
         </div>
       )}
