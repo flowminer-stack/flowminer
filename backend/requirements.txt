@@ -87,6 +87,8 @@ structlog
 sentry-sdk
 slowapi
 email-validator
+# QR code for MFA enrolment (Settings > Security). Pure Python, no dependencies.
+segno
 reportlab
 lingam
 cryptography

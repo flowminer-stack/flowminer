@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import secrets
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import typer
@@ -226,8 +226,10 @@ def cmd_user_reset_password(
         user = _get_user(db, email)
         _apply_password_policy(password, user)
         user.password_hash = _pwd_context.hash(password)
+        # Signs out every session issued before the reset (X-011).
+        user.password_changed_at = datetime.now(timezone.utc)
         db.commit()
-        typer.echo(f"Password reset for {user.email}.")
+        typer.echo(f"Password reset for {user.email}. Their other sessions are signed out.")
 
     if generated:
         # Printed AFTER the commit so we never claim success then fail.

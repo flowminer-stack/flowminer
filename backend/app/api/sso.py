@@ -6,14 +6,28 @@ configures a provider. This keeps the OSS surface simple while giving
 enterprise deployers a first-class path to SSO.
 
 SSO flow (authorization code with PKCE):
-    GET /auth/sso/login          → redirect to OIDC provider
-    GET /auth/sso/callback       → exchange code, issue FlowMiner JWT
+    GET /auth/sso/login          → authorization URL; sets a short-lived
+                                   cookie with the state and PKCE verifier
+    POST /auth/sso/callback      → checks the state against the cookie,
+                                   exchanges the code, issues a FlowMiner JWT
+
+Who signs in as whom (X-010):
+  - An account linked to the IdP identity (issuer + subject) signs in.
+  - Otherwise the IdP must say the email is verified. A local account with
+    that address is linked only if its own address was verified, so an
+    address someone registered without proving it can't be taken over,
+    and can't take over the real owner either.
+  - A new identity gets an account only when its domain is in
+    OIDC_ALLOWED_DOMAINS, or self-registration is open. It gets
+    OIDC_DEFAULT_ROLE (viewer unless set to analyst).
+  - Deactivated accounts are refused.
 
 MFA flow (TOTP):
-    POST /auth/mfa/enroll        → returns provisioning URI + QR payload
+    POST /auth/mfa/enroll        → returns provisioning URI, QR code and secret
     POST /auth/mfa/verify        → enables MFA if code is valid
     POST /auth/mfa/disable       → removes MFA secret
     (login endpoint in auth.py asks for TOTP if the user has a secret)
+    These need a signed-in session; an API key can't change MFA.
 """
 
 from __future__ import annotations
@@ -25,17 +39,25 @@ import secrets
 import struct
 import time
 from hashlib import sha1, sha256
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import create_access_token, get_current_active_user
+from app.api.deps import (
+    create_access_token,
+    decode_token,
+    encode_token,
+    find_user_by_email,
+    get_session_user,
+    normalize_email,
+)
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import User, UserRole
 from app.services.infra.rate_limit import limiter
 
 router = APIRouter()
@@ -49,6 +71,18 @@ OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
 OIDC_DISCOVERY_URL = os.getenv("OIDC_DISCOVERY_URL", "")
 OIDC_REDIRECT_URI = os.getenv("OIDC_REDIRECT_URI", "")
 SSO_ENABLED = bool(OIDC_CLIENT_ID and OIDC_DISCOVERY_URL and OIDC_REDIRECT_URI)
+# Comma-separated email domains whose IdP users may get a new account on
+# first sign-in, e.g. "example.com,example.org". Empty: only while
+# self-registration is open.
+OIDC_ALLOWED_DOMAINS = [
+    d.strip().lower().lstrip("@") for d in os.getenv("OIDC_ALLOWED_DOMAINS", "").split(",") if d.strip()
+]
+# Role for accounts created by SSO: viewer (default) or analyst.
+OIDC_DEFAULT_ROLE = os.getenv("OIDC_DEFAULT_ROLE", "viewer").strip().lower()
+
+SSO_COOKIE = "flowminer_sso"
+SSO_COOKIE_PATH = "/api/v1/auth/sso"
+SSO_STATE_TTL_SECONDS = 600
 
 
 def _require_sso_configured():
@@ -59,16 +93,30 @@ def _require_sso_configured():
         )
 
 
+def _sso_refused(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 @router.get("/sso/status")
 async def sso_status():
     """Public endpoint so the login page can show/hide the SSO button."""
     return {"enabled": SSO_ENABLED, "provider": OIDC_DISCOVERY_URL if SSO_ENABLED else None}
 
 
+def _pkce_challenge(verifier: str) -> str:
+    return base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+
 @router.get("/sso/login")
-async def sso_login():
-    """Initiate the OIDC authorization-code flow. Returns a URL the client
-    should redirect the user to."""
+async def sso_login(request: Request, response: Response):
+    """Start the OIDC authorization-code flow. Returns a URL the client
+    should redirect the user to.
+
+    The state and the PKCE verifier go into a signed, HttpOnly cookie for
+    this browser. The callback accepts only the state that cookie holds, so
+    a sign-in can't be finished in a browser that didn't start it (login
+    CSRF), and an intercepted code is useless without the verifier.
+    """
     _require_sso_configured()
     try:
         import httpx
@@ -77,21 +125,34 @@ async def sso_login():
             resp = await client.get(OIDC_DISCOVERY_URL)
             resp.raise_for_status()
             meta = resp.json()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"OIDC discovery failed: {e}")
+    except Exception:
+        raise HTTPException(status_code=502, detail="The identity provider didn't answer. Try again.")
 
     authorization_endpoint = meta.get("authorization_endpoint")
     if not authorization_endpoint:
         raise HTTPException(status_code=502, detail="OIDC provider missing authorization_endpoint")
 
     state = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(48)
     params = {
         "client_id": OIDC_CLIENT_ID,
         "response_type": "code",
         "redirect_uri": OIDC_REDIRECT_URI,
         "scope": "openid email profile",
         "state": state,
+        "code_challenge": _pkce_challenge(verifier),
+        "code_challenge_method": "S256",
     }
+    cookie = encode_token({
+        "type": "sso_state",
+        "state": state,
+        "verifier": verifier,
+        "exp": int(time.time()) + SSO_STATE_TTL_SECONDS,
+    })
+    response.set_cookie(
+        SSO_COOKIE, cookie, max_age=SSO_STATE_TTL_SECONDS, httponly=True, samesite="lax",
+        secure=request.url.scheme == "https", path=SSO_COOKIE_PATH,
+    )
     return {
         "authorization_url": f"{authorization_endpoint}?{urlencode(params)}",
         "state": state,
@@ -103,12 +164,94 @@ class SSOCallback(BaseModel):
     state: str | None = None
 
 
+def _pending_sso(request: Request, state: str | None) -> dict:
+    """The state cookie set by /sso/login, if it matches ``state``."""
+    raw = request.cookies.get(SSO_COOKIE)
+    if not raw or not state:
+        raise _sso_refused("This sign-in didn't start here or took too long. Start again.")
+    try:
+        pending = decode_token(raw)
+    except jwt.PyJWTError:
+        raise _sso_refused("This sign-in didn't start here or took too long. Start again.")
+    if pending.get("type") != "sso_state" or not hmac.compare_digest(
+        str(pending.get("state") or ""), state
+    ):
+        raise _sso_refused("This sign-in didn't start here or took too long. Start again.")
+    return pending
+
+
+def _claim_true(value) -> bool:
+    return value is True or (isinstance(value, str) and value.lower() == "true")
+
+
+async def _resolve_sso_user(db: AsyncSession, issuer: str, userinfo: dict) -> User:
+    subject = str(userinfo.get("sub") or "").strip()
+    if not subject:
+        raise HTTPException(status_code=400, detail="The identity provider sent no subject id")
+
+    linked = (
+        await db.execute(select(User).where(User.sso_issuer == issuer, User.sso_subject == subject))
+    ).scalar_one_or_none()
+    if linked is not None:
+        return linked
+
+    email = normalize_email(userinfo.get("email"))
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="The identity provider sent no email address")
+    if not _claim_true(userinfo.get("email_verified")):
+        raise _sso_refused("Your identity provider hasn't verified this email address.")
+    domain = email.rsplit("@", 1)[1]
+    domain_allowed = domain in OIDC_ALLOWED_DOMAINS
+    if OIDC_ALLOWED_DOMAINS and not domain_allowed:
+        raise _sso_refused("Accounts from this email domain can't sign in here.")
+
+    user = await find_user_by_email(db, email)
+    if user is not None:
+        if user.sso_subject:
+            raise _sso_refused("This account is linked to a different single sign-on identity.")
+        if not user.email_verified:
+            raise _sso_refused(
+                "An account with this email exists but its address was never verified. "
+                "Ask an admin to verify it, or sign in with your password."
+            )
+        user.sso_issuer, user.sso_subject = issuer, subject
+        await db.commit()
+        return user
+
+    from app.api.auth import registration_state
+
+    if not domain_allowed and not (await registration_state(db))["registration_open"]:
+        raise _sso_refused("You don't have an account here. Ask an admin for an invitation.")
+    role = UserRole.analyst if OIDC_DEFAULT_ROLE == "analyst" else UserRole.viewer
+    user = User(
+        email=email,
+        password_hash="!sso-only!",  # password disabled for SSO users
+        full_name=userinfo.get("name") or email.split("@")[0],
+        role=role,
+        is_active=True,
+        email_verified=True,
+        sso_issuer=issuer,
+        sso_subject=subject,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
 @router.post("/sso/callback")
-async def sso_callback(body: SSOCallback, db: AsyncSession = Depends(get_db)):
-    """Exchange the authorization code for tokens, resolve the user, and
-    issue a FlowMiner JWT. If the email doesn't exist, a new analyst-role
-    user is provisioned (just-in-time provisioning)."""
+async def sso_callback(
+    body: SSOCallback,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """Check the state, exchange the authorization code (with the PKCE
+    verifier) for tokens, resolve the user as described at the top of this
+    module, and issue a FlowMiner JWT."""
     _require_sso_configured()
+    pending = _pending_sso(request, body.state)
+    response.delete_cookie(SSO_COOKIE, path=SSO_COOKIE_PATH)
     try:
         import httpx
 
@@ -125,6 +268,7 @@ async def sso_callback(body: SSOCallback, db: AsyncSession = Depends(get_db)):
                     "redirect_uri": OIDC_REDIRECT_URI,
                     "client_id": OIDC_CLIENT_ID,
                     "client_secret": OIDC_CLIENT_SECRET,
+                    "code_verifier": pending.get("verifier") or "",
                 },
             )
             token_resp.raise_for_status()
@@ -136,29 +280,13 @@ async def sso_callback(body: SSOCallback, db: AsyncSession = Depends(get_db)):
             )
             userinfo_resp.raise_for_status()
             userinfo = userinfo_resp.json()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"OIDC exchange failed: {e}")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Sign-in with the identity provider failed. Try again.")
 
-    email = userinfo.get("email")
-    if not email:
-        raise HTTPException(status_code=400, detail="OIDC userinfo missing email")
-
-    # Find or create the user
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
-    if user is None:
-        from app.models import UserRole
-
-        user = User(
-            email=email,
-            password_hash="!sso-only!",  # password disabled for SSO users
-            full_name=userinfo.get("name") or email.split("@")[0],
-            role=UserRole.analyst,
-            is_active=True,
-        )
-        db.add(user)
-        await db.commit()
-        await db.refresh(user)
+    issuer = str(meta.get("issuer") or OIDC_DISCOVERY_URL)
+    user = await _resolve_sso_user(db, issuer, userinfo)
+    if not user.is_active:
+        raise _sso_refused("User account is deactivated")
 
     token = create_access_token({"sub": str(user.id)})
     return {"access_token": token, "token_type": "bearer", "user_id": str(user.id)}
@@ -189,7 +317,7 @@ def _totp_code(secret_b32: str, at: int | None = None, step: int = 30, digits: i
 
 
 def _provisioning_uri(email: str, secret: str, issuer: str = "FlowMiner") -> str:
-    label = f"{issuer}:{email}"
+    label = quote(f"{issuer}:{email}", safe=":@")
     params = {"secret": secret, "issuer": issuer, "algorithm": "SHA1", "digits": "6", "period": "30"}
     return f"otpauth://totp/{label}?{urlencode(params)}"
 
@@ -267,18 +395,25 @@ async def _require_mfa_proof(
     if password:
         from app.api.auth import _verify_password
 
-        try:
-            if _verify_password(password, user.password_hash):
-                return
-        except (ValueError, TypeError):
-            # SSO-only and pending accounts hold a placeholder hash.
-            pass
+        # False for the placeholder hash SSO-only accounts hold.
+        if _verify_password(password, user.password_hash):
+            return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid MFA code or password")
 
 
 class MFAEnrollResponse(BaseModel):
     secret: str
     provisioning_uri: str
+    # The provisioning URI as a QR code, an SVG data URI for an <img> tag.
+    qr_svg: str | None = None
+
+
+def _qr_data_uri(text: str) -> str | None:
+    try:
+        import segno
+    except ImportError:  # the UI falls back to the secret for manual entry
+        return None
+    return segno.make(text, error="m").svg_data_uri(scale=4, border=2)
 
 
 class MFAVerifyRequest(BaseModel):
@@ -297,14 +432,14 @@ class MFADisableRequest(BaseModel):
 
 @router.post("/mfa/enroll", response_model=MFAEnrollResponse)
 async def mfa_enroll(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_session_user),
 ):
     """Generate a fresh TOTP secret for the current user. The client shows
     the QR code to the user (via the provisioning URI) and calls /mfa/verify
     to finalize enrollment. Nothing is stored until verify succeeds."""
     secret = _b32_secret()
     uri = _provisioning_uri(current_user.email, secret)
-    return MFAEnrollResponse(secret=secret, provisioning_uri=uri)
+    return MFAEnrollResponse(secret=secret, provisioning_uri=uri, qr_svg=_qr_data_uri(uri))
 
 
 @router.post("/mfa/verify")
@@ -313,7 +448,7 @@ async def mfa_verify(
     request: Request,
     body: MFAVerifyRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_session_user),
 ):
     """Confirm the user can produce the current TOTP code, then persist the
     secret on the User row. After this call, both password login routes
@@ -341,7 +476,7 @@ async def mfa_disable(
     request: Request,
     body: MFADisableRequest | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_session_user),
 ):
     """Clear the stored MFA secret. Needs a current code or the password."""
     if not current_user.mfa_secret:

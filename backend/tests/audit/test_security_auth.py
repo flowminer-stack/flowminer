@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from app.api.auth import _hash_password
 from app.api.deps import create_access_token
-from app.api.password_reset import _issue_token
+from app.api.password_reset import _issue_token, issue_reset_token, issue_verify_token
 from app.config import settings
 from app.models import ApiKey, User, UserRole
 from tests.conftest import auth_header
@@ -31,6 +31,13 @@ async def _user_with_password(db_session, *, role=UserRole.analyst, mfa_secret=N
     db_session.add(user)
     await db_session.commit()
     return user
+
+
+@pytest.fixture
+def open_registration(monkeypatch):
+    """Registration is closed once an install has users (X-015). The
+    registration tests below are about what happens when it is open."""
+    monkeypatch.setattr(settings, "ALLOW_REGISTRATION", True)
 
 
 # ─── X-008: MFA ──────────────────────────────────────────────────────────────
@@ -61,7 +68,7 @@ async def test_x009_verify_email_reactivates_deactivated_user(db_session, make_u
     await db_session.commit()
     assert (await client.get("/api/v1/auth/me", headers=auth_header(token))).status_code == 403
 
-    verify = _issue_token(str(user.id), "verify", 60)  # what /auth/send-verification emails
+    verify = issue_verify_token(db_user)  # what /auth/send-verification emails
     await client.post("/api/v1/auth/verify-email", json={"token": verify})
     me = await client.get("/api/v1/auth/me", headers=auth_header(token))
     assert me.status_code == 403, "the deactivated user is active again"
@@ -129,7 +136,6 @@ def sso_enabled(monkeypatch):
     return _FakeIdP
 
 
-@pytest.mark.xfail(strict=True, reason="X-010: SSO links any IdP identity to the local account with the same email")
 async def test_x010_sso_takes_over_account_by_unverified_email(db_session, make_user, client, sso_enabled):
     # Any local account works; an admin is the obvious target. (No admin is
     # created here: tests/test_activation.py needs the shared test DB to have none.)
@@ -139,14 +145,12 @@ async def test_x010_sso_takes_over_account_by_unverified_email(db_session, make_
     assert r.json().get("user_id") != str(victim.id), "the IdP identity logged in as the local account"
 
 
-@pytest.mark.xfail(strict=True, reason="X-010: the SSO callback never checks the state it handed out")
 async def test_x010_sso_callback_accepts_any_state(make_user, client, sso_enabled):
     sso_enabled.userinfo = {"email": f"new-{uuid.uuid4().hex[:6]}@corp.example", "email_verified": True}
     r = await client.post("/api/v1/auth/sso/callback", json={"code": "c", "state": "never-issued"})
     assert r.status_code in (400, 401, 403), f"callback with a forged state answered {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-010: SSO issues a token for a deactivated account")
 async def test_x010_sso_logs_in_deactivated_user(db_session, make_user, client, sso_enabled):
     user, _ = await make_user()
     db_user = await db_session.get(User, user.id)
@@ -160,10 +164,9 @@ async def test_x010_sso_logs_in_deactivated_user(db_session, make_user, client, 
 # ─── X-011: sessions and reset tokens ────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-011: a password reset token works more than once")
 async def test_x011_reset_token_replay(db_session, client):
     user = await _user_with_password(db_session)
-    token = _issue_token(str(user.id), "reset", 60)
+    token = issue_reset_token(user)  # what /auth/forgot-password emails
     first = await client.post("/api/v1/auth/reset-password",
                               json={"token": token, "new_password": "N3w-Passw0rd-Strong!x"})
     assert first.status_code == 200
@@ -172,7 +175,6 @@ async def test_x011_reset_token_replay(db_session, client):
     assert second.status_code == 400, "the same reset token changed the password twice"
 
 
-@pytest.mark.xfail(strict=True, reason="X-011: existing sessions survive a password change")
 async def test_x011_old_jwt_survives_password_change(db_session, client):
     user = await _user_with_password(db_session)
     token = create_access_token({"sub": str(user.id)})
@@ -183,11 +185,10 @@ async def test_x011_old_jwt_survives_password_change(db_session, client):
     assert me.status_code == 401, "a token issued before the password change still works"
 
 
-@pytest.mark.xfail(strict=True, reason="X-011: existing sessions survive a password reset")
 async def test_x011_old_jwt_survives_password_reset(db_session, client):
     user = await _user_with_password(db_session)
     session = create_access_token({"sub": str(user.id)})  # the attacker's stolen session
-    reset = _issue_token(str(user.id), "reset", 60)
+    reset = issue_reset_token(user)
     await client.post("/api/v1/auth/reset-password",
                       json={"token": reset, "new_password": "N3w-Passw0rd-Strong!x"})
     me = await client.get("/api/v1/auth/me", headers=auth_header(session))
@@ -241,7 +242,7 @@ async def test_self_service_cannot_change_role_or_active(make_user, client):
     assert me.json()["role"] == "viewer"
 
 
-async def test_registration_ignores_role_and_team(client):
+async def test_registration_ignores_role_and_team(client, open_registration):
     r = await client.post("/api/v1/auth/register", json={
         "email": f"reg-{uuid.uuid4().hex[:6]}@example.com", "password": "Sup3r-Str0ng-Pass!",
         "full_name": "R", "role": "admin", "team_id": str(uuid.uuid4())})
@@ -252,7 +253,6 @@ async def test_registration_ignores_role_and_team(client):
 # ─── X-013: API keys ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-013: an API key can mint more API keys (no scopes)")
 async def test_x013_api_key_mints_api_key(make_user, client):
     _, token = await make_user()
     key = (await client.post("/api/v1/api-keys", headers=auth_header(token), json={"name": "ci"})).json()["key"]
@@ -270,15 +270,13 @@ async def test_api_keys_are_stored_hashed(db_session, make_user, client):
 # ─── X-014: email handling ───────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-014: registration accepts strings that are not email addresses")
-async def test_x014_register_accepts_non_email(client):
+async def test_x014_register_accepts_non_email(client, open_registration):
     r = await client.post("/api/v1/auth/register", json={
         "email": "not-an-email", "password": "Sup3r-Str0ng-Pass!", "full_name": "x"})
     assert r.status_code == 422
 
 
-@pytest.mark.xfail(strict=True, reason="X-014: the same mailbox can hold two accounts that differ in case")
-async def test_x014_register_case_duplicates(client):
+async def test_x014_register_case_duplicates(client, open_registration):
     tag = uuid.uuid4().hex[:6]
     a = await client.post("/api/v1/auth/register", json={
         "email": f"Dup-{tag}@Example.com", "password": "Sup3r-Str0ng-Pass!", "full_name": "a"})
@@ -288,7 +286,6 @@ async def test_x014_register_case_duplicates(client):
     assert b.status_code == 409
 
 
-@pytest.mark.xfail(strict=True, reason="X-014: a user changes their email without the password or a verification")
 async def test_x014_email_change_without_reauth(make_user, client):
     _, token = await make_user()
     r = await client.patch("/api/v1/users/me", headers=auth_header(token),
@@ -299,7 +296,6 @@ async def test_x014_email_change_without_reauth(make_user, client):
 # ─── X-015: open registration ────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-015: there is no way to turn self-registration off")
 async def test_x015_registration_can_be_closed(client, monkeypatch):
     if "ALLOW_REGISTRATION" not in type(settings).model_fields:
         pytest.fail("no setting closes /auth/register; anyone who can reach the UI gets an analyst account")
@@ -334,7 +330,6 @@ async def test_x016_bearer_header_resets_login_bucket(make_user, client):
 # ─── X-048: placeholder password hashes ──────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-048: login to an SSO-only or pending account is a 500, not a 401")
 async def test_x048_login_to_placeholder_hash_is_a_500(db_session, client):
     for placeholder in ("!sso-only!", "!pending-activation!"):
         user = User(id=uuid.uuid4(), email=f"ph-{uuid.uuid4().hex[:8]}@example.com",
