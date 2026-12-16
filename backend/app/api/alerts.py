@@ -16,6 +16,7 @@ from app.schemas.alert import AlertCreate, AlertResponse, AlertUpdate
 from app.api.deps import assert_event_log_in_project, assert_project_access, get_current_active_user
 from app.services.alert_evaluator import AlertEvaluator
 from app.services.infra.notifier import Notifier
+from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
 from app.services.mining_engine import mining_engine
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,25 @@ def _check_channel_ready(alert) -> tuple[bool, str | None]:
         return True, None
 
     return False, f"Unknown notification channel: {channel}."
+
+
+async def _check_webhook_url(url: str | None) -> None:
+    """Refuse a webhook URL that points at a private or internal address.
+
+    The notifier checks the URL again before every send and connects only to
+    the address it approved. Checking here as well turns a URL that could
+    never be delivered into an error the user sees when they save it. A name
+    that doesn't resolve yet is accepted; the send-time check covers it.
+    """
+    if not url or not url.strip():
+        return
+    try:
+        await asyncio.to_thread(validate_public_url, url.strip(), allow_unresolved=True)
+    except UnsafeUrlError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The webhook URL must be a public http or https address.",
+        ) from None
 
 
 @router.get("", response_model=list[AlertResponse])
@@ -127,6 +147,8 @@ async def create_alert(
             detail=f"Invalid notification_channel: {body.notification_channel}. "
             f"Must be one of: email, webhook, slack",
         )
+
+    await _check_webhook_url(body.webhook_url)
 
     alert = Alert(
         project_id=body.project_id,
@@ -204,6 +226,7 @@ async def update_alert(
                 detail=f"Invalid notification_channel: {body.notification_channel}",
             )
     if body.webhook_url is not None:
+        await _check_webhook_url(body.webhook_url)
         alert.webhook_url = body.webhook_url
     if body.email_recipients is not None:
         alert.email_recipients = body.email_recipients

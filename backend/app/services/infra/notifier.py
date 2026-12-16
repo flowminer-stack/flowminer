@@ -7,9 +7,7 @@ import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
-import httpx
-
-from app.services.infra.url_guard import UnsafeUrlError, validate_public_url
+from app.services.infra.url_guard import UnsafeUrlError, public_client, validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +182,7 @@ class Notifier:
             payload.update(extra)
 
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with public_client(timeout=10) as client:
                 resp = client.post(url, json=payload)
                 resp.raise_for_status()
             logger.info("Webhook sent for alert %s to %s", alert.id, url)
@@ -207,7 +205,7 @@ class Notifier:
         }
 
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with public_client(timeout=10) as client:
                 resp = client.post(url, json=payload)
                 resp.raise_for_status()
             logger.info("Slack notification sent for alert %s", alert.id)
@@ -267,7 +265,7 @@ class Notifier:
         }
 
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with public_client(timeout=10) as client:
                 resp = client.post(url, json=payload)
                 resp.raise_for_status()
             logger.info("Teams notification sent for alert %s", alert.id)

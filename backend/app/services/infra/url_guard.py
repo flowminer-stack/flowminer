@@ -17,15 +17,30 @@ The caller should then pass ``follow_redirects=False`` to the HTTP
 client so a 302 can't redirect the request into a private address
 post-validation.
 
+Checking a name and then letting the HTTP client resolve it again leaves a
+gap: a DNS server under an attacker's control can answer with a public
+address for the check and with 127.0.0.1 for the connection (DNS rebinding).
+``PinnedHTTPTransport`` and ``PinnedAsyncHTTPTransport`` close it. They run
+the same check when they open a TCP connection and connect to the address
+the check approved, so there is no second lookup. TLS still verifies the
+certificate against the host name and the Host header keeps the name.
+``public_client`` builds a client on them for user-supplied URLs.
+
 This module is imported hot in request paths — keep it cheap.
 """
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import logging
 import socket
+from typing import Any, Callable, Iterable, Optional, Union
 from urllib.parse import urlparse
+
+import anyio
+import httpcore
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -50,41 +65,47 @@ _BLOCKED_HOSTNAMES = {
 }
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def _is_public_ip(addr: str) -> bool:
     """Return True iff `addr` is a globally routable unicast address.
 
     Rejects: loopback, link-local, private (RFC1918), multicast,
-    reserved, unspecified, carrier-grade NAT, and the cloud IMDS
-    magic address.
+    reserved, unspecified, carrier-grade NAT (100.64.0.0/10, which holds
+    Alibaba Cloud's metadata address 100.100.100.200) and the cloud
+    metadata addresses. IPv4-mapped and NAT64 IPv6 addresses are judged by
+    the IPv4 address they carry.
     """
     try:
         ip = ipaddress.ip_address(addr)
     except ValueError:
         return False
-    if ip.is_loopback:
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    elif ip in _NAT64:
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip in _METADATA_IPS:
         return False
-    if ip.is_link_local:
+    if (
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_private
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
         return False
-    if ip.is_private:
-        return False
-    if ip.is_multicast:
-        return False
-    if ip.is_reserved:
-        return False
-    if ip.is_unspecified:
-        return False
-    # Explicit IMDS block — many clouds also proxy it via 100.100.x.x etc.,
-    # but those are caught by is_private.
-    if str(ip) == "169.254.169.254":
-        return False
-    return True
+    # ``is_private`` misses shared address space (100.64.0.0/10); ``is_global``
+    # catches it and the other special-purpose blocks.
+    return ip.is_global
 
 
 # Addresses no allowlist can open: cloud instance-metadata endpoints. Link-local,
 # multicast and unspecified addresses are refused the same way (see
-# ``_never_allowed``). These only apply when the caller passes
-# ``allow_networks`` (the connector policy); the plain public-only check above
-# already refuses all of them except 100.100.100.200, which X-032 tracks.
+# ``_never_allowed``), even when ``allow_networks`` (the connector policy)
+# names a range that covers them.
 _METADATA_IPS = {
     ipaddress.ip_address("169.254.169.254"),  # AWS, GCP, Azure, OpenStack
     ipaddress.ip_address("fd00:ec2::254"),  # AWS IMDS over IPv6
@@ -221,3 +242,159 @@ def validate_public_host(hostname: str) -> str:
     than a full URL.
     """
     return validate_public_url(f"https://{hostname}/").split("://", 1)[1].split("/", 1)[0]
+
+
+# ─── Pinned connections (DNS rebinding) ──────────────────────────────────────
+
+# ``allow_networks`` for the transports below: ``None`` (public only), an
+# iterable of networks, or a function returning one. A function is called on
+# every connection, so an environment-driven policy such as the connector
+# allowlist picks up its current value.
+NetworkPolicy = Optional[Union[Iterable, Callable[[], Iterable]]]
+
+
+def _networks(policy: NetworkPolicy):
+    return policy() if callable(policy) else policy
+
+
+def _approved_addresses(host: str, policy: NetworkPolicy) -> list[str]:
+    host = (host or "").strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    return check_host(host, allow_networks=_networks(policy))
+
+
+class _PinnedBackend(httpcore.NetworkBackend):
+    """Checks the host when a connection opens and connects to the address
+    the check approved."""
+
+    def __init__(self, policy: NetworkPolicy = None) -> None:
+        self._inner = httpcore.SyncBackend()
+        self._policy = policy
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        last_error: Exception | None = None
+        for addr in _approved_addresses(host, self._policy):
+            try:
+                return self._inner.connect_tcp(
+                    addr, port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        raise last_error or httpcore.ConnectError(f"Could not connect to {host}")
+
+    def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise UnsafeUrlError("Unix sockets are not an allowed outbound target")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+class _PinnedAsyncBackend(httpcore.AsyncNetworkBackend):
+    """``_PinnedBackend`` for async clients. DNS runs in a worker thread."""
+
+    def __init__(self, policy: NetworkPolicy = None) -> None:
+        self._inner = httpcore.AnyIOBackend()
+        self._policy = policy
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        addresses = await anyio.to_thread.run_sync(
+            functools.partial(_approved_addresses, host, self._policy)
+        )
+        last_error: Exception | None = None
+        for addr in addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    addr, port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        raise last_error or httpcore.ConnectError(f"Could not connect to {host}")
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise UnsafeUrlError("Unix sockets are not an allowed outbound target")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+_DEFAULT_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20)
+
+
+def _pool_kwargs(verify, limits: httpx.Limits, http1: bool, http2: bool, retries: int) -> dict:
+    return {
+        "ssl_context": httpx.create_ssl_context(verify=verify, trust_env=False),
+        "max_connections": limits.max_connections,
+        "max_keepalive_connections": limits.max_keepalive_connections,
+        "keepalive_expiry": limits.keepalive_expiry,
+        "http1": http1,
+        "http2": http2,
+        "retries": retries,
+    }
+
+
+class PinnedHTTPTransport(httpx.HTTPTransport):
+    """An ``httpx`` transport that connects only to checked addresses.
+
+    Every new TCP connection resolves the host once, checks each address
+    (``check_host`` with ``allow_networks``) and connects to an approved one.
+    Environment proxies are ignored: a proxy would resolve the name itself.
+    """
+
+    def __init__(
+        self,
+        *,
+        allow_networks: NetworkPolicy = None,
+        verify: Any = True,
+        limits: httpx.Limits = _DEFAULT_LIMITS,
+        http1: bool = True,
+        http2: bool = False,
+        retries: int = 0,
+    ) -> None:
+        kwargs = _pool_kwargs(verify, limits, http1, http2, retries)
+        super().__init__(verify=kwargs["ssl_context"], trust_env=False, limits=limits,
+                         http1=http1, http2=http2, retries=retries)
+        self._pool = httpcore.ConnectionPool(
+            network_backend=_PinnedBackend(allow_networks), **kwargs
+        )
+
+
+class PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
+    """``PinnedHTTPTransport`` for ``httpx.AsyncClient``."""
+
+    def __init__(
+        self,
+        *,
+        allow_networks: NetworkPolicy = None,
+        verify: Any = True,
+        limits: httpx.Limits = _DEFAULT_LIMITS,
+        http1: bool = True,
+        http2: bool = False,
+        retries: int = 0,
+    ) -> None:
+        kwargs = _pool_kwargs(verify, limits, http1, http2, retries)
+        super().__init__(verify=kwargs["ssl_context"], trust_env=False, limits=limits,
+                         http1=http1, http2=http2, retries=retries)
+        self._pool = httpcore.AsyncConnectionPool(
+            network_backend=_PinnedAsyncBackend(allow_networks), **kwargs
+        )
+
+
+def public_client(**kwargs: Any) -> httpx.Client:
+    """A sync ``httpx.Client`` for user-supplied URLs (webhooks).
+
+    Only public addresses, checked when each connection opens, and redirects
+    off unless the caller turns them on.
+    """
+    kwargs.setdefault("follow_redirects", False)
+    kwargs["transport"] = PinnedHTTPTransport(verify=kwargs.pop("verify", True))
+    return httpx.Client(**kwargs)
+
+
+def public_async_client(**kwargs: Any) -> httpx.AsyncClient:
+    """``public_client`` for async code."""
+    kwargs.setdefault("follow_redirects", False)
+    kwargs["transport"] = PinnedAsyncHTTPTransport(verify=kwargs.pop("verify", True))
+    return httpx.AsyncClient(**kwargs)

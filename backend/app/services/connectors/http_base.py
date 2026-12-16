@@ -45,12 +45,24 @@ def guarded_client(**kwargs: Any) -> httpx.AsyncClient:
     """An ``httpx.AsyncClient`` whose requests pass the connector URL guard.
 
     The check is a request event hook, so it runs before every request the
-    client sends, whichever transport or proxy mount handles it: pagination
-    links taken from response bodies, OAuth token calls, and redirects when a
-    caller turns them on. Redirects stay off by default. DNS for the check
-    runs in a worker thread.
+    client sends: pagination links taken from response bodies, OAuth token
+    calls, and redirects when a caller turns them on. Redirects stay off by
+    default. DNS for the check runs in a worker thread.
+
+    The transport checks the host again when it opens a connection and
+    connects to the address it approved (``PinnedAsyncHTTPTransport``), so a
+    DNS answer that changes between the check and the connection can't move
+    the request to a private address. Both checks use the connector network
+    policy, including ``FLOWMINER_CONNECTOR_ALLOWED_NETWORKS``.
     """
+    from app.services.connectors.net_policy import allowed_networks
+    from app.services.infra.url_guard import PinnedAsyncHTTPTransport
+
     kwargs.setdefault("follow_redirects", False)
+    if "transport" not in kwargs:
+        kwargs["transport"] = PinnedAsyncHTTPTransport(
+            allow_networks=allowed_networks, verify=kwargs.pop("verify", True)
+        )
     hooks = dict(kwargs.pop("event_hooks", None) or {})
     hooks["request"] = [_guard_request, *hooks.get("request", [])]
     return httpx.AsyncClient(event_hooks=hooks, **kwargs)
