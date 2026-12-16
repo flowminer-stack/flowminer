@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pandas as pd
+import pytest
 
 from tests.conftest import auth_header
 
@@ -88,3 +89,17 @@ def data_widget(widget_id: str, log_id: str, wtype: str = "kpi", kind: str = "kp
         },
         "position": {"x": 0, "y": 0, "w": 3, "h": 2},
     }
+
+
+@pytest.fixture
+def kpi_period_arithmetic(monkeypatch):
+    """Show period changes on the tiny 2024 log CASES (it ends 2024-01-21).
+
+    The product hides a change between periods with fewer than 30 cases each,
+    or on a log that ended more than one period ago (A-016). Tests that check
+    the change arithmetic or its rendering turn that gate off with this.
+    """
+    from app.services import dashboard_metrics
+
+    monkeypatch.setattr(dashboard_metrics, "MIN_PERIOD_CASES", 0)
+    monkeypatch.setattr(dashboard_metrics, "_now", lambda: pd.Timestamp("2024-01-21", tz="UTC"))

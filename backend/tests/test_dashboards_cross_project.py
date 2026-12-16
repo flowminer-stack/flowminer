@@ -8,6 +8,7 @@ from app.models import UserRole
 from app.services.dashboard_metrics import widget_to_request
 from tests.conftest import auth_header
 from tests.dashboard_helpers import make_log, make_project
+from tests.dashboard_helpers import kpi_period_arithmetic  # noqa: F401  (fixture)
 
 NAMED_TEMPLATES = {"process-overview", "order-to-cash", "procure-to-pay", "itsm-incidents"}
 
@@ -264,7 +265,7 @@ async def test_scheduled_report_validation(client, db_session, make_user, tmp_pa
     assert r.status_code == 400, r.text
 
 
-def test_dashboard_report_renders(tmp_path):
+def test_dashboard_report_renders(tmp_path, kpi_period_arithmetic):
     """The worker's renderer on a sync SQLite session: KPIs, tables, filters, link."""
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
