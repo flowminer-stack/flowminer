@@ -1,14 +1,14 @@
 import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense, type CSSProperties } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { type Core } from 'cytoscape';
-import { Building2, FileCode2, Minus, Plus, Play, SlidersHorizontal, X } from 'lucide-react';
+import { FileCode2, Minus, Plus, Play, SlidersHorizontal, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useEventLogData, useProcessMap } from '@/hooks/useProcessMining';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageLoading } from '@/components/common/PageStates';
 import Markdown from '@/components/common/Markdown';
 import ProcessMap from '@/components/ProcessMap/ProcessMap';
-// Lazy so three.js (the WebGL chunk) only loads when the City view is shown.
+// Lazy so the city code only loads when the City view is shown.
 const ProcessCityCanvas = lazy(() => import('@/components/ProcessMap/ProcessCityCanvas'));
 import MapToolbar from '@/components/ProcessMap/MapToolbar';
 // Opt-in WebGL renderer, lazy so its sigma/graphology chunk only loads when used.
@@ -58,7 +58,7 @@ const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: 'happy_path', label: 'Happy path' },
 ];
 
-// Logs at or above this edge count land on the 3D City by default (when WebGL
+// instead of a 2D hairball; smaller logs open on the flat map.
 // is available) instead of a 2D hairball; smaller logs open on the flat map.
 const LARGE_EDGE_THRESHOLD = 80;
 
@@ -237,8 +237,8 @@ export default function ProcessViewPage() {
     [setSearchParams],
   );
 
-  // Default large logs to the 3D City instead of a 2D hairball, once per log,
-  // when WebGL is available and no tab was requested. Decided during render
+  // Default large logs to the City instead of a 2D hairball, once per log,
+  // when no tab was requested. Decided during render
   // (guarded by a ref) so there is no flash of the dense flat map.
   const landedLogIdRef = useRef<string | null>(null);
   if (discovery && eventLogId && landedLogIdRef.current !== eventLogId) {
@@ -249,8 +249,7 @@ export default function ProcessViewPage() {
       discovery.edges.length >= LARGE_EDGE_THRESHOLD &&
       // Genuine scale only: a small but dense log (sepsis has 16 activities
       // and 100+ edges) reads better on the 2D map than as a 3D skyline.
-      discovery.nodes.length >= 30 &&
-      isWebGLAvailable()
+      discovery.nodes.length >= 30
     ) {
       setTab('city');
     }
@@ -638,6 +637,25 @@ export default function ProcessViewPage() {
     );
   }
 
+  const viewSwitch = (
+  <div role="group" aria-label="Map views" className="flex gap-0.5 rounded-[9px] border border-line p-[3px]">
+    {MAP_VIEWS.map((v) => (
+      <button
+        key={v.id}
+        type="button"
+        onClick={() => selectTab(v.id)}
+        aria-pressed={tab === v.id}
+        className={clsx(
+          'flex h-[26px] items-center whitespace-nowrap rounded-md px-[9px] text-[12.5px] transition-colors',
+          tab === v.id ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:text-fg',
+        )}
+      >
+        {v.label}
+      </button>
+    ))}
+  </div>
+  );
+
   /* ── Map toolbar ───────────────────────────────────────────────────── */
   const detailIndex = nearestDetailIndex(complexity);
   const toolbar = (
@@ -683,22 +701,7 @@ export default function ProcessViewPage() {
         </>
       )}
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        <div role="group" aria-label="Map views" className="flex gap-0.5 rounded-[9px] border border-line p-[3px]">
-          {MAP_VIEWS.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              onClick={() => selectTab(v.id)}
-              aria-pressed={tab === v.id}
-              className={clsx(
-                'flex h-[26px] items-center whitespace-nowrap rounded-md px-[9px] text-[12.5px] transition-colors',
-                tab === v.id ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:text-fg',
-              )}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
+        {viewSwitch}
         {tab === 'map' && !sigma && discovery && (
           <>
             <Button size="sm" iconOnly aria-label="Zoom out" icon={<Minus size={15} />} onClick={() => zoomBy(1 / 1.3)} />
@@ -1138,6 +1141,7 @@ export default function ProcessViewPage() {
         </Card>
       )}
 
+      {tab === 'map' ? (
       <div
         className={clsx(
           'flex flex-col gap-3.5 xl:flex-row',
@@ -1302,57 +1306,6 @@ export default function ProcessViewPage() {
           <div className="relative min-h-0 flex-1 bg-surface-1" style={tab === 'map' ? STAGE_STYLE : undefined}>
             {tab === 'map' && mapStage}
 
-            {tab === 'happy_path' && eventLogId && (
-              <div className="h-full overflow-hidden bg-surface-2">
-                <HappyPathView eventLogId={eventLogId} filters={stableFilters} />
-              </div>
-            )}
-
-            {tab === 'bpmn' && eventLogId && (
-              <div className="h-full overflow-hidden bg-surface-2">
-                <BPMNViewer eventLogId={eventLogId} filters={stableFilters} />
-              </div>
-            )}
-
-            {tab === 'city' && eventLogId && (
-              <div className="h-full overflow-auto bg-surface-2 p-4">
-                {!discovery ? (
-                  <div className="flex h-full items-center justify-center">
-                    <LoadingSpinner size="lg" text="Discovering the process…" />
-                  </div>
-                ) : isWebGLAvailable() ? (
-                  <Suspense fallback={<LoadingSpinner size="lg" text="Constructing the city…" />}>
-                    <ProcessCityCanvas nodes={discovery.nodes} edges={discovery.edges} heightClass="h-canvas-city" />
-                    <p className="mt-2 text-[12px] text-fg-muted">
-                      The skyline shows every activity; streets are simplified to the busiest paths. Prefer the flow
-                      diagram?{' '}
-                      <button
-                        type="button"
-                        onClick={() => selectTab('map')}
-                        className="font-medium text-fg underline-offset-2 hover:text-accent-strong hover:underline"
-                      >
-                        Open the map
-                      </button>
-                      .
-                    </p>
-                  </Suspense>
-                ) : (
-                  <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-                    <Building2 size={28} className="text-fg-muted" aria-hidden />
-                    <p className="max-w-sm text-[13px] text-fg-muted">
-                      Process City needs WebGL, which this browser does not offer.{' '}
-                      <button
-                        type="button"
-                        onClick={() => selectTab('map')}
-                        className="font-medium text-fg underline-offset-2 hover:text-accent-strong hover:underline"
-                      >
-                        Open the map instead.
-                      </button>
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           {tab === 'map' && animationOpen && discovery && eventLogId && (
@@ -1390,6 +1343,35 @@ export default function ProcessViewPage() {
 
         {tab === 'map' && inspector}
       </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-3.5">
+          <div className="flex justify-end">{viewSwitch}</div>
+          {tab === 'happy_path' && eventLogId && <HappyPathView eventLogId={eventLogId} filters={stableFilters} />}
+          {tab === 'bpmn' && eventLogId && <BPMNViewer eventLogId={eventLogId} filters={stableFilters} />}
+          {tab === 'city' &&
+            eventLogId &&
+            (discovery ? (
+              <Suspense fallback={<LoadingSpinner size="lg" text="Building the city…" />}>
+                <ProcessCityCanvas
+                  nodes={discovery.nodes}
+                  edges={discovery.edges}
+                  eventLogId={eventLogId}
+                  filters={stableFilters}
+                />
+              </Suspense>
+            ) : mapError ? (
+              <EmptyState
+                title="Process discovery failed"
+                description={mapError}
+                action={<Button onClick={() => refetch(algorithm)}>Retry discovery</Button>}
+              />
+            ) : (
+              <div className="flex min-h-[40vh] items-center justify-center">
+                <LoadingSpinner size="lg" text="Discovering the process…" />
+              </div>
+            ))}
+        </div>
+      )}
 
       {/* Activity detail modal. `selectedNode` is the DFG node's sanitized id;
           the backend resolves activities by their original name, so pass the
