@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,7 +17,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import User, UserRole
 from app.schemas.user import ActivateRequest, Token, UserCreate, UserLogin, UserResponse
-from app.api.deps import create_access_token, get_current_active_user, oauth2_scheme
+from app.api.deps import create_access_token, decode_token, get_current_active_user, oauth2_scheme
 from app.api.sso import require_login_mfa
 from app.services.infra.password_policy import assert_strong_password
 from app.services.infra.rate_limit import limiter
@@ -272,10 +272,8 @@ async def logout(
     compromised token stayed usable after an obvious incident.
     """
     try:
-        payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
-        )
-    except JWTError:
+        payload = decode_token(token)
+    except jwt.PyJWTError:
         # Don't leak whether the token was valid — callers only need
         # to know their session is gone as of this call.
         return {"detail": "Logged out"}

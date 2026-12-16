@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from jose import jwt
+import jwt
 from sqlalchemy import select
 
 from app.api.auth import _hash_password
@@ -213,8 +213,8 @@ async def test_x012_logout_without_redis_leaves_token_valid(make_user, client, m
 
 async def test_jwt_alg_none_and_wrong_key_are_rejected(make_user, client):
     user, _ = await make_user()
-    claims = {"sub": str(user.id), "jti": "x"}
-    none_token = jwt.encode(claims, "", algorithm="HS256").rsplit(".", 1)[0] + "."
+    claims = {"sub": str(user.id), "jti": "x", "exp": 4102444800}
+    none_token = jwt.encode(claims, None, algorithm="none")
     wrong_key = jwt.encode(claims, "not-the-secret-key-at-all", algorithm="HS256")
     for token in (none_token, wrong_key):
         assert (await client.get("/api/v1/auth/me", headers=auth_header(token))).status_code == 401

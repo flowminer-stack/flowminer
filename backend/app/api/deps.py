@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,27 @@ from app.models import User, UserRole
 from app.services.infra.token_revocation import is_token_revoked
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+
+def encode_token(claims: dict) -> str:
+    """Sign ``claims`` with the app's key and algorithm (HS256)."""
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def decode_token(token: str) -> dict:
+    """Verify and decode a token this app signed.
+
+    The one place that decodes our JWTs. ``algorithms`` is pinned to the
+    configured HMAC algorithm, so a token that names another algorithm
+    (``none``, or RS256 with our key as the "public key") is refused, and
+    ``exp`` must be present. Raises ``jwt.PyJWTError`` on any problem.
+    """
+    return jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.ALGORITHM],
+        options={"require": ["exp"]},
+    )
 
 
 def create_access_token(data: dict) -> str:
@@ -42,10 +63,7 @@ def create_access_token(data: dict) -> str:
         "iat": now,
         "jti": uuid.uuid4().hex,
     })
-    encoded_jwt = jwt.encode(
-        to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM
-    )
-    return encoded_jwt
+    return encode_token(to_encode)
 
 
 async def get_current_user(
@@ -91,13 +109,11 @@ async def get_current_user(
 
     # ── JWT path ────────────────────────────────────────────────────────
     try:
-        payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
-        )
-        user_id_str: str | None = payload.get("sub")
-        if user_id_str is None:
-            raise credentials_exception
-    except JWTError:
+        payload = decode_token(token)
+    except jwt.PyJWTError:
+        raise credentials_exception
+    user_id_str: str | None = payload.get("sub")
+    if user_id_str is None:
         raise credentials_exception
 
     # Reject any token that's on the revocation blocklist (logout /

@@ -202,7 +202,7 @@ class DemoWriteGuardMiddleware:
                 logger.exception("demo guard: failed to resolve API key owner")
                 return None
         try:
-            from jose import jwt
+            import jwt
 
             payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
             return UUID(str(payload.get("sub") or ""))

@@ -19,12 +19,13 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import decode_token, encode_token
 from app.config import settings
 from app.database import get_db
 from app.models import User
@@ -48,14 +49,14 @@ def _issue_token(sub: str, kind: str, ttl_minutes: int) -> str:
         "exp": datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes),
         "iat": datetime.now(timezone.utc),
     }
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    return encode_token(payload)
 
 
 def _decode_token(token: str, expected_kind: str) -> str:
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    except JWTError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid or expired token: {e}") from e
+        payload = decode_token(token)
+    except jwt.PyJWTError as e:
+        raise HTTPException(status_code=400, detail="This link is invalid or has expired.") from e
     if payload.get("type") != expected_kind:
         raise HTTPException(status_code=400, detail="Wrong token type")
     sub = payload.get("sub")
