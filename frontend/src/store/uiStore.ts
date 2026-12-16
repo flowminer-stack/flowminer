@@ -88,6 +88,8 @@ interface UISlice {
 export interface RecentLog {
   id: string;
   name: string;
+  /** Object-centric logs open on /ocpm instead of the process map. */
+  ocel?: boolean;
 }
 
 const RECENT_LOGS_KEY = 'flowminer-recent-logs';

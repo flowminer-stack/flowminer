@@ -1,105 +1,72 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { X, Activity, ChevronsLeft, ChevronsRight, ChevronDown, LogOut } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { X, Search, Sparkles, LogOut, Moon, Sun } from 'lucide-react';
 import clsx from 'clsx';
-import { useAuthStore, useUIStore } from '@/store';
+import { useAuthStore, useProjectsStore, useUIStore } from '@/store';
 import { DESKTOP_QUERY } from '@/store/uiStore';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
 import ProjectSwitcher from './ProjectSwitcher';
-import ActiveLogNav from './ActiveLogNav';
-import { NAV_SECTIONS, isNavItemActive } from './navConfig';
+import { navItems, isNavItemCurrent, type NavItem } from './navConfig';
+import { PALETTE_SHORTCUT_LABEL } from './paletteShortcut';
+import { useActiveContext } from './useActiveContext';
+import { Logo } from './Logo';
 
-// Collapsed section labels, persisted so the sidebar keeps its shape across
-// reloads.
-const COLLAPSED_KEY = 'flowminer-sidebar-collapsed-sections';
-
-function loadCollapsed(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []);
-  } catch {
-    return new Set();
-  }
+function initialsOf(name: string | undefined | null) {
+  if (!name) return '?';
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
 }
 
-function saveCollapsed(collapsed: Set<string>) {
-  try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
-  } catch {
-    /* localStorage unavailable */
-  }
-}
+const GROUP_LABEL = 'px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-muted';
 
-/**
- * Tracks whether a scroll container has content above or below its visible
- * area, so the sidebar can show fade cues at the edges.
- */
-function useScrollEdges<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [edges, setEdges] = useState({ above: false, below: false });
-
-  const measure = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const above = el.scrollTop > 1;
-    const below = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-    setEdges((prev) => (prev.above === above && prev.below === below ? prev : { above, below }));
-  }, []);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    measure();
-    el.addEventListener('scroll', measure, { passive: true });
-    // Content height changes when groups collapse or the active-log links
-    // appear; the container height changes with the window.
-    const resize = new ResizeObserver(measure);
-    resize.observe(el);
-    if (el.firstElementChild) resize.observe(el.firstElementChild);
-    return () => {
-      el.removeEventListener('scroll', measure);
-      resize.disconnect();
-    };
-  }, [measure]);
-
-  return { ref, edges };
+function navRowClass(current: boolean, height: 'h-9' | 'h-[34px]' | 'h-8') {
+  return clsx(
+    'flex items-center gap-2.5 rounded-lg px-2.5 text-[14px] transition-colors',
+    height,
+    current ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:bg-surface-3 hover:text-fg',
+  );
 }
 
 export default function Sidebar() {
   const location = useLocation();
+  const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const demoMode = useAuthStore((s) => s.demoMode);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
-  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const openPalette = useUIStore((s) => s.openPalette);
+  const paletteOpen = useUIStore((s) => s.paletteOpen);
+  const toggleAiChat = useUIStore((s) => s.toggleAiChat);
+  const theme = useUIStore((s) => s.theme);
+  const toggleTheme = useUIStore((s) => s.toggleTheme);
+  const recentLogs = useUIStore((s) => s.recentLogs);
+  const projects = useProjectsStore((s) => s.projects);
+  const projectsLoading = useProjectsStore((s) => s.loading);
+  const fetchProjects = useProjectsStore((s) => s.fetchProjects);
 
+  const context = useActiveContext();
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
-  const { ref: navRef, edges } = useScrollEdges<HTMLElement>();
-
   const isAdmin = user?.role === 'admin';
-  // On desktop a closed sidebar is the icon rail. Section headers are hidden
-  // there, so every group shows its icons.
-  const iconRail = !sidebarOpen;
 
-  const toggleSection = (label: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(label)) next.delete(label);
-      else next.add(label);
-      saveCollapsed(next);
-      return next;
-    });
+  // The Projects count. The Projects page fetches the list too; this only
+  // fills it when the user lands somewhere else first.
+  const [askedForProjects, setAskedForProjects] = useState(false);
+  useEffect(() => {
+    if (askedForProjects || projects.length > 0 || projectsLoading) return;
+    setAskedForProjects(true);
+    void fetchProjects();
+  }, [askedForProjects, projects.length, projectsLoading, fetchProjects]);
+
+  // On a phone the sidebar is a drawer. Following a link closes it.
+  const closeOnPhone = () => {
+    if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
   };
-
-  const initials = user?.full_name
-    ? user.full_name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    : '??';
 
   // When the drawer opens on a small screen, focus moves into it. When it
   // closes, focus goes back to the menu button that opened it.
@@ -107,8 +74,7 @@ export default function Sidebar() {
     if (!sidebarOpen || window.matchMedia(DESKTOP_QUERY).matches) return;
     const opener = document.activeElement as HTMLElement | null;
     // The drawer leaves visibility:hidden as it starts to slide in, and a
-    // hidden element can't take focus, so the first try can miss. Try again
-    // once the transition has begun.
+    // hidden element can't take focus, so try again once it has begun.
     const focusClose = () => closeRef.current?.focus({ preventScroll: true });
     const raf = requestAnimationFrame(focusClose);
     const retry = setTimeout(() => {
@@ -123,237 +89,287 @@ export default function Sidebar() {
     };
   }, [sidebarOpen]);
 
-  const labelVisibility = sidebarOpen ? 'opacity-100' : 'opacity-0 lg:opacity-0 max-lg:opacity-100';
+  const renderItem = (item: NavItem, height: 'h-9' | 'h-[34px]', withIcon: boolean) => {
+    const current = isNavItemCurrent(location.pathname, item);
+    const count = item.count === 'projects' && projects.length > 0 ? projects.length : null;
+    return (
+      <NavLink
+        key={item.path}
+        to={item.path}
+        onClick={closeOnPhone}
+        title={item.hint}
+        aria-current={current ? 'page' : undefined}
+        className={navRowClass(current, height)}
+      >
+        {withIcon && <item.icon size={16} strokeWidth={1.6} aria-hidden className="shrink-0" />}
+        <span className="min-w-0 truncate">{item.label}</span>
+        {count !== null && (
+          <span className="ml-auto font-mono text-[12px] font-normal text-fg-muted">
+            {count}
+            <span className="sr-only"> projects</span>
+          </span>
+        )}
+      </NavLink>
+    );
+  };
 
   return (
     <>
-      {/* Mobile overlay */}
+      {/* Phone overlay behind the drawer */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-ink/40 md:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
 
-      {/* Sidebar */}
       <aside
+        id="app-sidebar"
         aria-label="Sidebar"
         className={clsx(
-          'fixed inset-y-0 left-0 z-50 flex flex-col border-r border-line bg-surface-1 transition-all duration-200 ease-out',
-          sidebarOpen ? 'w-56' : 'w-[52px]',
-          'max-lg:w-56',
+          'fixed inset-y-0 left-0 z-50 flex w-[232px] flex-col border-r border-line bg-surface-2 transition-transform duration-200 ease-out',
+          'max-md:w-[min(300px,86vw)] max-md:shadow-modal',
           // A closed drawer is off screen, so it also leaves the tab order.
-          sidebarOpen ? 'max-lg:translate-x-0' : 'max-lg:invisible max-lg:-translate-x-full lg:translate-x-0',
+          sidebarOpen ? 'translate-x-0' : 'max-md:invisible max-md:-translate-x-full',
         )}
       >
-        {/* Logo */}
-        <div className="flex h-[52px] shrink-0 items-center justify-between px-3 border-b border-line/50">
-          <NavLink to="/projects" className="flex items-center gap-2.5 overflow-hidden min-w-0">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent">
-              <Activity className="text-white" size={14} strokeWidth={2.5} />
-            </div>
-            <span
-              className={clsx(
-                'whitespace-nowrap text-[14px] font-bold tracking-tight text-fg transition-opacity duration-150',
-                labelVisibility,
-              )}
-            >
-              FlowMiner
-              <span className="ml-1.5 rounded bg-accent/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-none tracking-widest text-accent">
-                alpha
-              </span>
+        <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-3 py-4 [&>*]:shrink-0">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5 px-2 py-0.5">
+            <Link to="/overview" onClick={closeOnPhone} className="flex min-w-0 items-center gap-2.5 text-fg">
+              <Logo />
+              <span className="text-[16px] font-semibold tracking-[-0.01em]">FlowMiner</span>
+            </Link>
+            <span className="ml-auto rounded-md border border-line px-1.5 py-px font-mono text-[11px] text-fg-muted">
+              {demoMode ? 'demo' : 'alpha'}
             </span>
-          </NavLink>
+            <button
+              ref={closeRef}
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close navigation"
+              className="-mr-1 rounded-md p-1.5 text-fg-muted hover:bg-tint hover:text-fg md:hidden"
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+
           <button
-            ref={closeRef}
-            onClick={() => setSidebarOpen(false)}
-            aria-label="Close navigation"
-            className="rounded-md p-2 text-fg-faint hover:bg-tint hover:text-fg-muted lg:hidden transition-colors"
+            type="button"
+            onClick={() => {
+              closeOnPhone();
+              openPalette();
+            }}
+            aria-haspopup="dialog"
+            aria-expanded={paletteOpen}
+            aria-keyshortcuts="/ Control+K Meta+K"
+            className="flex h-[38px] items-center gap-2 rounded-lg border border-line bg-surface-0 px-2.5 text-left text-[13px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg-secondary"
           >
-            <X size={15} aria-hidden />
+            <Search size={15} aria-hidden className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">Search or jump to…</span>
+            <span aria-hidden className="font-mono text-[11px]">
+              {PALETTE_SHORTCUT_LABEL}
+            </span>
           </button>
-        </div>
 
-        {/* Project context switcher */}
-        <ProjectSwitcher />
+          <ProjectSwitcher context={context} onNavigate={closeOnPhone} />
 
-        {/* Navigation. The wrapper holds the scroll fades. */}
-        <div className="relative min-h-0 flex-1">
-          <nav ref={navRef} aria-label="Main" className="h-full overflow-y-auto px-2 py-3">
-            <div>
-              {/* Context-aware quick links to the active log's analyses. */}
-              <ActiveLogNav />
-
-              {NAV_SECTIONS.map((section, sIdx) => {
-                const visibleItems = section.items.filter((item) => !item.adminOnly || isAdmin);
-                if (visibleItems.length === 0) return null;
-
-                const holdsActive = visibleItems.some((item) =>
-                  isNavItemActive(location.pathname, item.path),
-                );
-                // The group with the current page always stays open.
-                const expanded = iconRail || holdsActive || !collapsed.has(section.label);
-                const groupId = `sidebar-section-${section.label.toLowerCase()}`;
-
-                return (
-                  <div key={section.label} className={clsx(sIdx > 0 && 'mt-3')}>
-                    {iconRail && sIdx > 0 && (
-                      // Icon rail: headers are hidden, so a thin rule separates groups.
-                      <div className="mx-2.5 mb-2 hidden border-t border-line/70 lg:block" aria-hidden />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!holdsActive) toggleSection(section.label);
-                      }}
-                      aria-expanded={expanded}
-                      aria-controls={groupId}
-                      aria-disabled={holdsActive || undefined}
-                      title={holdsActive ? 'This section holds the page you are on' : undefined}
-                      className={clsx(
-                        'group/section flex w-full items-center gap-1 rounded-md px-2.5 pb-1 pt-0.5 text-left text-[10px] font-bold uppercase tracking-widest text-fg-faint transition-colors',
-                        !holdsActive && 'hover:text-fg-muted',
-                        holdsActive && 'cursor-default',
-                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                        iconRail && 'lg:hidden',
-                      )}
-                    >
-                      <span className="flex-1">{section.label}</span>
-                      {!expanded && (
-                        <span className="font-semibold normal-case tracking-normal text-fg-ghost tabular-nums">
-                          {visibleItems.length}
-                        </span>
-                      )}
-                      <ChevronDown
-                        size={12}
-                        aria-hidden
-                        className={clsx(
-                          'shrink-0 transition-transform duration-150',
-                          !expanded && '-rotate-90',
-                          holdsActive ? 'opacity-30' : 'opacity-60 group-hover/section:opacity-100',
-                        )}
-                      />
-                    </button>
-                    {expanded && (
-                      <div id={groupId} className="space-y-0.5">
-                        {visibleItems.map((item) => {
-                          const isActive = isNavItemActive(location.pathname, item.path);
-                          return (
-                            <NavLink
-                              key={item.path}
-                              to={item.path}
-                              onClick={() => {
-                                if (window.innerWidth < 1024) setSidebarOpen(false);
-                              }}
-                              title={!sidebarOpen ? item.label : item.hint}
-                              aria-current={isActive ? 'page' : undefined}
-                              className={clsx(
-                                'relative group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-all duration-100',
-                                isActive
-                                  ? 'bg-accent/10 text-accent'
-                                  : 'text-fg-muted hover:bg-surface-3 hover:text-fg',
-                              )}
-                            >
-                              {isActive && (
-                                <span
-                                  className="absolute -left-2 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-accent"
-                                  aria-hidden
-                                />
-                              )}
-                              <item.icon
-                                size={16}
-                                strokeWidth={isActive ? 2.2 : 1.8}
-                                className="shrink-0"
-                              />
-                              <span className={clsx('whitespace-nowrap transition-opacity duration-150', labelVisibility)}>
-                                {item.label}
-                              </span>
-                            </NavLink>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+          <nav aria-label="Workspace" className="flex flex-col gap-0.5">
+            {navItems('workspace', isAdmin).map((item) => renderItem(item, 'h-9', true))}
           </nav>
 
-          {/* Scroll cues: a fade at each edge that has hidden content, and a
-              chevron that scrolls down for mouse users. */}
-          <div
-            aria-hidden
-            className={clsx(
-              'pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-surface-1 to-transparent transition-opacity duration-150',
-              edges.above ? 'opacity-100' : 'opacity-0',
+          <nav aria-labelledby="sidebar-improve" className="flex flex-col gap-0.5">
+            <span id="sidebar-improve" className={GROUP_LABEL}>
+              Improve
+            </span>
+            {navItems('improve', isAdmin).map((item) => renderItem(item, 'h-[34px]', false))}
+          </nav>
+
+          <nav aria-labelledby="sidebar-recent" className="flex flex-col gap-0.5">
+            <span id="sidebar-recent" className={GROUP_LABEL}>
+              Recent logs
+            </span>
+            {recentLogs.length === 0 ? (
+              <p className="px-2.5 text-[12px] leading-snug text-fg-muted">Logs you open show up here.</p>
+            ) : (
+              recentLogs.map((l) => {
+                const current = context.logId === l.id;
+                return (
+                  <Link
+                    key={l.id}
+                    to={l.ocel ? `/ocpm/${l.id}` : `/process/${l.id}`}
+                    onClick={closeOnPhone}
+                    title={l.name}
+                    aria-current={current ? 'page' : undefined}
+                    className={clsx(navRowClass(current, 'h-8'), 'font-mono !text-[12.5px]')}
+                  >
+                    <span aria-hidden className="h-[7px] w-[7px] shrink-0 rounded-full bg-accent" />
+                    <span className="min-w-0 truncate">{l.name}</span>
+                  </Link>
+                );
+              })
             )}
-          />
-          <div
-            aria-hidden
-            className={clsx(
-              'pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center bg-gradient-to-t from-surface-1 via-surface-1/85 to-transparent pb-1 transition-opacity duration-150',
-              edges.below ? 'opacity-100' : 'opacity-0',
-            )}
-          >
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={() => navRef.current?.scrollBy({ top: navRef.current.clientHeight * 0.7, behavior: 'smooth' })}
-              className={clsx(
-                'flex h-5 w-8 items-center justify-center rounded-full border border-line bg-surface-2 text-fg-faint transition-colors hover:text-fg-muted',
-                edges.below && 'pointer-events-auto',
-              )}
-              style={{ boxShadow: 'var(--shadow-xs)' }}
-            >
-              <ChevronDown size={12} />
-            </button>
-          </div>
+          </nav>
         </div>
 
-        {/* Footer: user, sign out and the desktop collapse toggle */}
-        <div className="shrink-0 border-t border-line">
-          <div
-            className={clsx(
-              'flex items-center gap-1 p-2',
-              !sidebarOpen && 'lg:flex-col lg:gap-1.5',
-            )}
+        {/* Bottom: settings and the account */}
+        <div className="flex shrink-0 flex-col gap-0.5 border-t border-line-divider px-3 pb-4 pt-3">
+          {/* The global way into the AI chat. Log pages also have "Ask about
+              this log" in their header. */}
+          <button
+            type="button"
+            onClick={() => {
+              closeOnPhone();
+              toggleAiChat();
+            }}
+            className={clsx(navRowClass(false, 'h-[34px]'), 'w-full text-left')}
           >
-            <div
-              className={clsx('flex min-w-0 flex-1 items-center gap-2.5 px-1', !sidebarOpen && 'lg:flex-none lg:px-0')}
-              title={!sidebarOpen ? `${user?.full_name ?? 'Unknown'} (${user?.role ?? ''})` : undefined}
-            >
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-[11px] font-bold text-accent">
-                {initials}
-              </div>
-              <div className={clsx('min-w-0 flex-1', !sidebarOpen && 'lg:hidden')}>
-                <p className="truncate text-[12px] font-semibold text-fg-secondary leading-tight">
-                  {user?.full_name ?? 'Unknown'}
-                </p>
-                <p className="truncate text-[11px] text-fg-faint capitalize mt-0.5">{user?.role ?? ''}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={logout}
-              title="Sign out"
-              aria-label="Sign out"
-              className="rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
-            >
-              <LogOut size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              className="hidden rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted lg:flex"
-            >
-              {sidebarOpen ? <ChevronsLeft size={14} aria-hidden /> : <ChevronsRight size={14} aria-hidden />}
-            </button>
-          </div>
+            <Sparkles size={16} strokeWidth={1.6} aria-hidden className="shrink-0" />
+            Ask AI
+          </button>
+          {navItems('footer', isAdmin).map((item) => renderItem(item, 'h-[34px]', true))}
+          <AccountMenu
+            name={user?.full_name ?? 'Signed in'}
+            email={user?.email}
+            role={user?.role}
+            isAdmin={isAdmin}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onNavigate={closeOnPhone}
+            onSignOut={() => {
+              logout();
+              navigate('/login');
+            }}
+          />
         </div>
       </aside>
     </>
+  );
+}
+
+/**
+ * The user row at the bottom of the sidebar. It opens a small menu with the
+ * pages that have no sidebar row (alerts, connectors, admin), the theme
+ * switch and sign out.
+ */
+function AccountMenu({
+  name,
+  email,
+  role,
+  isAdmin,
+  theme,
+  onToggleTheme,
+  onNavigate,
+  onSignOut,
+}: {
+  name: string;
+  email?: string;
+  role?: string;
+  isAdmin: boolean;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onNavigate: () => void;
+  onSignOut: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const location = useLocation();
+
+  useEscapeKey(() => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  // Close when the route changes (a link in the menu was followed).
+  useEffect(() => setOpen(false), [location.pathname]);
+
+  const more = navItems('more', isAdmin);
+  const roleLabel = role ? role.charAt(0).toUpperCase() + role.slice(1) : '';
+
+  return (
+    <div ref={rootRef} className="relative mt-1">
+      {open && (
+        <div
+          id={menuId}
+          className="absolute bottom-full left-0 right-0 z-50 mb-2 animate-fade-in rounded-lg border border-line bg-surface-2 p-1 shadow-popover"
+        >
+          <div className="border-b border-line-divider px-2.5 pb-2 pt-1.5">
+            <p className="truncate text-[13px] font-medium text-fg">{name}</p>
+            {email && <p className="truncate text-[12px] text-fg-muted">{email}</p>}
+          </div>
+          <nav aria-label="More pages" className="flex flex-col py-1">
+            {more.map((item) => {
+              const current = isNavItemCurrent(location.pathname, item);
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  onClick={onNavigate}
+                  title={item.hint}
+                  aria-current={current ? 'page' : undefined}
+                  className={clsx(
+                    'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
+                    current ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:bg-surface-3 hover:text-fg',
+                  )}
+                >
+                  <item.icon size={14} aria-hidden className="shrink-0" />
+                  {item.label}
+                </NavLink>
+              );
+            })}
+          </nav>
+          <div className="flex flex-col border-t border-line-divider pt-1">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
+            >
+              {theme === 'light' ? <Moon size={14} aria-hidden /> : <Sun size={14} aria-hidden />}
+              {theme === 'light' ? 'Dark theme' : 'Light theme'}
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-danger transition-colors hover:bg-danger/10"
+            >
+              <LogOut size={14} aria-hidden />
+              Sign out
+            </button>
+          </div>
+        </div>
+      )}
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-label={`Account and more pages, signed in as ${name}`}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-3"
+      >
+        <span
+          aria-hidden
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[11px] font-semibold text-ink-fg"
+        >
+          {initialsOf(name)}
+        </span>
+        <span aria-hidden className="flex min-w-0 flex-col text-[13px] leading-[1.3]">
+          <span className="truncate font-medium text-fg">{name}</span>
+          {roleLabel && <span className="truncate text-[12px] text-fg-muted">{roleLabel}</span>}
+        </span>
+      </button>
+    </div>
   );
 }

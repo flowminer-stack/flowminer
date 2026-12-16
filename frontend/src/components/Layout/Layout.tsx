@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
-import Header from './Header';
+import Header, { RouteBreadcrumb } from './Header';
 import { useUIStore } from '@/store';
 import { DESKTOP_QUERY } from '@/store/uiStore';
 import { X, CheckCircle, AlertTriangle, AlertCircle, Info } from 'lucide-react';
@@ -49,7 +49,7 @@ export default function Layout() {
 
   useKeyboardShortcuts();
 
-  // Below the lg breakpoint the sidebar is a drawer. Close it when the route
+  // Below the md breakpoint the sidebar is a drawer. Close it when the route
   // changes (however the user got there: sidebar, palette, a link in the
   // page), and follow the breakpoint when the window is resized or rotated.
   useEffect(() => {
@@ -88,14 +88,18 @@ export default function Layout() {
       </a>
       <Sidebar />
 
-      <div
-        className={clsx(
-          'transition-sidebar',
-          sidebarOpen ? 'lg:ml-56' : 'lg:ml-[52px]',
-        )}
-      >
+      {/* Page frame. The sidebar is 232px and fixed; under md it is a drawer
+          and the phone top bar (Header) takes its place. Pages set their own
+          max width with ui/Page. */}
+      <div className="md:pl-[232px]">
         <Header />
-        <main id="main" ref={mainRef} tabIndex={-1} className="p-4 outline-none sm:p-6">
+        <main
+          id="main"
+          ref={mainRef}
+          tabIndex={-1}
+          className="px-[clamp(16px,3vw,36px)] pb-12 pt-5 outline-none md:pt-7"
+        >
+          <RouteBreadcrumb />
           <ErrorBoundary>
             {/* Suspense lives here — inside the layout — so first-time
                 lazy page chunks only swap the <main> content for the
@@ -118,7 +122,7 @@ export default function Layout() {
       <ShortcutsModal />
       <ProductTour />
       <FloatingAIChat />
-      {/* The one search: entities, pages and analyses. Opened from the header
+      {/* The one search: entities, pages and analyses. Opened from the sidebar
           trigger, "/", Cmd/Ctrl+K, the process-view toolbar and the
           active-log quick links. */}
       <CommandPalette />

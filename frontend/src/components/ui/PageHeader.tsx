@@ -13,7 +13,7 @@ export interface PageHeaderProps {
   breadcrumb?: Crumb[];
   /**
    * `page` is a top-level page (28px title: Overview, Projects).
-   * `sub` is a page inside a project or log (24px title: an analysis).
+   * `sub` is a page inside a project or log, such as one analysis (24px title).
    */
   level?: 'page' | 'sub';
   className?: string;
