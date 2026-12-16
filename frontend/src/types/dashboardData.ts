@@ -73,7 +73,9 @@ export interface KpiData {
   unit: MetricUnit;
   previous_value: number | null;
   current_value: number | null;
+  // Null when the two periods don't make a trend; change_note says why (A-016).
   change_pct: number | null;
+  change_note?: string | null;
   lower_is_better: boolean;
   period: {
     days: number;
@@ -81,6 +83,8 @@ export interface KpiData {
     current_end: string;
     previous_start: string;
     previous_end: string;
+    current_cases?: number;
+    previous_cases?: number;
   } | null;
   sparkline: SeriesPoint[];
   available: boolean;
@@ -221,7 +225,11 @@ export interface OverviewLogMetrics {
   throughput_current: number;
   throughput_previous: number;
   throughput_change_pct: number | null;
+  // Why the period changes are null although both periods have cases: too
+  // few cases per period, or the log ended more than one period ago (A-016).
+  trend_note?: string | null;
   period_days: number | null;
+  // Ratios from 0 to 1 (rate_unit), unlike /mining/rework's percent.
   sla_breach_rate: number | null;
   rework_rate: number | null;
   total_cost: number | null;
@@ -250,8 +258,11 @@ export interface OverviewMetricsResponse {
     throughput_current: number;
     throughput_previous: number;
     throughput_change_pct: number | null;
+    // Which logs the rollup changes leave out, and why (A-016).
+    trend_note?: string | null;
     health_score: number | null;
   };
+  rate_unit?: 'ratio';
   logs: OverviewLogMetrics[];
   skipped: Array<{ event_log_id: string; name: string; reason: string }>;
 }

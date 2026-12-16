@@ -263,16 +263,18 @@ interface Chip {
 function chipsFor(f: ProcessFilter): Chip[] {
   const chips: Chip[] = [];
   if (f.time_start || f.time_end) {
+    // Dashboards send no time_mode, so the API keeps only the events in the
+    // range (trim). Say "events" on the chip, not just a date (A-008).
     const label =
       f.time_start && f.time_end
-        ? `${shortDay(f.time_start)} to ${shortDay(f.time_end)}`
+        ? `Events ${shortDay(f.time_start)} to ${shortDay(f.time_end)}`
         : f.time_start
-          ? `From ${shortDay(f.time_start)}`
-          : `Until ${shortDay(f.time_end!)}`;
+          ? `Events from ${shortDay(f.time_start)}`
+          : `Events until ${shortDay(f.time_end!)}`;
     chips.push({
       key: 'time',
       label,
-      title: 'Events in this date range',
+      title: 'Only the events in this date range count. A case that crosses a bound is cut short.',
       remove: (x) => ({ ...x, time_start: undefined, time_end: undefined }),
     });
   }

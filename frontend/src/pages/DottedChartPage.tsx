@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { ScatterChart as ScatterIcon, Calendar, Hash } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
-import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import EmptyState from '@/components/common/EmptyState';
 import clsx from 'clsx';
 import {
@@ -87,7 +87,11 @@ export default function DottedChartPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
 
-  const cached = eventLogId ? getCached<DottedChartResponse>(eventLogId, 'dotted_chart') : null;
+  // The filter chips scope this page (A-007); the cache key includes them.
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+  const cacheKey = fKey ? `dotted_chart::${fKey}` : 'dotted_chart';
+  const cached = eventLogId ? getCached<DottedChartResponse>(eventLogId, cacheKey) : null;
   const [data, setData] = useState<DottedChartResponse | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
@@ -103,17 +107,17 @@ export default function DottedChartPage() {
   useEffect(() => {
     if (!eventLogId) return;
     if (retryCount === 0) {
-      const existing = getCached<DottedChartResponse>(eventLogId, 'dotted_chart');
+      const existing = getCached<DottedChartResponse>(eventLogId, cacheKey);
       if (existing) { setData(existing); setLoading(false); return; }
     }
     setLoading(true);
     setError(null);
     mining
-      .getDottedChart(eventLogId)
-      .then((d) => { setCached(eventLogId, 'dotted_chart', d); setData(d); })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load dotted chart'))
+      .getDottedChart(eventLogId, filters)
+      .then((d) => { setCached(eventLogId, cacheKey, d); setData(d); })
+      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load dotted chart')))
       .finally(() => setLoading(false));
-  }, [eventLogId, retryCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventLogId, retryCount, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Build color map for activities
   const activityColorMap = useMemo(() => {
@@ -194,14 +198,13 @@ export default function DottedChartPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Dotted Chart"
         icon={ScatterIcon}
         backTo={-1}
         description="Each dot represents one event. Columns are time; rows are cases, resources, or activities depending on the selected Y-axis mode."
         subtitle={eventLog?.name ?? 'Event Log'}
       />
-
-      <FilterScopeNotice eventLogId={eventLogId} />
 
       {/* Stats bar */}
       {data && (
@@ -210,7 +213,9 @@ export default function DottedChartPage() {
             <Hash size={14} className="text-fg-faint" />
             <span className="text-[12px] text-fg-muted">Events:</span>
             <span className="text-[12px] font-semibold text-fg">
-              {data.events.length.toLocaleString()}
+              {data.truncated && data.total_events != null
+                ? `${data.events.length.toLocaleString()} of ${data.total_events.toLocaleString()}`
+                : data.events.length.toLocaleString()}
             </span>
           </div>
           <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
@@ -220,6 +225,13 @@ export default function DottedChartPage() {
               {data.case_count.toLocaleString()}
             </span>
           </div>
+          {data.truncated && (
+            <p className="basis-full text-[11px] text-fg-muted">
+              The log has more events than the chart draws, so it shows{' '}
+              {(data.shown_cases ?? 0).toLocaleString()} of {data.case_count.toLocaleString()} cases,
+              spread evenly over the whole time range. Every dot of a shown case is drawn.
+            </p>
+          )}
           {timeRange && (
             <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
               <Calendar size={14} className="text-fg-faint" />

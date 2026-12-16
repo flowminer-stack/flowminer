@@ -24,7 +24,6 @@ def _frame(cases: dict[str, list[tuple[str, str]]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-@pytest.mark.xfail(strict=True, reason="M-010: _apply_filters silently ignores a date-only time_start/time_end")
 def test_time_filter_accepts_a_date_only_bound():
     from app.api._mining_deps import _apply_filters
     from app.schemas.discovery import ProcessFilter

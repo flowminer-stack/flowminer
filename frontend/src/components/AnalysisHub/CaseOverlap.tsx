@@ -9,6 +9,7 @@ interface Props { eventLogId: string; }
 export default function CaseOverlap({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<CaseOverlapResponse>(
     eventLogId, 'case_overlap', miningApi.getCaseOverlap, 'Failed to load case overlap',
+    { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;

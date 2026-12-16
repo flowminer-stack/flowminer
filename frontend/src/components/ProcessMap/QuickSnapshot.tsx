@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Layers, Clock, Hourglass, ShieldCheck, BarChart3 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { mining as miningApi } from '@/api/client';
-import type { ProcessStatistics } from '@/types';
+import type { ProcessFilter, ProcessStatistics } from '@/types';
 import { formatDuration } from '@/utils/format';
 
 // An X-ray-style headline strip: the four numbers that matter, the instant a
@@ -23,7 +23,18 @@ function Tile({ icon: Icon, label, value }: { icon: LucideIcon; label: string; v
   );
 }
 
-export default function QuickSnapshot({ eventLogId }: { eventLogId: string }) {
+export default function QuickSnapshot({
+  eventLogId,
+  filters,
+  totalCases,
+}: {
+  eventLogId: string;
+  /** The active chips: the tiles describe the matching cases (U-005). */
+  filters?: ProcessFilter;
+  /** The log's case count, shown next to the filtered count. */
+  totalCases?: number;
+}) {
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [stats, setStats] = useState<ProcessStatistics | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -32,7 +43,7 @@ export default function QuickSnapshot({ eventLogId }: { eventLogId: string }) {
     setStats(null);
     setFailed(false);
     miningApi
-      .getStatistics(eventLogId)
+      .getStatistics(eventLogId, filters)
       .then((s) => {
         if (!cancelled) setStats(s);
       })
@@ -42,7 +53,9 @@ export default function QuickSnapshot({ eventLogId }: { eventLogId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [eventLogId]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, fKey]);
 
   if (failed) return null;
 
@@ -63,7 +76,14 @@ export default function QuickSnapshot({ eventLogId }: { eventLogId: string }) {
       : Math.round(stats.sla_compliance <= 1 ? stats.sla_compliance * 100 : stats.sla_compliance);
 
   const tiles: { icon: LucideIcon; label: string; value: string }[] = [
-    { icon: Layers, label: 'Cases', value: stats.total_cases.toLocaleString() },
+    {
+      icon: Layers,
+      label: filters ? 'Cases (filtered)' : 'Cases',
+      value:
+        filters && totalCases != null
+          ? `${stats.total_cases.toLocaleString()} of ${totalCases.toLocaleString()}`
+          : stats.total_cases.toLocaleString(),
+    },
     { icon: Clock, label: 'Avg cycle time', value: formatDuration(stats.avg_case_duration) },
     { icon: Hourglass, label: 'Median cycle time', value: formatDuration(stats.median_case_duration) },
     slaPct != null

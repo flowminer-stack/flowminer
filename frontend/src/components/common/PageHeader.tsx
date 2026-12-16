@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, type LucideIcon } from 'lucide-react';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 
 interface PageHeaderProps {
   title: string;
@@ -13,6 +14,13 @@ interface PageHeaderProps {
   backLabel?: string;
   actions?: ReactNode;
   children?: ReactNode;
+  /**
+   * Whether this page applies the filter chips. On a log page (a route with
+   * ``:eventLogId``) the header shows the scope notice: "Filtered" for
+   * ``applied``, otherwise a warning that the page shows the full log. Pass
+   * ``none`` only when the page renders its own notice (U-018).
+   */
+  filterScope?: 'applied' | 'ignored' | 'none';
 }
 
 export default function PageHeader({
@@ -25,8 +33,10 @@ export default function PageHeader({
   backLabel = 'Back',
   actions,
   children,
+  filterScope = 'ignored',
 }: PageHeaderProps) {
   const navigate = useNavigate();
+  const { eventLogId } = useParams<{ eventLogId?: string }>();
 
   const handleBack = () => {
     if (backTo === -1) navigate(-1);
@@ -65,6 +75,9 @@ export default function PageHeader({
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
+      {eventLogId && filterScope !== 'none' && (
+        <FilterScopeNotice eventLogId={eventLogId} applied={filterScope === 'applied'} />
+      )}
     </div>
   );
 }

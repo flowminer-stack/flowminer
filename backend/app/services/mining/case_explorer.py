@@ -42,7 +42,8 @@ def get_cases(df: pd.DataFrame, limit: int = 1000) -> dict:
 
     cases = []
     for case_id, group in grouped:
-        group = group.sort_values(TIMESTAMP_COL)
+        # Stable: events that share a timestamp keep file order (A-211).
+        group = group.sort_values(TIMESTAMP_COL, kind="stable")
         activities = group[ACTIVITY_COL].tolist()
         timestamps = group[TIMESTAMP_COL].tolist()
 
@@ -80,7 +81,7 @@ def get_case_detail(df: pd.DataFrame, case_id: str) -> Optional[dict]:
         dict with keys: case_id, events (list), total_duration — or None if
         the case does not exist in the log.
     """
-    case_df = df[df[CASE_COL] == case_id].sort_values(TIMESTAMP_COL)
+    case_df = df[df[CASE_COL] == case_id].sort_values(TIMESTAMP_COL, kind="stable")
     if case_df.empty:
         return None
 
@@ -171,6 +172,7 @@ def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
         "start_time": start_time,
         "end_time": end_time,
         "total_events": total_events,
+        "truncated": total_events > len(events),
     }
 
 
@@ -217,7 +219,18 @@ def get_dotted_chart(df: pd.DataFrame, limit: int = 10000) -> dict:
             key=str,
         )
 
-    head = sorted_df.head(limit)
+    total_events = len(sorted_df)
+    n_cases = len(case_index_map)
+    if total_events > limit:
+        # Keep whole cases spread evenly over the case order (first event
+        # time), so the chart still spans the whole log instead of showing
+        # only its first ``limit`` events (A-209).
+        keep_n = max(1, int(limit // max(1.0, total_events / max(n_cases, 1))))
+        picked = set(np.unique(np.linspace(0, n_cases - 1, num=min(keep_n, n_cases)).round().astype(int)).tolist())
+        sampled = sorted_df[sorted_df["_case_index"].isin(picked)]
+        head = sampled.head(limit)
+    else:
+        head = sorted_df
 
     # Produce isoformat strings (e.g. "2013-11-07T08:18:29+00:00") vectorially.
     # strftime %z gives "+0000"; insert colon to match pd.Timestamp.isoformat() output.
@@ -260,6 +273,9 @@ def get_dotted_chart(df: pd.DataFrame, limit: int = 10000) -> dict:
         "activities": [str(a) for a in activities],
         "resources": resources,
         "case_count": df[CASE_COL].nunique(),
+        "total_events": total_events,
+        "shown_cases": int(head["_case_id_str"].nunique()),
+        "truncated": len(events) < total_events,
         "time_range": {"start": start_time, "end": end_time},
     }
 
@@ -281,20 +297,13 @@ def get_activity_detail(engine, df: pd.DataFrame, activity_name: str) -> dict:
 
     activity_df = df[df[ACTIVITY_COL] == activity_name]
     if activity_df.empty:
-        # The DFG view identifies nodes by a *sanitized* id (lowercased, with
-        # spaces/slashes collapsed to underscores). If the exact name doesn't
-        # match, resolve that sanitized id back to the original activity name so
-        # clicking a node never 404s. Only accept an unambiguous match.
-        from app.services.discovery import _sanitize_id
+        # The map identifies nodes by an id (``_sanitize_id``). If the exact
+        # name doesn't match, resolve the id back to the activity name so
+        # clicking a node never 404s.
+        from app.services.discovery import resolve_activity_name
 
-        target = _sanitize_id(activity_name)
-        candidates = [
-            a for a in df[ACTIVITY_COL].dropna().unique()
-            if _sanitize_id(a) == target
-        ]
-        if len(candidates) == 1:
-            activity_name = candidates[0]
-            activity_df = df[df[ACTIVITY_COL] == activity_name]
+        activity_name = resolve_activity_name(df[ACTIVITY_COL].dropna().unique(), activity_name)
+        activity_df = df[df[ACTIVITY_COL] == activity_name]
         if activity_df.empty:
             raise ValueError(f"Activity '{activity_name}' not found in event log")
 

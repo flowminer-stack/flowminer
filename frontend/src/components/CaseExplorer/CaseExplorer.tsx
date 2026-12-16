@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import type { ProcessFilter } from '@/types';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { type ColumnDef } from '@tanstack/react-table';
 import {
@@ -15,7 +16,7 @@ import {
 import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
 import DataTable from '@/components/common/DataTable';
-import { mining } from '@/api/client';
+import { mining, isFilteredToZero } from '@/api/client';
 import { formatDuration } from '@/utils/format';
 import type { CaseInfo, CaseDetailResponse } from '@/types';
 
@@ -187,6 +188,10 @@ interface CaseExplorerProps {
   embedded?: boolean;
   /** Case to open once the list has loaded (e.g. a dashboard drill-down). */
   initialCaseId?: string;
+  /** The active chips: the list holds the matching cases only (U-006). */
+  filters?: ProcessFilter;
+  /** The log's case count, to show "N of M" under a filter. */
+  totalCases?: number;
 }
 
 const CaseExplorer: React.FC<CaseExplorerProps> = ({
@@ -195,7 +200,10 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
   onClose,
   embedded = false,
   initialCaseId,
+  filters,
+  totalCases: logCases,
 }) => {
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [cases, setCases] = useState<CaseInfo[]>([]);
   const [totalCases, setTotalCases] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -209,20 +217,26 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
     setLoading(true);
     setError(null);
     mining
-      .getCases(eventLogId)
+      .getCases(eventLogId, filters)
       .then((data) => {
         setCases(data.cases);
         setTotalCases(data.total_cases);
         if (initialCaseId) setSelectedCaseId(initialCaseId);
         setLoading(false);
       })
-      .catch(() => {
-        setError('Failed to load cases.');
+      .catch((err) => {
+        if (isFilteredToZero(err)) {
+          setCases([]);
+          setTotalCases(0);
+        } else {
+          setError('Failed to load cases.');
+        }
         setLoading(false);
       });
     // initialCaseId only seeds the first load; later selection is the user's.
+    // fKey stands in for filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventLogId, isOpen]);
+  }, [eventLogId, isOpen, fKey]);
 
   const handleRowClick = useCallback((caseInfo: CaseInfo) => {
     setSelectedCaseId((prev) =>
@@ -343,7 +357,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
       ) : cases.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-16 text-fg-faint">
           <Inbox size={24} />
-          <p className="text-[12px]">No cases found</p>
+          <p className="text-[12px]">{filters ? 'No cases match the active filters' : 'No cases found'}</p>
         </div>
       ) : (
         <div
@@ -371,6 +385,24 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
     return (
       <div className="flex h-full gap-3">
         <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface-2">
+          {!loading && !error && (
+            <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-[11px] text-fg-muted">
+              {filters ? (
+                <>
+                  <span className="rounded bg-accent/10 px-1 font-semibold text-accent">Filtered</span>
+                  <span className="tabular-nums">
+                    {totalCases.toLocaleString()}
+                    {logCases != null ? ` of ${logCases.toLocaleString()}` : ''} cases match the active filters
+                  </span>
+                </>
+              ) : (
+                <span className="tabular-nums">{totalCases.toLocaleString()} cases</span>
+              )}
+              {cases.length < totalCases && (
+                <span className="text-fg-faint">· the list shows the first {cases.length.toLocaleString()}</span>
+              )}
+            </div>
+          )}
           <div className="flex-1 overflow-auto p-4">
             {bodyContent}
           </div>

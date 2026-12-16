@@ -165,6 +165,11 @@ class PerformanceSpectrumCase(BaseModel):
 
 class PerformanceSpectrumResponse(BaseModel):
     cases: list[PerformanceSpectrumCase]
+    total_cases: int | None = Field(default=None, description="Cases in the log (after filters)")
+    truncated: bool = Field(
+        default=False,
+        description="True when cases is a sample of at most 100 cases spread over the log's start times",
+    )
 
 
 # --- Queue Mining (M/M/c) ---

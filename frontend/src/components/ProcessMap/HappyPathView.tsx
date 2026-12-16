@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { ArrowDown, GitBranch } from 'lucide-react';
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
-import type { VariantResponse, Variant } from '@/types';
+import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import EmptyState from '@/components/common/EmptyState';
 
 interface HappyPathViewProps {
   eventLogId: string;
+  /** The active chips: the paths come from the matching cases. */
+  filters?: ProcessFilter;
 }
 
 /**
@@ -18,7 +20,8 @@ interface HappyPathViewProps {
  * path (the "happy path") — subsequent trains show the major deviations
  * without the visual noise of a full DFG.
  */
-export default function HappyPathView({ eventLogId }: HappyPathViewProps) {
+export default function HappyPathView({ eventLogId, filters }: HappyPathViewProps) {
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [data, setData] = useState<VariantResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,11 +32,13 @@ export default function HappyPathView({ eventLogId }: HappyPathViewProps) {
     setLoading(true);
     setError(null);
     mining
-      .getVariants(eventLogId)
+      .getVariants(eventLogId, filters)
       .then(setData)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load variants'))
+      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load variants')))
       .finally(() => setLoading(false));
-  }, [eventLogId]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, fKey]);
 
   if (loading)
     return (

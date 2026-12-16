@@ -69,6 +69,7 @@ function parseConstraints(constraints: Record<string, unknown>) {
 export default function LogSkeleton({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<LogSkeletonResponse>(
     eventLogId, 'log_skeleton', miningApi.getLogSkeleton, 'Failed to load log skeleton',
+    { applyFilters: true },
   );
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 

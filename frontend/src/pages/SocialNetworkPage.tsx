@@ -3,7 +3,7 @@ import CyMinimap from '@/components/common/CyMinimap';
 import { useParams } from 'react-router-dom';
 import { Users, ArrowRight, ArrowRightLeft, Maximize2 } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
-import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import cytoscape from 'cytoscape';
 import type { Core } from 'cytoscape';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -33,7 +33,12 @@ export default function SocialNetworkPage() {
   const isDark = theme === 'dark';
 
   const { eventLog } = useEventLogData(eventLogId);
-  const cached = eventLogId ? getCached<SocialNetworkResponse>(eventLogId, 'social_network') : null;
+  // The filter chips scope this page (A-007); the cache key includes them.
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+  const cacheKey = fKey ? `social_network::${fKey}` : 'social_network';
+
+  const cached = eventLogId ? getCached<SocialNetworkResponse>(eventLogId, cacheKey) : null;
   const [data, setData] = useState<SocialNetworkResponse | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
@@ -54,17 +59,17 @@ export default function SocialNetworkPage() {
   useEffect(() => {
     if (!eventLogId) return;
     if (retryCount === 0) {
-      const existing = getCached<SocialNetworkResponse>(eventLogId, 'social_network');
+      const existing = getCached<SocialNetworkResponse>(eventLogId, cacheKey);
       if (existing) { setData(existing); setLoading(false); return; }
     }
     setLoading(true);
     setError(null);
     mining
-      .getSocialNetwork(eventLogId)
-      .then((d) => { setCached(eventLogId, 'social_network', d); setData(d); })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load social network'))
+      .getSocialNetwork(eventLogId, filters)
+      .then((d) => { setCached(eventLogId, cacheKey, d); setData(d); })
+      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load social network')))
       .finally(() => setLoading(false));
-  }, [eventLogId, retryCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventLogId, retryCount, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNodeSelect = useCallback((nodeId: string) => {
     if (!data) return;
@@ -296,6 +301,7 @@ export default function SocialNetworkPage() {
   return (
     <div className="flex h-[calc(100vh-7rem)] flex-col">
       <PageHeader
+        filterScope="applied"
         title="Resource Handover Network"
         icon={Users}
         backTo={-1}
@@ -317,8 +323,6 @@ export default function SocialNetworkPage() {
           ) : undefined
         }
       />
-
-      <FilterScopeNotice eventLogId={eventLogId} />
 
       {/* Main content */}
       <div className="mt-4 flex flex-1 gap-4 overflow-hidden">

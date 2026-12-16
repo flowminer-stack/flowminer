@@ -5,7 +5,8 @@ import { Play, Pause, SkipBack, Gauge, Calendar, Maximize2 } from 'lucide-react'
 import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
 import { mining } from '@/api/client';
-import type { TimelineEvent } from '@/types';
+import { toNodeId } from '@/utils/nodeId';
+import type { TimelineEvent, ProcessFilter } from '@/types';
 
 interface AnimationControllerProps {
   eventLogId: string;
@@ -20,6 +21,8 @@ interface AnimationControllerProps {
    */
   onFlash?: (nodeId: string, edgeKey: string | null) => void;
   onReset?: () => void;
+  /** The active chips: the replay covers the matching cases. */
+  filters?: ProcessFilter;
 }
 
 const SPEEDS = [1, 2, 5, 10] as const;
@@ -33,10 +36,6 @@ function formatTs(ts: string): string {
   }
 }
 
-/** Convert activity name to the sanitized node ID used by cytoscape */
-function toNodeId(name: string): string {
-  return name.replace(/ /g, '_').replace(/\//g, '_').replace(/\\/g, '_').toLowerCase();
-}
 
 const AnimationController: React.FC<AnimationControllerProps> = ({
   eventLogId,
@@ -44,8 +43,11 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
   isReady,
   onFlash,
   onReset,
+  filters,
 }) => {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [totalEvents, setTotalEvents] = useState<number | null>(null);
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,9 +62,11 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
   useEffect(() => {
     setLoading(true);
     mining
-      .getTimeline(eventLogId)
+      .getTimeline(eventLogId, filters)
       .then((data) => {
         setEvents(data.events);
+        // The replay holds the first 5,000 events; say so (A-209).
+        setTotalEvents(data.truncated ? data.total_events : null);
         setLoading(false);
       })
       .catch(() => {
@@ -76,7 +80,9 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
         intervalRef.current = null;
       }
     };
-  }, [eventLogId]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, fKey]);
 
   // Flash a node + edge
   const flashEvent = useCallback(
@@ -320,6 +326,14 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
               {' / '}
               {events.length.toLocaleString()}
             </span>
+            {totalEvents !== null && (
+              <span
+                className="text-fg-faint"
+                title={`Replay covers the first ${events.length.toLocaleString()} of ${totalEvents.toLocaleString()} events, in time order.`}
+              >
+                (first {events.length.toLocaleString()} of {totalEvents.toLocaleString()})
+              </span>
+            )}
           </div>
 
           {/* The full-screen Animation Theater is the richer version of this

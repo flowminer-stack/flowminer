@@ -30,7 +30,32 @@ import type {
   DESParameters,
   DESScenario,
   DESSimulationResult,
+  ProcessFilter,
 } from '@/types';
+
+/**
+ * Query params carrying the active filter. Analysis GETs take the same
+ * ProcessFilter the map's POST body takes, as JSON in ``filters`` (A-007).
+ * Empty filters send nothing, so unfiltered calls keep their cache keys.
+ */
+export function filterParams(
+  filters?: ProcessFilter | null,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const has = !!filters && Object.keys(filters).length > 0;
+  if (!has && !extra) return undefined;
+  return { ...(extra ?? {}), ...(has ? { filters: JSON.stringify(filters) } : {}) };
+}
+
+/** True when an analysis request failed because the filters match no case. */
+export function isFilteredToZero(err: unknown): boolean {
+  const e = err as { response?: { status?: number; data?: { detail?: unknown } } };
+  return (
+    e?.response?.status === 422 &&
+    typeof e.response.data?.detail === 'string' &&
+    e.response.data.detail.startsWith('No cases match the active filters')
+  );
+}
 
 // ─── Mining ──────────────────────────────────────────────────────────────────
 
@@ -48,9 +73,9 @@ export const mining = {
     return response.data;
   },
 
-  exportCsv: async (eventLogId: string, analysis: string): Promise<void> => {
+  exportCsv: async (eventLogId: string, analysis: string, filters?: ProcessFilter): Promise<void> => {
     const response = await api.get(`/mining/export/${eventLogId}/csv`, {
-      params: { analysis },
+      params: filterParams(filters, { analysis }),
       responseType: 'blob',
     });
     const url = URL.createObjectURL(response.data);
@@ -61,9 +86,9 @@ export const mining = {
     URL.revokeObjectURL(url);
   },
 
-  exportExcel: async (eventLogId: string, analysis: string): Promise<void> => {
+  exportExcel: async (eventLogId: string, analysis: string, filters?: ProcessFilter): Promise<void> => {
     const response = await api.get(`/mining/export/${eventLogId}/excel`, {
-      params: { analysis },
+      params: filterParams(filters, { analysis }),
       responseType: 'blob',
     });
     const url = URL.createObjectURL(response.data);
@@ -74,23 +99,26 @@ export const mining = {
     URL.revokeObjectURL(url);
   },
 
-  getVariants: async (eventLogId: string): Promise<VariantResponse> => {
+  getVariants: async (eventLogId: string, filters?: ProcessFilter): Promise<VariantResponse> => {
     const response = await api.get<VariantResponse>(
       `/mining/variants/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
 
-  getBottlenecks: async (eventLogId: string): Promise<BottleneckResponse> => {
+  getBottlenecks: async (eventLogId: string, filters?: ProcessFilter): Promise<BottleneckResponse> => {
     const response = await api.get<BottleneckResponse>(
       `/mining/bottlenecks/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
 
-  getQueueAnalysis: async (eventLogId: string): Promise<QueueMiningResponse> => {
+  getQueueAnalysis: async (eventLogId: string, filters?: ProcessFilter): Promise<QueueMiningResponse> => {
     const response = await api.get<QueueMiningResponse>(
       `/mining/queue-mining/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
@@ -151,29 +179,34 @@ export const mining = {
     URL.revokeObjectURL(url);
   },
 
-  getRootCause: async (eventLogId: string): Promise<RootCauseResponse> => {
+  getRootCause: async (eventLogId: string, filters?: ProcessFilter): Promise<RootCauseResponse> => {
     const response = await api.get<RootCauseResponse>(
       `/mining/root-cause/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
 
-  getStatistics: async (eventLogId: string): Promise<ProcessStatistics> => {
+  getStatistics: async (eventLogId: string, filters?: ProcessFilter): Promise<ProcessStatistics> => {
     const response = await api.get<ProcessStatistics>(
       `/mining/statistics/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
 
-  getSummary: async (eventLogId: string): Promise<ProcessSummary> => {
+  getSummary: async (eventLogId: string, filters?: ProcessFilter): Promise<ProcessSummary> => {
     const response = await api.get<ProcessSummary>(
       `/mining/summary/${eventLogId}`,
+      { params: filterParams(filters) },
     );
     return response.data;
   },
 
-  getCases: async (eventLogId: string): Promise<CaseListResponse> => {
-    const response = await api.get<CaseListResponse>(`/mining/cases/${eventLogId}`);
+  getCases: async (eventLogId: string, filters?: ProcessFilter): Promise<CaseListResponse> => {
+    const response = await api.get<CaseListResponse>(`/mining/cases/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return response.data;
   },
 
@@ -182,8 +215,10 @@ export const mining = {
     return response.data;
   },
 
-  getTimeline: async (eventLogId: string): Promise<TimelineResponse> => {
-    const response = await api.get<TimelineResponse>(`/mining/timeline/${eventLogId}`);
+  getTimeline: async (eventLogId: string, filters?: ProcessFilter): Promise<TimelineResponse> => {
+    const response = await api.get<TimelineResponse>(`/mining/timeline/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return response.data;
   },
 
@@ -191,10 +226,11 @@ export const mining = {
     eventLogId: string,
     source: string,
     target: string,
+    filters?: ProcessFilter,
   ): Promise<EdgeStatsResponse> => {
     const response = await api.get<EdgeStatsResponse>(
       `/mining/edges/${eventLogId}`,
-      { params: { source, target } },
+      { params: filterParams(filters, { source, target }) },
     );
     return response.data;
   },
@@ -204,18 +240,25 @@ export const mining = {
     return response.data;
   },
 
-  exportBpmn: async (eventLogId: string): Promise<{ event_log_id: string; bpmn_xml: string; algorithm: string }> => {
-    const response = await api.get(`/mining/export-bpmn/${eventLogId}`);
+  exportBpmn: async (
+    eventLogId: string,
+    filters?: ProcessFilter,
+  ): Promise<{ event_log_id: string; bpmn_xml: string; algorithm: string }> => {
+    const response = await api.get(`/mining/export-bpmn/${eventLogId}`, { params: filterParams(filters) });
     return response.data;
   },
 
-  getDottedChart: async (eventLogId: string): Promise<DottedChartResponse> => {
-    const r = await api.get<DottedChartResponse>(`/mining/dotted-chart/${eventLogId}`);
+  getDottedChart: async (eventLogId: string, filters?: ProcessFilter): Promise<DottedChartResponse> => {
+    const r = await api.get<DottedChartResponse>(`/mining/dotted-chart/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return r.data;
   },
 
-  getSocialNetwork: async (eventLogId: string): Promise<SocialNetworkResponse> => {
-    const r = await api.get<SocialNetworkResponse>(`/mining/social-network/${eventLogId}`);
+  getSocialNetwork: async (eventLogId: string, filters?: ProcessFilter): Promise<SocialNetworkResponse> => {
+    const r = await api.get<SocialNetworkResponse>(`/mining/social-network/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return r.data;
   },
 
@@ -224,22 +267,24 @@ export const mining = {
     split_attribute: string;
     split_value_a: string;
     split_value_b: string;
-  }): Promise<ComparisonResponse> => {
-    const r = await api.post<ComparisonResponse>('/mining/compare', data);
+  }, filters?: ProcessFilter): Promise<ComparisonResponse> => {
+    const r = await api.post<ComparisonResponse>('/mining/compare', data, { params: filterParams(filters) });
     return r.data;
   },
 
-  getRework: async (eventLogId: string): Promise<ReworkResponse> => {
-    const r = await api.get<ReworkResponse>(`/mining/rework/${eventLogId}`);
+  getRework: async (eventLogId: string, filters?: ProcessFilter): Promise<ReworkResponse> => {
+    const r = await api.get<ReworkResponse>(`/mining/rework/${eventLogId}`, { params: filterParams(filters) });
     return r.data;
   },
 
   getActivityDetail: async (
     eventLogId: string,
     activityName: string,
+    filters?: ProcessFilter,
   ): Promise<ActivityDetailResponse> => {
     const r = await api.get<ActivityDetailResponse>(
       `/mining/activity-detail/${eventLogId}/${encodeURIComponent(activityName)}`,
+      { params: filterParams(filters) },
     );
     return r.data;
   },
@@ -282,38 +327,40 @@ export const mining = {
     return r.data;
   },
 
-  getInsights: async (eventLogId: string): Promise<InsightsResponse> => {
-    const r = await api.get(`/mining/insights/${eventLogId}`);
+  getInsights: async (eventLogId: string, filters?: ProcessFilter): Promise<InsightsResponse> => {
+    const r = await api.get(`/mining/insights/${eventLogId}`, { params: filterParams(filters) });
     return r.data;
   },
 
-  getPerformanceDFG: async (id: string) => (await api.get(`/mining/performance-dfg/${id}`)).data,
-  getEFG: async (id: string) => (await api.get(`/mining/efg/${id}`)).data,
-  getTemporalProfile: async (id: string) => (await api.get(`/mining/temporal-profile/${id}`)).data,
-  getBatches: async (id: string) => (await api.get(`/mining/batches/${id}`)).data,
-  getCaseOverlap: async (id: string) => (await api.get(`/mining/case-overlap/${id}`)).data,
-  getOrgRoles: async (id: string) => (await api.get(`/mining/org-roles/${id}`)).data,
-  getSNA: async (id: string, type: string) => (await api.get(`/mining/sna/${id}`, { params: { network_type: type } })).data,
-  clusterCases: async (id: string, nClusters: number) => (await api.post(`/mining/cluster/${id}`, { n_clusters: nClusters })).data,
-  getLogSkeleton: async (id: string) => (await api.get(`/mining/log-skeleton/${id}`)).data,
-  getDeclare: async (id: string) => (await api.get(`/mining/declare/${id}`)).data,
-  checkFourEyes: async (id: string, act1: string, act2: string) => (await api.post(`/mining/four-eyes/${id}`, { activity1: act1, activity2: act2 })).data,
-  getPerformanceSpectrum: async (id: string) => (await api.get(`/mining/performance-spectrum/${id}`)).data,
-  getFeatures: async (id: string) => (await api.get(`/mining/features/${id}`)).data,
+  getPerformanceDFG: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/performance-dfg/${id}`, { params: filterParams(filters) })).data,
+  getEFG: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/efg/${id}`, { params: filterParams(filters) })).data,
+  getTemporalProfile: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/temporal-profile/${id}`, { params: filterParams(filters) })).data,
+  getBatches: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/batches/${id}`, { params: filterParams(filters) })).data,
+  getCaseOverlap: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/case-overlap/${id}`, { params: filterParams(filters) })).data,
+  getOrgRoles: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/org-roles/${id}`, { params: filterParams(filters) })).data,
+  getSNA: async (id: string, type: string, filters?: ProcessFilter) => (await api.get(`/mining/sna/${id}`, { params: filterParams(filters, { network_type: type }) })).data,
+  clusterCases: async (id: string, nClusters: number, filters?: ProcessFilter) => (await api.post(`/mining/cluster/${id}`, { n_clusters: nClusters }, { params: filterParams(filters) })).data,
+  getLogSkeleton: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/log-skeleton/${id}`, { params: filterParams(filters) })).data,
+  getDeclare: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/declare/${id}`, { params: filterParams(filters) })).data,
+  checkFourEyes: async (id: string, act1: string, act2: string, filters?: ProcessFilter) => (await api.post(`/mining/four-eyes/${id}`, { activity1: act1, activity2: act2 }, { params: filterParams(filters) })).data,
+  getPerformanceSpectrum: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/performance-spectrum/${id}`, { params: filterParams(filters) })).data,
+  getFeatures: async (id: string, filters?: ProcessFilter) => (await api.get(`/mining/features/${id}`, { params: filterParams(filters) })).data,
   getCausalDag: async (
     id: string,
     topK = 20,
     threshold = 0.1,
+    filters?: ProcessFilter,
   ): Promise<CausalDagResponse> =>
-    (await api.get(`/mining/causal-dag/${id}`, { params: { top_k: topK, threshold } })).data,
+    (await api.get(`/mining/causal-dag/${id}`, { params: filterParams(filters, { top_k: topK, threshold }) })).data,
 
   getDrift: async (
     eventLogId: string,
     params?: { window?: string; sensitivity?: number },
+    filters?: ProcessFilter,
   ): Promise<DriftResponse> => {
     const response = await api.get<DriftResponse>(
       `/mining/drift/${eventLogId}`,
-      { params },
+      { params: filterParams(filters, params ?? {}) },
     );
     return response.data;
   },

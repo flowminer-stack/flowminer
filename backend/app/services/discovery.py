@@ -38,8 +38,52 @@ COLOR_MEDIUM = "#eab308"  # yellow
 COLOR_SLOW = "#ef4444"    # red
 
 
+_ID_SAFE = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-~")
+
+
 def _sanitize_id(name: str) -> str:
+    """Node id for an activity, unique per activity name.
+
+    The old rule (lower-case, spaces and slashes to "_") gave "Approve" and
+    "approve" the same id, so a real Approve -> approve transition drew as a
+    self-loop (A-107). This rule keeps lower-case letters, digits and ``.-~``,
+    turns a space into "_" and percent-encodes every other character as UTF-8
+    (upper-case letters and "_" included). That is reversible, so no two names
+    share an id, and names in lower case keep the id they always had.
+    ``toNodeId`` in ``frontend/src/components/ProcessMap/AnimationController.tsx``
+    implements the same rule.
+    """
+    out = []
+    for ch in str(name):
+        if ch in _ID_SAFE:
+            out.append(ch)
+        elif ch == " ":
+            out.append("_")
+        else:
+            out.append("".join(f"%{b:02X}" for b in ch.encode("utf-8")))
+    return "".join(out)
+
+
+def _legacy_id(name: str) -> str:
     return str(name).replace(" ", "_").replace("/", "_").replace("\\", "_").lower()
+
+
+def resolve_activity_name(names, value: str) -> str:
+    """The activity that a name or a map node id refers to.
+
+    Exact names win, so activities that differ only by case stay apart
+    (A-107). Then the node id from ``_sanitize_id``. Clients built before
+    that change sent the old lower-case id, which still resolves when it
+    names one activity only. Returns ``value`` unchanged when nothing matches.
+    """
+    names = [str(a) for a in names]
+    if value in names:
+        return value
+    by_id = [a for a in names if _sanitize_id(a) == value]
+    if len(by_id) == 1:
+        return by_id[0]
+    by_legacy = [a for a in names if _legacy_id(a) == _legacy_id(value)]
+    return by_legacy[0] if len(by_legacy) == 1 else value
 
 
 def _assign_performance_color(value: float, p25: float, p75: float) -> str:

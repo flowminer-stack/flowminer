@@ -34,6 +34,7 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 
+from app.services.variant_analysis import variant_rank_key
 from app.services.ingestion import (
     ACTIVITY_COL,
     CASE_COL,
@@ -47,8 +48,42 @@ VARIANT_SEPARATOR = " → "
 SPARKLINE_POINTS = 24
 HEALTH_FORMULA = (
     "100 x (0.5 x (1 - SLA breach rate) + 0.3 x (1 - rework rate)"
-    " + 0.2 x throughput trend score)"
+    " + 0.2 x throughput trend score). The trend score is 0.5 (neutral) when"
+    " the period comparison is not a trend: fewer than 30 cases ended in a"
+    " period, or the log ended more than one period ago"
 )
+
+# A period-over-period change needs this many completed cases in each period.
+# Below it, one case more or less swings the change by tens of percent (A-016).
+MIN_PERIOD_CASES = 30
+
+
+def _now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC")
+
+
+def trend_note(previous_cases: int, current_cases: int, last_event_ns: int, period_days) -> str | None:
+    """Why a period-over-period change on this log is not a trend, or None.
+
+    Two cases make the change noise: a period with fewer than
+    ``MIN_PERIOD_CASES`` completed cases, and a log whose last event is more
+    than one period old. Then the "latest period" is the tail of a finished
+    extract, which holds only the cases that happened to close before the
+    cut-off (sepsis showed +1,816% cycle time from 23 cases, A-016).
+    """
+    days = _days_out(period_days)
+    if min(previous_cases, current_cases) < MIN_PERIOD_CASES:
+        return (
+            f"{current_cases} cases ended in the latest {days} days and {previous_cases} in the "
+            f"{days} days before. A change needs at least {MIN_PERIOD_CASES} in each period."
+        )
+    last = pd.Timestamp(int(last_event_ns), tz="UTC")
+    if _now() - last > pd.Timedelta(days=float(period_days)):
+        return (
+            f"The log ends on {last:%Y-%m-%d}, more than {days} days ago, so the latest period is "
+            "the end of a finished extract, not a current trend."
+        )
+    return None
 
 KINDS: frozenset[str] = frozenset({
     "kpi",
@@ -263,14 +298,13 @@ def _days_out(days: float):
 def _ordered_case_blocks(df: pd.DataFrame):
     """Events grouped per case, each case's events in timestamp order.
 
-    Rows are first ordered with ``df.sort_values(TIMESTAMP_COL)`` and then
-    stably grouped by case id (sorted), so the order of tied timestamps is the
-    one the variant filter has always used.
+    Both steps are stable sorts, so events that share a timestamp keep the
+    frame's order, which is the file order the loader keeps (A-004).
 
     Returns ``(case_ids, activities, block_starts)``: ``case_ids[i]`` owns
     ``activities[block_starts[i]:block_starts[i + 1]]``.
     """
-    ordered = df.sort_values(TIMESTAMP_COL)
+    ordered = df.sort_values(TIMESTAMP_COL, kind="stable")
     codes, uniques = pd.factorize(ordered[CASE_COL], sort=True)
     order = np.argsort(codes, kind="stable")
     acts = ordered[ACTIVITY_COL].to_numpy(dtype=object)[order]
@@ -280,15 +314,39 @@ def _ordered_case_blocks(df: pd.DataFrame):
 
 
 def case_variant_strings(df: pd.DataFrame) -> pd.Series:
-    """Activity sequence of every case joined with ``' → '``, indexed by case id.
-
-    ``_apply_filters`` ranks variants with ``value_counts()`` on this Series
-    and the ``variants`` widget uses the same ranking, so a widget's variant
-    index can be fed back into ``ProcessFilter.variants``.
-    """
+    """Activity sequence of every case joined with ``' → '``, indexed by case id."""
     if df.empty:
         return pd.Series([], dtype=object, index=pd.Index([], name=CASE_COL), name=ACTIVITY_COL)
     return _join_blocks(*_ordered_case_blocks(df))
+
+
+def ranked_variants(df: pd.DataFrame) -> tuple[pd.Series, list[tuple[str, int, tuple[str, ...]]]]:
+    """Every case's variant string, and the variants in rank order.
+
+    The rank is the one ``GET /mining/variants`` uses (``variant_rank_key``):
+    most cases first, ties broken by the activity sequence. ``_apply_filters``
+    reads ``ProcessFilter.variants`` indices against this list and the
+    ``variants`` widget numbers its items with it, so an index means the same
+    path on every surface (A-006).
+
+    Returns ``(case_variants, rows)`` where each row is
+    ``(variant string, case count, activity tuple)``.
+    """
+    if df.empty:
+        return case_variant_strings(df), []
+    case_ids, acts, starts = _ordered_case_blocks(df)
+    variants = _join_blocks(case_ids, acts, starts)
+    counts = variants.value_counts()
+    # First case of each distinct variant gives its activity list without
+    # splitting the joined string (activity names may contain the separator).
+    firsts = pd.Series(variants.to_numpy()).drop_duplicates()
+    bounds = np.r_[starts, len(acts)]
+    rows = [
+        (v, int(counts[v]), tuple(str(a) for a in acts[bounds[i]:bounds[i + 1]]))
+        for i, v in firsts.items()
+    ]
+    rows.sort(key=lambda r: variant_rank_key(r[2], r[1]))
+    return variants, rows
 
 
 def _join_blocks(case_ids, acts: np.ndarray, starts: np.ndarray) -> pd.Series:
@@ -519,6 +577,7 @@ def _kpi(log: _Log, p: dict) -> dict:
         "sparkline": [],
         "available": True,
         "reason": None,
+        "change_note": None,
     }
     if metric in _COST_METRICS and not log.has_cost:
         out["available"] = False
@@ -533,8 +592,13 @@ def _kpi(log: _Log, p: dict) -> dict:
 
     sla_s = p["sla_days"] * 86400
     period = log.period(p["period_days"])
-    previous, current = log.metric_groups(metric, period.pop("groups"), 2, sla_s)
+    groups = period.pop("groups")
+    previous, current = log.metric_groups(metric, groups, 2, sla_s)
+    previous_cases, current_cases = log.metric_groups("total_cases", groups, 2, sla_s)
     value = current if metric == "throughput" else log.metric_all(metric, sla_s)
+    note = trend_note(previous_cases, current_cases, log.hi, period["days"])
+    period["previous_cases"] = previous_cases
+    period["current_cases"] = current_cases
 
     _unit, starts, groups = log.end_buckets()
     spark = log.metric_groups(metric, groups, len(starts), sla_s)
@@ -544,7 +608,9 @@ def _kpi(log: _Log, p: dict) -> dict:
         value=value,
         previous_value=previous,
         current_value=current,
-        change_pct=change_pct(current, previous),
+        # Hidden when the periods don't make a trend (A-016); change_note says why.
+        change_pct=None if note else change_pct(current, previous),
+        change_note=note,
         period=period,
         sparkline=log.series(starts, spark),
     )
@@ -680,7 +746,10 @@ def _rework(log: _Log, p: dict) -> dict:
     n = log.n_cases
     rework_cases = int(log.case_rework.sum()) if n else 0
     out = {
+        # A ratio from 0 to 1, like the KPI and the Overview; /mining/rework
+        # reports a percent (A-020). "unit" says which.
         "rework_rate": rework_cases / n if n else 0.0,
+        "unit": "ratio",
         "rework_cases": rework_cases,
         "total_cases": n,
         "items": [],
@@ -736,33 +805,17 @@ def _variants(log: _Log, p: dict) -> dict:
     out = {"total_cases": log.n_cases, "total_variants": 0, "items": []}
     if log.n_cases == 0:
         return out
-    case_ids, acts, starts = _ordered_case_blocks(log.df)
-    variants = _join_blocks(case_ids, acts, starts)
-    counts = variants.value_counts()
-    out["total_variants"] = int(len(counts))
-
-    top = counts.iloc[: p["limit"]]
-    # One representative case per top variant gives its activity list without
-    # splitting the joined string (activity names may contain the separator).
-    wanted = set(top.index)
-    position: dict = {}
-    values = variants.to_numpy()
-    for i, v in enumerate(values):
-        if v in wanted and v not in position:
-            position[v] = i
-            if len(position) == len(wanted):
-                break
-    bounds = np.r_[starts, len(acts)]
-    items = []
-    for index, (variant, count) in enumerate(top.items()):
-        i = position[variant]
-        items.append({
+    _case_variants, rows = ranked_variants(log.df)
+    out["total_variants"] = len(rows)
+    out["items"] = [
+        {
             "index": index,
-            "activities": [str(a) for a in acts[bounds[i]:bounds[i + 1]]],
-            "count": int(count),
-            "share": int(count) / log.n_cases,
-        })
-    out["items"] = items
+            "activities": list(activities),
+            "count": count,
+            "share": count / log.n_cases,
+        }
+        for index, (_variant, count, activities) in enumerate(rows[: p["limit"]])
+    ]
     return out
 
 
@@ -994,7 +1047,10 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
     Throughput is the number of cases that ended in the current and previous
     period (period rule above, on this log's own timeline), and the current
     and previous median cycle times are taken over those same cases. The
-    sparkline counts completed cases per auto bucket over the whole log.
+    changes between the periods are None, with ``trend_note`` saying why,
+    when they are not a trend (``trend_note()``); the health score then
+    counts the trend as neutral. The sparkline counts completed cases per
+    auto bucket over the whole log.
     """
     log = _Log(df)
     n = log.n_cases
@@ -1009,6 +1065,7 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         "throughput_current": 0,
         "throughput_previous": 0,
         "throughput_change_pct": None,
+        "trend_note": None,
         "period_days": None,
         "sla_breach_rate": None,
         "rework_rate": None,
@@ -1023,7 +1080,8 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
     sla_s = sla_days * 86400
     period = log.period(None)
     previous, current = log.metric_groups("total_cases", period["groups"], 2, sla_s)
-    change = change_pct(current, previous)
+    note = trend_note(previous, current, log.hi, period["days"])
+    change = None if note else change_pct(current, previous)
     median_previous, median_current = log.metric_groups(
         "median_case_duration", period["groups"], 2, sla_s
     )
@@ -1038,7 +1096,8 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         avg_cycle_time_s=float(log.case_duration.mean()),
         median_cycle_time_current_s=median_current,
         median_cycle_time_previous_s=median_previous,
-        cycle_time_change_pct=change_pct(median_current, median_previous),
+        cycle_time_change_pct=None if note else change_pct(median_current, median_previous),
+        trend_note=note,
         throughput_current=current,
         throughput_previous=previous,
         throughput_change_pct=change,

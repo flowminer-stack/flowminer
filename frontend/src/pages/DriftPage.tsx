@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import PageHeader from '@/components/common/PageHeader';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import FeatureGuide from '@/components/common/FeatureGuide';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
@@ -382,7 +383,9 @@ export default function DriftPage() {
   const [pendingSensitivity, setPendingSensitivity] = useState(0.15);
   const [highlightedWindow, setHighlightedWindow] = useState<number | null>(null);
 
-  const { data, loading, error, refetch } = useDrift(eventLogId, windowParam, sensitivity);
+  // The filter chips scope the drift windows (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+  const { data, loading, error, refetch } = useDrift(eventLogId, windowParam, sensitivity, filters);
 
   const driftSet = useMemo(
     () => new Set((data?.drifts ?? []).map((d) => d.window_index)),
@@ -435,6 +438,7 @@ export default function DriftPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Concept Drift"
         icon={TrendingUp}
         backTo={-1}

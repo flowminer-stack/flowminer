@@ -18,6 +18,25 @@ ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
 
+def variant_rank_key(activities, frequency: int) -> tuple:
+    """Sort key for ranking variants: most cases first, ties by activity sequence.
+
+    The one ranking every surface uses: this endpoint (both the Rust and the
+    Python path), the dashboard variants widget and ``ProcessFilter.variants``
+    indices. Without an explicit tie-break, variants with equal counts came
+    out in hash or sort-algorithm order, so "variant 3" meant different paths
+    on different screens (A-006).
+    """
+    return (-int(frequency), tuple(str(a) for a in activities))
+
+
+def _rank(variants: list[dict]) -> list[dict]:
+    variants.sort(key=lambda v: variant_rank_key(v["activities"], v["frequency"]))
+    for idx, variant in enumerate(variants, start=1):
+        variant["id"] = idx
+    return variants
+
+
 class VariantAnalysisService:
     """Service for process variant analysis."""
 
@@ -26,8 +45,8 @@ class VariantAnalysisService:
         Group events by case, create ordered activity sequences, and compute
         variant frequency and duration statistics.
 
-        Each variant is assigned an incrementing id (1, 2, 3, ...) ordered by
-        descending frequency.
+        Each variant is assigned an incrementing id (1, 2, 3, ...) in rank
+        order (``variant_rank_key``: descending frequency, ties by sequence).
 
         Returns:
             dict with:
@@ -43,7 +62,7 @@ class VariantAnalysisService:
         if rs_variants is not None:
             total_cases = sum(v["frequency"] for v in rs_variants)
             return {
-                "variants": rs_variants,
+                "variants": _rank(list(rs_variants)),
                 "total_cases": int(total_cases),
                 "total_variants": len(rs_variants),
             }
@@ -103,13 +122,8 @@ class VariantAnalysisService:
                     }
                 )
 
-            # Sort by frequency descending and assign IDs
-            variant_data.sort(key=lambda v: v["frequency"], reverse=True)
-            for idx, variant in enumerate(variant_data, start=1):
-                variant["id"] = idx
-
             return {
-                "variants": variant_data,
+                "variants": _rank(variant_data),
                 "total_cases": int(total_cases),
                 "total_variants": len(variant_data),
             }

@@ -284,7 +284,6 @@ async def test_compare_by_attribute_on_every_event(audit):
     assert body["stats_b"]["avg_duration"] == pytest.approx(exp["north_seconds"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-305: compare edges use lower-cased DFG ids that match no node id or activity name")
 async def test_compare_edges_reference_node_ids(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/mining/compare", {

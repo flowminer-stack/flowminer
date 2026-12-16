@@ -6,7 +6,7 @@ import pytest
 
 from app.models import UserRole
 from tests.conftest import auth_header
-from tests.dashboard_helpers import data_widget, make_log, make_project
+from tests.dashboard_helpers import data_widget, kpi_period_arithmetic, make_log, make_project  # noqa: F401
 
 
 async def _owner_with_log(client, db_session, make_user, tmp_path):
@@ -29,7 +29,7 @@ async def test_widget_requires_auth(client):
 
 
 @pytest.mark.asyncio
-async def test_widget_envelope(client, db_session, make_user, tmp_path):
+async def test_widget_envelope(client, db_session, make_user, tmp_path, kpi_period_arithmetic):
     _user, token, _project_id, log_id = await _owner_with_log(client, db_session, make_user, tmp_path)
     r = await client.post(
         "/api/v1/dashboard-data/widget",

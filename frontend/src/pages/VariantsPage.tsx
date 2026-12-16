@@ -9,13 +9,14 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import ExportButtons from '@/components/common/ExportButtons';
 import PageHeader from '@/components/common/PageHeader';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import EmptyState from '@/components/common/EmptyState';
 import RelatedAnalyses from '@/components/common/RelatedAnalyses';
 import VariantExplainDrawer from '@/components/Variants/VariantExplainDrawer';
 import VariantEvolution from '@/components/Variants/VariantEvolution';
 import VariantSankey from '@/components/Variants/VariantSankey';
 import VariantDNA from '@/components/Variants/VariantDNA';
-import { useFilterStore } from '@/store/filterStore';
+import { useFilterStore, useActiveProcessFilter } from '@/store/filterStore';
 import { formatDuration } from '@/utils/format';
 
 type VariantTab = 'list' | 'flow' | 'sequence';
@@ -33,26 +34,31 @@ export default function VariantsPage() {
     label: string;
   } | null>(null);
   const addChip = useFilterStore((s) => s.addChip);
+  const setFilterLog = useFilterStore((s) => s.setEventLog);
+  // The filter chips scope this page (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
 
-  // "Focus this variant" -- stash the variant as a scope chip and
-  // navigate to the process map so every downstream analysis
-  // (bottlenecks, conformance, etc.) re-runs against only those cases.
+  // "Focus this variant": a chip with the variant's activity sequence. The
+  // map and every page that applies filters then show only those cases.
+  // The chip store is bound to this log first: the map binds it on load,
+  // and binding from no log or another log clears the chips, which is how
+  // the chip used to vanish on the way to the map (A-007).
   const handleFocusVariant = (variant: { id: number; activities: string[]; percentage: number; frequency: number }) => {
+    if (!eventLogId) return;
+    setFilterLog(eventLogId);
     addChip({
       type: 'variant',
-      label: `variant: ${variant.activities[0] ?? '?'} -> ... (${variant.frequency} cases)`,
+      label: `variant #${variant.id}: ${variant.activities[0] ?? '?'} → … (${variant.frequency.toLocaleString()} cases)`,
       payload: { activities: variant.activities },
     });
-    if (eventLogId) {
-      navigate(`/process/${eventLogId}`);
-    }
+    navigate(`/process/${eventLogId}?tab=map`);
   };
 
   useEffect(() => {
     if (eventLogId) {
-      fetchVariants(eventLogId);
+      fetchVariants(eventLogId, filters);
     }
-  }, [eventLogId, fetchVariants]);
+  }, [eventLogId, fetchVariants, filters]);
 
   const filteredVariants = useMemo(() => {
     if (!variants?.variants) return [];
@@ -71,7 +77,7 @@ export default function VariantsPage() {
     return (
       <ErrorState
         message={error}
-        onRetry={() => eventLogId && fetchVariants(eventLogId)}
+        onRetry={() => eventLogId && fetchVariants(eventLogId, filters)}
       />
     );
   }
@@ -79,6 +85,7 @@ export default function VariantsPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Process Variants"
         icon={GitBranch}
         backTo={-1}
@@ -90,7 +97,7 @@ export default function VariantsPage() {
             {variants?.total_cases.toLocaleString() ?? 0} cases
           </>
         }
-        actions={eventLogId && <ExportButtons eventLogId={eventLogId} analysis="variants" />}
+        actions={eventLogId && <ExportButtons eventLogId={eventLogId} analysis="variants" filters={filters} />}
       />
 
       {/* Stats */}
@@ -368,6 +375,8 @@ export default function VariantsPage() {
           {/* Variant evolution over time (Minit parity) */}
           {eventLogId && (
             <div className="mt-8" data-tour="variant-evolution">
+              {/* Variant evolution reads the full log; say so under a filter. */}
+              <FilterScopeNotice eventLogId={eventLogId} subject="Variant evolution" className="mb-3 mt-0" />
               <VariantEvolution eventLogId={eventLogId} />
             </div>
           )}

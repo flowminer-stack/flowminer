@@ -3,22 +3,25 @@ import { FileSpreadsheet, FileText } from 'lucide-react';
 import clsx from 'clsx';
 import { mining } from '@/api/client';
 import { useUIStore } from '@/store';
+import type { ProcessFilter } from '@/types';
 
 interface ExportButtonsProps {
   eventLogId: string;
   analysis: string;
+  /** The filter the page applies, so the file holds what the page shows. */
+  filters?: ProcessFilter;
 }
 
-export default function ExportButtons({ eventLogId, analysis }: ExportButtonsProps) {
+export default function ExportButtons({ eventLogId, analysis, filters }: ExportButtonsProps) {
   const [exporting, setExporting] = useState<string | null>(null);
 
   const handleExport = async (format: 'csv' | 'excel') => {
     setExporting(format);
     try {
       if (format === 'csv') {
-        await mining.exportCsv(eventLogId, analysis);
+        await mining.exportCsv(eventLogId, analysis, filters);
       } else {
-        await mining.exportExcel(eventLogId, analysis);
+        await mining.exportExcel(eventLogId, analysis, filters);
       }
     } catch (err) {
       useUIStore.getState().addNotification({

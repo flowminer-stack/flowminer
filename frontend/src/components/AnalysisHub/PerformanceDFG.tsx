@@ -24,6 +24,7 @@ function heatColor(val: number, min: number, max: number): string {
 export default function PerformanceDFG({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<PerformanceDFGResponse>(
     eventLogId, 'performance_dfg', miningApi.getPerformanceDFG, 'Failed to load performance DFG',
+    { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;

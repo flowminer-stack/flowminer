@@ -122,9 +122,20 @@ export interface OverviewResponse {
   }>;
 }
 
+/** How a time range applies. trim keeps only the events inside it (the API
+ * default); the others keep whole cases (A-008). */
+export type TimeMode = 'trim' | 'intersecting' | 'started' | 'completed' | 'contained';
+
+export interface AttributeRangeFilter {
+  column: string;
+  min?: number | null;
+  max?: number | null;
+}
+
 export interface ProcessFilter {
   time_start?: string;
   time_end?: string;
+  time_mode?: TimeMode;
   duration_min?: number;
   duration_max?: number;
   activities_include?: string[];
@@ -132,7 +143,15 @@ export interface ProcessFilter {
   start_activities?: string[];
   end_activities?: string[];
   variants?: number[];
+  /** Cases whose whole activity sequence equals one of these. */
+  variant_paths?: string[][];
+  case_ids?: string[];
+  /** Filter expressions in the expression bar's grammar; all must match. */
+  expressions?: string[];
+  /** Cases with an event by one of these resources. */
+  resources?: string[];
   attributes?: AttributeFilter[];
+  attribute_ranges?: AttributeRangeFilter[];
   // Edge-based filtering: a tuple [source, target]. `required_edges` keeps
   // only cases that contain every listed transition; `forbidden_edges` drops
   // any case that contains any of them.

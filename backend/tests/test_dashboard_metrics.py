@@ -62,6 +62,21 @@ def df():
     return make_df()
 
 
+@pytest.fixture(autouse=True)
+def period_arithmetic(monkeypatch):
+    """These tests check the period arithmetic on a 5-case log from 2024.
+
+    In the product, a change between periods with fewer than 30 cases each,
+    or on a log that ended more than one period ago, is hidden (A-016, see
+    tests/audit/test_analytics_filter_scope.py). Turn that gate off here so
+    the arithmetic stays checked.
+    """
+    from app.services import dashboard_metrics
+
+    monkeypatch.setattr(dashboard_metrics, "MIN_PERIOD_CASES", 0)
+    monkeypatch.setattr(dashboard_metrics, "_now", lambda: pd.Timestamp("2024-01-22", tz="UTC"))
+
+
 def by_t(series):
     return {p["t"][:10]: p["value"] for p in series}
 

@@ -26,6 +26,12 @@ from app.services.rust_accel import (
 logger = logging.getLogger(__name__)
 
 
+def _resolve_activity(df: pd.DataFrame, name: str) -> str:
+    from app.services.discovery import resolve_activity_name
+
+    return resolve_activity_name(df[ACTIVITY_COL].dropna().unique(), name)
+
+
 def get_edge_stats(df: pd.DataFrame,
     source: str,
     target: str,
@@ -40,15 +46,10 @@ def get_edge_stats(df: pd.DataFrame,
     histogram, and the cases that contain the transition — what
     the Edge Detail popover renders.
 
-    **ID vs label matching**. The discovery service sanitises
-    activity names into node IDs (lowercase, spaces →
-    underscores — see ``app.services.discovery._sanitize_id``).
-    The frontend sends those sanitised IDs when a user clicks an
-    edge on the process map, so we sanitise both sides before
-    comparing — otherwise every edge on a heuristic / inductive
-    miner's output reports zero traversals because the labels in
-    the log are ``"Place in Stock"`` but the edge carries
-    ``"place_in_stock"``.
+    **ID vs label matching**. ``source`` and ``target`` may be activity
+    names or map node ids (``app.services.discovery._sanitize_id``);
+    ``_resolve_activity`` turns either into the activity name, and the
+    walk below compares names exactly.
 
     **Eventually-follows fallback**. Inductive / heuristic miners
     produce edges that represent abstracted control flow rather
@@ -64,19 +65,16 @@ def get_edge_stats(df: pd.DataFrame,
         median_duration, p95_duration, min_duration, max_duration,
         histogram, is_eventually_follows.
     """
+    source = _resolve_activity(df, source)
+    target = _resolve_activity(df, target)
+
     # Rust fast path (~180-250x faster)
     rs_result = _rs_edge_stats(df, source, target, bins)
     if rs_result is not None:
         return rs_result
 
     def _sanitize(name: object) -> str:
-        return (
-            str(name)
-            .replace(" ", "_")
-            .replace("/", "_")
-            .replace("\\", "_")
-            .lower()
-        )
+        return str(name)
 
     src_key = _sanitize(source)
     tgt_key = _sanitize(target)
@@ -87,7 +85,7 @@ def get_edge_stats(df: pd.DataFrame,
     # Pre-sanitise the activity column once rather than re-running
     # _sanitize on every group iteration. This keeps the hot loop
     # tight when the log has thousands of cases.
-    sanitised_df = df.sort_values(TIMESTAMP_COL).copy()
+    sanitised_df = df.sort_values(TIMESTAMP_COL, kind="stable").copy()
     sanitised_df["_activity_key"] = sanitised_df[ACTIVITY_COL].map(_sanitize)
     grouped = sanitised_df.groupby(CASE_COL, sort=False)
 
@@ -317,7 +315,7 @@ def get_rework(df: pd.DataFrame) -> dict:
     cases_with_any_rework: set = set()
 
     for case_id, group in df.groupby(CASE_COL, sort=False):
-        group = group.sort_values(TIMESTAMP_COL)
+        group = group.sort_values(TIMESTAMP_COL, kind="stable")
         activities_in_case = group[ACTIVITY_COL].tolist()
 
         # Count occurrences per activity in this case
@@ -376,29 +374,37 @@ def get_rework(df: pd.DataFrame) -> dict:
 def get_performance_spectrum(df: pd.DataFrame, limit: int = 100) -> dict:
     """
     Return per-case activity timelines for performance spectrum visualization.
-    Limited to the first `limit` cases.
+
+    At most ``limit`` cases. When the log has more, the cases are spread
+    evenly over the log's case start order, so the spectrum covers the whole
+    period, and ``truncated`` says how many were left out (A-209).
 
     Returns:
-        dict with key: cases (list of {case_id, events: [{activity, timestamp}]})
+        dict with keys: cases (list of {case_id, events: [{activity, timestamp}]}),
+        total_cases, truncated
     """
+    starts = df.groupby(CASE_COL, sort=False)[TIMESTAMP_COL].min().sort_values(kind="stable")
+    total_cases = int(len(starts))
+    case_order = list(starts.index)
+    if total_cases > limit:
+        picks = np.unique(np.linspace(0, total_cases - 1, num=limit).round().astype(int))
+        case_order = [case_order[i] for i in picks]
+    wanted = set(case_order)
+    groups = {
+        case_id: group
+        for case_id, group in df[df[CASE_COL].isin(wanted)].groupby(CASE_COL, sort=False)
+    }
+
     cases = []
-    grouped = df.groupby(CASE_COL, sort=False)
-    count = 0
-    for case_id, group in grouped:
-        group = group.sort_values(TIMESTAMP_COL)
+    for case_id in case_order:
+        group = groups[case_id].sort_values(TIMESTAMP_COL, kind="stable")
         events = [
-            {
-                "activity": str(row[ACTIVITY_COL]),
-                "timestamp": pd.Timestamp(row[TIMESTAMP_COL]).isoformat(),
-            }
-            for _, row in group.iterrows()
+            {"activity": str(a), "timestamp": pd.Timestamp(t).isoformat()}
+            for a, t in zip(group[ACTIVITY_COL], group[TIMESTAMP_COL])
         ]
         cases.append({"case_id": str(case_id), "events": events})
-        count += 1
-        if count >= limit:
-            break
 
-    return {"cases": cases}
+    return {"cases": cases, "total_cases": total_cases, "truncated": len(cases) < total_cases}
 
 
 def compare_process(engine, df: pd.DataFrame,
@@ -429,7 +435,7 @@ def compare_process(engine, df: pd.DataFrame,
         total_events = len(sub_df)
         durations = []
         for _, grp in sub_df.groupby(CASE_COL, sort=False):
-            grp = grp.sort_values(TIMESTAMP_COL)
+            grp = grp.sort_values(TIMESTAMP_COL, kind="stable")
             ts = grp[TIMESTAMP_COL].tolist()
             if len(ts) >= 2:
                 try:
@@ -447,8 +453,11 @@ def compare_process(engine, df: pd.DataFrame,
         if sub_df.empty:
             return {}
         result = engine.discovery_service.discover_dfg(sub_df)
+        # DFG edges reference node ids; the compare nodes are keyed by
+        # activity name, so map the ids back to names (A-305).
+        label = {n["id"]: n["label"] for n in result.get("nodes", [])}
         return {
-            (e["source"], e["target"]): e["frequency"]
+            (label.get(e["source"], e["source"]), label.get(e["target"], e["target"])): e["frequency"]
             for e in result.get("edges", [])
         }
 

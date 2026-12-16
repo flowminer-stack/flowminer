@@ -45,7 +45,8 @@ import ActivityTreemapDrawer from '@/components/ProcessMap/ActivityTreemapDrawer
 import LogVersionTree from '@/components/EventLog/LogVersionTree';
 import FilterChipBar from '@/components/Filters/FilterChipBar';
 import FilterExpressionBar from '@/components/Filters/FilterExpressionBar';
-import { useFilterStore } from '@/store/filterStore';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useFilterStore, useActiveFilterCount, chipsFromProcessFilter } from '@/store/filterStore';
 import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
 import type { ProcessNode } from '@/types';
 import CaseExplorer from '@/components/CaseExplorer/CaseExplorer';
@@ -64,14 +65,14 @@ import { AnalysisPaletteButton } from '@/components/ProcessMap/AnalysisPalette';
 import ExportWorkflowModal from '@/components/Scorecards/ExportWorkflowModal';
 import { algorithmOptions, detailLevels, type Algorithm } from '@/components/ProcessMap/mapControlsConfig';
 import { useProcessFilters } from '@/hooks/useProcessFilters';
-import { mining as miningApi, ai as aiApi, competitive as competitiveApi } from '@/api/client';
+import { mining as miningApi, ai as aiApi, competitive as competitiveApi, isFilteredToZero } from '@/api/client';
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
 import { useUIStore } from '@/store';
 import { formatDuration } from '@/utils/format';
 import { simplifyGraph } from '@/utils/simplifyGraph';
 import { downloadHtmlReport } from '@/utils/htmlReport';
 import { isWebGLAvailable } from '@/utils/webgl';
-import type { ProcessFilter } from '@/types';
+import type { ProcessFilter, ProcessStatistics } from '@/types';
 
 type Tab = 'map' | 'city' | 'happy_path' | 'bpmn' | 'cases' | 'analysis';
 
@@ -87,6 +88,12 @@ const SIGMA_EDGE_THRESHOLD = 600;
 const PROCESS_FILTER_KEYS = [
   'time_start',
   'time_end',
+  'time_mode',
+  'variant_paths',
+  'case_ids',
+  'expressions',
+  'resources',
+  'attribute_ranges',
   'duration_min',
   'duration_max',
   'activities_include',
@@ -132,40 +139,25 @@ export default function ProcessViewPage() {
   const [algorithm, setAlgorithm] = useState<Algorithm>('dfg');
   const [searchParams] = useSearchParams();
   // `?filters=<url-encoded ProcessFilter JSON>` opens the view pre-filtered,
-  // e.g. from a dashboard drill-down.
+  // e.g. from a dashboard drill-down. It becomes chips (below), so the chip
+  // bar, the side panel and the toolbar show the same filter (U-017).
   const [urlFilters] = useState(() => filtersFromParam(searchParams.get('filters')));
-  const [filters, setFilters] = useState<ProcessFilter>(() => urlFilters ?? {});
-  // Once read, drop the param so useFilterUrlSync below doesn't parse it as
-  // a chip blob. The filters reach the URL again as chips, in its format.
-  useEffect(() => {
-    if (!urlFilters) return;
-    const params = new URLSearchParams(window.location.search);
-    params.delete('filters');
-    const qs = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
-    );
-  }, [urlFilters]);
   const [filterOpen, setFilterOpen] = useState(false);
   const [noiseThreshold, setNoiseThreshold] = useState(0.0);
 
-  // Finding #13 — unify the filter systems. The chip bar / DSL bar
-  // write to the shared filterStore (which drives the analysis tabs),
-  // while the sidebar FilterPanel drives the map via local ``filters``.
-  // ``useProcessFilters`` projects the active chips into a ProcessFilter,
-  // merges them with the sidebar state (so the universal chips now scope
-  // the *map* too), and reflects panel-originated facets back into the
-  // shared store so the analysis tabs stay in sync.
-  const { stableFilters, hasFilters } = useProcessFilters(filters);
+  // The chip bar is the one filter state. The side panel and the edge modal
+  // edit it through setPanelFilters, and every chip reaches the map, the
+  // header numbers, the Cases tab and the analysis views.
+  const { filters, stableFilters, hasFilters, setPanelFilters } = useProcessFilters(eventLogId);
+  const activeChipCount = useActiveFilterCount();
+  const clearChips = useFilterStore((s) => s.clearChips);
   // Only send threshold param when it's non-zero and algorithm supports it
   const supportsNoise = algorithm === 'inductive' || algorithm === 'heuristic';
   const stableParams = useMemo(
     () => (supportsNoise && noiseThreshold > 0 ? { threshold: noiseThreshold } : undefined),
     [supportsNoise, noiseThreshold],
   );
-  const { discovery, loading: mapLoading, error: mapError, refetch } = useProcessMap(eventLogId, algorithm, hasFilters ? stableFilters : undefined, stableParams);
+  const { discovery, loading: mapLoading, error: mapError, refetch } = useProcessMap(eventLogId, algorithm, stableFilters, stableParams);
 
   const gatewayCount = useMemo(() => {
     if (!discovery?.nodes || !discovery?.edges) return 0;
@@ -280,6 +272,40 @@ export default function ProcessViewPage() {
   const [treemapActivity, setTreemapActivity] = useState<string | null>(null);
   const addChip = useFilterStore((s) => s.addChip);
   useFilterUrlSync(eventLogId);
+
+  // A drill-down's ProcessFilter becomes chips once, after useFilterUrlSync
+  // bound the store to this log, then leaves the URL (the chips write it
+  // back in their own format).
+  useEffect(() => {
+    if (!urlFilters || !eventLogId) return;
+    const store = useFilterStore.getState();
+    store.setEventLog(eventLogId);
+    store.clearChips();
+    for (const chip of chipsFromProcessFilter(urlFilters)) store.addChip(chip);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlFilters, eventLogId]);
+
+  // Header numbers for the filtered cases (U-005, U-057). Unfiltered, the
+  // event log's own totals are already on screen.
+  const [filteredStats, setFilteredStats] = useState<ProcessStatistics | null>(null);
+  const [filteredToZero, setFilteredToZero] = useState(false);
+  useEffect(() => {
+    setFilteredStats(null);
+    setFilteredToZero(false);
+    if (!eventLogId || !stableFilters) return;
+    let cancelled = false;
+    miningApi
+      .getStatistics(eventLogId, stableFilters)
+      .then((st) => {
+        if (!cancelled) setFilteredStats(st);
+      })
+      .catch((err) => {
+        if (!cancelled && isFilteredToZero(err)) setFilteredToZero(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventLogId, stableFilters]);
 
   const cyRef = useRef<Core | null>(null);
   // Imperative handle the Sigma WebGL renderer populates so AnimationController
@@ -463,6 +489,8 @@ export default function ProcessViewPage() {
   }
 
   const selectedNodeData = discovery?.nodes.find((n) => n.id === selectedNode);
+  // Map edges reference node ids; people, filters and edge stats use names.
+  const labelOf = (id: string) => discovery?.nodes.find((n) => n.id === id)?.label ?? id;
 
   return (
     <div className="flex h-[calc(100vh-7rem)] flex-col">
@@ -481,11 +509,38 @@ export default function ProcessViewPage() {
             {eventLog.name}
           </h1>
           <div className="flex items-center gap-1.5 text-[11px] text-fg-muted mt-0.5">
-            <span>{eventLog.total_cases.toLocaleString()} cases</span>
-            <span className="text-fg-ghost">·</span>
-            <span>{eventLog.total_events.toLocaleString()} events</span>
-            <span className="text-fg-ghost">·</span>
-            <span>{eventLog.total_activities} activities</span>
+            {hasFilters ? (
+              // Filtered: the matching cases first, the log's totals after.
+              <>
+                <span className="rounded bg-accent/10 px-1 font-semibold text-accent">Filtered</span>
+                <span className="tabular-nums">
+                  {filteredToZero
+                    ? '0'
+                    : filteredStats
+                      ? filteredStats.total_cases.toLocaleString()
+                      : '…'}{' '}
+                  of {eventLog.total_cases.toLocaleString()} cases
+                </span>
+                <span className="text-fg-ghost">·</span>
+                <span className="tabular-nums">
+                  {filteredToZero ? '0' : filteredStats ? filteredStats.total_events.toLocaleString() : '…'} of{' '}
+                  {eventLog.total_events.toLocaleString()} events
+                </span>
+                <span className="text-fg-ghost">·</span>
+                <span className="tabular-nums">
+                  {filteredToZero ? '0' : filteredStats ? filteredStats.total_activities : '…'} of{' '}
+                  {eventLog.total_activities} activities
+                </span>
+              </>
+            ) : (
+              <>
+                <span>{eventLog.total_cases.toLocaleString()} cases</span>
+                <span className="text-fg-ghost">·</span>
+                <span>{eventLog.total_events.toLocaleString()} events</span>
+                <span className="text-fg-ghost">·</span>
+                <span>{eventLog.total_activities} activities</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -557,7 +612,9 @@ export default function ProcessViewPage() {
                   {
                     icon: FileCode2,
                     label: 'HTML report',
-                    detail: 'Printable analysis report, saved as a file',
+                    detail: hasFilters
+                      ? 'Printable report of the full log (filters not applied)'
+                      : 'Printable analysis report, saved as a file',
                     busy: exportingReport,
                     run: handleExportReport,
                   },
@@ -623,6 +680,8 @@ export default function ProcessViewPage() {
               <X size={13} />
             </button>
           </div>
+          {/* Quality checks always read the whole log. */}
+          <FilterScopeNotice eventLogId={eventLogId} subject="Data quality" className="mb-2 mt-2" />
           <DataQualityCard eventLogId={eventLogId} />
         </div>
       )}
@@ -633,7 +692,7 @@ export default function ProcessViewPage() {
 
       {/* ── Quick snapshot + insights (map tab only) ────────────────────── */}
       {tab === 'map' && eventLogId && discovery && (
-        <QuickSnapshot eventLogId={eventLogId} />
+        <QuickSnapshot eventLogId={eventLogId} filters={stableFilters} totalCases={eventLog.total_cases} />
       )}
       {tab === 'map' && eventLogId && discovery && (
         <InsightsPanel eventLogId={eventLogId} />
@@ -648,6 +707,8 @@ export default function ProcessViewPage() {
             onClose={() => setTab('map')}
             embedded
             initialCaseId={initialCaseId}
+            filters={stableFilters}
+            totalCases={eventLog.total_cases}
           />
         </div>
       )}
@@ -655,14 +716,14 @@ export default function ProcessViewPage() {
       {/* ── Happy Path tab ─────────────────────────────────────────────── */}
       {tab === 'happy_path' && eventLogId && (
         <div className="mt-3 flex-1 overflow-hidden rounded-lg border border-line bg-surface-2">
-          <HappyPathView eventLogId={eventLogId} />
+          <HappyPathView eventLogId={eventLogId} filters={stableFilters} />
         </div>
       )}
 
       {/* ── BPMN tab ────────────────────────────────────────────────────── */}
       {tab === 'bpmn' && eventLogId && (
         <div className="mt-3 flex-1 overflow-hidden rounded-lg border border-line bg-surface-2">
-          <BPMNViewer eventLogId={eventLogId} />
+          <BPMNViewer eventLogId={eventLogId} filters={stableFilters} />
         </div>
       )}
 
@@ -836,10 +897,17 @@ export default function ProcessViewPage() {
                   <Wand2 size={11} />
                   Clean
                 </button>
-                <span className="text-[10px] tabular-nums text-fg-faint hidden sm:inline">
+                <span
+                  className="text-[10px] tabular-nums text-fg-faint hidden sm:inline"
+                  title={
+                    discovery
+                      ? `Showing ${visibleCounts.nodes} of ${discovery.nodes.length} activities and ${visibleCounts.edges} of ${discovery.edges.length} paths${hasFilters ? ' in the filtered cases' : ''}`
+                      : undefined
+                  }
+                >
                   {visibleCounts.nodes}N · {visibleCounts.edges}E
                 </span>
-                {discovery && (
+                {discovery && discovery.nodes.length > 0 && (
                   <ComplexityScoreBadge
                     activityCount={discovery.nodes.length}
                     edgeCount={discovery.edges.length}
@@ -924,7 +992,7 @@ export default function ProcessViewPage() {
 
                 <button
                   onClick={() => setFilterOpen((o) => !o)}
-                  title="Detailed filter panel. Changes here scope the map and are mirrored into the universal filter chips, so the analysis tabs stay in sync."
+                  title="Detailed filter panel. It edits the filter chips, which scope the map, the header numbers, the Cases tab and every analysis that applies filters."
                   className={clsx(
                     'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-semibold transition-all duration-100',
                     filterOpen || hasFilters
@@ -934,9 +1002,9 @@ export default function ProcessViewPage() {
                 >
                   <Filter size={12} />
                   Filter
-                  {Object.keys(filters).length > 0 && (
+                  {activeChipCount > 0 && (
                     <span className="rounded-full bg-accent/20 px-1.5 py-px text-[10px] font-bold text-accent">
-                      {Object.keys(filters).length}
+                      {activeChipCount}
                     </span>
                   )}
                 </button>
@@ -1140,7 +1208,7 @@ export default function ProcessViewPage() {
             {/* Filter panel (left sidebar) */}
             {filterOpen && eventLogId && (
               <div className="w-full md:w-56 shrink-0 max-h-64 md:max-h-none overflow-hidden rounded-xl border border-line bg-surface-1" style={{ boxShadow: 'var(--shadow-sm)' }}>
-                <FilterPanel eventLogId={eventLogId} filters={filters} onChange={setFilters} />
+                <FilterPanel eventLogId={eventLogId} filters={filters} onChange={setPanelFilters} />
               </div>
             )}
 
@@ -1150,6 +1218,26 @@ export default function ProcessViewPage() {
                 {mapLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <LoadingSpinner size="lg" text="Discovering process model..." />
+                  </div>
+                ) : discovery && discovery.nodes.length === 0 ? (
+                  // Filtered to nothing is not "no data": say which, and how out (U-019).
+                  <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                    <Filter size={30} className="mb-2 text-fg-ghost" />
+                    {hasFilters ? (
+                      <>
+                        <p className="text-[13px] font-semibold text-fg">No cases match these filters</p>
+                        <p className="mt-1 max-w-sm text-[12px] text-fg-muted">
+                          The log has {eventLog.total_cases.toLocaleString()} cases, but none passes every
+                          active filter. Remove a chip or clear them all.
+                        </p>
+                        <FilterChipBar className="mt-3 max-w-xl" eventLogId={eventLogId ?? undefined} />
+                        <button onClick={clearChips} className="btn-secondary mt-3 text-[12px]">
+                          Clear filters
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-[12px] text-fg-muted">This log has no events to draw.</p>
+                    )}
                   </div>
                 ) : discovery ? (
                   <div className="flex h-full flex-col">
@@ -1238,7 +1326,7 @@ export default function ProcessViewPage() {
                             setContextMenu({ node, x: pos.x, y: pos.y })
                           }
                           onEdgeClick={(edge) =>
-                            setSelectedEdge({ source: edge.source, target: edge.target })
+                            setSelectedEdge({ source: labelOf(edge.source), target: labelOf(edge.target) })
                           }
                           onBackgroundTap={() => {
                             setSelectedNode(null);
@@ -1287,6 +1375,7 @@ export default function ProcessViewPage() {
                     isReady={!!cyRef.current}
                     onFlash={handleSigmaFlash}
                     onReset={handleSigmaReset}
+                    filters={stableFilters}
                   />
                 </div>
               )}
@@ -1392,8 +1481,12 @@ export default function ProcessViewPage() {
                   {discovery ? (
                     <div className="space-y-2">
                       {[
-                        { label: 'Activities', value: discovery.nodes.length },
-                        { label: 'Transitions', value: discovery.edges.length },
+                        // Say what is on screen against what the (filtered) map has (U-057).
+                        { label: 'Activities shown', value: `${visibleCounts.nodes} of ${discovery.nodes.length}` },
+                        { label: 'Paths shown', value: `${visibleCounts.edges} of ${discovery.edges.length}` },
+                        ...(hasFilters
+                          ? [{ label: 'Activities in log', value: `${eventLog.total_activities}` }]
+                          : []),
                         { label: 'Algorithm', value: algorithm.toUpperCase(), isBadge: true },
                         ...(Array.isArray((discovery.statistics as Record<string, unknown>)?.concurrent_pairs) && ((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length > 0
                           ? [{ label: 'Parallel pairs', value: `${((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length} detected` }]
@@ -1505,6 +1598,7 @@ export default function ProcessViewPage() {
         <ActivityDetailModal
           eventLogId={eventLogId}
           activityName={selectedNodeData?.label ?? selectedNode}
+          filters={stableFilters}
           isOpen={activityDetailOpen}
           onClose={() => setActivityDetailOpen(false)}
         />
@@ -1516,10 +1610,11 @@ export default function ProcessViewPage() {
           eventLogId={eventLogId}
           source={selectedEdge.source}
           target={selectedEdge.target}
+          filters={stableFilters}
           open={!!selectedEdge}
           onClose={() => setSelectedEdge(null)}
           onFilterWith={() =>
-            setFilters((prev) => ({
+            setPanelFilters((prev) => ({
               ...prev,
               required_edges: [
                 ...(prev.required_edges ?? []),
@@ -1528,7 +1623,7 @@ export default function ProcessViewPage() {
             }))
           }
           onFilterWithout={() =>
-            setFilters((prev) => ({
+            setPanelFilters((prev) => ({
               ...prev,
               forbidden_edges: [
                 ...(prev.forbidden_edges ?? []),

@@ -4,6 +4,7 @@ import type { SNAResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import clsx from 'clsx';
 import { getCached, setCached } from '@/store/analysisCache';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 
 interface Props { eventLogId: string; }
 
@@ -23,8 +24,12 @@ export default function SNAView({ eventLogId }: Props) {
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
 
+  // The filter chips scope the network (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+
   useEffect(() => {
-    const key = `sna:${snaType}`;
+    const key = fKey ? `sna:${snaType}::${fKey}` : `sna:${snaType}`;
     const existing = getCached<SNAResponse>(eventLogId, key);
     if (existing) {
       setData(existing);
@@ -35,14 +40,16 @@ export default function SNAView({ eventLogId }: Props) {
     setLoading(true);
     setError(null);
     setData(null);
-    miningApi.getSNA(eventLogId, snaType)
+    miningApi.getSNA(eventLogId, snaType, filters)
       .then((d) => {
         setCached(eventLogId, key, d);
         setData(d);
       })
       .catch(() => setError('Failed to load SNA data'))
       .finally(() => setLoading(false));
-  }, [eventLogId, snaType]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, snaType, fKey]);
 
   return (
     <div className="space-y-4">

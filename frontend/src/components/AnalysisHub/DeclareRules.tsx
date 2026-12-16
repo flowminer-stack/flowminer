@@ -49,6 +49,7 @@ function supportColor(support: number): string {
 export default function DeclareRules({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<DeclareResponse>(
     eventLogId, 'declare', miningApi.getDeclare, 'Failed to load DECLARE rules',
+    { applyFilters: true },
   );
   const [search, setSearch] = useState('');
 

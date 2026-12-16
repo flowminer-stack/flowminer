@@ -4,6 +4,7 @@ import type { FourEyesResponse, EventLog } from '@/types';
 import { Eye } from 'lucide-react';
 import clsx from 'clsx';
 import { getCached, setCached } from '@/store/analysisCache';
+import { useActiveProcessFilter } from '@/store/filterStore';
 
 interface Props { eventLogId: string; }
 
@@ -46,12 +47,15 @@ export default function FourEyes({ eventLogId }: Props) {
       .finally(() => setLoading(false));
   }, [eventLogId]);
 
+  // The filter chips scope the cases checked (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+
   const check = () => {
     if (!act1 || !act2) return;
     setChecking(true);
     setError(null);
     setResult(null);
-    miningApi.checkFourEyes(eventLogId, act1, act2)
+    miningApi.checkFourEyes(eventLogId, act1, act2, filters)
       .then(setResult)
       .catch(() => setError('Failed to check four-eyes constraint'))
       .finally(() => setChecking(false));

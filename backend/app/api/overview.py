@@ -33,6 +33,7 @@ from app.models.project import Project
 from app.models.user import User, UserRole
 from app.services.dashboard_metrics import (
     HEALTH_FORMULA,
+    MIN_PERIOD_CASES,
     change_pct,
     compute_log_summary,
 )
@@ -273,7 +274,8 @@ async def get_overview_metrics(
     logs and weights rates, health and the typical cycle time (the mean of
     per-log medians) by case count. The cycle-time change compares per-log
     medians over the cases that ended in each log's current and previous
-    period, weighted by those case counts.
+    period, weighted by those case counts. Rollup changes only count logs
+    whose ``trend_note`` is None; ``rollup.trend_note`` says what was left out.
     """
     proj_filter = _visible_project_filter(current_user)
     proj_q = select(Project)
@@ -330,6 +332,7 @@ async def get_overview_metrics(
             "throughput_current": summary["throughput_current"],
             "throughput_previous": summary["throughput_previous"],
             "throughput_change_pct": summary["throughput_change_pct"],
+            "trend_note": summary.get("trend_note"),
             "period_days": summary["period_days"],
             "sla_breach_rate": summary["sla_breach_rate"],
             "rework_rate": summary["rework_rate"],
@@ -348,6 +351,28 @@ async def get_overview_metrics(
     # Period cycle times are weighted by the cases that ended in that period.
     cycle_current = _case_weighted(entries, "median_cycle_time_current_s", "throughput_current")
     cycle_previous = _case_weighted(entries, "median_cycle_time_previous_s", "throughput_previous")
+    # The rollup changes only count logs whose own periods make a trend. A
+    # finished extract's tail or a handful of cases would swamp them (A-016).
+    trending = [e for e in entries if e["trend_note"] is None]
+    trend_cycle_current = _case_weighted(trending, "median_cycle_time_current_s", "throughput_current")
+    trend_cycle_previous = _case_weighted(trending, "median_cycle_time_previous_s", "throughput_previous")
+    trend_throughput_current = sum(e["throughput_current"] for e in trending)
+    trend_throughput_previous = sum(e["throughput_previous"] for e in trending)
+    left_out = len(entries) - len(trending)
+    if not entries:
+        rollup_trend_note = None
+    elif not trending:
+        rollup_trend_note = (
+            "No measured log has a period comparison that is a trend (each has fewer than "
+            f"{MIN_PERIOD_CASES} cases per period or ended more than one period ago)."
+        )
+    elif left_out:
+        rollup_trend_note = (
+            f"The changes cover {len(trending)} of {len(entries)} logs. The other {left_out} have "
+            f"fewer than {MIN_PERIOD_CASES} cases per period or ended more than one period ago."
+        )
+    else:
+        rollup_trend_note = None
     skipped = failed + [
         {"event_log_id": str(log.id), "name": log.name, "reason": "limit"}
         for log in logs[OVERVIEW_METRICS_MAX_LOGS:]
@@ -357,20 +382,26 @@ async def get_overview_metrics(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "sla_days": int(sla_days) if float(sla_days).is_integer() else sla_days,
         "health_formula": HEALTH_FORMULA,
+        # sla_breach_rate and rework_rate are ratios from 0 to 1 here;
+        # GET /mining/rework reports a percent (A-020).
+        "rate_unit": "ratio",
         "rollup": {
             "logs_measured": len(entries),
             "cases": sum(e["cases"] for e in entries),
             "typical_cycle_time_s": _case_weighted(entries, "median_cycle_time_s"),
             "typical_cycle_time_current_s": cycle_current,
             "typical_cycle_time_previous_s": cycle_previous,
-            "cycle_time_change_pct": change_pct(cycle_current, cycle_previous),
+            "cycle_time_change_pct": change_pct(trend_cycle_current, trend_cycle_previous) if trending else None,
             "sla_breach_rate": _case_weighted(entries, "sla_breach_rate"),
             "rework_rate": _case_weighted(entries, "rework_rate"),
             "total_cost": total_cost,
             "cost_per_case": (total_cost / cost_cases) if total_cost is not None and cost_cases else None,
             "throughput_current": throughput_current,
             "throughput_previous": throughput_previous,
-            "throughput_change_pct": change_pct(throughput_current, throughput_previous),
+            "throughput_change_pct": (
+                change_pct(trend_throughput_current, trend_throughput_previous) if trending else None
+            ),
+            "trend_note": rollup_trend_note,
             "health_score": round(health, 1) if health is not None else None,
         },
         "logs": entries,

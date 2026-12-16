@@ -112,7 +112,12 @@ export interface FourEyesResponse { violations: Array<{ case_id: string; resourc
 
 // Performance Spectrum
 export interface PerformanceSpectrumCase { case_id: string; events: Array<{ activity: string; timestamp: string }>; }
-export interface PerformanceSpectrumResponse { cases: PerformanceSpectrumCase[]; }
+export interface PerformanceSpectrumResponse {
+  cases: PerformanceSpectrumCase[];
+  /** Cases in the (filtered) log; cases holds at most 100, spread over time. */
+  total_cases?: number;
+  truncated?: boolean;
+}
 
 // Feature Export
 export interface FeatureExportResponse extends SamplingInfo { columns: string[]; rows: Record<string, unknown>[]; total_cases: number; }

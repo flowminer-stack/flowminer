@@ -14,13 +14,18 @@ const PALETTE = [
 export default function PerformanceSpectrum({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<PerformanceSpectrumResponse>(
     eventLogId, 'performance_spectrum', miningApi.getPerformanceSpectrum, 'Failed to load performance spectrum',
+    { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
   if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
   if (!data || data.cases.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No spectrum data available.</p>;
 
-  const displayCases = data.cases.slice(0, 50);
+  // At most 50 rows, still spread over the whole period (the cases arrive in
+  // start order), so the chart doesn't show only the first weeks (A-209).
+  const step = Math.ceil(data.cases.length / 50);
+  const displayCases = data.cases.filter((_, i) => i % step === 0);
+  const totalCases = data.total_cases ?? data.cases.length;
 
   // Build activity color map from all events
   const allActivities: string[] = [];
@@ -45,6 +50,12 @@ export default function PerformanceSpectrum({ eventLogId }: Props) {
   return (
     <div className="space-y-3">
       <p className="mb-3 text-[11px] text-fg-muted">Timeline view of individual cases showing when each activity occurs. Helps identify delays and parallel execution.</p>
+      {displayCases.length < totalCases && (
+        <p className="text-[11px] text-fg-muted">
+          Showing {displayCases.length.toLocaleString()} of {totalCases.toLocaleString()} cases, spread evenly
+          over the log&apos;s start times.
+        </p>
+      )}
       <div className="flex items-start justify-between">
         <p className="text-[11px] text-fg-faint">
           Gantt-style view of up to 50 cases. Each block is an activity event, positioned by timestamp.

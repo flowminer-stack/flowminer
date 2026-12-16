@@ -124,7 +124,6 @@ async def test_cases_keep_file_order_for_small_ties(audit):
     assert {tuple(c["variant"].split(" → ")) for c in body["cases"]} == {exp["variant"]}
 
 
-@pytest.mark.xfail(strict=True, reason="A-211: /mining/cases re-sorts each case with an unstable sort, scrambling >16 tied events")
 async def test_cases_keep_file_order_for_many_tied_events(audit):
     df, exp = perf.tied_timestamps_log()
     lid = await audit.add_log(df, name="ties.csv")
@@ -132,7 +131,6 @@ async def test_cases_keep_file_order_for_many_tied_events(audit):
     assert tuple(body["cases"][0]["variant"].split(" → ")) == exp["order"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-211: /mining/cases/{id}/{case} re-sorts with an unstable sort, scrambling >16 tied events")
 async def test_case_detail_keeps_file_order_for_many_tied_events(audit):
     df, exp = perf.tied_timestamps_log()
     lid = await audit.add_log(df, name="ties.csv")
@@ -300,7 +298,6 @@ async def test_activity_detail_non_ascii_names(audit):
         assert body["activity"] == act and body["frequency"] == exp["n_cases"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-210: an activity name containing '/' cannot be opened in activity detail (404)")
 async def test_activity_detail_name_with_slash(audit):
     df, exp = syn.non_ascii_log()
     lid = await audit.add_log(df, name="na.csv")
@@ -388,7 +385,6 @@ async def test_performance_spectrum_running_example(audit):
     assert {c["case_id"]: tuple(e["activity"] for e in c["events"]) for c in body["cases"]} == tr
 
 
-@pytest.mark.xfail(strict=True, reason="A-209: performance spectrum silently keeps the first 100 case ids and says nothing")
 async def test_performance_spectrum_discloses_truncation(audit):
     df, exp = perf.many_cases_log(150)
     lid = await audit.add_log(df, name="many.csv")
@@ -408,7 +404,6 @@ async def test_dotted_chart_running_example(audit):
     assert pd.Timestamp(body["time_range"]["start"]) == df["timestamp"].min()
 
 
-@pytest.mark.xfail(strict=True, reason="A-209: dotted chart caps at 10,000 events but reports the full case count and range")
 async def test_dotted_chart_discloses_truncation(audit):
     df, exp = perf.many_cases_log(2600)  # 10,400 events
     lid = await audit.add_log(df, name="big.csv")

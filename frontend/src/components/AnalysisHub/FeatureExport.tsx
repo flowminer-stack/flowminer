@@ -20,6 +20,7 @@ function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
 export default function FeatureExport({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<FeatureExportResponse>(
     eventLogId, 'features', miningApi.getFeatures, 'Failed to load feature data',
+    { applyFilters: true },
   );
 
   const downloadCsv = () => {
