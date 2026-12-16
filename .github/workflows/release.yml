@@ -27,7 +27,7 @@ jobs:
       frontend_tags: ${{ steps.version.outputs.frontend_tags }}
     steps:
       # Channels (all v-prefixed so they match the docker-compose.yml
-      # reference `:${FLOWMINER_VERSION:-v0.1.1}`):
+      # reference `:${FLOWMINER_VERSION:-v0.2.0}`):
       #   v0.1.0   exact, immutable          (always)
       #   v0.1     latest patch of a minor   (stable releases only)
       #   v0       latest of the 0.x series  (stable releases only)

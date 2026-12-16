@@ -3,7 +3,7 @@
 # Running `docker compose up -d` with this file gives you:
 #   * Pre-built, version-pinned images pulled from GHCR
 #     (ghcr.io/flowminer-stack/flowminer-{backend,frontend}). The tag
-#     is ${FLOWMINER_VERSION:-v0.1.1}: a git checkout of a release names
+#     is ${FLOWMINER_VERSION:-v0.2.0}: a git checkout of a release names
 #     its own images, or pin FLOWMINER_VERSION in .env. The kept
 #     `build:` stanzas only matter for building from source (Dokploy,
 #     contributors). Building with this file alone tags the result as
@@ -18,7 +18,7 @@
 #   * A private Docker network. Services talk to each other by name,
 #     and this file publishes no host port at all, which is what a
 #     reverse proxy (Dokploy, Traefik) wants: it reaches `frontend`
-#     on port 8080 over the Docker network. (Before v0.1.2 that port
+#     on port 8080 over the Docker network. (Before v0.2.0 that port
 #     was 80. The frontend now runs as a non-root user, which can't
 #     bind a port below 1024 on every container runtime. Point the
 #     proxy's upstream at 8080.)
@@ -186,7 +186,7 @@ x-backend-build: &backend_build
 # and share its name, so `docker compose build` builds it once. (With a
 # `build:` on each, compose started five identical builds at the same time.)
 x-worker: &worker
-  image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
+  image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
   restart: *restart_policy
   logging: *logging
   <<: *hardening
@@ -295,7 +295,7 @@ services:
   # ─── FastAPI backend ───────────────────────────────────────────────
   backend:
     build: *backend_build
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening
@@ -368,7 +368,7 @@ services:
 
   # ─── Celery beat (scheduler) ───────────────────────────────────────
   beat:
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening
@@ -417,7 +417,7 @@ services:
       dockerfile: Dockerfile
       args:
         VERSION: ${FLOWMINER_VERSION:-dev}
-    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.1.1}
+    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.2.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening

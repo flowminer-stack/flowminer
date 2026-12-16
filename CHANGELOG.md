@@ -9,6 +9,8 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-16
+
 The dashboard overhaul plus the December 2026 audit program: six audit tracks
 (security, UX, analytics, MCP, stability, research) and three fix waves. The
 findings are in `docs/audits/2026-12-15/`, and what is still open is in
@@ -239,6 +241,7 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.1
 [0.1.0]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.0

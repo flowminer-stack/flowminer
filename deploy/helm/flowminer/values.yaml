@@ -6,15 +6,15 @@
 # avoid `latest` in production.
 image:
   repository: ghcr.io/flowminer-stack/flowminer-backend
-  tag: v0.1.1
+  tag: v0.2.0
   pullPolicy: IfNotPresent
 
 # The frontend image runs nginx as a non-root user and listens on port 8080
-# (it listened on 80 before v0.1.2). A Service in front of it maps port 80 to
+# (it listened on 80 before v0.2.0). A Service in front of it maps port 80 to
 # targetPort 8080.
 frontendImage:
   repository: ghcr.io/flowminer-stack/flowminer-frontend
-  tag: v0.1.1
+  tag: v0.2.0
   pullPolicy: IfNotPresent
 
 # How many copies of each workload to run.
