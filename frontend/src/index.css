@@ -370,6 +370,10 @@
   background-color: rgb(var(--c-accent));
   color: rgb(var(--c-s0));
 }
+/* The dark danger red is light, so text on it turns near-black too. */
+.dark .bg-danger.text-white {
+  color: rgb(var(--c-s0));
+}
 
 /* ═══ Utilities ═══════════════════════════════════════════════════════════ */
 

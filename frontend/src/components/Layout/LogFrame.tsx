@@ -1,4 +1,5 @@
-import { Suspense, type ReactNode } from 'react';
+import { Suspense, useEffect, type ReactNode } from 'react';
+import { create } from 'zustand';
 import { Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { LayoutGrid, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
@@ -72,6 +73,31 @@ const SUBVIEWS: Partial<Record<LogTabId, { id: LogSubviewId; label: string; to: 
     { id: 'at-risk', label: 'At risk', to: (id) => `/cases-at-risk/${id}` },
   ],
 };
+
+interface HeaderSlot {
+  actions: ReactNode;
+  badges: Partial<Record<LogTabId, ReactNode>> | undefined;
+}
+const useHeaderSlot = create<HeaderSlot>()(() => ({ actions: null, badges: undefined }));
+
+/**
+ * Lets a page inside LogFrame put buttons (and tab badges) into the shared
+ * header. Pass `deps` like a useEffect dependency list; the slot clears when
+ * the page unmounts.
+ *
+ *   useLogHeaderActions(<Button size="md" onClick={exportCsv}>Export</Button>, [exportCsv]);
+ */
+export function useLogHeaderActions(
+  actions: ReactNode,
+  deps: unknown[] = [],
+  badges?: Partial<Record<LogTabId, ReactNode>>,
+) {
+  useEffect(() => {
+    useHeaderSlot.setState({ actions, badges });
+    return () => useHeaderSlot.setState({ actions: null, badges: undefined });
+    // The caller lists what the actions depend on, as with useMemo.
+  }, deps);
+}
 
 export interface LogPageHeaderProps {
   logId: string;
@@ -153,13 +179,14 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const location = useLocation();
   const [search] = useSearchParams();
+  const slot = useHeaderSlot();
   if (!eventLogId) return <Outlet />;
   const { tab, subview } = logTabFor(location.pathname, search);
   const pills = SUBVIEWS[tab];
 
   return (
     <div className={clsx('mx-auto flex w-full max-w-[1320px] flex-col gap-3.5', fill && 'h-canvas-page')}>
-      <LogPageHeader logId={eventLogId} />
+      <LogPageHeader logId={eventLogId} actions={slot.actions} badges={slot.badges} />
       {pills && subview && (
         <SectionTabs
           label={tab === 'performance' ? 'Performance views' : 'Case views'}
