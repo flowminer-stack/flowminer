@@ -9,10 +9,27 @@ export interface OCELSummary {
   objects_per_type: Record<string, number>;
 }
 
+/** POST /ocel/upload. ``id`` is the new OCEL event log's id. */
+export interface OCELUploadResponse {
+  id: string;
+  object_types: string[];
+  event_count: number;
+  object_count: number;
+}
+
+/** POST /ocel/convert/{id}. The OCEL is saved in the source log's project. */
+export interface OCELConvertResponse {
+  ocel_id: string;
+  object_types: string[];
+  event_count: number;
+  object_count: number;
+}
+
 export interface OCDFGNode {
   id: string;
   label: string;
   object_type: string;
+  /** Number of events of this activity. */
   frequency: number;
 }
 
@@ -20,7 +37,10 @@ export interface OCDFGEdge {
   source: string;
   target: string;
   object_type: string;
+  /** Object traversals: one per object per direct step, as on the flattened map. */
   frequency: number;
+  /** Distinct objects of this type that made the step at least once. */
+  object_count?: number;
 }
 
 export interface OCDFGResponse {
@@ -37,8 +57,11 @@ export interface ObjectInteraction {
 }
 
 export interface ObjectInteractionsResponse {
+  /** One entry per pair of types, with type_a <= type_b. */
   interactions: ObjectInteraction[];
   total_interactions: number;
+  /** What interaction_count counts: object pairs that share an event. */
+  unit?: string;
 }
 
 export interface ObjectLifecycle {
@@ -55,6 +78,7 @@ export interface ObjectLifecycleResponse {
 
 export interface ActivityObjectType {
   activity: string;
+  /** Mean objects of each type per event of the activity (a float). */
   object_types: Record<string, number>;
   total_events: number;
 }
@@ -176,6 +200,8 @@ export interface StateAwareResponse {
   state_column: string | null;
   object_type_filter: string | null;
   note: string | null;
+  /** Set when persist=true saved the enriched log as a new OCEL log. */
+  derived_ocel_id?: string | null;
 }
 
 // ─── OCPM improvement report ───────────────────────────────────────────────

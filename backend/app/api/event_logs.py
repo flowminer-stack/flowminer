@@ -326,6 +326,17 @@ async def preview_event_log(
     Load the event log file and return the first 100 rows along with
     column names and total row count.
     """
+    if event_log.log_type == LogType.ocel:
+        # An OCEL file is JSON, XML or SQLite with events, objects and
+        # relations, not one table, so the tabular loader can't read it.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "OCEL logs have no tabular preview. Open the log in "
+                "Object-Centric Mining to see its events and objects."
+            ),
+        )
+
     if not event_log.file_path or not os.path.exists(event_log.file_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -365,7 +376,7 @@ async def preview_event_log(
         # leak the message/stacktrace to the client in production
         # (pandas errors often include column values, file paths,
         # and library internals).
-        logger.exception("Error loading event log file %s", event_log_id)
+        logger.exception("Error loading event log file %s", event_log.id)
         if settings.ENV.lower() == "production":
             detail = "Error loading event log file"
         else:

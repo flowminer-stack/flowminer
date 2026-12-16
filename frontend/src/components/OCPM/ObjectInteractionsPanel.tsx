@@ -23,23 +23,17 @@ export default function ObjectInteractionsPanel({
     new Set(data.interactions.flatMap((i) => [i.type_a, i.type_b])),
   ).sort();
 
-  // Map (a, b) -> count (treat as undirected: use canonical order for lookup)
+  // The API lists each pair of types once (type_a <= type_b), so the matrix
+  // is symmetric: both cells of a pair show the same count. The diagonal is
+  // pairs of objects of the same type.
   const countMap = new Map<string, number>();
   const maxCount = Math.max(...data.interactions.map((i) => i.interaction_count), 1);
-
   for (const interaction of data.interactions) {
-    const key = `${interaction.type_a}|||${interaction.type_b}`;
-    const keyRev = `${interaction.type_b}|||${interaction.type_a}`;
-    const existing = countMap.get(key) ?? countMap.get(keyRev) ?? 0;
-    countMap.set(key, existing + interaction.interaction_count);
+    countMap.set(`${interaction.type_a}|||${interaction.type_b}`, interaction.interaction_count);
   }
 
   function getCount(a: string, b: string): number {
-    return (
-      countMap.get(`${a}|||${b}`) ??
-      countMap.get(`${b}|||${a}`) ??
-      0
-    );
+    return countMap.get(`${a}|||${b}`) ?? countMap.get(`${b}|||${a}`) ?? 0;
   }
 
   return (
@@ -91,7 +85,7 @@ export default function ObjectInteractionsPanel({
                         ? `color-mix(in srgb, ${getTypeColor(objectTypes, rowType)} ${Math.round(alpha * 100)}%, transparent)`
                         : undefined,
                     }}
-                    title={count > 0 ? `${rowType} ↔ ${colType}: ${count}` : undefined}
+                    title={count > 0 ? `${rowType} ↔ ${colType}: ${count.toLocaleString()} object pairs sharing an event` : undefined}
                   >
                     {count > 0 ? (
                       <span className="text-[11px] font-medium text-fg">
@@ -108,7 +102,8 @@ export default function ObjectInteractionsPanel({
         </tbody>
       </table>
       <p className="mt-2 text-[10px] text-fg-faint">
-        Total interactions: {formatNumber(data.total_interactions)}
+        Each cell counts pairs of objects that share an event, once per event. Total:{' '}
+        {formatNumber(data.total_interactions)}.
       </p>
     </div>
   );

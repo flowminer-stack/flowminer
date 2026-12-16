@@ -149,7 +149,8 @@ export default function OCDFGGraph({
     });
 
     if (prevView) cy.viewport({ zoom: prevView.zoom, pan: prevView.pan });
-    else if (cy.zoom() < 0.6) { cy.zoom(0.6); cy.center(); } // readable label floor
+    // Readable label floor: 11px labels at 0.85 render at about 9px.
+    else if (cy.zoom() < 0.85) { cy.zoom(0.85); cy.center(); }
     cyRef.current = cy;
     setCyEpoch((e) => e + 1);
   }, [data, summary, isDark]);
@@ -176,7 +177,13 @@ export default function OCDFGGraph({
   return (
     <div className="relative h-full">
       <div ref={cyContainerRef} className="h-full w-full" />
-      <CyMinimap cyRef={cyRef} cyEpoch={cyEpoch} corner="bottom-right" />
+      {/* A small graph fits the canvas, and an open minimap would hide part of it. */}
+      <CyMinimap
+        cyRef={cyRef}
+        cyEpoch={cyEpoch}
+        corner="bottom-right"
+        defaultOpen={data.nodes.length > 15}
+      />
       <button
         onClick={() => cyRef.current?.fit(undefined, 50)}
         className="btn-ghost absolute right-3 top-3 text-[11px]"
@@ -204,6 +211,10 @@ export default function OCDFGGraph({
             </div>
           ))}
         </div>
+        <p className="mt-1.5 max-w-[220px] text-[10px] leading-snug text-fg-faint">
+          Edge numbers count how often an object of that type went directly from one activity to
+          the next, as on the flattened map.
+        </p>
       </div>
     </div>
   );

@@ -5,7 +5,9 @@ Provides endpoints for uploading OCEL files, converting traditional event
 logs to OCEL, retrieving summaries, discovering OC-DFGs, and flattening an
 OCEL back to a traditional log for standard DFG discovery.
 
-OCEL objects are kept in a simple in-memory store keyed by a generated UUID.
+Every OCEL is an EventLog row (log_type 'ocel') with a file on disk; its id
+is the ocel_id. Parsed OCEL objects are cached in a bounded in-memory store
+and re-read from the file on a miss.
 """
 
 import json
@@ -36,6 +38,7 @@ from app.schemas.ocel import (
 from app.api.deps import assert_event_log_access, get_current_active_user
 from app.services.mining_engine import mining_engine
 from app.services.infra.result_cache import cache_get as _raw_cache_get, cache_set as _raw_cache_set
+from app.api._mining_deps import _run_in_thread
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +48,9 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 # Redis-backed result cache for the read-only OCEL endpoints. Every entry is
 # keyed by ocel_id + endpoint kind + an optional params hash, with the
-# default 12 h TTL from result_cache.py. The OCEL data is immutable for the
-# lifetime of the upload, so the only thing that can stale these entries
-# is a re-upload (which always uses a fresh ocel_id).
+# default 12 h TTL from result_cache.py. An uploaded OCEL never changes.
+# Logs FlowMiner writes itself (conversions, state-aware derived logs) clear
+# their entries with cache_clear_event_log whenever they are rewritten.
 # ---------------------------------------------------------------------------
 
 
@@ -59,12 +62,19 @@ def _ocel_params_hash(params: dict | None) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
+# Bump when an OCEL result changes meaning, so entries cached by an older
+# build (12 h TTL) aren't served after an upgrade. 2: the 2026-12 counting
+# fixes (temporal summary, interactions, averages, OC-DFG edges, objects
+# graph direction, connected components).
+_OCEL_CACHE_VERSION = 2
+
+
 def _ocel_cache_get(ocel_id: str, kind: str, params: dict | None = None):
-    return _raw_cache_get(ocel_id, kind, _ocel_params_hash(params))
+    return _raw_cache_get(ocel_id, f"{kind}@v{_OCEL_CACHE_VERSION}", _ocel_params_hash(params))
 
 
 def _ocel_cache_set(ocel_id: str, kind: str, value: dict, params: dict | None = None) -> None:
-    _raw_cache_set(ocel_id, kind, value, _ocel_params_hash(params))
+    _raw_cache_set(ocel_id, f"{kind}@v{_OCEL_CACHE_VERSION}", value, _ocel_params_hash(params))
 
 # ---------------------------------------------------------------------------
 # In-memory OCEL store + file readers live in the services layer so they can
@@ -78,7 +88,7 @@ from app.services.ocel_store import (
     _ocel_counts,
     _ocel_load_locks,  # noqa: F401
     _ocel_load_locks_guard,  # noqa: F401
-    _ocel_owners,
+    _ocel_owners,  # noqa: F401  (nothing writes it any more; kept for importers)
     _ocel_store,
     _read_ocel,
     write_ocel_to_disk,
@@ -100,25 +110,30 @@ async def upload_ocel(
     project_id: UUID | None = Form(
         None,
         description=(
-            "Project to attach the uploaded OCEL to. When supplied the OCEL is "
-            "persisted as an EventLog row so it survives a worker restart; when "
-            "omitted it is kept in-memory only (legacy behaviour)."
+            "Project to save the OCEL log in. Required: the log becomes an event "
+            "log of the project (log_type 'ocel'), so it survives restarts, works "
+            "on every worker and can be flattened. Without it the upload is a 400."
         ),
     ),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Upload an OCEL file.  The file is saved to the upload directory, read with
-    pm4py, and cached in memory.  Returns basic stats about the log.
+    Upload an OCEL file into a project. The file is saved under the
+    project's upload directory, read with pm4py, and registered as an
+    ``EventLog`` row (``log_type='ocel'``) whose UUID is the returned ``id``.
+    ``_get_ocel_or_404`` re-parses ``file_path`` after a restart, an eviction
+    from the in-memory store, or on another worker.
 
-    When ``project_id`` is supplied an ``EventLog`` row (``log_type='ocel'``)
-    is created and its UUID becomes the returned ``id``. This is what makes the
-    OCEL reloadable after a worker restart: ``_get_ocel_or_404`` looks the row
-    up by id and re-parses ``file_path`` from disk on a cache miss. Without a
-    persisted row the in-memory cache is the only copy and a restart 404s every
-    subsequent OCPM call — the bug this fix closes.
+    Uploads without a project used to live only in process memory: they
+    404'd after a restart and flatten crashed on them (A-413, A-414).
     """
+    if project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose a project for this OCEL log: send project_id with the upload.",
+        )
+
     if file.filename is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -135,19 +150,12 @@ async def upload_ocel(
             ),
         )
 
-    # If a project is named, confirm write access before any disk I/O.
-    if project_id is not None:
-        from app.api.deps import assert_project_access
+    # Confirm access to the project before any disk I/O.
+    from app.api.deps import assert_project_access
 
-        await assert_project_access(project_id, db, current_user)
+    await assert_project_access(project_id, db, current_user)
 
-    # Persist alongside other project files when attached to a project so the
-    # reload-from-disk path lines up with the rest of the upload pipeline;
-    # otherwise fall back to the shared UPLOAD_DIR/ocel staging dir.
-    if project_id is not None:
-        ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
-    else:
-        ocel_dir = os.path.join(settings.UPLOAD_DIR, "ocel")
+    ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
     os.makedirs(ocel_dir, exist_ok=True)
     safe_filename = os.path.basename(file.filename).replace("\x00", "")
     unique_filename = f"{uuid_mod.uuid4().hex}_{safe_filename}"
@@ -160,9 +168,9 @@ async def upload_ocel(
                 break
             await out_file.write(chunk)
 
-    # Parse and cache
+    # Parse in a worker thread: a large OCEL takes seconds (A-416).
     try:
-        ocel = _read_ocel(file_path)
+        ocel = await _run_in_thread(_read_ocel, file_path)
     except ValueError as e:
         os.unlink(file_path)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -174,44 +182,26 @@ async def upload_ocel(
             detail=f"Could not parse OCEL file: {e}",
         )
 
-    import pm4py
+    object_types, event_count, object_count, activities_count = await _run_in_thread(_ocel_stats, ocel)
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = []
-
-    event_count, object_count = _ocel_counts(ocel)
-
-    if project_id is not None:
-        # Persist as a real EventLog row so the OCEL is reloadable after a
-        # restart. Mirrors the OCEL branch of api/event_logs.py upload: the
-        # row id IS the ocel_id, log_type='ocel', file_path on disk.
-        try:
-            activities_count = len(set(ocel.get_extended_table()["ocel:activity"].tolist())) if event_count > 0 else 0
-        except Exception:
-            activities_count = 0
-
-        event_log = EventLog(
-            project_id=project_id,
-            name=safe_filename,
-            file_path=file_path,
-            source_type=SourceType.upload,
-            log_type=LogType.ocel.value,
-            status=EventLogStatus.ready,
-            object_types=list(object_types),
-            total_events=event_count,
-            total_cases=object_count,  # objects as "cases" for OCEL
-            total_activities=activities_count,
-        )
-        db.add(event_log)
-        await db.commit()
-        await db.refresh(event_log)
-        ocel_id = str(event_log.id)
-    else:
-        ocel_id = str(uuid_mod.uuid4())
-        _ocel_owners[ocel_id] = current_user.id
-
+    # The row id IS the ocel_id. Mirrors the OCEL branch of
+    # api/event_logs.py upload and the log builder.
+    event_log = EventLog(
+        project_id=project_id,
+        name=safe_filename,
+        file_path=file_path,
+        source_type=SourceType.upload,
+        log_type=LogType.ocel.value,
+        status=EventLogStatus.ready,
+        object_types=list(object_types),
+        total_events=event_count,
+        total_cases=object_count,  # OCEL rows keep the object count here; the UI labels it "objects"
+        total_activities=activities_count,
+    )
+    db.add(event_log)
+    await db.commit()
+    await db.refresh(event_log)
+    ocel_id = str(event_log.id)
     _ocel_store[ocel_id] = ocel
 
     return OCELUploadResponse(
@@ -237,8 +227,11 @@ async def convert_event_log_to_ocel(
     """
     Convert a traditional event log to OCEL format.
 
-    The caller specifies which columns in the log represent object types.
-    The resulting OCEL is cached in memory.
+    The caller names the columns that hold object ids; each becomes an
+    object type. The result is saved as an OCEL event log in the source
+    log's project (A-414), so it survives restarts and can be flattened
+    (A-413). Converting the same log with the same columns again updates
+    that log instead of adding another.
     """
     event_log = await assert_event_log_access(event_log_id, db, current_user)
 
@@ -264,7 +257,8 @@ async def convert_event_log_to_ocel(
         )
 
     try:
-        df = mining_engine.load_event_log(
+        df = await _run_in_thread(
+            mining_engine.load_event_log,
             file_path=event_log.file_path,
             case_id_col=event_log.case_id_column,
             activity_col=event_log.activity_column,
@@ -289,7 +283,8 @@ async def convert_event_log_to_ocel(
     import pm4py
 
     try:
-        ocel = pm4py.convert_log_to_ocel(
+        ocel = await _run_in_thread(
+            pm4py.convert_log_to_ocel,
             df,
             activity_column="concept:name",
             timestamp_column="time:timestamp",
@@ -302,23 +297,112 @@ async def convert_event_log_to_ocel(
             detail=f"OCEL conversion failed: {e}",
         )
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = list(body.object_type_columns)
-
-    event_count, object_count = _ocel_counts(ocel)
-
-    ocel_id = str(uuid_mod.uuid4())
-    _ocel_store[ocel_id] = ocel
-    _ocel_owners[ocel_id] = current_user.id
+    saved = await _save_generated_ocel(
+        db,
+        project_id=event_log.project_id,
+        name=f"{event_log.name} (OCEL: {', '.join(body.object_type_columns)})",
+        ocel_obj=ocel,
+    )
 
     return OCELConvertResponse(
-        ocel_id=ocel_id,
-        object_types=object_types,
-        event_count=event_count,
-        object_count=object_count,
+        ocel_id=str(saved.id),
+        object_types=list(saved.object_types or []),
+        event_count=saved.total_events,
+        object_count=saved.total_cases,
     )
+
+
+# ---------------------------------------------------------------------------
+# Helpers: OCEL stats, and saving an OCEL FlowMiner generated
+# ---------------------------------------------------------------------------
+
+# Files FlowMiner writes itself end in this suffix. Only such files are ever
+# replaced or deleted when a generated log is rewritten; an uploaded file is
+# never touched.
+_GENERATED_SUFFIX = "_generated.jsonocel"
+
+
+def _ocel_stats(ocel) -> tuple[list[str], int, int, int]:
+    """(object types, events, objects, activities) for an EventLog row."""
+    import pm4py
+
+    try:
+        object_types = [str(t) for t in pm4py.ocel_get_object_types(ocel)]
+    except Exception:
+        object_types = []
+    event_count, object_count = _ocel_counts(ocel)
+    try:
+        activities_count = int(ocel.events["ocel:activity"].nunique())
+    except Exception:
+        activities_count = 0
+    return object_types, event_count, object_count, activities_count
+
+
+async def _save_generated_ocel(db: AsyncSession, *, project_id, name: str, ocel_obj) -> EventLog:
+    """Write an OCEL that FlowMiner made (a conversion, a state-aware log)
+    to disk and register it as an OCEL event log in ``project_id``.
+
+    A generated log with the same name in the same project is updated in
+    place: new file, new counts, cached results dropped. Repeating the
+    action therefore never piles up copies, and never serves results
+    computed on the old content.
+    """
+    from app.services.infra.result_cache import cache_clear_event_log
+
+    ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
+    os.makedirs(ocel_dir, exist_ok=True)
+    file_path = os.path.join(ocel_dir, f"{uuid_mod.uuid4().hex}{_GENERATED_SUFFIX}")
+    await _run_in_thread(write_ocel_to_disk, ocel_obj, file_path)
+    object_types, event_count, object_count, activities_count = await _run_in_thread(_ocel_stats, ocel_obj)
+
+    result = await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == project_id,
+            EventLog.name == name,
+            EventLog.log_type == LogType.ocel.value,
+        )
+    )
+    existing = next(
+        (row for row in result.scalars().all() if (row.file_path or "").endswith(_GENERATED_SUFFIX)),
+        None,
+    )
+    if existing is not None:
+        old_path = existing.file_path
+        existing.file_path = file_path
+        existing.object_types = object_types
+        existing.total_events = event_count
+        existing.total_cases = object_count
+        existing.total_activities = activities_count
+        existing.status = EventLogStatus.ready
+        event_log = existing
+    else:
+        old_path = None
+        event_log = EventLog(
+            project_id=project_id,
+            name=name,
+            file_path=file_path,
+            source_type=SourceType.upload,
+            log_type=LogType.ocel.value,
+            status=EventLogStatus.ready,
+            object_types=object_types,
+            total_events=event_count,
+            total_cases=object_count,
+            total_activities=activities_count,
+        )
+        db.add(event_log)
+    await db.commit()
+    await db.refresh(event_log)
+
+    ocel_id = str(event_log.id)
+    _ocel_store[ocel_id] = ocel_obj
+    cache_clear_event_log(ocel_id)
+    _cc_cache.pop(ocel_id, None)
+    if old_path and old_path != file_path and old_path.endswith(_GENERATED_SUFFIX):
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass
+    return event_log
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +461,7 @@ def _assert_ocel_access_sync(ocel_id: str, user) -> None:
     from sqlalchemy.orm import Session as SyncSession
     from app.api.deps import _user_can_access_project
     from app.database import sync_engine
-    from app.models import Project, UserRole
+    from app.models import Project
 
     try:
         uid = UUID(ocel_id)
@@ -389,20 +473,13 @@ def _assert_ocel_access_sync(ocel_id: str, user) -> None:
             event_log = session.get(EventLog, uid)
             if event_log is not None:
                 project = session.get(Project, event_log.project_id)
-                if project is None or not _user_can_access_project(user, project):
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-                return
-    except HTTPException:
-        raise
+                if project is not None and _user_can_access_project(user, project):
+                    return
     except Exception as e:
         logger.warning("OCEL access-check db lookup failed for %s: %s", ocel_id, e)
 
-    # Synthetic conversion id
-    owner_id = _ocel_owners.get(ocel_id)
-    if owner_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-    if user.role == UserRole.admin or owner_id == user.id:
-        return
+    # Every OCEL is an EventLog row (uploads need a project, conversions and
+    # state-aware logs are saved), so no row means no OCEL.
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
 
 
@@ -412,7 +489,7 @@ async def _assert_ocel_access(ocel_id: str, db, user) -> None:
     from sqlalchemy import select
 
     from app.api.deps import _user_can_access_project
-    from app.models import Project, UserRole
+    from app.models import Project
 
     try:
         uid = UUID(ocel_id)
@@ -424,15 +501,8 @@ async def _assert_ocel_access(ocel_id: str, db, user) -> None:
     if event_log is not None:
         proj_result = await db.execute(select(Project).where(Project.id == event_log.project_id))
         project = proj_result.scalar_one_or_none()
-        if project is None or not _user_can_access_project(user, project):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-        return
-
-    owner_id = _ocel_owners.get(ocel_id)
-    if owner_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-    if user.role == UserRole.admin or owner_id == user.id:
-        return
+        if project is not None and _user_can_access_project(user, project):
+            return
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
 
 
@@ -456,68 +526,73 @@ async def get_ocel_summary(
     if cached is not None:
         return OCELSummary(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = []
-
-    event_count, object_count = _ocel_counts(ocel)
-
-    # Activity list from the events table
-    activities: list[str] = []
-    try:
-        events_df = ocel.get_extended_table()
-        act_col = next(
-            (c for c in events_df.columns if "activity" in c.lower() or c == "ocel:activity"),
-            None,
-        )
-        if act_col:
-            activities = sorted(events_df[act_col].dropna().unique().tolist(), key=str)
-        else:
-            # Fall back to ocel.events if get_extended_table has no activity col
-            raise AttributeError("no activity column")
-    except Exception:
         try:
+            object_types = pm4py.ocel_get_object_types(ocel)
+        except Exception:
+            object_types = []
+
+        event_count, object_count = _ocel_counts(ocel)
+
+        # Activity list from the events table
+        activities: list[str] = []
+        try:
+            events_df = ocel.get_extended_table()
             act_col = next(
-                (c for c in ocel.events.columns if "activity" in c.lower()),
+                (c for c in events_df.columns if "activity" in c.lower() or c == "ocel:activity"),
                 None,
             )
             if act_col:
-                activities = sorted(ocel.events[act_col].dropna().unique().tolist(), key=str)
+                activities = sorted(events_df[act_col].dropna().unique().tolist(), key=str)
+            else:
+                # Fall back to ocel.events if get_extended_table has no activity col
+                raise AttributeError("no activity column")
         except Exception:
-            activities = []
+            try:
+                act_col = next(
+                    (c for c in ocel.events.columns if "activity" in c.lower()),
+                    None,
+                )
+                if act_col:
+                    activities = sorted(ocel.events[act_col].dropna().unique().tolist(), key=str)
+            except Exception:
+                activities = []
 
-    # Objects per type — use ocel.objects DataFrame which has ocel:type column
-    objects_per_type: dict[str, int] = {}
-    try:
-        obj_df = ocel.objects
-        type_col = next(
-            (c for c in obj_df.columns if c.lower() in ("ocel:type", "ocel_type", "type")),
-            None,
-        )
-        if type_col:
-            counts = obj_df[type_col].value_counts().to_dict()
-            for ot in object_types:
-                objects_per_type[ot] = int(counts.get(ot, 0))
-        else:
+        # Objects per type — use ocel.objects DataFrame which has ocel:type column
+        objects_per_type: dict[str, int] = {}
+        try:
+            obj_df = ocel.objects
+            type_col = next(
+                (c for c in obj_df.columns if c.lower() in ("ocel:type", "ocel_type", "type")),
+                None,
+            )
+            if type_col:
+                counts = obj_df[type_col].value_counts().to_dict()
+                for ot in object_types:
+                    objects_per_type[ot] = int(counts.get(ot, 0))
+            else:
+                for ot in object_types:
+                    objects_per_type[ot] = 0
+        except Exception:
             for ot in object_types:
                 objects_per_type[ot] = 0
-    except Exception:
-        for ot in object_types:
-            objects_per_type[ot] = 0
 
-    response = OCELSummary(
-        ocel_id=ocel_id,
-        object_types=object_types,
-        event_count=event_count,
-        object_count=object_count,
-        activities=[str(a) for a in activities],
-        objects_per_type=objects_per_type,
-    )
-    _ocel_cache_set(ocel_id, "ocel_summary", response.model_dump())
-    return response
+        response = OCELSummary(
+            ocel_id=ocel_id,
+            object_types=object_types,
+            event_count=event_count,
+            object_count=object_count,
+            activities=[str(a) for a in activities],
+            objects_per_type=objects_per_type,
+        )
+        _ocel_cache_set(ocel_id, "ocel_summary", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -545,140 +620,120 @@ async def discover_ocdfg(
     if cached is not None:
         return OCDFGResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = []
+        try:
+            object_types = pm4py.ocel_get_object_types(ocel)
+        except Exception:
+            object_types = []
 
-    try:
-        ocdfg = pm4py.discover_ocdfg(ocel)
-    except Exception as e:
-        logger.error("OC-DFG discovery failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OC-DFG discovery failed: {e}",
-        )
+        try:
+            ocdfg = pm4py.discover_ocdfg(ocel)
+        except Exception as e:
+            logger.error("OC-DFG discovery failed: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"OC-DFG discovery failed: {e}",
+            )
 
-    # ------------------------------------------------------------------
-    # The pm4py OC-DFG result is a dict with this rough structure:
-    #
-    #   {
-    #     "activities":      { activity_name: { "count": int, ... }, ... },
-    #     "activities_ot":   { object_type: { activity_name: int, ... }, ... },
-    #     "start_activities":{ object_type: { activity_name: int } },
-    #     "end_activities":  { object_type: { activity_name: int } },
-    #     "edges":           { object_type: { (act_a, act_b): int, ... }, ... },
-    #     ...
-    #   }
-    #
-    # Keys vary across pm4py minor versions, so we inspect defensively.
-    # ------------------------------------------------------------------
+        # pm4py's discover_ocdfg returns (pm4py 2.7.22.4):
+        #   "activities": set of activity names
+        #   "activities_indep": {"events": {act: set of event ids}}
+        #   "edges": see below
+        # Node frequency = number of events of the activity.
 
-    # ------------------------------------------------------------------
-    # pm4py discover_ocdfg returns:
-    #   "activities": set of activity names
-    #   "activities_indep": {"events": {act: set_of_event_ids}}
-    #   "activities_ot": {ot: {act: set_of_event_ids}}
-    #   "edges": {ot: {(act_a, act_b): {set_of_event_ids}}}
-    # Frequencies = len(set_of_event_ids)
-    # ------------------------------------------------------------------
+        # Activity names
+        all_activities: set[str] = set()
+        raw_acts = ocdfg.get("activities") or set()
+        if isinstance(raw_acts, set):
+            all_activities = {str(a) for a in raw_acts}
+        elif isinstance(raw_acts, dict):
+            all_activities = {str(a) for a in raw_acts.keys()}
 
-    # Activity names
-    all_activities: set[str] = set()
-    raw_acts = ocdfg.get("activities") or set()
-    if isinstance(raw_acts, set):
-        all_activities = {str(a) for a in raw_acts}
-    elif isinstance(raw_acts, dict):
-        all_activities = {str(a) for a in raw_acts.keys()}
+        # Activity frequencies from activities_indep
+        act_freq_global: dict[str, int] = {}
+        acts_indep = ocdfg.get("activities_indep") or {}
+        if isinstance(acts_indep, dict):
+            events_dict = acts_indep.get("events") or acts_indep
+            if isinstance(events_dict, dict):
+                for act, val in events_dict.items():
+                    if isinstance(val, set):
+                        act_freq_global[str(act)] = len(val)
+                    elif isinstance(val, (int, float)):
+                        act_freq_global[str(act)] = int(val)
+                    all_activities.add(str(act))
 
-    # Activity frequencies from activities_indep
-    act_freq_global: dict[str, int] = {}
-    acts_indep = ocdfg.get("activities_indep") or {}
-    if isinstance(acts_indep, dict):
-        events_dict = acts_indep.get("events") or acts_indep
-        if isinstance(events_dict, dict):
-            for act, val in events_dict.items():
-                if isinstance(val, set):
-                    act_freq_global[str(act)] = len(val)
-                elif isinstance(val, (int, float)):
-                    act_freq_global[str(act)] = int(val)
-                all_activities.add(str(act))
-
-    # Edges per object type
-    # pm4py OC-DFG edges structure: {"event_couples": {ot: {(a,b): set}}, "unique_objects": {ot: {(a,b): set}}}
-    # We use "unique_objects" for cleaner counts (unique object transitions)
-    edges_by_type: dict[str, dict[tuple[str, str], int]] = {}
-    raw_edges = ocdfg.get("edges") or {}
-
-    # Try "unique_objects" first, fall back to "event_couples", then raw
-    edge_source = raw_edges.get("unique_objects") or raw_edges.get("event_couples") or raw_edges
-    if isinstance(edge_source, dict):
-        for ot, edge_dict in edge_source.items():
-            # Skip non-object-type keys
-            if ot in ("event_couples", "unique_objects"):
-                continue
+        # Edges per object type. pm4py keeps three views of each edge:
+        #   event_couples:  {ot: {(a, b): {(e1, e2), ...}}}
+        #   unique_objects: {ot: {(a, b): {oid, ...}}}
+        #   total_objects:  {ot: {(a, b): {(e1, e2, oid), ...}}}
+        # ``frequency`` is total_objects: every time one object went from a to
+        # b. That is what the node counts (events) and the flattened map for the
+        # same type show. ``object_count`` is unique_objects. Before, frequency
+        # was unique_objects, so order "Pick Items -> Pack Items" read 20 here
+        # and 32 on the flattened order map.
+        raw_edges = ocdfg.get("edges") or {}
+        traversals = raw_edges.get("total_objects") or {}
+        unique_objs = raw_edges.get("unique_objects") or {}
+        edges_by_type: dict[str, dict[tuple[str, str], tuple[int, int]]] = {}
+        for ot in set(traversals) | set(unique_objs):
             ot_str = str(ot)
             edges_by_type[ot_str] = {}
-            if isinstance(edge_dict, dict):
-                for edge_key, val in edge_dict.items():
-                    if isinstance(edge_key, tuple) and len(edge_key) == 2:
-                        src, tgt = str(edge_key[0]), str(edge_key[1])
-                    elif isinstance(edge_key, str) and "@@" in edge_key:
-                        parts = edge_key.split("@@", 1)
-                        src, tgt = parts[0], parts[1]
-                    else:
-                        continue
-                    all_activities.add(src)
-                    all_activities.add(tgt)
-                    if isinstance(val, set):
-                        freq = len(val)
-                    elif isinstance(val, dict):
-                        freq = int(val.get("count", 0))
-                    else:
-                        try:
-                            freq = int(val)
-                        except (TypeError, ValueError):
-                            freq = 0
-                    edges_by_type[ot_str][(src, tgt)] = freq
-
-    # ------------------------------------------------------------------
-    # ONE node per activity, edges carry object_type for color-coding
-    # ------------------------------------------------------------------
-    nodes: list[OCDFGNode] = []
-    node_ids_seen: set[str] = set()
-
-    for act in sorted(all_activities):
-        node_id = _sanitize_id(act)
-        node_ids_seen.add(node_id)
-        nodes.append(
-            OCDFGNode(
-                id=node_id,
-                label=str(act),
-                object_type="",
-                frequency=act_freq_global.get(str(act), 0),
-            )
-        )
-
-    edges: list[OCDFGEdge] = []
-    for ot, edge_dict in edges_by_type.items():
-        for (src_act, tgt_act), freq in edge_dict.items():
-            src_id = _sanitize_id(src_act)
-            tgt_id = _sanitize_id(tgt_act)
-            if src_id in node_ids_seen and tgt_id in node_ids_seen:
-                edges.append(
-                    OCDFGEdge(source=src_id, target=tgt_id, object_type=ot, frequency=freq)
+            for key in set(traversals.get(ot, {})) | set(unique_objs.get(ot, {})):
+                if not (isinstance(key, tuple) and len(key) == 2):
+                    continue
+                src, tgt = str(key[0]), str(key[1])
+                all_activities.add(src)
+                all_activities.add(tgt)
+                edges_by_type[ot_str][(src, tgt)] = (
+                    len(traversals.get(ot, {}).get(key, ())),
+                    len(unique_objs.get(ot, {}).get(key, ())),
                 )
 
-    response = OCDFGResponse(
-        ocel_id=ocel_id,
-        nodes=nodes,
-        edges=edges,
-        object_types=object_types,
-    )
-    _ocel_cache_set(ocel_id, "oc_dfg", response.model_dump())
-    return response
+        # ------------------------------------------------------------------
+        # ONE node per activity, edges carry object_type for color-coding
+        # ------------------------------------------------------------------
+        nodes: list[OCDFGNode] = []
+        node_ids_seen: set[str] = set()
+
+        for act in sorted(all_activities):
+            node_id = _sanitize_id(act)
+            node_ids_seen.add(node_id)
+            nodes.append(
+                OCDFGNode(
+                    id=node_id,
+                    label=str(act),
+                    object_type="",
+                    frequency=act_freq_global.get(str(act), 0),
+                )
+            )
+
+        edges: list[OCDFGEdge] = []
+        for ot in sorted(edges_by_type):
+            for (src_act, tgt_act), (freq, n_objects) in sorted(edges_by_type[ot].items()):
+                src_id = _sanitize_id(src_act)
+                tgt_id = _sanitize_id(tgt_act)
+                if src_id in node_ids_seen and tgt_id in node_ids_seen:
+                    edges.append(
+                        OCDFGEdge(
+                            source=src_id, target=tgt_id, object_type=ot,
+                            frequency=freq, object_count=n_objects,
+                        )
+                    )
+
+        response = OCDFGResponse(
+            ocel_id=ocel_id,
+            nodes=nodes,
+            edges=edges,
+            object_types=object_types,
+        )
+        _ocel_cache_set(ocel_id, "oc_dfg", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -699,15 +754,24 @@ class FlattenResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+INTERACTION_UNIT = (
+    "pairs of objects that share an event, counted once per event; "
+    "each pair of types is listed once, with type_a <= type_b"
+)
+
+
 class ObjectInteraction(BaseModel):
     type_a: str
     type_b: str
-    interaction_count: int
+    interaction_count: int = Field(
+        ..., description="Object pairs of these two types that share an event, once per event"
+    )
 
 
 class ObjectInteractionsResponse(BaseModel):
     interactions: list[ObjectInteraction]
     total_interactions: int
+    unit: str = Field(INTERACTION_UNIT, description="What interaction_count counts")
 
 
 class ObjectLifecycle(BaseModel):
@@ -724,7 +788,13 @@ class ObjectLifecycleResponse(BaseModel):
 
 class ActivityObjectType(BaseModel):
     activity: str
-    object_types: dict[str, int]  # {type_name: avg_object_count rounded}
+    object_types: dict[str, float] = Field(
+        ...,
+        description=(
+            "Mean objects of each type per event of this activity, over every event "
+            "(0 where the type is missing). Types with a mean of 0 are left out."
+        ),
+    )
     total_events: int
 
 
@@ -744,65 +814,76 @@ async def get_object_interactions(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Return which object type pairs interact and how often they co-occur across
-    events.  Uses pm4py.ocel_objects_interactions_summary.
+    Return which object type pairs interact and how often: the number of
+    pairs of objects that share an event, counted once per event. Each pair
+    of types appears once (``type_a <= type_b``); same-type pairs count each
+    unordered pair of objects once.
     """
-    import pm4py
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "object_interactions")
     if cached is not None:
         return ObjectInteractionsResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        interactions_df = pm4py.ocel_objects_interactions_summary(ocel)
-    except Exception as e:
-        logger.error("ocel_objects_interactions_summary failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Could not compute object interactions: {e}",
-        )
-
-    interactions: list[ObjectInteraction] = []
-    total = 0
-
-    if interactions_df is not None and not interactions_df.empty:
-        # Column names differ by pm4py version; try canonical names first
-        type_col_a = next(
-            (c for c in interactions_df.columns if c in ("ocel:type", "ocel:type_1", "type_1")),
-            None,
-        )
-        type_col_b = next(
-            (c for c in interactions_df.columns if c in ("ocel:type_2", "type_2")),
-            None,
-        )
-
-        if type_col_a and type_col_b:
-            grouped = (
-                interactions_df.groupby([type_col_a, type_col_b])
-                .size()
-                .reset_index(name="count")
+        try:
+            pair_counts = _object_type_pair_counts(ocel)
+        except Exception as e:
+            logger.error("object interaction counting failed: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Could not compute object interactions: {e}",
             )
-            for _, row in grouped.iterrows():
-                cnt = int(row["count"])
-                total += cnt
-                interactions.append(
-                    ObjectInteraction(
-                        type_a=str(row[type_col_a]),
-                        type_b=str(row[type_col_b]),
-                        interaction_count=cnt,
-                    )
-                )
 
-    response = ObjectInteractionsResponse(
-        interactions=interactions,
-        total_interactions=total,
-    )
-    _ocel_cache_set(ocel_id, "object_interactions", response.model_dump())
-    return response
+        interactions = [
+            ObjectInteraction(type_a=a, type_b=b, interaction_count=n)
+            for (a, b), n in sorted(pair_counts.items())
+        ]
+        response = ObjectInteractionsResponse(
+            interactions=interactions,
+            total_interactions=sum(pair_counts.values()),
+        )
+        _ocel_cache_set(ocel_id, "object_interactions", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
+
+
+def _object_type_pair_counts(ocel) -> dict[tuple[str, str], int]:
+    """Count object pairs that share an event, per unordered pair of types.
+
+    For each event with ``n_a`` objects of type a and ``n_b`` of type b the
+    event adds ``n_a * n_b`` to (a, b), and ``n_a * (n_a - 1) / 2`` to (a, a).
+    Keys are sorted so (a, b) and (b, a) are one entry. Pairs with no shared
+    event are left out.
+
+    pm4py's ``ocel_objects_interactions_summary`` lists every ordered pair,
+    so grouping it by type counts each cross-type pair twice, once per
+    orientation, and each same-type pair twice in the same row.
+    """
+    rel = ocel.relations
+    if rel is None or rel.empty:
+        return {}
+    links = rel[["ocel:eid", "ocel:oid", "ocel:type"]].drop_duplicates(["ocel:eid", "ocel:oid"])
+    per_event = links.groupby(["ocel:eid", "ocel:type"]).size().unstack(fill_value=0)
+    types = sorted(str(t) for t in per_event.columns)
+    per_event.columns = [str(c) for c in per_event.columns]
+
+    counts: dict[tuple[str, str], int] = {}
+    for i, a in enumerate(types):
+        col_a = per_event[a]
+        same = int((col_a * (col_a - 1) // 2).sum())
+        if same:
+            counts[(a, a)] = same
+        for b in types[i + 1:]:
+            cross = int((col_a * per_event[b]).sum())
+            if cross:
+                counts[(a, b)] = cross
+    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -828,112 +909,117 @@ async def get_object_lifecycle(
     if cached is not None:
         return ObjectLifecycleResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = []
+        try:
+            object_types = pm4py.ocel_get_object_types(ocel)
+        except Exception:
+            object_types = []
 
-    # Objects summary: index = ocel:oid, columns include lifecycle_duration
-    try:
-        objects_summary = pm4py.ocel_objects_summary(ocel)
-    except Exception as e:
-        logger.warning("ocel_objects_summary failed: %s", e)
-        objects_summary = None
+        # Objects summary: index = ocel:oid, columns include lifecycle_duration
+        try:
+            objects_summary = pm4py.ocel_objects_summary(ocel)
+        except Exception as e:
+            logger.warning("ocel_objects_summary failed: %s", e)
+            objects_summary = None
 
-    # Activities per object type
-    try:
-        ot_activities: dict = pm4py.ocel_object_type_activities(ocel)
-    except Exception:
-        ot_activities = {}
+        # Activities per object type
+        try:
+            ot_activities: dict = pm4py.ocel_object_type_activities(ocel)
+        except Exception:
+            ot_activities = {}
 
-    # Map ocel:oid -> ocel:type from ocel.objects DataFrame
-    oid_to_type: dict[str, str] = {}
-    try:
-        obj_df = ocel.objects
-        type_col = next(
-            (c for c in obj_df.columns if c.lower() in ("ocel:type", "ocel_type", "type")),
-            None,
-        )
-        oid_col = next(
-            (c for c in obj_df.columns if c.lower() in ("ocel:oid", "ocel_oid", "oid")),
-            None,
-        )
-        if type_col and oid_col:
-            for _, row in obj_df.iterrows():
-                oid_to_type[str(row[oid_col])] = str(row[type_col])
-    except Exception as e:
-        logger.warning("OCEL object lifecycle: oid→type index build failed: %s", e)
-
-    # Count events per object using the relations table (ocel:oid, ocel:type)
-    events_per_object: dict[str, int] = {}
-    try:
-        relations = ocel.relations
-        if 'ocel:oid' in relations.columns:
-            events_per_object = relations.groupby('ocel:oid').size().to_dict()
-    except Exception as e:
-        logger.warning("OCEL object lifecycle: events-per-object count failed: %s", e)
-
-    lifecycles: list[ObjectLifecycle] = []
-
-    for ot in object_types:
-        oids_of_type = {oid for oid, t in oid_to_type.items() if t == ot}
-        obj_count = len(oids_of_type)
-
-        # Lifecycle duration from objects_summary
-        avg_duration: float | None = None
-        if objects_summary is not None and not objects_summary.empty:
-            oid_col_sum = next(
-                (c for c in objects_summary.columns if c.lower() in ("ocel:oid", "oid")),
+        # Map ocel:oid -> ocel:type from ocel.objects DataFrame
+        oid_to_type: dict[str, str] = {}
+        try:
+            obj_df = ocel.objects
+            type_col = next(
+                (c for c in obj_df.columns if c.lower() in ("ocel:type", "ocel_type", "type")),
                 None,
             )
-            if oid_col_sum:
-                subset = objects_summary[objects_summary[oid_col_sum].isin(oids_of_type)]
-            else:
-                subset = objects_summary
+            oid_col = next(
+                (c for c in obj_df.columns if c.lower() in ("ocel:oid", "ocel_oid", "oid")),
+                None,
+            )
+            if type_col and oid_col:
+                for _, row in obj_df.iterrows():
+                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+        except Exception as e:
+            logger.warning("OCEL object lifecycle: oid→type index build failed: %s", e)
 
-            if not subset.empty:
-                dur_col = next(
-                    (c for c in subset.columns if "duration" in c.lower()),
+        # Count events per object using the relations table (ocel:oid, ocel:type)
+        events_per_object: dict[str, int] = {}
+        try:
+            relations = ocel.relations
+            if 'ocel:oid' in relations.columns:
+                events_per_object = relations.groupby('ocel:oid').size().to_dict()
+        except Exception as e:
+            logger.warning("OCEL object lifecycle: events-per-object count failed: %s", e)
+
+        lifecycles: list[ObjectLifecycle] = []
+
+        for ot in object_types:
+            oids_of_type = {oid for oid, t in oid_to_type.items() if t == ot}
+            obj_count = len(oids_of_type)
+
+            # Lifecycle duration from objects_summary
+            avg_duration: float | None = None
+            if objects_summary is not None and not objects_summary.empty:
+                oid_col_sum = next(
+                    (c for c in objects_summary.columns if c.lower() in ("ocel:oid", "oid")),
                     None,
                 )
-                if dur_col:
-                    try:
-                        vals = subset[dur_col].dropna()
-                        if len(vals) > 0:
-                            if hasattr(vals.iloc[0], "total_seconds"):
-                                vals = vals.apply(lambda td: td.total_seconds())
-                            avg_duration = float(vals.mean())
-                    except Exception as e:
-                        logger.warning(
-                            "OCEL object lifecycle: avg duration compute failed for %s: %s",
-                            ot,
-                            e,
-                        )
+                if oid_col_sum:
+                    subset = objects_summary[objects_summary[oid_col_sum].isin(oids_of_type)]
+                else:
+                    subset = objects_summary
 
-        # Events per object from relations
-        type_event_counts = [events_per_object.get(oid, 0) for oid in oids_of_type]
-        avg_events = float(sum(type_event_counts) / len(type_event_counts)) if type_event_counts else 0.0
+                if not subset.empty:
+                    dur_col = next(
+                        (c for c in subset.columns if "duration" in c.lower()),
+                        None,
+                    )
+                    if dur_col:
+                        try:
+                            vals = subset[dur_col].dropna()
+                            if len(vals) > 0:
+                                if hasattr(vals.iloc[0], "total_seconds"):
+                                    vals = vals.apply(lambda td: td.total_seconds())
+                                avg_duration = float(vals.mean())
+                        except Exception as e:
+                            logger.warning(
+                                "OCEL object lifecycle: avg duration compute failed for %s: %s",
+                                ot,
+                                e,
+                            )
 
-        activities = sorted(
-            [str(a) for a in ot_activities.get(ot, set())],
-            key=str,
-        )
+            # Events per object from relations
+            type_event_counts = [events_per_object.get(oid, 0) for oid in oids_of_type]
+            avg_events = float(sum(type_event_counts) / len(type_event_counts)) if type_event_counts else 0.0
 
-        lifecycles.append(
-            ObjectLifecycle(
-                object_type=ot,
-                object_count=obj_count,
-                avg_lifecycle_duration=avg_duration,
-                avg_events_per_object=round(avg_events, 1),
-                activities=activities,
+            activities = sorted(
+                [str(a) for a in ot_activities.get(ot, set())],
+                key=str,
             )
-        )
 
-    response = ObjectLifecycleResponse(lifecycles=lifecycles)
-    _ocel_cache_set(ocel_id, "object_lifecycle", response.model_dump())
-    return response
+            lifecycles.append(
+                ObjectLifecycle(
+                    object_type=ot,
+                    object_count=obj_count,
+                    avg_lifecycle_duration=avg_duration,
+                    avg_events_per_object=round(avg_events, 1),
+                    activities=activities,
+                )
+            )
+
+        response = ObjectLifecycleResponse(lifecycles=lifecycles)
+        _ocel_cache_set(ocel_id, "object_lifecycle", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -949,83 +1035,64 @@ async def get_activity_object_types(
 ):
     """
     Return per-activity statistics: how many objects of each type are involved
-    on average per event execution.  Uses ocel_objects_ot_count.
+    on average per event execution. The average runs over every event of the
+    activity, so an event without an object of that type counts as 0.
     """
-    import pm4py
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "activity_object_types")
     if cached is not None:
         return ActivityObjectTypesResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        ot_count: dict = pm4py.ocel_objects_ot_count(ocel)
-        # ot_count: event_id -> {object_type: count}
-    except Exception as e:
-        logger.error("ocel_objects_ot_count failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Could not compute activity-object-type counts: {e}",
-        )
-
-    # We also need event_id -> activity mapping
-    activity_col: str | None = None
-    event_id_col: str | None = None
-    events_df = None
-
-    try:
-        events_df = ocel.events
-        activity_col = next(
-            (c for c in events_df.columns if c.lower() in ("ocel:activity", "concept:name", "activity")),
-            None,
-        )
-        event_id_col = next(
-            (c for c in events_df.columns if c.lower() in ("ocel:eid", "ocel_eid", "eid")),
-            None,
-        )
-    except Exception as e:
-        logger.warning("OCEL activity-object-types: events-df column probe failed: %s", e)
-
-    # Build event_id -> activity map
-    eid_to_activity: dict[str, str] = {}
-    if events_df is not None and activity_col and event_id_col:
-        for _, row in events_df.iterrows():
-            eid_to_activity[str(row[event_id_col])] = str(row[activity_col])
-
-    # Accumulate sums and counts per (activity, object_type)
-    # Structure: activity -> object_type -> list[count]
-    import collections
-
-    act_ot_counts: dict[str, dict[str, list[int]]] = collections.defaultdict(
-        lambda: collections.defaultdict(list)
-    )
-    act_event_counts: dict[str, int] = collections.Counter()
-
-    for eid, ot_counts in ot_count.items():
-        activity = eid_to_activity.get(str(eid), str(eid))
-        act_event_counts[activity] += 1
-        for ot, cnt in ot_counts.items():
-            act_ot_counts[activity][str(ot)].append(int(cnt))
-
-    activities: list[ActivityObjectType] = []
-    for activity in sorted(act_ot_counts.keys()):
-        ot_avgs: dict[str, int] = {}
-        for ot, counts in act_ot_counts[activity].items():
-            ot_avgs[ot] = round(sum(counts) / len(counts)) if counts else 0
-        activities.append(
-            ActivityObjectType(
-                activity=activity,
-                object_types=ot_avgs,
-                total_events=act_event_counts[activity],
+        try:
+            result = _compute_activity_object_types(ocel)
+        except Exception as e:
+            logger.error("activity-object-type counting failed: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Could not compute activity-object-type counts: {e}",
             )
-        )
 
-    response = ActivityObjectTypesResponse(activities=activities)
-    _ocel_cache_set(ocel_id, "activity_object_types", response.model_dump())
-    return response
+        response = ActivityObjectTypesResponse(**result)
+        _ocel_cache_set(ocel_id, "activity_object_types", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
+
+
+def _compute_activity_object_types(ocel) -> dict:
+    """Mean number of objects of each type per event, by activity.
+
+    Every event of the activity is in the denominator, with 0 for a type it
+    doesn't touch. The old version averaged pm4py's per-event counts only
+    over events that had the type, then rounded to an integer, so "Ship"
+    with one 2-item event and one 0-item event showed 2 instead of 1.
+    """
+    events = ocel.events[["ocel:eid", "ocel:activity"]].drop_duplicates("ocel:eid")
+    if events.empty:
+        return {"activities": []}
+    rel = ocel.relations[["ocel:eid", "ocel:oid", "ocel:type"]].drop_duplicates(["ocel:eid", "ocel:oid"])
+    per_event = rel.groupby(["ocel:eid", "ocel:type"]).size().unstack(fill_value=0)
+    per_event = per_event.reindex(events["ocel:eid"].tolist(), fill_value=0)
+    per_event.columns = [str(c) for c in per_event.columns]
+    activity = events["ocel:activity"].astype(str).tolist()
+    means = per_event.groupby(activity).mean()
+    sizes = per_event.groupby(activity).size()
+
+    activities = []
+    for act in sorted(means.index, key=str):
+        row = means.loc[act]
+        activities.append({
+            "activity": str(act),
+            "object_types": {t: round(float(v), 3) for t, v in row.items() if v > 0},
+            "total_events": int(sizes.loc[act]),
+        })
+    return {"activities": activities}
 
 
 # ---------------------------------------------------------------------------
@@ -1123,57 +1190,62 @@ async def get_oc_petri_net(
     if cached is not None:
         return OCPetriNetResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        result = pm4py.discover_oc_petri_net(ocel)
-    except Exception as e:
-        logger.error("discover_oc_petri_net failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OC Petri Net discovery failed: {e}",
-        )
-
-    # result is a dict with key 'petri_nets': {object_type: (PetriNet, InitMarking, FinalMarking)}
-    petri_nets = result.get('petri_nets', result)  # fallback to result itself if no petri_nets key
-    ot_items: list[OCPetriNetObjectType] = []
-    for ot, net_tuple in petri_nets.items():
-        # Skip non-net keys
-        if not isinstance(net_tuple, (tuple, list)) and not hasattr(net_tuple, 'transitions'):
-            continue
         try:
-            net = net_tuple[0] if isinstance(net_tuple, (tuple, list)) else net_tuple
-            places = list(net.places) if hasattr(net, "places") else []
-            transitions = list(net.transitions) if hasattr(net, "transitions") else []
-            arcs = list(net.arcs) if hasattr(net, "arcs") else []
-            activities = sorted(
-                [str(t.label) for t in transitions if hasattr(t, "label") and t.label is not None],
-                key=str,
-            )
-            ot_items.append(
-                OCPetriNetObjectType(
-                    object_type=str(ot),
-                    activity_count=len(activities),
-                    place_count=len(places),
-                    arc_count=len(arcs),
-                    activities=activities,
-                )
-            )
-        except Exception as parse_err:
-            logger.warning("Could not parse net for object type %s: %s", ot, parse_err)
-            ot_items.append(
-                OCPetriNetObjectType(
-                    object_type=str(ot),
-                    activity_count=0,
-                    place_count=0,
-                    arc_count=0,
-                    activities=[],
-                )
+            result = pm4py.discover_oc_petri_net(ocel)
+        except Exception as e:
+            logger.error("discover_oc_petri_net failed: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"OC Petri Net discovery failed: {e}",
             )
 
-    response = OCPetriNetResponse(object_types=ot_items, total_object_types=len(ot_items))
-    _ocel_cache_set(ocel_id, "oc_petri_net", response.model_dump())
-    return response
+        # result is a dict with key 'petri_nets': {object_type: (PetriNet, InitMarking, FinalMarking)}
+        petri_nets = result.get('petri_nets', result)  # fallback to result itself if no petri_nets key
+        ot_items: list[OCPetriNetObjectType] = []
+        for ot, net_tuple in petri_nets.items():
+            # Skip non-net keys
+            if not isinstance(net_tuple, (tuple, list)) and not hasattr(net_tuple, 'transitions'):
+                continue
+            try:
+                net = net_tuple[0] if isinstance(net_tuple, (tuple, list)) else net_tuple
+                places = list(net.places) if hasattr(net, "places") else []
+                transitions = list(net.transitions) if hasattr(net, "transitions") else []
+                arcs = list(net.arcs) if hasattr(net, "arcs") else []
+                activities = sorted(
+                    [str(t.label) for t in transitions if hasattr(t, "label") and t.label is not None],
+                    key=str,
+                )
+                ot_items.append(
+                    OCPetriNetObjectType(
+                        object_type=str(ot),
+                        activity_count=len(activities),
+                        place_count=len(places),
+                        arc_count=len(arcs),
+                        activities=activities,
+                    )
+                )
+            except Exception as parse_err:
+                logger.warning("Could not parse net for object type %s: %s", ot, parse_err)
+                ot_items.append(
+                    OCPetriNetObjectType(
+                        object_type=str(ot),
+                        activity_count=0,
+                        place_count=0,
+                        arc_count=0,
+                        activities=[],
+                    )
+                )
+
+        response = OCPetriNetResponse(object_types=ot_items, total_object_types=len(ot_items))
+        _ocel_cache_set(ocel_id, "oc_petri_net", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -1187,6 +1259,7 @@ _VALID_GRAPH_TYPES = {
     "object_cobirth",
     "object_codeath",
 }
+_DIRECTED_GRAPH_TYPES = {"object_descendants", "object_inheritance"}
 
 
 @router.get("/{ocel_id}/objects-graph", response_model=ObjectsGraphResponse)
@@ -1216,67 +1289,77 @@ async def get_objects_graph(
     if cached is not None:
         return ObjectsGraphResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
-    except Exception as e:
-        logger.error("discover_objects_graph failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Objects graph discovery failed: {e}",
+        try:
+            graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
+        except Exception as e:
+            logger.error("discover_objects_graph failed: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Objects graph discovery failed: {e}",
+            )
+
+        # graph is a set of (source_obj, target_obj) tuples or a networkx graph
+        all_edges: list[tuple[str, str]] = []
+        try:
+            if hasattr(graph, "edges"):
+                # networkx-style
+                for u, v in graph.edges():
+                    all_edges.append((str(u), str(v)))
+            else:
+                # set of tuples
+                for edge in graph:
+                    if isinstance(edge, (tuple, list)) and len(edge) >= 2:
+                        all_edges.append((str(edge[0]), str(edge[1])))
+        except Exception as parse_err:
+            logger.warning("Could not parse objects graph edges: %s", parse_err)
+
+        total = len(all_edges)
+
+        # Aggregate by object type pair using oid→type mapping
+        oid_to_type: dict[str, str] = {}
+        try:
+            obj_df = ocel.objects
+            type_col = next((c for c in obj_df.columns if c.lower() in ("ocel:type", "type")), None)
+            oid_col = next((c for c in obj_df.columns if c.lower() in ("ocel:oid", "oid")), None)
+            if type_col and oid_col:
+                for _, row in obj_df.iterrows():
+                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+        except Exception as e:
+            logger.warning("OCEL objects graph: oid→type index build failed: %s", e)
+
+        from collections import Counter as _Counter
+        # Descendant and inheritance edges point from one object to another
+        # (o1 -> inv1: the order came first), so their type pair keeps that
+        # order. Interaction, co-birth and co-death are symmetric, so their
+        # pairs are sorted and (a, b) and (b, a) merge.
+        directed = graph_type in _DIRECTED_GRAPH_TYPES
+        type_pair_counts: _Counter = _Counter()
+        for src, tgt in all_edges:
+            src_type = oid_to_type.get(src, "Unknown")
+            tgt_type = oid_to_type.get(tgt, "Unknown")
+            pair = (src_type, tgt_type) if directed else tuple(sorted([src_type, tgt_type]))
+            type_pair_counts[pair] += 1
+
+        # Build aggregated edges (type-to-type with counts)
+        agg_edges = [
+            ObjectsGraphEdge(source_obj=pair[0], target_obj=pair[1], count=count)
+            for pair, count in type_pair_counts.most_common()
+        ]
+
+        response = ObjectsGraphResponse(
+            edges=agg_edges,
+            total_edges=total,
+            graph_type=graph_type,
         )
+        _ocel_cache_set(ocel_id, "objects_graph", response.model_dump(), cache_params)
+        return response
 
-    # graph is a set of (source_obj, target_obj) tuples or a networkx graph
-    all_edges: list[tuple[str, str]] = []
-    try:
-        if hasattr(graph, "edges"):
-            # networkx-style
-            for u, v in graph.edges():
-                all_edges.append((str(u), str(v)))
-        else:
-            # set of tuples
-            for edge in graph:
-                if isinstance(edge, (tuple, list)) and len(edge) >= 2:
-                    all_edges.append((str(edge[0]), str(edge[1])))
-    except Exception as parse_err:
-        logger.warning("Could not parse objects graph edges: %s", parse_err)
-
-    total = len(all_edges)
-
-    # Aggregate by object type pair using oid→type mapping
-    oid_to_type: dict[str, str] = {}
-    try:
-        obj_df = ocel.objects
-        type_col = next((c for c in obj_df.columns if c.lower() in ("ocel:type", "type")), None)
-        oid_col = next((c for c in obj_df.columns if c.lower() in ("ocel:oid", "oid")), None)
-        if type_col and oid_col:
-            for _, row in obj_df.iterrows():
-                oid_to_type[str(row[oid_col])] = str(row[type_col])
-    except Exception as e:
-        logger.warning("OCEL objects graph: oid→type index build failed: %s", e)
-
-    from collections import Counter as _Counter
-    type_pair_counts: _Counter = _Counter()
-    for src, tgt in all_edges:
-        src_type = oid_to_type.get(src, "Unknown")
-        tgt_type = oid_to_type.get(tgt, "Unknown")
-        pair = tuple(sorted([src_type, tgt_type]))
-        type_pair_counts[pair] += 1
-
-    # Build aggregated edges (type-to-type with counts)
-    agg_edges = [
-        ObjectsGraphEdge(source_obj=pair[0], target_obj=pair[1], count=count)
-        for pair, count in type_pair_counts.most_common()
-    ]
-
-    response = ObjectsGraphResponse(
-        edges=agg_edges,
-        total_edges=total,
-        graph_type=graph_type,
-    )
-    _ocel_cache_set(ocel_id, "objects_graph", response.model_dump(), cache_params)
-    return response
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -1304,62 +1387,67 @@ async def get_ocel_features(
     if cached is not None:
         return OCELFeaturesResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
 
-    try:
-        features_df = pm4py.extract_ocel_features(ocel, obj_type=object_type)
-    except TypeError:
-        # Some pm4py versions use positional arg
         try:
-            features_df = pm4py.extract_ocel_features(ocel, object_type)
-        except Exception as e2:
-            logger.error("extract_ocel_features fallback failed: %s", e2, exc_info=True)
+            features_df = pm4py.extract_ocel_features(ocel, obj_type=object_type)
+        except TypeError:
+            # Some pm4py versions use positional arg
+            try:
+                features_df = pm4py.extract_ocel_features(ocel, object_type)
+            except Exception as e2:
+                logger.error("extract_ocel_features fallback failed: %s", e2, exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Feature extraction failed: {e2}",
+                )
+        except Exception as e:
+            logger.error("extract_ocel_features failed: %s", e, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Feature extraction failed: {e2}",
+                detail=f"Feature extraction failed: {e}",
             )
-    except Exception as e:
-        logger.error("extract_ocel_features failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Feature extraction failed: {e}",
-        )
 
-    if features_df is None or features_df.empty:
-        empty = OCELFeaturesResponse(
-            columns=[],
-            rows=[],
-            total_objects=0,
+        if features_df is None or features_df.empty:
+            empty = OCELFeaturesResponse(
+                columns=[],
+                rows=[],
+                total_objects=0,
+                object_type=object_type,
+            )
+            _ocel_cache_set(ocel_id, "ocel_features", empty.model_dump(), cache_params)
+            return empty
+
+        total = len(features_df)
+        preview = features_df.head(100)
+        columns = [str(c) for c in preview.columns.tolist()]
+
+        rows: list[dict] = []
+        for _, row in preview.iterrows():
+            row_dict: dict = {}
+            for col in columns:
+                val = row[col]
+                try:
+                    if hasattr(val, "item"):
+                        val = val.item()
+                    row_dict[col] = round(float(val), 4) if isinstance(val, float) else val
+                except Exception:
+                    row_dict[col] = str(val)
+            rows.append(row_dict)
+
+        response = OCELFeaturesResponse(
+            columns=columns,
+            rows=rows,
+            total_objects=total,
             object_type=object_type,
         )
-        _ocel_cache_set(ocel_id, "ocel_features", empty.model_dump(), cache_params)
-        return empty
+        _ocel_cache_set(ocel_id, "ocel_features", response.model_dump(), cache_params)
+        return response
 
-    total = len(features_df)
-    preview = features_df.head(100)
-    columns = [str(c) for c in preview.columns.tolist()]
-
-    rows: list[dict] = []
-    for _, row in preview.iterrows():
-        row_dict: dict = {}
-        for col in columns:
-            val = row[col]
-            try:
-                if hasattr(val, "item"):
-                    val = val.item()
-                row_dict[col] = round(float(val), 4) if isinstance(val, float) else val
-            except Exception:
-                row_dict[col] = str(val)
-        rows.append(row_dict)
-
-    response = OCELFeaturesResponse(
-        columns=columns,
-        rows=rows,
-        total_objects=total,
-        object_type=object_type,
-    )
-    _ocel_cache_set(ocel_id, "ocel_features", response.model_dump(), cache_params)
-    return response
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -1375,124 +1463,73 @@ async def get_temporal_summary(
 ):
     """
     Compute a temporal summary of the OCEL: events by hour of day, events by
-    calendar date, and per-activity first/last seen + event count.
+    calendar date (both UTC), and per-activity first/last seen + event count.
+    Every count is a number of events (rows of ``ocel.events``).
     """
-    import pm4py
-    from collections import Counter, defaultdict
-
     await _assert_ocel_access(ocel_id, db, current_user)
 
     cached = _ocel_cache_get(ocel_id, "temporal_summary")
     if cached is not None:
         return OCELTemporalResponse(**cached)
 
-    ocel = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel = _get_ocel_or_404(ocel_id)
+        response = OCELTemporalResponse(**_compute_temporal_summary(ocel))
+        _ocel_cache_set(ocel_id, "temporal_summary", response.model_dump())
+        return response
 
-    try:
-        temporal = pm4py.ocel_temporal_summary(ocel)
-    except Exception as e:
-        logger.error("ocel_temporal_summary failed: %s", e, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Temporal summary failed: {e}",
-        )
+    return await _run_in_thread(_work)
 
-    if temporal is None or temporal.empty:
-        empty = OCELTemporalResponse(
-            events_by_hour=[],
-            events_by_day=[],
-            activity_timeline=[],
-        )
-        _ocel_cache_set(ocel_id, "temporal_summary", empty.model_dump())
-        return empty
 
-    # Find timestamp and activity columns
-    ts_col = next(
-        (c for c in temporal.columns if "time" in c.lower() or "timestamp" in c.lower()),
-        None,
-    )
-    act_col = next(
-        (c for c in temporal.columns if "activity" in c.lower() or c == "ocel:activity"),
-        None,
-    )
+def _compute_temporal_summary(ocel) -> dict:
+    """Count events per UTC hour, per UTC day and per activity.
 
-    if ts_col is None:
-        empty = OCELTemporalResponse(
-            events_by_hour=[],
-            events_by_day=[],
-            activity_timeline=[],
-        )
-        _ocel_cache_set(ocel_id, "temporal_summary", empty.model_dump())
-        return empty
-
+    Reads ``ocel.events`` directly: one row per event. pm4py's
+    ``ocel_temporal_summary`` has one row per distinct timestamp (so events
+    that share a timestamp collapse into one), and its activity column lists
+    one entry per event-object link, so neither count is an event count.
+    """
     import pandas as pd
 
-    temporal[ts_col] = pd.to_datetime(temporal[ts_col], errors="coerce", utc=True)
-    temporal = temporal.dropna(subset=[ts_col])
-
-    # Events by hour
-    hour_counter: Counter = Counter()
-    for ts in temporal[ts_col]:
-        hour_counter[ts.hour] += 1
-
-    events_by_hour = [
-        TemporalHourBucket(hour=h, count=hour_counter.get(h, 0))
-        for h in range(24)
-    ]
-
-    # Events by day
-    day_counter: Counter = Counter()
-    for ts in temporal[ts_col]:
-        day_counter[ts.date().isoformat()] += 1
-
-    events_by_day = [
-        TemporalDayBucket(date=d, count=c)
-        for d, c in sorted(day_counter.items())
-    ]
-
-    # Activity timeline
-    activity_timeline: list[ActivityTimeline] = []
-    if act_col:
-        act_first: dict[str, object] = {}
-        act_last: dict[str, object] = {}
-        act_count: Counter = Counter()
-        for _, row in temporal.iterrows():
-            raw_act = row[act_col]
-            ts = row[ts_col]
-            # OCEL activity column may contain a list of activities per event
-            if isinstance(raw_act, (list, set, tuple)):
-                activities = [str(a) for a in raw_act]
-            elif isinstance(raw_act, str) and raw_act.startswith('['):
-                # String repr of list — shouldn't happen but guard against it
-                activities = [raw_act]
-            else:
-                activities = [str(raw_act)]
-            for act in activities:
-                act_count[act] += 1
-                if act not in act_first or ts < act_first[act]:
-                    act_first[act] = ts
-                if act not in act_last or ts > act_last[act]:
-                    act_last[act] = ts
-
-        for act in sorted(act_count.keys()):
-            first = act_first.get(act)
-            last = act_last.get(act)
-            activity_timeline.append(
-                ActivityTimeline(
-                    activity=act,
-                    first_seen=first.isoformat() if hasattr(first, "isoformat") else str(first),
-                    last_seen=last.isoformat() if hasattr(last, "isoformat") else str(last),
-                    event_count=act_count[act],
-                )
-            )
-
-    response = OCELTemporalResponse(
-        events_by_hour=events_by_hour,
-        events_by_day=events_by_day,
-        activity_timeline=activity_timeline,
+    events = ocel.events
+    ts_col = "ocel:timestamp" if "ocel:timestamp" in events.columns else next(
+        (c for c in events.columns if "time" in str(c).lower()), None
     )
-    _ocel_cache_set(ocel_id, "temporal_summary", response.model_dump())
-    return response
+    act_col = "ocel:activity" if "ocel:activity" in events.columns else next(
+        (c for c in events.columns if "activity" in str(c).lower()), None
+    )
+    if ts_col is None or events.empty:
+        return {"events_by_hour": [], "events_by_day": [], "activity_timeline": []}
+
+    frame = pd.DataFrame({
+        "ts": pd.to_datetime(events[ts_col], errors="coerce", utc=True),
+        "act": events[act_col].astype(str) if act_col else "",
+    }).dropna(subset=["ts"])
+
+    by_hour = frame["ts"].dt.hour.value_counts()
+    events_by_hour = [{"hour": h, "count": int(by_hour.get(h, 0))} for h in range(24)]
+
+    by_day = frame["ts"].dt.strftime("%Y-%m-%d").value_counts().sort_index()
+    events_by_day = [{"date": d, "count": int(c)} for d, c in by_day.items()]
+
+    activity_timeline: list[dict] = []
+    if act_col:
+        grouped = frame.groupby("act")["ts"].agg(["min", "max", "size"])
+        for act, row in grouped.sort_index().iterrows():
+            activity_timeline.append({
+                "activity": str(act),
+                "first_seen": row["min"].isoformat(),
+                "last_seen": row["max"].isoformat(),
+                "event_count": int(row["size"]),
+            })
+
+    return {
+        "events_by_hour": events_by_hour,
+        "events_by_day": events_by_day,
+        "activity_timeline": activity_timeline,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1506,29 +1543,16 @@ _cc_cache: dict[str, dict] = {}
 
 
 def _build_ocel_graph(ocel):
-    """Build a bipartite event↔object graph from an OCEL, robust to pm4py version.
+    """Build the undirected bipartite event-object graph from ``ocel.relations``.
 
-    Tries ``pm4py.convert_ocel_to_networkx`` first, and falls back to building
-    the graph manually from the ``ocel.relations`` dataframe if that helper is
-    missing or fails. Returns a ``networkx.Graph`` (undirected — connectivity
-    is the same as weakly-connected on the directed version).
+    Nodes are events and objects; an edge links an event to each object it
+    touches. Built from the relations table only: pm4py's
+    ``convert_ocel_to_networkx`` also adds a node per object attribute change
+    (``@@change``), which inflated component sizes (5,136 extra nodes on
+    container_logistics).
     """
     import networkx as nx
 
-    # Prefer pm4py helper if available
-    try:
-        import pm4py
-        helper = getattr(pm4py, "convert_ocel_to_networkx", None)
-        if helper is not None:
-            G = helper(ocel)
-            # pm4py may return a DiGraph; we only need connectivity
-            if G.is_directed():
-                return G.to_undirected(as_view=False)
-            return G
-    except Exception as e:
-        logger.warning("pm4py.convert_ocel_to_networkx unavailable or failed: %s", e)
-
-    # Fallback: build from ocel.relations (event ↔ object) manually
     G = nx.Graph()
     try:
         relations = ocel.relations
@@ -1544,18 +1568,18 @@ def _build_ocel_graph(ocel):
             for eid, oid in zip(relations[eid_col].tolist(), relations[oid_col].tolist()):
                 G.add_edge(f"e::{eid}", f"o::{oid}")
 
-    # Also add any objects that have no relations as isolated nodes, so the
-    # component count reflects truly disconnected objects.
+    # Objects and events without relations are components of their own.
     try:
         objects = ocel.objects
         oid_col = next((c for c in objects.columns if "oid" in c.lower()), None)
         if oid_col:
-            for oid in objects[oid_col].tolist():
-                node = f"o::{oid}"
-                if not G.has_node(node):
-                    G.add_node(node)
+            G.add_nodes_from(f"o::{oid}" for oid in objects[oid_col].tolist())
+        events = ocel.events
+        eid_col = next((c for c in events.columns if "eid" in c.lower()), None)
+        if eid_col:
+            G.add_nodes_from(f"e::{eid}" for eid in events[eid_col].tolist())
     except Exception as e:
-        logger.warning("OCEL connected components: isolated-object node add failed: %s", e)
+        logger.warning("OCEL connected components: isolated node add failed: %s", e)
 
     return G
 
@@ -1656,7 +1680,7 @@ async def flatten_ocel(
     import pm4py
 
     await _assert_ocel_access(ocel_id, db, current_user)
-    ocel_obj = _get_ocel_or_404(ocel_id)
+    ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
 
     try:
         available_types = pm4py.ocel_get_object_types(ocel_obj)
@@ -1670,7 +1694,7 @@ async def flatten_ocel(
         )
 
     try:
-        flat_df = pm4py.ocel_flattening(ocel_obj, object_type)
+        flat_df = await _run_in_thread(pm4py.ocel_flattening, ocel_obj, object_type)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1683,22 +1707,24 @@ async def flatten_ocel(
             detail=f"Flattened log for '{object_type}' is empty.",
         )
 
-    # Find the parent event log to get the project_id
-    parent_log = None
-    try:
-        result = await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))
-        parent_log = result.scalar_one_or_none()
-    except Exception as e:
-        logger.warning("OCEL flatten: parent event-log lookup failed for %s: %s", ocel_id, e)
-
-    project_id = parent_log.project_id if parent_log else None
+    # The flattened log goes into the OCEL's project. An OCEL without a
+    # project row can't have one; say so instead of failing the insert on
+    # the NOT NULL project_id with a 500 (A-413).
+    result = await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))
+    parent_log = result.scalar_one_or_none()
+    if parent_log is None or parent_log.project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This OCEL isn't saved in a project, so it can't be flattened. Upload it into a project first.",
+        )
+    project_id = parent_log.project_id
 
     # Save flattened CSV to disk
     flat_dir = os.path.join(settings.UPLOAD_DIR, "flattened")
     os.makedirs(flat_dir, exist_ok=True)
     flat_filename = f"{uuid_mod.uuid4().hex}_{object_type}_flattened.csv"
     flat_path = os.path.join(flat_dir, flat_filename)
-    flat_df.to_csv(flat_path, index=False)
+    await _run_in_thread(flat_df.to_csv, flat_path, index=False)
 
     # Determine column names
     case_col = next((c for c in flat_df.columns if 'case' in c.lower() or c == 'case:concept:name'), flat_df.columns[0])
@@ -1709,20 +1735,18 @@ async def flatten_ocel(
     total_events = len(flat_df)
     total_activities = int(flat_df[act_col].nunique())
 
-    flat_name = f"{parent_log.name if parent_log else 'OCEL'} — {object_type} (flattened)"
+    flat_name = f"{parent_log.name} — {object_type} (flattened)"
 
     # Reuse an existing hidden flattened log for the same (project, name) so
     # repeat clicks don't create orphan files on disk.
-    existing = None
-    if project_id is not None:
-        existing_result = await db.execute(
-            select(EventLog).where(
-                EventLog.project_id == project_id,
-                EventLog.name == flat_name,
-                EventLog.hidden == True,  # noqa: E712
-            )
+    existing_result = await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == project_id,
+            EventLog.name == flat_name,
+            EventLog.hidden == True,  # noqa: E712
         )
-        existing = existing_result.scalar_one_or_none()
+    )
+    existing = existing_result.scalars().first()
 
     if existing is not None:
         # Replace the file contents and refresh stats
@@ -1850,25 +1874,29 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                 "recommendation": f'The small number of "{smallest}" objects may create bottlenecks or indicate shared resources. Investigate if this is expected.',
             })
 
-    # 2. Object interactions
+    # 2. Object interactions: the strongest pair of DIFFERENT types. A type
+    # paired with itself (containers loaded together) isn't a relationship
+    # between object types.
+    pair_counts: dict[tuple[str, str], int] = {}
+    pairs_ok = False
     try:
-        interactions = pm4py.ocel_objects_interactions_summary(ocel_obj)
-        if len(interactions) > 0:
-            type_col_int = next((c for c in interactions.columns if c == "ocel:type"), None)
-            type2_col = next((c for c in interactions.columns if c == "ocel:type_2"), None)
-            if type_col_int and type2_col:
-                pair_counts = interactions.groupby([type_col_int, type2_col]).size()
-                if len(pair_counts) > 0:
-                    top_pair = pair_counts.idxmax()
-                    top_count = int(pair_counts.max())
-                    insights.append({
-                        "category": "ocel_interaction",
-                        "severity": "info",
-                        "title": f"Strongest interaction: {top_pair[0]} ↔ {top_pair[1]}",
-                        "description": f"These object types interact {top_count:,} times — the most frequent relationship in your data.",
-                        "metric_value": float(top_count),
-                        "recommendation": "This interaction is likely a core part of your process. Monitor it for delays or mismatches.",
-                    })
+        pair_counts = _object_type_pair_counts(ocel_obj)
+        pairs_ok = True
+        cross = {p: n for p, n in pair_counts.items() if p[0] != p[1]}
+        if cross:
+            top_pair = max(cross, key=cross.get)  # type: ignore[arg-type]
+            top_count = cross[top_pair]
+            insights.append({
+                "category": "ocel_interaction",
+                "severity": "info",
+                "title": f"Strongest interaction: {top_pair[0]} ↔ {top_pair[1]}",
+                "description": (
+                    f"{top_count:,} times a {top_pair[0]} and a {top_pair[1]} share an event "
+                    "(each pair of objects counted once per event), more than any other pair of types."
+                ),
+                "metric_value": float(top_count),
+                "recommendation": "This interaction is likely a core part of your process. Monitor it for delays or mismatches.",
+            })
     except Exception as e:
         logger.warning("OCEL insights: interactions summary failed: %s", e)
 
@@ -1957,16 +1985,13 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
     # 6. Missing object linkage — isolated types
     try:
         if type_counts and len(type_counts) > 1:
-            # Build set of types that have at least one interaction
+            # Types that share at least one event with a DIFFERENT type.
             interacting_types: set[str] = set()
-            try:
-                interactions_df = pm4py.ocel_objects_interactions_summary(ocel_obj)
-                type_col_i = next((c for c in interactions_df.columns if c == "ocel:type"), None)
-                type2_col_i = next((c for c in interactions_df.columns if c == "ocel:type_2"), None)
-                if type_col_i and type2_col_i:
-                    interacting_types = set(interactions_df[type_col_i].unique()) | set(interactions_df[type2_col_i].unique())
-            except Exception:
-                interacting_types = set(type_counts.keys())  # can't tell — skip
+            for a, b in pair_counts:
+                if a != b:
+                    interacting_types |= {a, b}
+            if not pairs_ok:
+                interacting_types = set(type_counts.keys())  # can't tell, skip
 
             isolated = [t for t in type_counts if t not in interacting_types]
             if isolated:
@@ -2008,24 +2033,29 @@ async def get_ocel_insights(
     if cached is not None:
         return OCELInsightsResponse(**cached)
 
-    ocel_obj = _get_ocel_or_404(ocel_id)
+    # pm4py work runs in a worker thread so the event loop keeps serving
+    # other requests (A-416).
+    def _work():
+        ocel_obj = _get_ocel_or_404(ocel_id)
 
-    insights, meta = _compute_ocel_structural_insights(ocel_obj)
+        insights, meta = _compute_ocel_structural_insights(ocel_obj)
 
-    # Summary
-    summary = (
-        f"OCEL with {len(meta['object_types'])} object types, "
-        f"{meta['object_count']:,} objects, {meta['event_count']:,} events."
-    )
-    warnings = sum(1 for i in insights if i["severity"] == "warning")
-    if warnings:
-        summary += f" {warnings} warning{'s' if warnings > 1 else ''} found."
-    if not insights:
-        summary += " No issues detected."
+        # Summary
+        summary = (
+            f"OCEL with {len(meta['object_types'])} object types, "
+            f"{meta['object_count']:,} objects, {meta['event_count']:,} events."
+        )
+        warnings = sum(1 for i in insights if i["severity"] == "warning")
+        if warnings:
+            summary += f" {warnings} warning{'s' if warnings > 1 else ''} found."
+        if not insights:
+            summary += " No issues detected."
 
-    response = OCELInsightsResponse(insights=insights, summary=summary)
-    _ocel_cache_set(ocel_id, "ocel_insights", response.model_dump())
-    return response
+        response = OCELInsightsResponse(insights=insights, summary=summary)
+        _ocel_cache_set(ocel_id, "ocel_insights", response.model_dump())
+        return response
+
+    return await _run_in_thread(_work)
 
 
 # ---------------------------------------------------------------------------
@@ -2082,10 +2112,15 @@ async def generate_ocel_report(
     from datetime import date
 
     from app.api._mining_deps import _get_cached, _set_cached
+    from app.services.ai import llm as llm_service
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
-    cached = _get_cached(ocel_id, "improvement_report_html")
+    # The HTML embeds the AI summary when a model is configured, so the
+    # cache key carries that state: configuring an LLM gives a new key
+    # instead of serving the summary-less report for 12 hours (A-411).
+    cache_params = {"llm": llm_service.is_llm_configured()}
+    cached = _get_cached(ocel_id, "improvement_report_html", cache_params)
     if cached is not None:
         return OCELReportResponse(**cached)
 
@@ -2096,10 +2131,14 @@ async def generate_ocel_report(
     # Try to get the AI narrative too — fall back gracefully if no
     # LLM provider is configured.
     narrative_text: str | None = None
+    # Cache the HTML only if its narrative part is final: no LLM, or a
+    # summary the model actually wrote. A failed call is retried next time.
+    cacheable = not cache_params["llm"]
     try:
         narr = await narrate_improvement_report(ocel_id, current_user, db)
-        if narr.llm_configured:
+        if narr.llm_configured and narr.available:
             narrative_text = narr.narrative
+            cacheable = True
     except Exception as e:
         logger.warning("OCEL report: narrative fetch failed: %s", e)
 
@@ -2261,7 +2300,8 @@ async def generate_ocel_report(
 </html>"""
 
     response = OCELReportResponse(html=html, event_log_name=log_name)
-    _set_cached(ocel_id, "improvement_report_html", response.model_dump())
+    if cacheable:
+        _set_cached(ocel_id, "improvement_report_html", response.model_dump(), cache_params)
     return response
 
 
@@ -2306,6 +2346,13 @@ class StateAwareResponse(BaseModel):
     state_column: str | None = None
     object_type_filter: str | None = None
     note: str | None = None
+    derived_ocel_id: str | None = Field(
+        None,
+        description=(
+            "With persist=true: the OCEL event log the enriched log was saved to, "
+            "in the same project. The uploaded log is never changed."
+        ),
+    )
 
 
 @router.post("/{ocel_id}/state-aware", response_model=StateAwareResponse)
@@ -2314,13 +2361,12 @@ async def ocel_state_aware(
     state_column: str = Query(..., description="Object attribute column that carries the state label"),
     object_type: str | None = Query(None, description="Optional — restrict to a single object type"),
     persist: bool = Query(
-        True,
+        False,
         description=(
-            "When true (default) the enriched OCEL — with the synthetic "
-            "state-transition events materialised — replaces the stored log "
-            "in memory and on disk, so downstream OC-DFG / OPerA / "
-            "improvement-report runs actually see the new events. Set false "
-            "to compute the summary without mutating the stored log."
+            "When true, save the enriched OCEL (with the synthetic state-transition "
+            "events) as a separate OCEL event log in the same project and return its "
+            "id as derived_ocel_id. Running it again updates that log. The source "
+            "log is never modified. Needs the analyst role."
         ),
     ),
     current_user: User = Depends(get_current_active_user),
@@ -2330,34 +2376,39 @@ async def ocel_state_aware(
 
     Implements the **State-Aware OCPM** extension of OCEL 2.0 from
     Kretzschmann, Berti & van der Aalst (EDOC 2025). Materializes
-    every state change of the selected object attribute as a
-    synthetic event and annotates every existing event with the
-    current state of each related object.
+    every state change of the selected object attribute (the initial
+    value plus every OCEL 2.0 attribute change) as a synthetic event and
+    annotates every existing event with the current state of each related
+    object.
 
-    This unlocks lifecycle-driven analysis — inventory cycles,
-    patient care pathways, order lifecycle — on existing OCEL 2.0
-    logs without any custom preprocessing, and is backward-compatible
-    with every OCEL 2.0 reader (the new events are regular events
-    with a distinguished activity name prefix).
-
-    Unless ``persist=false``, the enriched OCEL is written back to the
-    EventLog's file on disk AND replaces the in-memory cache entry, so a
-    subsequent ``_get_ocel_or_404`` (in this process or after a restart)
-    returns the enriched log and downstream analyses run on it.
+    By default this only computes the summary. With ``persist=true`` the
+    enriched log is saved as a new OCEL event log next to the source. The
+    old behaviour (persist on by default, overwriting the uploaded file and
+    adding the synthetic events again on every click) corrupted the user's
+    upload (A-408).
     """
+    from app.models import UserRole
     from app.services.ocel_state_aware import enrich_ocel_with_state_transitions
-    import asyncio as _asyncio
 
+    if persist and current_user.role not in (UserRole.admin, UserRole.analyst):
+        # The route is on the viewer (and demo) allowlist for the read-only
+        # summary; saving a log is a write.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Saving the enriched log needs the analyst role. Run it without saving to see the summary.",
+        )
     await _assert_ocel_access(ocel_id, db, current_user)
-    ocel = _get_ocel_or_404(ocel_id)
+
+    source = (await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))).scalar_one_or_none()
+    ocel = await _run_in_thread(_get_ocel_or_404, ocel_id)
 
     try:
-        result = await _asyncio.to_thread(
+        result = await _run_in_thread(
             enrich_ocel_with_state_transitions,
             ocel,
             state_column,
             object_type,
-            persist,  # materialize — only build the new OCEL when we'll persist it
+            persist,  # materialize: only build the new OCEL when it will be saved
         )
     except ValueError as e:
         raise HTTPException(
@@ -2372,85 +2423,24 @@ async def ocel_state_aware(
         )
 
     # ``materialized_ocel`` is the enriched pm4py OCEL object; it is not
-    # JSON-serialisable and is absent from StateAwareResponse, so pop it out
-    # of the dict before constructing the response either way.
+    # JSON-serialisable and is absent from StateAwareResponse.
     enriched_ocel = result.pop("materialized_ocel", None)
 
-    if persist and enriched_ocel is not None:
-        try:
-            await _asyncio.to_thread(
-                _persist_enriched_ocel_sync, ocel_id, enriched_ocel
+    if persist:
+        if enriched_ocel is None:
+            result["note"] = "No state transitions found, so no enriched log was saved."
+        else:
+            suffix = f"{state_column}, {object_type}" if object_type else state_column
+            saved = await _save_generated_ocel(
+                db,
+                project_id=source.project_id,
+                name=f"{source.name} (state-aware: {suffix})",
+                ocel_obj=enriched_ocel,
             )
-        except Exception as e:
-            # Persistence is best-effort: the summary is still valid even if
-            # the write-back failed, but surface a hint to the caller.
-            logger.error(
-                "State-aware enrichment computed but persisting failed for %s: %s",
-                ocel_id, e, exc_info=True,
-            )
-            result["note"] = (
-                (result.get("note") + " | " if result.get("note") else "")
-                + f"enrichment NOT persisted ({e})"
-            )
+            result["derived_ocel_id"] = str(saved.id)
+            result["note"] = f"Saved as the OCEL log \"{saved.name}\". The source log is unchanged."
 
     return StateAwareResponse(**result)
-
-
-def _persist_enriched_ocel_sync(ocel_id: str, enriched_ocel) -> None:
-    """Write the enriched OCEL back to disk and refresh the in-memory cache
-    and EventLog totals so every later reload sees the materialised events.
-
-    Synchronous (dispatched to a thread): uses the sync engine, mirroring
-    ``_resolve_ocel_disk_path_sync`` / ``_get_ocel_or_404``. Writes to the
-    EventLog's existing ``file_path`` when there is a backing row (so the
-    next disk reload returns the enriched log) and always updates the
-    in-memory store so same-process analyses see it immediately.
-    """
-    from sqlalchemy.orm import Session as SyncSession
-    from app.database import sync_engine
-
-    # Always refresh the in-memory cache first — same-process downstream
-    # analyses (OC-DFG / OPerA / improvement-report) read from here.
-    _ocel_store[ocel_id] = enriched_ocel
-
-    event_count, object_count = _ocel_counts(enriched_ocel)
-    try:
-        activities_count = len(
-            set(enriched_ocel.events["ocel:activity"].astype(str).tolist())
-        )
-    except Exception:
-        activities_count = 0
-
-    with SyncSession(sync_engine) as db:
-        event_log = db.query(EventLog).filter(
-            EventLog.id == UUID(ocel_id),
-            EventLog.log_type == LogType.ocel.value,
-        ).first()
-
-        if event_log is None or not event_log.file_path:
-            # Synthetic conversion id (no backing row / no file): the
-            # in-memory refresh above is the only durable place to put it.
-            logger.info(
-                "State-aware: ocel %s has no EventLog file_path; "
-                "enriched log kept in memory only",
-                ocel_id,
-            )
-            return
-
-        # Overwrite the existing file in place so file_path stays valid and
-        # the next disk reload returns the enriched OCEL.
-        write_ocel_to_disk(enriched_ocel, event_log.file_path)
-
-        # Keep the row's totals consistent with the now-enriched log.
-        event_log.total_events = event_count
-        event_log.total_cases = object_count
-        event_log.total_activities = activities_count
-        db.add(event_log)
-        db.commit()
-        logger.info(
-            "State-aware: persisted enriched OCEL %s to %s (%d events, %d objects)",
-            ocel_id, event_log.file_path, event_count, object_count,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -2589,6 +2579,22 @@ def _resolve_ocel_disk_path_sync(ocel_id: str) -> str | None:
     return None
 
 
+# Deliberately no install hint: following "pip install ocpa" downgrades
+# pm4py to 2.2.32 and breaks OCEL 2.0 reading for the whole OCPM page.
+OPERA_UNAVAILABLE = (
+    "OPerA metrics are not available in this build of FlowMiner. They need "
+    "the ocpa library, which requires an old pm4py that can't read OCEL 2.0 "
+    "logs, so FlowMiner ships without it. The other object-centric views "
+    "cover lifecycles, interactions and per-type performance."
+)
+
+
+def _ocpa_available() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("ocpa") is not None
+
+
 def _compute_opera_performance(ocel_id: str, ocel_obj) -> dict:
     """Synchronous OPerA computation (dispatched to a thread).
 
@@ -2677,31 +2683,28 @@ async def get_opera_performance(
     anti-Celonis differentiator on the OCPM side.
 
     The computation uses ocpa's token-replay-based performance over a
-    discovered object-centric Petri net. ocpa is an OPTIONAL dependency:
-    if it isn't installed this endpoint returns ``501 Not Implemented``
-    with an actionable message rather than crashing.
+    discovered object-centric Petri net. FlowMiner ships without ocpa:
+    ocpa 1.3.4 hard-pins pm4py 2.2.32, which can't read OCEL 2.0 and would
+    break every other OCPM view (see backend/requirements.txt). Without it
+    this endpoint answers ``501 Not Implemented`` before loading the log.
     """
     import asyncio as _asyncio
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
+    if not _ocpa_available():
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
+
     cached = _ocel_cache_get(ocel_id, "opera_performance")
     if cached is not None:
         return OPeraPerformanceResponse(**cached)
 
-    ocel_obj = _get_ocel_or_404(ocel_id)
+    ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
 
     try:
         result = await _asyncio.to_thread(_compute_opera_performance, ocel_id, ocel_obj)
     except ImportError:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=(
-                "OPerA performance metrics require the optional 'ocpa' package, "
-                "which is not installed in this environment. Install it "
-                "(pip install ocpa) and restart the backend to enable this feature."
-            ),
-        )
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
     except Exception as e:
         logger.error("OPerA performance computation failed: %s", e, exc_info=True)
         raise HTTPException(

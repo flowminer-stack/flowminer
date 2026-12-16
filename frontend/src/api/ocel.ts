@@ -1,6 +1,8 @@
 import api from './http';
 import type {
   OCELSummary,
+  OCELUploadResponse,
+  OCELConvertResponse,
   OCDFGResponse,
   ObjectInteractionsResponse,
   ObjectLifecycleResponse,
@@ -28,17 +30,22 @@ export type {
 // ─── OCEL ────────────────────────────────────────────────────────────────────
 
 export const ocel = {
-  upload: async (file: File): Promise<OCELSummary> => {
+  // The OCEL is saved as an event log of `projectId`, so it survives
+  // restarts and can be flattened. The API refuses an upload without one.
+  upload: async (file: File, projectId: string): Promise<OCELUploadResponse> => {
     const formData = new FormData();
     formData.append('file', file);
-    const r = await api.post<OCELSummary>('/ocel/upload', formData, {
+    formData.append('project_id', projectId);
+    const r = await api.post<OCELUploadResponse>('/ocel/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return r.data;
   },
 
-  convert: async (eventLogId: string, objectTypeColumns: string[]): Promise<OCELSummary> => {
-    const r = await api.post<OCELSummary>(`/ocel/convert/${eventLogId}`, {
+  // Saves the OCEL in the source log's project. Converting again with the
+  // same columns updates that OCEL log.
+  convert: async (eventLogId: string, objectTypeColumns: string[]): Promise<OCELConvertResponse> => {
+    const r = await api.post<OCELConvertResponse>(`/ocel/convert/${eventLogId}`, {
       object_type_columns: objectTypeColumns,
     });
     return r.data;
@@ -99,6 +106,8 @@ export const ocel = {
     (await api.post(`/ocel/${ocelId}/improvement-report/narrate`)).data as {
       narrative: string;
       llm_configured: boolean;
+      /** False when no model wrote the text (none configured, or the call failed). */
+      available?: boolean;
     },
 
   explainImprovementFinding: async (
@@ -121,8 +130,8 @@ export const ocel = {
 
   // OPerA object-centric performance metrics (flow / synchronization /
   // pooling / lagging time per activity, all in seconds). Returns HTTP 501
-  // when the optional `ocpa` package is not installed — callers should
-  // surface that as a "feature requires ocpa" state rather than an error.
+  // in builds without ocpa (the default: ocpa needs a pm4py that can't read
+  // OCEL 2.0). Callers show the 501 detail as an empty state, not an error.
   getOPeraPerformance: async (ocelId: string): Promise<OPeraPerformanceResponse> =>
     (await api.get<OPeraPerformanceResponse>(`/ocel/${ocelId}/opera-performance`)).data,
 
@@ -130,14 +139,18 @@ export const ocel = {
   // events and annotate existing events with current object state.
   // `stateColumn` is the object attribute carrying the state label;
   // `objectType` optionally restricts enrichment to one object type.
+  // Without `persist` it only computes. With `persist: true` the enriched
+  // log is saved as a new OCEL log in the same project (derived_ocel_id);
+  // the source log is never changed. Saving needs the analyst role.
   getStateAware: async (
     ocelId: string,
     stateColumn: string,
     objectType?: string,
+    persist = false,
   ): Promise<StateAwareResponse> =>
     (
       await api.post<StateAwareResponse>(`/ocel/${ocelId}/state-aware`, null, {
-        params: { state_column: stateColumn, object_type: objectType },
+        params: { state_column: stateColumn, object_type: objectType, persist },
       })
     ).data,
 };

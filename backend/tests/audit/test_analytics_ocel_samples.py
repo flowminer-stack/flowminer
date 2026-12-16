@@ -61,13 +61,17 @@ async def test_ocdfg_matches_pm4py(audit, ocel_upload_dir, path):
     ref_log = read_pm4py(path)
     ref = pm4py.discover_ocdfg(ref_log)
     label = {n["id"]: n["label"] for n in g["nodes"]}
-    edges = {(e["object_type"], label[e["source"]], label[e["target"]]): e["frequency"] for e in g["edges"]}
-    ref_edges = {
-        (ot, a, b): len(objs)
-        for ot, d in ref["edges"]["unique_objects"].items()
-        for (a, b), objs in d.items()
-    }
-    assert edges == ref_edges
+    # frequency: every object traversal (pm4py "total_objects"), the number
+    # the flattened map shows (A-418). object_count: distinct objects
+    # (pm4py "unique_objects").
+    def by_edge(field):
+        return {(e["object_type"], label[e["source"]], label[e["target"]]): e[field] for e in g["edges"]}
+
+    def ref_edges(kind):
+        return {(ot, a, b): len(s) for ot, d in ref["edges"][kind].items() for (a, b), s in d.items()}
+
+    assert by_edge("frequency") == ref_edges("total_objects")
+    assert by_edge("object_count") == ref_edges("unique_objects")
     freq = {n["label"]: n["frequency"] for n in g["nodes"]}
     assert freq == ref_log.events["ocel:activity"].value_counts().to_dict()
 
@@ -134,7 +138,6 @@ async def test_improvement_report_matches_flattened_insights(audit, ocel_upload_
         assert sorted(f["title"] for f in sections[ot]["findings"]) == sorted(i["title"] for i in ins["insights"]), ot
 
 
-@pytest.mark.xfail(strict=True, reason="A-418: OC-DFG edge 'frequency' counts distinct objects, unlike its nodes and the flattened map")
 @pytest.mark.asyncio
 async def test_ocdfg_edges_match_flattened_map(audit, ocel_upload_dir):
     """The OC-DFG colours edges by object type and labels them 'frequency'.
@@ -155,7 +158,6 @@ async def test_ocdfg_edges_match_flattened_map(audit, ocel_upload_dir):
         assert oc_edges == flat_edges, ot
 
 
-@pytest.mark.xfail(strict=True, reason="A-401: temporal summary counts distinct timestamps, not events")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 async def test_temporal_summary_totals_equal_event_count(audit, ocel_upload_dir, path):
@@ -166,7 +168,6 @@ async def test_temporal_summary_totals_equal_event_count(audit, ocel_upload_dir,
     assert sum(b["count"] for b in body["events_by_day"]) == up["event_count"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-402: temporal activity timeline counts event-object links, not events")
 @pytest.mark.asyncio
 async def test_temporal_activity_counts_match_events(audit, ocel_upload_dir):
     up = await upload_ocel(audit, ORDERS)
@@ -200,7 +201,6 @@ async def _max_loop_stall(coro) -> tuple[float, object]:
     return max(gaps), result
 
 
-@pytest.mark.xfail(strict=True, reason="A-416: OCEL handlers run pm4py on the event loop and stall every request")
 @pytest.mark.asyncio
 async def test_ocdfg_does_not_block_the_event_loop(audit, ocel_upload_dir):
     """While the OC-DFG for a 35k-event OCEL is computed, other requests

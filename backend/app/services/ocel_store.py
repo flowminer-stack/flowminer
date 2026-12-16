@@ -153,9 +153,9 @@ def _ocel_counts(ocel) -> tuple[int, int]:
     return event_count, object_count
 
 
-# Ownership map for OCELs created via ``convert_log_to_ocel`` (synthetic
-# UUIDs that don't correspond to an EventLog row). Populated in the
-# convert endpoint and consulted from ``_assert_ocel_access``.
+# Ownership map for OCELs that had no EventLog row. Nothing writes it any
+# more: uploads need a project and conversions are saved as event logs, so
+# access checks go through the row. Kept so older importers don't break.
 _ocel_owners: dict[str, UUID] = {}
 
 

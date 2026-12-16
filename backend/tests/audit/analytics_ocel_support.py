@@ -31,9 +31,10 @@ def ocel_upload_dir(tmp_path, monkeypatch):
     return root
 
 
-async def upload_ocel(audit, path: Path, *, with_project: bool = True) -> dict:
-    """Upload an OCEL file. ``with_project=False`` mimics the OCPM page,
-    which posts the file without a project id."""
+async def upload_ocel(audit, path: Path, *, with_project: bool = True, expect: int = 201) -> dict:
+    """Upload an OCEL file the way the OCPM page does: with the project id.
+    ``with_project=False`` leaves it out, which the API refuses with a 400
+    since the wave 2 fix for A-413/A-414 (the page used to send none)."""
     data = {"project_id": audit.project_id} if with_project else {}
     with open(path, "rb") as fh:
         r = await audit.client.post(
@@ -42,7 +43,7 @@ async def upload_ocel(audit, path: Path, *, with_project: bool = True) -> dict:
             data=data,
             headers=audit.headers,
         )
-    assert r.status_code == 201, r.text
+    assert r.status_code == expect, r.text
     return r.json()
 
 

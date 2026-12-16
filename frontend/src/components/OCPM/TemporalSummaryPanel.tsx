@@ -52,7 +52,7 @@ export default function TemporalSummaryPanel({ ocelId }: { ocelId: string }) {
     <div className="flex flex-col gap-5">
       {hasHourData && (
         <div>
-          <p className="mb-2 text-[11px] font-semibold text-fg-secondary">Events by Hour of Day</p>
+          <p className="mb-2 text-[11px] font-semibold text-fg-secondary">Events by hour of day (UTC)</p>
           <ResponsiveContainer width="100%" height={160}>
             <BarChart data={data.events_by_hour} margin={{ top: 2, right: 8, bottom: 2, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
@@ -71,7 +71,7 @@ export default function TemporalSummaryPanel({ ocelId }: { ocelId: string }) {
 
       {hasDayData && (
         <div>
-          <p className="mb-2 text-[11px] font-semibold text-fg-secondary">Events by Day</p>
+          <p className="mb-2 text-[11px] font-semibold text-fg-secondary">Events by day (UTC)</p>
           <ResponsiveContainer width="100%" height={160}>
             <LineChart data={data.events_by_day} margin={{ top: 2, right: 8, bottom: 2, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />

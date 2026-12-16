@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Boxes,
   Layers,
@@ -9,6 +9,8 @@ import {
   Check,
   BarChart3,
   Sparkles,
+  FileSearch,
+  ArrowRight,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { ocel, projects as projectsApi, eventLogs as logsApi } from '@/api/client';
@@ -29,6 +31,7 @@ import type {
   OCELSummary,
   OCDFGResponse,
   EventLog,
+  Project,
 } from '@/types';
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -45,11 +48,16 @@ export default function OCPMPage() {
 
   const [summary, setSummary] = useState<OCELSummary | null>(null);
   const [dfg, setDfg] = useState<OCDFGResponse | null>(null);
+  // Set when the OCEL in the URL can't be loaded (unknown id, no access).
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Top-level page tab: 'overview' | 'analysis' | 'improvements'
   const [pageTab, setPageTab] = useState<'overview' | 'analysis' | 'improvements'>('overview');
 
-  // Convert from existing event log
+  // Projects (upload target, project names in the OCEL list) and every log
+  // the user can open: OCEL logs for the list, standard logs to convert.
+  const [projectList, setProjectList] = useState<Project[]>([]);
+  const [uploadProjectId, setUploadProjectId] = useState('');
   const [allEventLogs, setAllEventLogs] = useState<EventLog[]>([]);
   const [eventLogsLoading, setEventLogsLoading] = useState(false);
   const [selectedEventLogId, setSelectedEventLogId] = useState('');
@@ -61,6 +69,8 @@ export default function OCPMPage() {
   useEffect(() => {
     setEventLogsLoading(true);
     projectsApi.list().then(async (projs) => {
+      setProjectList(projs);
+      setUploadProjectId((cur) => cur || projs[0]?.id || '');
       const results = await Promise.allSettled(
         projs.map((p) => logsApi.list(p.id)),
       );
@@ -69,6 +79,11 @@ export default function OCPMPage() {
       setEventLogsLoading(false);
     }).catch(() => setEventLogsLoading(false));
   }, []);
+
+  const projectName = (id: string) => projectList.find((p) => p.id === id)?.name ?? '';
+  const ocelLogs = allEventLogs.filter((l) => l.log_type === 'ocel');
+  // Only standard logs can be converted; an OCEL log is already object-centric.
+  const convertibleLogs = allEventLogs.filter((l) => l.log_type !== 'ocel' && l.status === 'ready');
 
   // Close event log dropdown on outside click
   useEffect(() => {
@@ -81,7 +96,7 @@ export default function OCPMPage() {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  const selectedLog = allEventLogs.find((l) => l.id === selectedEventLogId);
+  const selectedLog = convertibleLogs.find((l) => l.id === selectedEventLogId);
   const columnOptions = selectedLog
     ? [
         selectedLog.case_id_column,
@@ -113,31 +128,51 @@ export default function OCPMPage() {
     }
   }, [addNotification]);
 
-  // Auto-load when navigated from project with an event log ID
+  // Load the OCEL named in the URL. Uploads and conversions navigate here
+  // too, since both are saved as event logs now.
   useEffect(() => {
-    if (!eventLogId || summary) return;
+    setLoadError(null);
+    if (!eventLogId) {
+      setSummary(null);
+      setDfg(null);
+      return;
+    }
+    if (summary?.ocel_id === eventLogId) return;
+    let cancelled = false;
+    setSummary(null);
+    setDfg(null);
+    setPageTab('overview');
     setDiscoverLoading(true);
     ocel
       .getSummary(eventLogId)
-      .then((s) => handleSummaryLoaded(s))
-      .catch(() => {
-        addNotification({
-          type: 'error',
-          title: 'OCEL not found',
-          message: 'The OCEL data may have been cleared. Please re-upload the file.',
-        });
+      .then((s) => {
+        if (!cancelled) return handleSummaryLoaded(s);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        const status = e?.response?.status;
+        setLoadError(
+          status === 404
+            ? "This OCEL log doesn't exist, or you don't have access to it."
+            : e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Could not load this OCEL log.'),
+        );
         setDiscoverLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [eventLogId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleUpload = useCallback(async (file: File) => {
+    if (!uploadProjectId) {
+      addNotification({ type: 'error', title: 'Choose a project', message: 'OCEL logs are saved in a project. Pick one first.' });
+      return;
+    }
     setUploadLoading(true);
     try {
-      const uploadResult = await ocel.upload(file);
-      const ocelId = (uploadResult as any).id ?? (uploadResult as any).ocel_id;
-      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${uploadResult.event_count} events loaded` });
-      const fullSummary = await ocel.getSummary(ocelId);
-      await handleSummaryLoaded(fullSummary);
+      const uploadResult = await ocel.upload(file, uploadProjectId);
+      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${uploadResult.event_count.toLocaleString()} events loaded` });
+      navigate(`/ocpm/${uploadResult.id}`);
     } catch (e) {
       addNotification({
         type: 'error',
@@ -147,17 +182,19 @@ export default function OCPMPage() {
     } finally {
       setUploadLoading(false);
     }
-  }, [addNotification, handleSummaryLoaded]);
+  }, [addNotification, navigate, uploadProjectId]);
 
   const handleConvert = useCallback(async () => {
     if (!selectedEventLogId || selectedColumns.length === 0) return;
     setConvertLoading(true);
     try {
       const convertResult = await ocel.convert(selectedEventLogId, selectedColumns);
-      const ocelId = (convertResult as any).id ?? (convertResult as any).ocel_id;
-      addNotification({ type: 'success', title: 'Converted to OCEL', message: `${convertResult.object_types.length} object types` });
-      const fullSummary = await ocel.getSummary(ocelId);
-      await handleSummaryLoaded(fullSummary);
+      addNotification({
+        type: 'success',
+        title: 'Converted to OCEL',
+        message: `${convertResult.object_types.length} object types. Saved as an OCEL log in the same project.`,
+      });
+      navigate(`/ocpm/${convertResult.ocel_id}`);
     } catch (e) {
       addNotification({
         type: 'error',
@@ -167,7 +204,7 @@ export default function OCPMPage() {
     } finally {
       setConvertLoading(false);
     }
-  }, [selectedEventLogId, selectedColumns, addNotification, handleSummaryLoaded]);
+  }, [selectedEventLogId, selectedColumns, addNotification, navigate]);
 
   const handleFlatten = useCallback(async (objectType: string) => {
     if (!summary) return;
@@ -210,24 +247,92 @@ export default function OCPMPage() {
       />
 
       {/* Loading state when auto-loading from event log */}
-      {!summary && eventLogId && (
+      {!summary && eventLogId && !loadError && (
         <div className="mt-8">
           <LoadingSpinner size="lg" text="Loading OCEL data..." fullPage />
         </div>
       )}
 
+      {/* The OCEL in the URL couldn't be loaded */}
+      {!summary && eventLogId && loadError && (
+        <div className="card mx-auto mt-8 flex max-w-md flex-col items-center gap-3 p-8 text-center">
+          <FileSearch size={28} className="text-fg-ghost" />
+          <div>
+            <p className="text-[14px] font-semibold text-fg">OCEL log not found</p>
+            <p className="mt-1 text-[12px] text-fg-muted">{loadError}</p>
+          </div>
+          <button type="button" onClick={() => navigate('/ocpm')} className="btn-primary text-[12px]">
+            Show my OCEL logs
+          </button>
+        </div>
+      )}
+
+      {/* Your OCEL logs, across every project you can open */}
+      {!summary && !eventLogId && (
+        <div className="card p-4">
+          <h2 className="mb-1 text-[13px] font-semibold text-fg">Your OCEL logs</h2>
+          {eventLogsLoading ? (
+            <p className="py-3 text-[12px] text-fg-muted">Loading logs…</p>
+          ) : ocelLogs.length === 0 ? (
+            <p className="py-2 text-[12px] text-fg-muted">
+              No OCEL logs yet. Upload an OCEL 2.0 file or convert an event log below.
+            </p>
+          ) : (
+            <ul className="mt-2 divide-y divide-line/60">
+              {ocelLogs.map((log) => (
+                <li key={log.id}>
+                  <Link
+                    to={`/ocpm/${log.id}`}
+                    className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-tint"
+                  >
+                    <Boxes size={14} className="shrink-0 text-accent" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-medium text-fg">{log.name}</span>
+                      <span className="block truncate text-[11px] text-fg-muted">
+                        {projectName(log.project_id)}
+                        {log.status === 'ready'
+                          ? ` · ${log.total_events.toLocaleString()} events · ${log.total_cases.toLocaleString()} objects`
+                          : ` · ${log.status}`}
+                      </span>
+                    </span>
+                    <ArrowRight size={13} className="shrink-0 text-fg-faint" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {/* Entry panels */}
-      {!summary && !eventLogId && !discoverLoading && (
+      {!summary && !eventLogId && (
         <div className="grid gap-4 lg:grid-cols-2">
           {/* Upload OCEL */}
           <div className="card p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">Upload OCEL File</h2>
+            <h2 className="mb-3 text-[13px] font-semibold text-fg">Upload an OCEL file</h2>
+            <div className="mb-3">
+              <label htmlFor="ocel-upload-project" className="mb-1.5 block text-[11px] font-medium text-fg-muted">
+                Save in project
+              </label>
+              <select
+                id="ocel-upload-project"
+                value={uploadProjectId}
+                onChange={(e) => setUploadProjectId(e.target.value)}
+                disabled={projectList.length === 0}
+                className="w-full rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-secondary focus:border-accent/50 focus:outline-none disabled:opacity-50"
+              >
+                {projectList.length === 0 && <option value="">Create a project first</option>}
+                {projectList.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
             <OcelDropZone onFile={handleUpload} loading={uploadLoading} />
           </div>
 
           {/* Convert from event log */}
           <div className="card p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">Convert from Event Log</h2>
+            <h2 className="mb-3 text-[13px] font-semibold text-fg">Convert an event log</h2>
 
             {/* Event log selector */}
             <div className="mb-3">
@@ -253,10 +358,10 @@ export default function OCPMPage() {
                 </button>
                 {eventLogDropdownOpen && (
                   <div className="absolute left-0 top-full z-50 mt-1 max-h-52 w-full animate-fade-in overflow-y-auto rounded-md border border-line bg-surface-2 py-1 shadow-xl">
-                    {allEventLogs.length === 0 ? (
+                    {convertibleLogs.length === 0 ? (
                       <p className="px-3 py-2 text-[11px] text-fg-faint">No event logs found</p>
                     ) : (
-                      allEventLogs.map((log) => (
+                      convertibleLogs.map((log) => (
                         <button
                           key={log.id}
                           type="button"
@@ -272,6 +377,7 @@ export default function OCPMPage() {
                         >
                           {log.id === selectedEventLogId && <Check size={11} className="shrink-0" />}
                           <span className="truncate">{log.name}</span>
+                          <span className="ml-auto shrink-0 text-[10px] text-fg-faint">{projectName(log.project_id)}</span>
                         </button>
                       ))
                     )}
@@ -292,7 +398,7 @@ export default function OCPMPage() {
                 placeholder={selectedLog ? 'Select columns…' : 'Select an event log first'}
               />
               <p className="mt-1 text-[10px] text-fg-faint">
-                Each selected column becomes an object type in the OCEL.
+                Each selected column becomes an object type. The OCEL is saved in the log&rsquo;s project.
               </p>
             </div>
 
@@ -323,11 +429,11 @@ export default function OCPMPage() {
               <SummaryCards summary={summary} />
             </div>
             <button
-              onClick={() => { setSummary(null); setDfg(null); setPageTab('overview'); }}
+              onClick={() => navigate('/ocpm')}
               className="btn-ghost mt-1 shrink-0 text-[11px]"
             >
               <X size={13} />
-              Reset
+              Close
             </button>
           </div>
 
