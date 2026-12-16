@@ -53,6 +53,77 @@ jobs:
         run: |
           python -m pytest -q --tb=short
 
+  # Production images load the Rust accelerator (flowminer_accel); the job
+  # above runs the Python fallbacks. This job builds the wheel the way
+  # backend/Dockerfile does and runs the same suite on it, so a Rust-only
+  # bug fails CI. tests/audit/test_analytics_rust_parity.py also runs every
+  # engine function on both paths over the planted logs and compares.
+  backend-rust:
+    name: Backend tests (Rust accelerator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+
+      - name: Install system deps for pm4py
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz
+
+      - name: Install Python deps from the lock
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes --no-deps -r requirements.lock
+          pip check
+
+      # Same compiler as the image: the version is read from the Dockerfile.
+      - name: Install the Rust toolchain the image uses
+        run: |
+          RUST_VERSION=$(sed -n 's/^ARG RUST_VERSION=//p' backend/Dockerfile)
+          test -n "$RUST_VERSION"
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: Cache cargo builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            backend/rust_accel/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('backend/Dockerfile', 'backend/rust_accel/Cargo.lock', 'backend/rust_accel/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # maturin comes from the lock; --locked keeps cargo on Cargo.lock.
+      - name: Build and install flowminer_accel
+        working-directory: backend/rust_accel
+        run: |
+          rm -rf target/wheels
+          maturin build --release --locked --interpreter python
+          pip install --no-deps target/wheels/*.whl
+          python -c "import flowminer_accel"
+
+      - name: Run pytest with the accelerator
+        working-directory: backend
+        env:
+          ENV: development
+          SECRET_KEY: ci-test-secret-key-long-enough
+          DATABASE_URL: "sqlite+aiosqlite:///:memory:"
+          SYNC_DATABASE_URL: "sqlite:///:memory:"
+          # Fails the parity tests instead of skipping them if the module
+          # did not load.
+          FLOWMINER_EXPECT_ACCEL: "1"
+        run: |
+          python -m pytest -q --tb=short
+
   lock:
     name: Backend lock up to date
     runs-on: ubuntu-latest
@@ -185,7 +256,7 @@ jobs:
     # starts the stack from those images with docker compose and runs the
     # browser smoke test and the MCP smoke test against it.
     name: Docker images build (${{ matrix.arch }})
-    needs: [backend, frontend]
+    needs: [backend, backend-rust, frontend]
     strategy:
       fail-fast: false
       matrix:

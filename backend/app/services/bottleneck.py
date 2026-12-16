@@ -203,7 +203,8 @@ class BottleneckService:
         Compute per-activity duration statistics.
 
         Returns:
-            list of dicts with activity, avg_duration, median_duration, frequency.
+            list of dicts with activity, avg_duration, median_duration,
+            p95_duration and frequency (the Rust path returns the same keys).
         """
         stats = []
         grouped = valid.groupby(ACTIVITY_COL)["_duration_seconds"]
@@ -215,6 +216,7 @@ class BottleneckService:
                     "activity": str(activity),
                     "avg_duration": float(np.mean(dur_array)),
                     "median_duration": float(np.median(dur_array)),
+                    "p95_duration": float(np.percentile(dur_array, 95)),
                     "frequency": int(len(dur_array)),
                 }
             )
@@ -277,6 +279,7 @@ class BottleneckService:
                     "activity": stat["activity"],
                     "avg_duration": stat["avg_duration"],
                     "median_duration": stat["median_duration"],
+                    "p95_duration": stat["p95_duration"],
                     "frequency": stat["frequency"],
                     "is_bottleneck": is_bottleneck,
                     "severity": severity,

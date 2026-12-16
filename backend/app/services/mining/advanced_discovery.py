@@ -307,12 +307,23 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
     from app.services.transition_cache import get_transitions
     _t = get_transitions(df)
     if _t is not None:
+        # Rust path: the transition arrays are in df's row order, so df gets
+        # the same three columns the pandas path computes. The inter-arrival
+        # and branching steps below read them from ``sorted_df`` on both paths
+        # (A-304: this branch used to leave ``sorted_df`` unset, a 500).
         df["dur"] = _t.duration_secs
         df.loc[_t.is_last, "dur"] = np.nan
+        df["next_activity"] = pd.Series(
+            np.asarray(_t.act_labels, dtype=object)[_t.next_act_code.clip(0)],
+            index=df.index,
+        )
+        df.loc[_t.is_last, "next_activity"] = np.nan
+        sorted_df = df.iloc[_t.sorted_idx]
     else:
         sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
         sorted_df["next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
         sorted_df["dur"] = (sorted_df["next_ts"] - sorted_df[TIMESTAMP_COL]).dt.total_seconds()
+        sorted_df["next_activity"] = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].shift(-1)
         df = sorted_df
 
     activity_stats = []
@@ -364,7 +375,6 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
 
     # Branching probabilities per activity
     branches: list[dict] = []
-    sorted_df["next_activity"] = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].shift(-1)
     for activity, grp in sorted_df.dropna(subset=["next_activity"]).groupby(ACTIVITY_COL):
         counts = grp["next_activity"].value_counts()
         total = int(counts.sum())

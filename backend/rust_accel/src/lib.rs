@@ -61,7 +61,15 @@ fn percentile_sorted(v: &[f64], p: f64) -> f64 {
     if lo == hi {
         return v[lo];
     }
-    v[lo] + (rank - lo as f64) * (v[hi] - v[lo])
+    // numpy's _lerp, bit for bit: it interpolates from the nearer end, so a
+    // value that sits exactly on a threshold compares the same on both paths.
+    let gamma = rank - lo as f64;
+    let diff = v[hi] - v[lo];
+    if gamma >= 0.5 {
+        v[hi] - diff * (1.0 - gamma)
+    } else {
+        v[lo] + diff * gamma
+    }
 }
 
 // ── DFG discovery ───────────────────────────────────────────────────
@@ -95,10 +103,26 @@ fn discover_dfg<'py>(
 
     let order = build_order(cases, ts);
 
+    // Start and end activities are listed in the order they first occur,
+    // walking the cases in order. pm4py's get_start_activities and
+    // get_end_activities build a Counter over the cases the same way, so the
+    // dicts (and the lists the API derives from them) come out in the same
+    // order on both paths.
+    let mut start_order: Vec<usize> = Vec::new();
+    let mut end_order: Vec<usize> = Vec::new();
+    let mut count_start = |a: usize, counts: &mut Vec<u64>| {
+        if counts[a] == 0 { start_order.push(a); }
+        counts[a] += 1;
+    };
+    let mut count_end = |a: usize, counts: &mut Vec<u64>| {
+        if counts[a] == 0 { end_order.push(a); }
+        counts[a] += 1;
+    };
+
     let first = order[0] as usize;
     let mut prev_case = cases[first];
     let mut prev_act = acts[first] as usize;
-    start_counts[prev_act] += 1;
+    count_start(prev_act, &mut start_counts);
 
     for &idx in &order[1..] {
         let idx = idx as usize;
@@ -108,13 +132,13 @@ fn discover_dfg<'py>(
         if cur_case == prev_case {
             dfg_counts[prev_act * n_acts + cur_act] += 1;
         } else {
-            end_counts[prev_act] += 1;
-            start_counts[cur_act] += 1;
+            count_end(prev_act, &mut end_counts);
+            count_start(cur_act, &mut start_counts);
         }
         prev_case = cur_case;
         prev_act = cur_act;
     }
-    end_counts[prev_act] += 1;
+    count_end(prev_act, &mut end_counts);
 
     let dfg_dict = PyDict::new(py);
     for from_id in 0..n_acts {
@@ -128,16 +152,12 @@ fn discover_dfg<'py>(
     }
 
     let sa_dict = PyDict::new(py);
-    for (i, &c) in start_counts.iter().enumerate() {
-        if c > 0 {
-            sa_dict.set_item(&act_labels[i], c)?;
-        }
+    for &i in &start_order {
+        sa_dict.set_item(&act_labels[i], start_counts[i])?;
     }
     let ea_dict = PyDict::new(py);
-    for (i, &c) in end_counts.iter().enumerate() {
-        if c > 0 {
-            ea_dict.set_item(&act_labels[i], c)?;
-        }
+    for &i in &end_order {
+        ea_dict.set_item(&act_labels[i], end_counts[i])?;
     }
 
     Ok(PyTuple::new(py, &[dfg_dict.into_any(), sa_dict.into_any(), ea_dict.into_any()])?)
@@ -287,7 +307,16 @@ fn analyze_variants<'py>(
     let total_cases: u32 = variant_map.values().map(|(f, _)| f).sum();
     let mut variants: Vec<(Vec<u16>, u32, Vec<f64>)> = variant_map
         .into_iter().map(|(k, (f, d))| (k, f, d)).collect();
-    variants.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    // Most frequent first; ties by the activity sequence, compared label by
+    // label, which is the order VariantAnalysisService's pandas path gives
+    // (groupby on the sequence, then a stable sort on frequency).
+    variants.sort_by(|a, b| {
+        b.1.cmp(&a.1).then_with(|| {
+            let la = a.0.iter().map(|&c| act_labels[c as usize].as_str());
+            let lb = b.0.iter().map(|&c| act_labels[c as usize].as_str());
+            la.cmp(lb)
+        })
+    });
 
     let result = PyList::empty(py);
     for (idx, (act_seq, freq, durations)) in variants.iter().enumerate() {
@@ -435,6 +464,8 @@ fn compute_efg<'py>(
 /// Recursively enable a transition by firing silent transitions that
 /// produce tokens into needed places. Backward search through the net
 /// structure — efficient for Inductive Miner's tree-structured nets.
+/// Every silent transition it fires is appended to `fired`.
+#[allow(clippy::too_many_arguments)]
 fn try_enable(
     needed_places: &[usize],
     marking: &mut [i32],
@@ -443,6 +474,7 @@ fn try_enable(
     consumed: &mut i64,
     produced: &mut i64,
     visited: &mut [bool],
+    fired: &mut Vec<usize>,
 ) -> bool {
     for &p in needed_places {
         if marking[p] > 0 { continue; }
@@ -452,15 +484,101 @@ fn try_enable(
             visited[si] = true;
             let sinp = &transitions[si].1;
             let sout = &transitions[si].2;
-            if try_enable(sinp, marking, transitions, place_producers, consumed, produced, visited) {
+            if try_enable(sinp, marking, transitions, place_producers, consumed, produced, visited, fired) {
                 for &sp in sinp { marking[sp] -= 1; *consumed += 1; }
                 for &sp in sout { marking[sp] += 1; *produced += 1; }
+                fired.push(si);
                 if marking[p] > 0 { resolved = true; break; }
             }
         }
         if !resolved { return false; }
     }
     needed_places.iter().all(|&p| marking[p] > 0)
+}
+
+/// Replay one trace the way token_replay_fitness does and return
+/// (missing, consumed, remaining, produced, problem transitions, fired
+/// transitions), with pm4py's accounting: the initial marking counts as
+/// produced, the final marking as consumed, a final-marking place left
+/// empty as missing, and every other token left over as remaining.
+fn replay_trace(
+    trace: &[String],
+    transitions: &[(String, Vec<usize>, Vec<usize>)],
+    label_to_trans: &FxHashMap<&str, Vec<usize>>,
+    place_producers: &[Vec<usize>],
+    marking: &mut [i32],
+    visited: &mut [bool],
+    im_places: &[usize],
+    fm_places: &[usize],
+) -> (i64, i64, i64, i64, Vec<usize>, Vec<usize>) {
+    marking.iter_mut().for_each(|x| *x = 0);
+    for &p in im_places { marking[p] += 1; }
+    let mut missing: i64 = 0;
+    let mut consumed: i64 = 0;
+    let mut produced: i64 = im_places.len() as i64;
+    let mut problems: Vec<usize> = Vec::new();
+    let mut fired: Vec<usize> = Vec::new();
+
+    for activity in trace {
+        let Some(trans_ids) = label_to_trans.get(activity.as_str()) else { continue };
+        let mut chosen = trans_ids[0];
+        let mut is_enabled = false;
+
+        // A labelled transition that is enabled as the marking stands.
+        for &tid in trans_ids {
+            if transitions[tid].1.iter().all(|&p| marking[p] > 0) {
+                chosen = tid; is_enabled = true; break;
+            }
+        }
+        // Otherwise try to enable one through silent transitions.
+        if !is_enabled {
+            for &tid in trans_ids {
+                visited.iter_mut().for_each(|x| *x = false);
+                if try_enable(&transitions[tid].1, marking, transitions, place_producers,
+                              &mut consumed, &mut produced, visited, &mut fired) {
+                    chosen = tid; is_enabled = true; break;
+                }
+            }
+        }
+
+        let (_, ref inp, ref out) = transitions[chosen];
+        if !is_enabled {
+            for &p in inp { if marking[p] <= 0 { missing += 1; marking[p] += 1; } }
+            problems.push(chosen);
+        }
+        for &p in inp { marking[p] -= 1; consumed += 1; }
+        for &p in out { marking[p] += 1; produced += 1; }
+        fired.push(chosen);
+    }
+
+    // Route tokens toward the final marking through silent transitions.
+    visited.iter_mut().for_each(|x| *x = false);
+    try_enable(fm_places, marking, transitions, place_producers,
+               &mut consumed, &mut produced, visited, &mut fired);
+
+    let mut remaining: i64 = 0;
+    for (p, &tokens) in marking.iter().enumerate() {
+        if tokens > 0 {
+            let expected = fm_places.iter().filter(|&&f| f == p).count() as i32;
+            let leftover = tokens - expected;
+            if leftover > 0 { remaining += leftover as i64; }
+        }
+    }
+    for &p in fm_places {
+        if marking[p] <= 0 { missing += 1; }
+    }
+    consumed += fm_places.len() as i64;
+    (missing, consumed, remaining, produced, problems, fired)
+}
+
+/// pm4py's trace fitness: 0.5 (1 - missing/consumed) + 0.5 (1 - remaining/produced).
+fn trace_fitness(missing: i64, consumed: i64, remaining: i64, produced: i64) -> f64 {
+    if consumed > 0 && produced > 0 {
+        0.5 * (1.0 - missing as f64 / consumed as f64)
+            + 0.5 * (1.0 - remaining as f64 / produced as f64)
+    } else {
+        1.0
+    }
 }
 
 /// Token-based replay with silent transition support.
@@ -503,67 +621,14 @@ fn token_replay_fitness<'py>(
     let mut visited = vec![false; n_trans];
 
     for trace in &traces {
-        marking.iter_mut().for_each(|x| *x = 0);
-        for &p in &im_places { marking[p] = 1; }
-        let mut missing: i64 = 0;
-        let mut consumed: i64 = 0;
-        let mut remaining: i64 = 0;
-        let mut produced: i64 = im_places.len() as i64;
-
-        for activity in trace {
-            if let Some(trans_ids) = label_to_trans.get(activity.as_str()) {
-                let mut chosen = trans_ids[0];
-                let mut is_enabled = false;
-
-                // Check if any labeled transition is directly enabled
-                for &tid in trans_ids {
-                    if transitions[tid].1.iter().all(|&p| marking[p] > 0) {
-                        chosen = tid; is_enabled = true; break;
-                    }
-                }
-
-                // Try backward search through silent transitions
-                if !is_enabled {
-                    for &tid in trans_ids {
-                        visited.iter_mut().for_each(|x| *x = false);
-                        if try_enable(&transitions[tid].1, &mut marking, &transitions,
-                                      &place_producers, &mut consumed, &mut produced, &mut visited) {
-                            chosen = tid; is_enabled = true; break;
-                        }
-                    }
-                }
-
-                let (_, ref inp, ref out) = transitions[chosen];
-                if !is_enabled {
-                    for &p in inp { if marking[p] <= 0 { missing += 1; marking[p] += 1; } }
-                }
-                for &p in inp { marking[p] -= 1; consumed += 1; }
-                for &p in out { marking[p] += 1; produced += 1; }
-            }
-        }
-
-        // Route tokens toward final marking
-        visited.iter_mut().for_each(|x| *x = false);
-        try_enable(&fm_places, &mut marking, &transitions, &place_producers,
-                   &mut consumed, &mut produced, &mut visited);
-
-        for (p, &tokens) in marking.iter().enumerate() {
-            if tokens > 0 {
-                let expected = if fm_places.contains(&p) { 1 } else { 0 };
-                let leftover = tokens - expected;
-                if leftover > 0 { remaining += leftover as i64; }
-            }
-        }
-        for &p in &fm_places { if marking[p] <= 0 { missing += 1; } }
-
-        let denom = (consumed + produced) as f64;
-        let trace_fitness = if denom > 0.0 {
-            (1.0 - (missing + remaining) as f64 / denom).clamp(0.0, 1.0)
-        } else { 0.0 };
-
+        let (missing, consumed, remaining, produced, problems, _fired) = replay_trace(
+            trace, &transitions, &label_to_trans, &place_producers,
+            &mut marking, &mut visited, &im_places, &fm_places,
+        );
+        let fitness = trace_fitness(missing, consumed, remaining, produced);
         let is_fit = missing == 0 && remaining == 0;
         if is_fit { conformant += 1; }
-        fitness_sum += trace_fitness;
+        fitness_sum += fitness;
 
         let d = PyDict::new(py);
         d.set_item("missing_tokens", missing)?;
@@ -571,7 +636,12 @@ fn token_replay_fitness<'py>(
         d.set_item("consumed_tokens", consumed)?;
         d.set_item("produced_tokens", produced)?;
         d.set_item("trace_is_fit", is_fit)?;
-        d.set_item("trace_fitness", trace_fitness)?;
+        d.set_item("trace_fitness", fitness)?;
+        // Labels of the transitions fired without enough tokens, which
+        // pm4py reports as Transition objects; the deviation list reads it.
+        let probs = PyList::empty(py);
+        for &t in &problems { probs.append(&transitions[t].0)?; }
+        d.set_item("transitions_with_problems", probs)?;
         per_trace.append(d)?;
     }
 
@@ -722,8 +792,9 @@ fn compute_precision_etc(
                     let mut dp = 0i64;
                     for &tid in trans_ids {
                         visited.iter_mut().for_each(|x| *x = false);
+                        let mut fired = Vec::new();
                         if try_enable(&transitions[tid].1, &mut marking, &transitions,
-                                      &place_producers, &mut dc, &mut dp, &mut visited) {
+                                      &place_producers, &mut dc, &mut dp, &mut visited, &mut fired) {
                             chosen = tid; is_enabled = true; break;
                         }
                     }
@@ -759,8 +830,9 @@ fn compute_precision_etc(
                         let mut test_m = marking.clone();
                         let mut dc = 0i64;
                         let mut dp = 0i64;
+                        let mut fired = Vec::new();
                         if try_enable(&transitions[tid].1, &mut test_m, &transitions,
-                                      &place_producers, &mut dc, &mut dp, &mut visited) {
+                                      &place_producers, &mut dc, &mut dp, &mut visited, &mut fired) {
                             can_fire = true; break;
                         }
                     }
@@ -781,202 +853,105 @@ fn compute_precision_etc(
     Ok(if sum_at > 0.0 { 1.0 - sum_ee / sum_at } else { 1.0 })
 }
 
-// ── Heuristic Miner ─────────────────────────────────────────────────
+// ── Heuristic Miner statistics ──────────────────────────────────────
 
-/// Heuristic Miner: builds a dependency graph from the DFG, applies
-/// thresholds, and constructs a Petri net.
+/// The log statistics pm4py's Heuristics Miner reads from a DataFrame
+/// (algo/discovery/heuristics/variants/classic.py, apply_heu_pandas), in
+/// one pass over the cases:
 ///
-/// Returns a dict with:
-///   places:           list[str]
-///   transitions:      list[{"name": str, "label": str|None}]
-///   arcs:             list[{"source": str, "target": str}]
-///   initial_marking:  list[str]   (place names)
-///   final_marking:    list[str]   (place names)
+///   dfg                   (a, b) directly-follows counts
+///   dfg_window_2          (a, c) counts of c two events after a
+///   freq_triples          (a, b, c) counts of three consecutive events
+///   start_activities      first activity of each case, first-seen order
+///   end_activities        last activity of each case, first-seen order
+///   activities_occurrences events per activity
+///
+/// The wrapper hands these to pm4py's own HeuristicsNet and Petri-net
+/// converter, so the accelerated net is pm4py's net (A-011). The simplified
+/// net this function used to build in Rust had no split and join
+/// semantics and gave a different map (9 edges against 13 on sepsis).
 #[pyfunction]
-fn discover_petri_net_heuristics<'py>(
+fn heuristics_statistics<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
     act_codes: PyReadonlyArray1<'py, i32>,
     act_labels: Vec<String>,
     ts_ns: PyReadonlyArray1<'py, i64>,
-    dependency_threshold: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
     let ts = ts_ns.as_slice()?;
-    let n = cases.len();
     let n_acts = act_labels.len();
-
-    // Step 1: compute DFG + start/end activities
     let order = build_order(cases, ts);
-    let mut dfg = vec![0i64; n_acts * n_acts];
+
+    let mut dfg = vec![0u64; n_acts * n_acts];
+    let mut win2 = vec![0u64; n_acts * n_acts];
+    let mut triples: FxHashMap<(usize, usize, usize), u64> = FxHashMap::default();
+    let mut occurrences = vec![0u64; n_acts];
     let mut start_counts = vec![0u64; n_acts];
     let mut end_counts = vec![0u64; n_acts];
+    let mut start_order: Vec<usize> = Vec::new();
+    let mut end_order: Vec<usize> = Vec::new();
 
-    if n > 0 {
-        let first = order[0] as usize;
-        let mut prev_case = cases[first];
-        let mut prev_act = acts[first] as usize;
-        start_counts[prev_act] += 1;
-
-        for &idx in &order[1..] {
-            let idx = idx as usize;
-            let cur_case = cases[idx];
-            let cur_act = acts[idx] as usize;
-            if cur_case == prev_case {
-                dfg[prev_act * n_acts + cur_act] += 1;
-            } else {
-                end_counts[prev_act] += 1;
-                start_counts[cur_act] += 1;
-            }
-            prev_case = cur_case;
-            prev_act = cur_act;
-        }
-        end_counts[acts[order[n - 1] as usize] as usize] += 1;
-    }
-
-    // Step 2: compute dependency matrix
-    // dep(a,b) = (|a>b| - |b>a|) / (|a>b| + |b>a| + 1)
-    // Self-loops: dep(a,a) = |a>a| / (|a>a| + 1)
-    let mut dep = vec![0.0f64; n_acts * n_acts];
-    for a in 0..n_acts {
-        for b in 0..n_acts {
-            let ab = dfg[a * n_acts + b] as f64;
-            if a == b {
-                dep[a * n_acts + b] = ab / (ab + 1.0);
-            } else {
-                let ba = dfg[b * n_acts + a] as f64;
-                dep[a * n_acts + b] = (ab - ba) / (ab + ba + 1.0);
+    let mut i = 0usize;
+    while i < order.len() {
+        let case = cases[order[i] as usize];
+        let mut j = i;
+        while j < order.len() && cases[order[j] as usize] == case { j += 1; }
+        let seq: Vec<usize> = order[i..j].iter().map(|&k| acts[k as usize] as usize).collect();
+        for (k, &a) in seq.iter().enumerate() {
+            occurrences[a] += 1;
+            if k + 1 < seq.len() { dfg[a * n_acts + seq[k + 1]] += 1; }
+            if k + 2 < seq.len() {
+                win2[a * n_acts + seq[k + 2]] += 1;
+                *triples.entry((a, seq[k + 1], seq[k + 2])).or_insert(0) += 1;
             }
         }
+        let first = seq[0];
+        if start_counts[first] == 0 { start_order.push(first); }
+        start_counts[first] += 1;
+        let last = seq[seq.len() - 1];
+        if end_counts[last] == 0 { end_order.push(last); }
+        end_counts[last] += 1;
+        i = j;
     }
 
-    // Step 3: apply threshold — keep edges where dep >= threshold AND freq > 0
-    let mut kept_edges: Vec<(usize, usize)> = Vec::new();
-    for a in 0..n_acts {
-        for b in 0..n_acts {
-            if dep[a * n_acts + b] >= dependency_threshold && dfg[a * n_acts + b] > 0 {
-                kept_edges.push((a, b));
+    let pair_dict = |m: &Vec<u64>| -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for a in 0..n_acts {
+            for b in 0..n_acts {
+                let c = m[a * n_acts + b];
+                if c > 0 {
+                    d.set_item(PyTuple::new(py, &[&act_labels[a], &act_labels[b]])?, c)?;
+                }
             }
         }
-    }
+        Ok(d)
+    };
 
-    // Determine which activities survive (have at least one edge)
-    let mut active = vec![false; n_acts];
-    for &(a, b) in &kept_edges {
-        active[a] = true;
-        active[b] = true;
-    }
-    // Start/end activities are always active
-    for i in 0..n_acts {
-        if start_counts[i] > 0 || end_counts[i] > 0 { active[i] = true; }
-    }
-
-    // Step 4: construct Petri net
-    // Simple construction: source place → each transition → sink place
-    // with intermediate places for edges
-    let mut places: Vec<String> = Vec::new();
-    let mut trans_list: Vec<(String, Option<String>)> = Vec::new(); // (name, label)
-    let mut arcs: Vec<(String, String)> = Vec::new(); // (source, target)
-
-    let source = "source".to_string();
-    let sink = "sink".to_string();
-    places.push(source.clone());
-    places.push(sink.clone());
-
-    // Create a transition for each active activity
-    let mut act_trans_name: Vec<String> = vec![String::new(); n_acts];
-    for i in 0..n_acts {
-        if !active[i] { continue; }
-        let tname = format!("t_{}", act_labels[i]);
-        act_trans_name[i] = tname.clone();
-        trans_list.push((tname, Some(act_labels[i].clone())));
-    }
-
-    // For each edge (a→b), create an intermediate place
-    // and arcs: t_a → p_a_b → t_b
-    let mut out_places: Vec<Vec<String>> = vec![Vec::new(); n_acts];
-    let mut in_places: Vec<Vec<String>> = vec![Vec::new(); n_acts];
-
-    for &(a, b) in &kept_edges {
-        if a == b { continue; } // self-loops handled separately
-        let pname = format!("p_{}_{}", act_labels[a], act_labels[b]);
-        places.push(pname.clone());
-        arcs.push((act_trans_name[a].clone(), pname.clone()));
-        arcs.push((pname.clone(), act_trans_name[b].clone()));
-        out_places[a].push(pname.clone());
-        in_places[b].push(pname);
-    }
-
-    // Connect source to start activities
-    for i in 0..n_acts {
-        if start_counts[i] > 0 && active[i] {
-            if in_places[i].is_empty() {
-                // Direct from source
-                arcs.push((source.clone(), act_trans_name[i].clone()));
-            }
-        }
-    }
-    // If no start activity has a direct source connection, add one
-    let has_source_arc = arcs.iter().any(|(s, _)| s == "source");
-    if !has_source_arc {
-        // Connect source to the most frequent start activity
-        if let Some(best) = (0..n_acts).filter(|&i| start_counts[i] > 0 && active[i]).max_by_key(|&i| start_counts[i]) {
-            arcs.push((source.clone(), act_trans_name[best].clone()));
-        }
-    }
-
-    // Connect end activities to sink
-    for i in 0..n_acts {
-        if end_counts[i] > 0 && active[i] {
-            if out_places[i].is_empty() {
-                arcs.push((act_trans_name[i].clone(), sink.clone()));
-            }
-        }
-    }
-    let has_sink_arc = arcs.iter().any(|(_, t)| t == "sink");
-    if !has_sink_arc {
-        if let Some(best) = (0..n_acts).filter(|&i| end_counts[i] > 0 && active[i]).max_by_key(|&i| end_counts[i]) {
-            arcs.push((act_trans_name[best].clone(), sink.clone()));
-        }
-    }
-
-    // Build result dict
     let result = PyDict::new(py);
+    result.set_item("dfg", pair_dict(&dfg)?)?;
+    result.set_item("dfg_window_2", pair_dict(&win2)?)?;
 
-    let py_places = PyList::empty(py);
-    for p in &places { py_places.append(p)?; }
-    result.set_item("places", py_places)?;
-
-    let py_trans = PyList::empty(py);
-    for (name, label) in &trans_list {
-        let d = PyDict::new(py);
-        d.set_item("name", name)?;
-        match label {
-            Some(l) => d.set_item("label", l)?,
-            None => d.set_item("label", py.None())?,
-        }
-        py_trans.append(d)?;
+    let mut triple_list: Vec<(&(usize, usize, usize), &u64)> = triples.iter().collect();
+    triple_list.sort();
+    let tri = PyDict::new(py);
+    for (&(a, b, c), &n) in triple_list {
+        tri.set_item(PyTuple::new(py, &[&act_labels[a], &act_labels[b], &act_labels[c]])?, n)?;
     }
-    result.set_item("transitions", py_trans)?;
+    result.set_item("freq_triples", tri)?;
 
-    let py_arcs = PyList::empty(py);
-    for (s, t) in &arcs {
-        let d = PyDict::new(py);
-        d.set_item("source", s)?;
-        d.set_item("target", t)?;
-        py_arcs.append(d)?;
+    let sa = PyDict::new(py);
+    for &a in &start_order { sa.set_item(&act_labels[a], start_counts[a])?; }
+    result.set_item("start_activities", sa)?;
+    let ea = PyDict::new(py);
+    for &a in &end_order { ea.set_item(&act_labels[a], end_counts[a])?; }
+    result.set_item("end_activities", ea)?;
+    let occ = PyDict::new(py);
+    for a in 0..n_acts {
+        if occurrences[a] > 0 { occ.set_item(&act_labels[a], occurrences[a])?; }
     }
-    result.set_item("arcs", py_arcs)?;
-
-    let py_im = PyList::empty(py);
-    py_im.append(&source)?;
-    result.set_item("initial_marking", py_im)?;
-
-    let py_fm = PyList::empty(py);
-    py_fm.append(&sink)?;
-    result.set_item("final_marking", py_fm)?;
-
+    result.set_item("activities_occurrences", occ)?;
     Ok(result)
 }
 
@@ -990,7 +965,14 @@ fn discover_petri_net_heuristics<'py>(
 ///           running-seen trick (O(N·k) per case).
 ///   Pass 2: walk each case again, flag pairs where z-score > zeta.
 ///
-/// Returns dict with "profiles" and "deviations" lists.
+/// Mirrors the pandas implementation in mining/performance.py step for
+/// step, including its orders: within a case, earlier activities are
+/// visited in the order they first occurred; profiles are listed in the
+/// order each pair first occurred; on a tie between the oldest and the
+/// newest prior occurrence the oldest wins (Python's max keeps the first).
+///
+/// Returns dict with "profiles" and "deviations" lists. A deviation's
+/// "case_code" is the case's category code; the wrapper maps it to the id.
 #[pyfunction]
 fn compute_temporal_profile<'py>(
     py: Python<'py>,
@@ -1002,149 +984,133 @@ fn compute_temporal_profile<'py>(
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
     let ts = ts_ns.as_slice()?;
-    let n = cases.len();
     let n_acts = act_labels.len();
 
     let order = build_order(cases, ts);
 
-    // Per-pair accumulators: [count, sum_dt, sum_dt2]
+    // Per-case event lists (activity, seconds), in case order.
+    let mut case_events: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut case_ids: Vec<i32> = Vec::new();
+    let mut prev_case: Option<i32> = None;
+    for &idx in &order {
+        let idx = idx as usize;
+        let c = cases[idx];
+        if prev_case != Some(c) {
+            case_events.push(Vec::new());
+            case_ids.push(c);
+            prev_case = Some(c);
+        }
+        case_events.last_mut().unwrap().push((acts[idx] as usize, ts[idx] as f64 / 1_000_000_000.0));
+    }
+
+    // Pass 1. Per-pair accumulators [count, sum_dt, sum_dt2] and the order in
+    // which each pair first occurred.
     let mut pp_count = vec![0u64; n_acts * n_acts];
     let mut pp_sum = vec![0.0f64; n_acts * n_acts];
     let mut pp_sum2 = vec![0.0f64; n_acts * n_acts];
-
-    // Per-activity running accumulators within a case: [count, sum_t, sum_t2]
+    let mut pair_order: Vec<usize> = Vec::new();
     let mut seen_cnt = vec![0u64; n_acts];
     let mut seen_sum = vec![0.0f64; n_acts];
     let mut seen_sum2 = vec![0.0f64; n_acts];
+    let mut seen_list: Vec<usize> = Vec::new();
 
-    // Also collect per-case event lists for pass 2
-    let mut case_events: Vec<Vec<(usize, f64)>> = Vec::new();
-    let mut case_labels: Vec<i32> = Vec::new();
-
-    let mut cur_events: Vec<(usize, f64)> = Vec::new();
-    let mut prev_case: i32 = -1;
-
-    let flush_pass1 = |cur: &mut Vec<(usize, f64)>,
-                       seen_cnt: &mut [u64], seen_sum: &mut [f64], seen_sum2: &mut [f64],
-                       pp_count: &mut [u64], pp_sum: &mut [f64], pp_sum2: &mut [f64],
-                       n_acts: usize,
-                       case_events: &mut Vec<Vec<(usize, f64)>>| {
-        if cur.is_empty() { return; }
-        seen_cnt.iter_mut().for_each(|x| *x = 0);
-        seen_sum.iter_mut().for_each(|x| *x = 0.0);
-        seen_sum2.iter_mut().for_each(|x| *x = 0.0);
-
-        for &(act_b, tb) in cur.iter() {
-            for a in 0..n_acts {
+    for events in &case_events {
+        for &a in &seen_list {
+            seen_cnt[a] = 0;
+            seen_sum[a] = 0.0;
+            seen_sum2[a] = 0.0;
+        }
+        seen_list.clear();
+        for &(b, tb) in events {
+            for &a in &seen_list {
                 let cnt = seen_cnt[a];
-                if cnt == 0 { continue; }
                 let s = seen_sum[a];
                 let s2 = seen_sum2[a];
                 let sum_dt = cnt as f64 * tb - s;
                 let sum_dt2 = cnt as f64 * tb * tb - 2.0 * tb * s + s2;
-                let idx = a * n_acts + act_b;
+                let idx = a * n_acts + b;
+                if pp_count[idx] == 0 { pair_order.push(idx); }
                 pp_count[idx] += cnt;
                 pp_sum[idx] += sum_dt;
                 pp_sum2[idx] += sum_dt2;
             }
-            seen_cnt[act_b] += 1;
-            seen_sum[act_b] += tb;
-            seen_sum2[act_b] += tb * tb;
+            if seen_cnt[b] == 0 { seen_list.push(b); }
+            seen_cnt[b] += 1;
+            seen_sum[b] += tb;
+            seen_sum2[b] += tb * tb;
         }
-        case_events.push(cur.clone());
-        cur.clear();
-    };
-
-    for &idx in &order {
-        let idx = idx as usize;
-        let c = cases[idx];
-        let a = acts[idx] as usize;
-        let t_sec = ts[idx] as f64 / 1_000_000_000.0;
-
-        if c != prev_case {
-            flush_pass1(&mut cur_events, &mut seen_cnt, &mut seen_sum, &mut seen_sum2,
-                       &mut pp_count, &mut pp_sum, &mut pp_sum2, n_acts, &mut case_events);
-            case_labels.push(c);
-            prev_case = c;
-        }
-        cur_events.push((a, t_sec));
     }
-    flush_pass1(&mut cur_events, &mut seen_cnt, &mut seen_sum, &mut seen_sum2,
-               &mut pp_count, &mut pp_sum, &mut pp_sum2, n_acts, &mut case_events);
 
-    // Build profiles (mean, stdev)
-    let mut means = vec![0.0f64; n_acts * n_acts];
+    // Profiles (mean, sample stdev).
+    let mut means = vec![f64::NAN; n_acts * n_acts];
     let mut stdevs = vec![0.0f64; n_acts * n_acts];
     let profiles = PyList::empty(py);
+    for &idx in &pair_order {
+        let cnt = pp_count[idx];
+        let mean = pp_sum[idx] / cnt as f64;
+        let stdev = if cnt > 1 {
+            let var = (pp_sum2[idx] - cnt as f64 * mean * mean) / (cnt - 1) as f64;
+            var.max(0.0).sqrt()
+        } else { 0.0 };
+        means[idx] = mean;
+        stdevs[idx] = stdev;
 
-    for a in 0..n_acts {
-        for b in 0..n_acts {
-            let idx = a * n_acts + b;
-            let cnt = pp_count[idx];
-            if cnt == 0 { continue; }
-            let mean = pp_sum[idx] / cnt as f64;
-            let stdev = if cnt > 1 {
-                let var = (pp_sum2[idx] - cnt as f64 * mean * mean) / (cnt - 1) as f64;
-                var.max(0.0).sqrt()
-            } else { 0.0 };
-            means[idx] = mean;
-            stdevs[idx] = stdev;
-
-            let d = PyDict::new(py);
-            d.set_item("source", &act_labels[a])?;
-            d.set_item("target", &act_labels[b])?;
-            d.set_item("mean", mean)?;
-            d.set_item("stdev", stdev)?;
-            profiles.append(d)?;
-        }
+        let d = PyDict::new(py);
+        d.set_item("source", &act_labels[idx / n_acts])?;
+        d.set_item("target", &act_labels[idx % n_acts])?;
+        d.set_item("mean", mean)?;
+        d.set_item("stdev", stdev)?;
+        profiles.append(d)?;
     }
 
-    // Pass 2: flag deviations
+    // Pass 2: flag the first deviation per (case, pair).
     let zeta = 2.0f64;
     let deviations = PyList::empty(py);
-    let mut seen_first = vec![f64::NAN; n_acts];
-    let mut seen_last = vec![f64::NAN; n_acts];
+    let mut seen_first = vec![0.0f64; n_acts];
+    let mut seen_last = vec![0.0f64; n_acts];
     let mut flagged = vec![false; n_acts * n_acts];
+    let mut flagged_list: Vec<usize> = Vec::new();
 
     for (ci, events) in case_events.iter().enumerate() {
-        seen_first.iter_mut().for_each(|x| *x = f64::NAN);
-        seen_last.iter_mut().for_each(|x| *x = f64::NAN);
-        flagged.iter_mut().for_each(|x| *x = false);
+        for &pair in &flagged_list { flagged[pair] = false; }
+        flagged_list.clear();
+        seen_list.clear();
 
-        for &(act_b, tb) in events {
-            for a in 0..n_acts {
-                if seen_first[a].is_nan() { continue; }
-                let pair = a * n_acts + act_b;
+        for &(b, tb) in events {
+            for &a in &seen_list {
+                let pair = a * n_acts + b;
                 if flagged[pair] { continue; }
+                let mean = means[pair];
+                if mean.is_nan() { continue; }
                 let sd = stdevs[pair];
                 if sd == 0.0 { continue; }
-                let mean = means[pair];
-                if mean == 0.0 && sd == 0.0 { continue; }
 
                 let d_old = tb - seen_first[a];
                 let d_new = tb - seen_last[a];
-                let (delta, z) = if (d_old - mean).abs() > (d_new - mean).abs() {
-                    (d_old, (d_old - mean).abs() / sd)
-                } else {
-                    (d_new, (d_new - mean).abs() / sd)
-                };
+                let z_old = (d_old - mean).abs() / sd;
+                let z_new = (d_new - mean).abs() / sd;
+                let (delta, z) = if z_new > z_old { (d_new, z_new) } else { (d_old, z_old) };
 
                 if z > zeta {
                     let d = PyDict::new(py);
-                    d.set_item("case_id", case_labels[ci].to_string())?;
+                    d.set_item("case_code", case_ids[ci])?;
                     let pair_list = PyList::empty(py);
                     pair_list.append(&act_labels[a])?;
-                    pair_list.append(&act_labels[act_b])?;
+                    pair_list.append(&act_labels[b])?;
                     d.set_item("activity_pair", pair_list)?;
                     d.set_item("expected", mean)?;
                     d.set_item("actual", delta)?;
                     d.set_item("is_deviation", true)?;
                     deviations.append(d)?;
                     flagged[pair] = true;
+                    flagged_list.push(pair);
                 }
             }
-            if seen_first[act_b].is_nan() { seen_first[act_b] = tb; }
-            seen_last[act_b] = tb;
+            if !seen_list.contains(&b) {
+                seen_list.push(b);
+                seen_first[b] = tb;
+            }
+            seen_last[b] = tb;
         }
     }
 
@@ -1177,6 +1143,8 @@ fn compute_bottlenecks<'py>(
     // Collect per-activity durations and per-edge durations
     let mut act_durs: Vec<Vec<f64>> = vec![Vec::new(); n_acts];
     let mut edge_durs: Vec<Vec<f64>> = vec![Vec::new(); n_acts * n_acts];
+    // Edges in the order they first occur, like the pandas path's dict.
+    let mut edge_order: Vec<usize> = Vec::new();
 
     if n > 0 {
         let first = order[0] as usize;
@@ -1192,7 +1160,9 @@ fn compute_bottlenecks<'py>(
             if cur_case == prev_case {
                 let dur = (cur_ts - prev_ts) as f64 / 1_000_000_000.0;
                 act_durs[prev_act].push(dur);
-                edge_durs[prev_act * n_acts + cur_act].push(dur);
+                let e = prev_act * n_acts + cur_act;
+                if edge_durs[e].is_empty() { edge_order.push(e); }
+                edge_durs[e].push(dur);
             }
             prev_case = cur_case;
             prev_act = cur_act;
@@ -1224,14 +1194,13 @@ fn compute_bottlenecks<'py>(
         repr_avgs = activity_stats.iter().map(|s| s.1).collect();
     }
     repr_avgs.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-    let percentile = |p: f64| -> f64 {
-        if repr_avgs.is_empty() { return 0.0; }
-        let idx = (p / 100.0 * (repr_avgs.len() - 1) as f64).round() as usize;
-        repr_avgs[idx.min(repr_avgs.len() - 1)]
-    };
-    let p75 = percentile(75.0);
-    let p90 = percentile(90.0);
-    let p95 = percentile(95.0);
+    // Linear interpolation, like numpy.percentile in BottleneckService
+    // (A-012). Rounding to the nearest rank put p75..p95 on the slowest
+    // activity itself whenever there were few activities, so the planted
+    // bottleneck never cleared its own threshold and came out "low".
+    let p75 = percentile_sorted(&repr_avgs, 75.0);
+    let p90 = percentile_sorted(&repr_avgs, 90.0);
+    let p95 = percentile_sorted(&repr_avgs, 95.0);
 
     let bottlenecks = PyList::empty(py);
     // Sort: bottlenecks first (by dur desc), then non-bottlenecks
@@ -1264,16 +1233,13 @@ fn compute_bottlenecks<'py>(
     // Waiting times per edge
     let waiting_times = PyList::empty(py);
     let mut wt_list: Vec<(usize, usize, f64, f64, f64, usize)> = Vec::new();
-    for a in 0..n_acts {
-        for b in 0..n_acts {
-            let durs = &mut edge_durs[a * n_acts + b];
-            if durs.is_empty() { continue; }
-            let sum: f64 = durs.iter().sum();
-            let avg = sum / durs.len() as f64;
-            let med = median_sorted(durs);
-            let max_val = durs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-            wt_list.push((a, b, avg, med, max_val, durs.len()));
-        }
+    for &e in &edge_order {
+        let durs = &mut edge_durs[e];
+        let sum: f64 = durs.iter().sum();
+        let avg = sum / durs.len() as f64;
+        let med = median_sorted(durs);
+        let max_val = durs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        wt_list.push((e / n_acts, e % n_acts, avg, med, max_val, durs.len()));
     }
     wt_list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -1299,7 +1265,15 @@ fn compute_bottlenecks<'py>(
 /// Compute SNA matrices: handover, working_together, or subcontracting.
 ///
 /// Accepts resource codes (categorical-encoded like case/activity) plus
-/// a network_type string.
+/// a network_type string. Every resource code must be >= 0; the Python
+/// wrapper sends logs with missing resources to pm4py instead.
+///
+/// The weights are pm4py's (the Python fallback), so a matrix means the same
+/// thing with and without the accelerator (A-010):
+///   handover         consecutive (r1, r2) pairs / all consecutive pairs
+///   working_together cases where r1 and r2 both worked / rows in the log
+///                    (pm4py's DataFrame variant divides by the event count)
+///   subcontracting   r1, r2, r1 runs (any r2, r1 included) / cases
 ///
 /// Returns dict with "resources" (list[str]), "matrix" (list[list[float]]),
 /// "network_type" (str).
@@ -1379,6 +1353,10 @@ fn compute_sna<'py>(
                     case_resources[resources[order[i] as usize] as usize] = true;
                 }
             }
+            if n > 0 {
+                let rows = n as f64;
+                for v in matrix.iter_mut() { *v /= rows; }
+            }
         }
         "subcontracting" => {
             // Subcontracting: A delegates to B then B hands back to A
@@ -1397,11 +1375,9 @@ fn compute_sna<'py>(
                         let idx = idx as usize;
                         let cur_case = cases[idx];
                         let cur_res = resources[idx] as usize;
-                        // Check if all three events are in the same case
-                        // and pattern is A→B→A (pp_res == cur_res, p_res != cur_res)
-                        if cur_case == p_case && p_case == pp_case
-                            && pp_res == cur_res && p_res != cur_res
-                        {
+                        // Three events of one case with the pattern A, B, A.
+                        // pm4py counts B == A too, on the diagonal.
+                        if cur_case == p_case && p_case == pp_case && pp_res == cur_res {
                             matrix[pp_res * n_res + p_res] += 1.0;
                         }
                         pp_case = p_case;
@@ -1410,6 +1386,15 @@ fn compute_sna<'py>(
                         p_res = cur_res;
                     }
                 }
+            }
+            let mut n_cases = 0usize;
+            let mut prev: Option<i32> = None;
+            for &idx in &order {
+                let c = cases[idx as usize];
+                if prev != Some(c) { n_cases += 1; prev = Some(c); }
+            }
+            if n_cases > 0 {
+                for v in matrix.iter_mut() { *v /= n_cases as f64; }
             }
         }
         _ => {}
@@ -1489,62 +1474,29 @@ fn compute_case_overlap<'py>(
         intervals.push((case_min[c], case_max[c], c));
     }
 
-    // pm4py algorithm: for each case, count how many other cases'
-    // intervals overlap with it.
-    // Overlap: case A overlaps with case B if A.start <= B.end AND B.start <= A.end
+    // pm4py (statistics/overlap/utils/compute.py) widens every case interval
+    // by epsilon = 1e-5 s on both sides and counts, for each case, the widened
+    // intervals that intersect its own, the case itself included. Two cases
+    // therefore overlap when s_j < e_i + 2 eps and e_j > s_i - 2 eps, so cases
+    // that only touch (one ends as the next starts) and zero-length cases
+    // count. The strict test used here before dropped both (A-014).
     //
-    // Efficient O(n log n) sweep-line approach:
-    // Sort intervals by start time. For each interval, count how many
-    // previously-started intervals haven't ended yet (their end >= our start).
-    // Then add intervals that start after our end (future starts that overlap).
-    //
-    // Actually, use sorted start/end events and for each case track active count.
+    // With the starts and ends sorted, the count for case i is
+    //   #(s_j < e_i + 2 eps) - #(e_j <= s_i - 2 eps)
+    // because every interval that ends before s_i also starts before e_i.
+    const TWO_EPS_NS: i64 = 20_000;
     let n_intervals = intervals.len();
     let mut overlap_counts = vec![0i32; n_cases];
 
-    // Sort by start time
-    let mut sorted_intervals: Vec<(i64, i64, usize)> = intervals.clone();
-    sorted_intervals.sort_unstable_by_key(|&(s, _, _)| s);
-
-    // For each case, count overlapping intervals using sweep
-    // Build events: (time, +1 for start, -1 for end)
-    let mut events: Vec<(i64, i32)> = Vec::with_capacity(n_intervals * 2);
-    for &(s, e, _) in &sorted_intervals {
-        events.push((s, 1));
-        events.push((e, -1));
-    }
-    events.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-
-    // For each case: count = number of intervals where start <= case.end AND end >= case.start
-    // Brute force for now (O(n²)) but fast in Rust — for 100k cases this is ~10 billion ops
-    // which is too slow. Use sweep-line instead.
-    //
-    // Sweep-line: sort all start/end points. For each case, the overlap count is
-    // the number of active intervals at any point during [case.start, case.end].
-    // But pm4py counts intervals that INTERSECT, not active at a point.
-    //
-    // pm4py uses IntervalTree: for each case, query how many intervals overlap
-    // with [case.start, case.end]. This is: count of intervals where
-    // interval.start < case.end AND interval.end > case.start.
-    //
-    // Efficient approach: for each case i, count j where
-    //   sorted_start[j] < end[i] AND sorted_end[j] > start[i]
-    // = (total intervals) - (intervals starting after end[i]) - (intervals ending before start[i])
-    // Use binary search on sorted arrays.
-
-    let mut sorted_starts: Vec<i64> = sorted_intervals.iter().map(|&(s,_,_)| s).collect();
-    let mut sorted_ends: Vec<i64> = sorted_intervals.iter().map(|&(_,e,_)| e).collect();
+    let mut sorted_starts: Vec<i64> = intervals.iter().map(|&(s, _, _)| s).collect();
+    let mut sorted_ends: Vec<i64> = intervals.iter().map(|&(_, e, _)| e).collect();
+    sorted_starts.sort_unstable();
     sorted_ends.sort_unstable();
-    // sorted_starts is already sorted (we sorted intervals by start)
 
     for &(s, e, c) in &intervals {
-        // Count intervals where start < e (not <=, pm4py uses epsilon to make it strict)
-        // and end > s
-        let starts_before_end = sorted_starts.partition_point(|&x| x < e);
-        let ends_after_start = n_intervals - sorted_ends.partition_point(|&x| x <= s);
-        // Overlap = starts_before_end + ends_after_start - n_intervals
-        // (inclusion-exclusion: intervals that satisfy BOTH conditions)
-        let overlap = (starts_before_end + ends_after_start).saturating_sub(n_intervals);
+        let starts_before_end = sorted_starts.partition_point(|&x| x < e + TWO_EPS_NS);
+        let ended_before_start = sorted_ends.partition_point(|&x| x <= s - TWO_EPS_NS);
+        let overlap = starts_before_end.saturating_sub(ended_before_start).min(n_intervals);
         overlap_counts[c] = overlap as i32;
     }
 
@@ -1559,15 +1511,19 @@ fn compute_case_overlap<'py>(
     for &o in &overlaps { py_overlaps.append(o)?; }
     result.set_item("overlaps", py_overlaps)?;
     result.set_item("max_overlap", max_overlap)?;
-    result.set_item("avg_overlap", (avg_overlap * 1000.0).round() / 1000.0)?;
+    // Unrounded: the wrapper rounds with Python's round(), like the fallback.
+    result.set_item("avg_overlap", avg_overlap)?;
     Ok(result)
 }
 
 // ── Generalization (TBR) ────────────────────────────────────────────
 
-/// Generalization metric via token replay.
-/// Measures: 1 - mean(1/sqrt(visit_count)) over all visited transitions.
-/// Transitions visited more → higher generalization.
+/// Generalization metric via token replay, as pm4py's
+/// evaluation/generalization/variants/token_based.py computes it:
+///   1 - (sum over the net's transitions of 1/sqrt(times fired)) / |T|
+/// where a transition that never fired contributes 1, and silent
+/// transitions count like any other (A-015: this used to average over the
+/// labelled transitions that fired only, and gave a higher score).
 #[pyfunction]
 fn compute_generalization(
     traces: Vec<Vec<String>>,
@@ -1577,6 +1533,9 @@ fn compute_generalization(
     fm_places: Vec<usize>,
 ) -> PyResult<f64> {
     let n_trans = transitions.len();
+    if n_trans == 0 {
+        return Ok(1.0);
+    }
 
     let mut label_to_trans: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     let mut silent_trans: Vec<usize> = Vec::new();
@@ -1590,58 +1549,23 @@ fn compute_generalization(
         for &p in &transitions[si].2 { place_producers[p].push(si); }
     }
 
-    // Count how many times each transition is fired across all traces
-    let mut visit_count = vec![0u64; n_trans];
+    // How many times each transition fires across all traces.
+    let mut fire_count = vec![0u64; n_trans];
     let mut marking = vec![0i32; n_places];
     let mut visited = vec![false; n_trans];
 
     for trace in &traces {
-        marking.iter_mut().for_each(|x| *x = 0);
-        for &p in &im_places { marking[p] = 1; }
-
-        for activity in trace {
-            if let Some(trans_ids) = label_to_trans.get(activity.as_str()) {
-                let mut chosen = trans_ids[0];
-                let mut is_enabled = false;
-                for &tid in trans_ids {
-                    if transitions[tid].1.iter().all(|&p| marking[p] > 0) {
-                        chosen = tid; is_enabled = true; break;
-                    }
-                }
-                if !is_enabled {
-                    let mut dc = 0i64;
-                    let mut dp = 0i64;
-                    for &tid in trans_ids {
-                        visited.iter_mut().for_each(|x| *x = false);
-                        if try_enable(&transitions[tid].1, &mut marking, &transitions,
-                                      &place_producers, &mut dc, &mut dp, &mut visited) {
-                            chosen = tid; is_enabled = true; break;
-                        }
-                    }
-                }
-                if !is_enabled {
-                    for &p in &transitions[chosen].1 {
-                        if marking[p] <= 0 { marking[p] += 1; }
-                    }
-                }
-                visit_count[chosen] += 1;
-                for &p in &transitions[chosen].1 { marking[p] -= 1; }
-                for &p in &transitions[chosen].2 { marking[p] += 1; }
-            }
-        }
+        let (_, _, _, _, _, fired) = replay_trace(
+            trace, &transitions, &label_to_trans, &place_producers,
+            &mut marking, &mut visited, &im_places, &fm_places,
+        );
+        for t in fired { fire_count[t] += 1; }
     }
 
-    // Generalization = 1 - mean(1/sqrt(n)) for transitions with n > 0
-    let visited_trans: Vec<f64> = visit_count.iter()
-        .filter(|&&c| c > 0)
-        .map(|&c| 1.0 / (c as f64).sqrt())
-        .collect();
-
-    if visited_trans.is_empty() {
-        return Ok(0.0);
-    }
-    let mean_inv_sqrt = visited_trans.iter().sum::<f64>() / visited_trans.len() as f64;
-    Ok(1.0 - mean_inv_sqrt)
+    let inv_sqrt_sum: f64 = fire_count.iter()
+        .map(|&c| if c > 0 { 1.0 / (c as f64).sqrt() } else { 1.0 })
+        .sum();
+    Ok(1.0 - inv_sqrt_sum / n_trans as f64)
 }
 
 // ── Root cause analysis ─────────────────────────────────────────────
@@ -2094,15 +2018,19 @@ fn compute_edge_stats<'py>(
         let avg = sum / durations.len() as f64;
         let med = if durations.len() % 2 == 1 { durations[durations.len()/2] }
                   else { (durations[durations.len()/2-1] + durations[durations.len()/2]) / 2.0 };
-        let p95_idx = ((durations.len() as f64 * 0.95) as usize).min(durations.len()-1);
-        (avg, med, durations[p95_idx], durations[0], *durations.last().unwrap())
+        // Linear-interpolated quantiles, as pandas' Series.quantile in the
+        // fallback (the nearest-rank index used before gave other values).
+        let p95 = percentile_sorted(&durations, 95.0);
+        (avg, med, p95, durations[0], *durations.last().unwrap())
     } else { (0.0, 0.0, 0.0, 0.0, 0.0) };
 
-    // Histogram
+    // Histogram: fixed-width bins between the minimum and the 99th
+    // percentile, with the same fallbacks as the pandas path.
     let histogram = PyList::empty(py);
     if !durations.is_empty() {
-        let p99_idx = ((durations.len() as f64 * 0.99) as usize).min(durations.len()-1);
-        let upper = if durations[p99_idx] > min_d { durations[p99_idx] } else { min_d + 1.0 };
+        let mut upper = percentile_sorted(&durations, 99.0);
+        if upper == 0.0 { upper = max_d; }
+        if upper <= min_d { upper = min_d + 1.0; }
         let lower = min_d;
         let width = (upper - lower) / bins as f64;
         let mut counts = vec![0u64; bins];
@@ -2451,7 +2379,16 @@ fn compute_prefix_features<'py>(
 /// keep clusters with >= `min_batch_size` events. A cluster is "Simultaneous"
 /// when all its timestamps are equal, otherwise "Concurrent batching" (the
 /// only two types reachable when start == complete). Null resources (code < 0)
-/// are skipped. Returns a list of batch dicts sorted by event count desc.
+/// are skipped, and so are exact repeats of a (case, timestamp) within one
+/// activity-resource pair, which pm4py holds in a set.
+///
+/// pm4py itself over-merges: it walks its interval list in heap order rather
+/// than time order, so two events hours apart can land in one batch (A-013).
+/// This port merges only events whose gap is at most `merge_distance`, which
+/// is the definition pm4py documents.
+///
+/// Returns a list of batch dicts sorted by case count (desc), then activity,
+/// resource and start.
 #[pyfunction]
 fn compute_batches<'py>(
     py: Python<'py>,
@@ -2500,6 +2437,10 @@ fn compute_batches<'py>(
             continue;
         }
         evs.sort_unstable(); // by (ts, case)
+        evs.dedup();
+        if evs.len() < min_batch_size {
+            continue;
+        }
         let mut i = 0usize;
         while i < evs.len() {
             // extend the cluster while consecutive gap <= merge_ns
@@ -2530,8 +2471,9 @@ fn compute_batches<'py>(
     }
 
     out.sort_by(|a, b| {
-        b.n_events
-            .cmp(&a.n_events)
+        b.cases
+            .len()
+            .cmp(&a.cases.len())
             .then_with(|| act_labels[a.act as usize].cmp(&act_labels[b.act as usize]))
             .then_with(|| res_labels[a.res as usize].cmp(&res_labels[b.res as usize]))
             .then_with(|| a.start.cmp(&b.start))
@@ -2568,7 +2510,7 @@ fn flowminer_accel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(token_replay_fitness, m)?)?;
     m.add_function(wrap_pyfunction!(compute_activity_durations, m)?)?;
     m.add_function(wrap_pyfunction!(compute_precision_etc, m)?)?;
-    m.add_function(wrap_pyfunction!(discover_petri_net_heuristics, m)?)?;
+    m.add_function(wrap_pyfunction!(heuristics_statistics, m)?)?;
     m.add_function(wrap_pyfunction!(compute_temporal_profile, m)?)?;
     m.add_function(wrap_pyfunction!(compute_bottlenecks, m)?)?;
     m.add_function(wrap_pyfunction!(compute_sna, m)?)?;

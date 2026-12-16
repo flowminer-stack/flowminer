@@ -106,7 +106,6 @@ async def test_whatif_dwell_ignores_last_events_python_path(audit):
     assert body["activity_avg_dwell_seconds"] == pytest.approx(2 * HOUR)
 
 
-@pytest.mark.xfail(strict=True, reason="A-502: accelerated what-if averages last events as 0 s dwell")
 async def test_whatif_dwell_ignores_last_events_accelerated_path(audit, monkeypatch):
     enable_fake_accel(monkeypatch)
     lid = await audit.add_log(_rows(_PARTIAL_LAST))
