@@ -331,7 +331,6 @@ async def test_conformance_page_and_widget_agree(audit, log_with_reference):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-109: GET /mining/conformance drops the method and model fields")
 async def test_conformance_page_says_which_method_and_model(audit, log_with_reference):
     log_id, _df = log_with_reference
     rest = await audit.get(f"/mining/conformance/{log_id}")
@@ -340,12 +339,12 @@ async def test_conformance_page_says_which_method_and_model(audit, log_with_refe
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-003: MCP get_conformance uses token replay, the page and widget use alignments")
 async def test_mcp_conformance_matches_the_page(audit, mcp, log_with_reference):
     log_id, _df = log_with_reference
     rest = await audit.get(f"/mining/conformance/{log_id}")
     m = await mcp("get_conformance", {"event_log_id": log_id})
-    assert m["fitness"] == pytest.approx(rest["fitness"], abs=1e-6), (m["fitness"], rest["fitness"])
+    # Same method on both surfaces; MCP rounds fitness to four decimals.
+    assert m["fitness"] == pytest.approx(rest["fitness"], abs=1e-4), (m["fitness"], rest["fitness"])
 
 
 # ─── Ordering of tied timestamps ─────────────────────────────────────────────
@@ -451,7 +450,6 @@ async def test_resource_workload_histogram_and_trend_widgets(audit, log):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-021: AI context and chat variant chart read case_count, so every variant shows 0 cases")
 async def test_ai_context_and_chat_chart_report_variant_case_counts(audit, log):
     """The chat's context block and its show_variants chart must carry the
     same case counts as /mining/variants (4, 3, 2, 2, 1 here)."""

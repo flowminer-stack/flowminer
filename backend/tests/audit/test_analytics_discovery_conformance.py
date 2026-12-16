@@ -61,7 +61,6 @@ async def conformance(audit, log_id, method=None, reference_model=None):
 # ─── Conformance ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-108: without a reference model the log is checked against a model mined from itself, and the response does not say so")
 @pytest.mark.asyncio
 async def test_conformance_without_reference_discloses_self_discovered_model(audit):
     # A deliberately messy log: every case is a different shuffle.
@@ -76,7 +75,6 @@ async def test_conformance_without_reference_discloses_self_discovered_model(aud
     assert any(k in body for k in ("model_source", "reference_model", "model_discovered_from_log"))
 
 
-@pytest.mark.xfail(strict=True, reason="A-109: the conformance response drops the method that actually ran")
 @pytest.mark.asyncio
 async def test_conformance_response_reports_method(audit):
     log_id = await audit.add_running_example()
@@ -154,7 +152,6 @@ async def test_conformance_pdf_renders(audit):
     assert "1.000" in _pdf_text(r.content)
 
 
-@pytest.mark.xfail(strict=True, reason="A-125: the conformance PDF ignores the log's reference model and reports different numbers from the page")
 @pytest.mark.asyncio
 async def test_conformance_pdf_uses_same_model_as_page(audit):
     from app.services.log_builder_recipes import write_reference_model_sidecar
@@ -170,16 +167,17 @@ async def test_conformance_pdf_uses_same_model_as_page(audit):
     assert f"{page['fitness']:.3f}" in _pdf_text(r.content)
 
 
-@pytest.mark.xfail(strict=True, reason="A-110: 'decomposed' never runs; pm4py 2.7.22.4 has no decomp_alignments, so it is token replay")
-def test_decomposed_method_runs_decomposed_alignment():
+def test_decomposed_method_reports_what_actually_ran():
+    """A-110: pm4py 2.7.22.4 has no decomposed aligner. The old code silently
+    ran token replay and still called it "decomposed". Now "decomposed" is a
+    name for alignment, and the response says alignment ran."""
     from app.services.mining_engine import mining_engine
 
     frame = pm4py_frame(_trace_log(DEVIATING))
     result = mining_engine.run_conformance(frame, method="decomposed")
-    assert result["method"] == "decomposed"
+    assert result["method"] == "alignment"
 
 
-@pytest.mark.xfail(strict=True, reason="A-111: method=footprints always fails with HTTP 500 (Variants.PETRI_NET does not exist)")
 @pytest.mark.asyncio
 async def test_footprints_method_works(audit):
     log_id = await audit.add_running_example()
@@ -187,7 +185,6 @@ async def test_footprints_method_works(audit):
     assert r.status_code == 200, r.text
 
 
-@pytest.mark.xfail(strict=True, reason="A-112: method=jsd returns HTTP 500 when any log variant is missing from the model sample")
 @pytest.mark.asyncio
 async def test_jsd_method_with_unsupported_variants(audit):
     df = _trace_log(DEVIATING)

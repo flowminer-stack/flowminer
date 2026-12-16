@@ -210,7 +210,6 @@ async def test_export_features(audit):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="A-022: handoff insight divides one edge's wait by the mean duration of all cases")
 async def test_handoff_share_of_case_duration_is_at_most_100_percent(audit):
     """Nine cases go A -> C in 1 hour; one case goes A -> X -> C and waits
     10 days between X and C. The X -> C wait is about 95% of that case's
