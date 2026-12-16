@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ShieldAlert,
   LayoutGrid,
+  Boxes,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useUIStore, useEventLogsStore } from '@/store';
@@ -36,6 +37,14 @@ export default function ActiveLogNav() {
   if (!logId) return null;
 
   const logName = currentEventLog?.id === logId ? currentEventLog.name : null;
+  // The quick links are standard-log analyses; on an OCEL log each one
+  // fails with a 400. Offer the object-centric view instead.
+  const isOcel =
+    location.pathname.startsWith('/ocpm/') ||
+    (currentEventLog?.id === logId && currentEventLog.log_type === 'ocel');
+  const links = isOcel
+    ? [{ label: 'Object-centric view', icon: Boxes, to: (id: string) => `/ocpm/${id}` }]
+    : QUICK_LINKS;
 
   const labelClasses = clsx(
     'whitespace-nowrap transition-opacity duration-150',
@@ -51,10 +60,10 @@ export default function ActiveLogNav() {
         )}
         title={logName ?? undefined}
       >
-        {logName ? `Log · ${logName}` : 'Active log'}
+        {logName ? `Log · ${logName}` : isOcel ? 'OCEL log' : 'Active log'}
       </p>
       <div className="space-y-0.5">
-        {QUICK_LINKS.map(({ label, icon: Icon, to }) => {
+        {links.map(({ label, icon: Icon, to }) => {
           const path = to(logId);
           // Compare without the query string — pathname never includes it.
           const isActive = location.pathname === path.split('?')[0];
@@ -76,6 +85,17 @@ export default function ActiveLogNav() {
             </NavLink>
           );
         })}
+        {isOcel && (
+          <p
+            className={clsx(
+              'px-2.5 pb-1 text-[10px] leading-snug text-fg-faint',
+              sidebarOpen ? 'block' : 'hidden max-lg:block',
+            )}
+          >
+            Process map, variants and the other analyses run on one object type: use Analyze by
+            object type on the OCEL page.
+          </p>
+        )}
         <button
           onClick={() => {
             if (!sidebarOpen) setSidebarOpen(true);

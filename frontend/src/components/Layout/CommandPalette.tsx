@@ -152,16 +152,31 @@ export default function CommandPalette() {
   // A remembered log that no longer loads (deleted, access revoked) is not a
   // usable target; the palette asks for a log instead of routing to a 404.
   const fallbackBroken = !routeLogId && !pickedLogId && candidateError;
-  const targetLogId = fallbackBroken ? null : candidateLogId;
+  // The analyses here need a standard log: on an OCEL log they all fail
+  // with a 400. The OCPM route is OCEL by definition; elsewhere the loaded
+  // log says so.
+  const routeSegment = location.pathname.split('/').filter(Boolean)[0];
+  const candidateIsOcel =
+    candidateLog?.log_type === 'ocel' ||
+    (!!routeLogId && candidateLogId === routeLogId && routeSegment === 'ocpm');
+  const targetLogId = fallbackBroken || candidateIsOcel ? null : candidateLogId;
   const targetLog = candidateLog && candidateLog.id === targetLogId ? candidateLog : null;
   const hints = useMemo(() => (targetLog ? getAnalysisHints(targetLog) : null), [targetLog]);
+
+  // Forget a remembered OCEL log (stored before this check existed, or
+  // opened on a standard-log route).
+  useEffect(() => {
+    if (candidateLog?.log_type === 'ocel' && candidateLog.id === lastEventLogId) setLastEventLogId(null);
+  }, [candidateLog, lastEventLogId, setLastEventLogId]);
 
   // Remember the active log so analyses have a target after the user moves to
   // a page without one (Overview, Projects), and tick the onboarding steps.
   useEffect(() => {
     if (!routeLogId) return;
-    setLastEventLogId(routeLogId);
     const seg = location.pathname.split('/').filter(Boolean)[0];
+    // An OCEL log is never a target for these analyses, so don't remember it.
+    if (seg === 'ocpm') return;
+    setLastEventLogId(routeLogId);
     if (seg === 'process') markOnboardingStep('map');
     else markOnboardingStep('analysis');
   }, [routeLogId, location.pathname, setLastEventLogId]);
@@ -774,6 +789,10 @@ export default function CommandPalette() {
                   Analyses open in{' '}
                   <span className="font-semibold text-fg-muted">{targetLog?.name ?? 'the selected log'}</span>
                   {!routeLogId && !pickedLogId && ' (last opened)'}
+                </span>
+              ) : candidateIsOcel ? (
+                <span className="truncate">
+                  {candidateLog?.name ?? 'This log'} is an OCEL log. Analyses ask you to pick a standard log.
                 </span>
               ) : (
                 <span className="truncate">No log open. Analyses ask you to pick one.</span>

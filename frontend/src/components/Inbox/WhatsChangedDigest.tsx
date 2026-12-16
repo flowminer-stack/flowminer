@@ -50,7 +50,8 @@ export default function WhatsChangedDigest() {
           let primaryName: string;
           try {
             const logs = await eventLogsApi.list(project.id);
-            const primary = logs.find((l) => l.status === 'ready');
+            // Statistics exist for standard logs only; an OCEL log answers 400.
+            const primary = logs.find((l) => l.status === 'ready' && l.log_type !== 'ocel');
             if (!primary) return [];
             primaryId = primary.id;
             primaryName = primary.name;
