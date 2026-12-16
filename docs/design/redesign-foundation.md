@@ -109,8 +109,12 @@ sit inside it: `/process`, `/variants`, `/bottlenecks`, `/rework`,
 3. Actions, ending in the primary "Ask about this log" (`data-tour="ask-ai"`).
 4. The log tabs: Map, Variants, Performance, Conformance, Cases, and All
    analyses on the right.
-5. Sub-view pills on Performance (Bottlenecks, Rework, Root cause) and Cases
-   (All cases, At risk).
+5. Sub-view pills on Performance (Bottlenecks, Rework, Root cause, Timing,
+   Automation candidates) and Cases (All cases, At risk, Outliers, Tagged).
+   Timing and Automation candidates are `/bottlenecks/:id?view=timing` and
+   `?view=automation`. Outliers and Tagged open the hub analyses
+   `density-clusters` and `case-tags`, and `logTabFor` lights up Cases for
+   them.
 6. The page.
 
 Tabs map to routes like this. Map is `/process/:id?tab=map`, Variants is
@@ -259,5 +263,3 @@ box and `inline` sits inside a card.
   page is redesigned.
 - The artboards' "Export" and "Share" buttons in the log header are left to
   each page, through `useLogHeaderActions`. Share has no backend yet.
-- "Outliers" and "Tagged" case views have no routes, so the Cases pills show
-  only All cases and At risk.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
+import { Link } from 'react-router-dom';
 import { competitive } from '@/api/client';
 import type { WhatIfBottleneckResponse } from '@/api/client';
 import { formatDuration } from '@/utils/format';
@@ -9,9 +10,18 @@ const fmt = (s: number | null | undefined) => (s == null || Number.isNaN(s) ? 'â
 /**
  * "What if it were faster?" for one activity: a speed-up slider and what it
  * would do to the average case, from the what-if endpoint (the same numbers
- * as the full what-if view).
+ * as the full what-if view). `simulateHref` adds a link to the full
+ * simulation under the estimate.
  */
-export default function WhatIfBox({ eventLogId, activity }: { eventLogId: string; activity: string }) {
+export default function WhatIfBox({
+  eventLogId,
+  activity,
+  simulateHref,
+}: {
+  eventLogId: string;
+  activity: string;
+  simulateHref?: string;
+}) {
   const [pct, setPct] = useState(20);
   const [data, setData] = useState<WhatIfBottleneckResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -82,6 +92,14 @@ export default function WhatIfBox({ eventLogId, activity }: { eventLogId: string
                     : fmt(data.total_saving_seconds)
                 } saved across the whole log, over ${data.cases_affected.toLocaleString()} of ${data.cases_total.toLocaleString()} cases.`
               : 'Working it outâ€¦'}
+            {simulateHref && (
+              <>
+                {' '}
+                <Link to={simulateHref} className="font-medium text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg">
+                  Simulate a fix
+                </Link>
+              </>
+            )}
           </span>
         </div>
       )}
