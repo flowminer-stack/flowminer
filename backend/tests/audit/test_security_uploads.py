@@ -167,7 +167,6 @@ async def test_x021_excel_export_formula_injection():
 # ─── X-022: SQL sandbox has no time limit and blocks the event loop ──────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-022: SQL sandbox queries run on the event loop with no time limit")
 async def test_x022_sql_sandbox_blocks_event_loop():
     world = await get_world()
     ticks = 0

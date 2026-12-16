@@ -283,7 +283,12 @@ export default function BenchmarkPage() {
                   <th className="px-3 py-2 text-right">Variants</th>
                   <th className="px-3 py-2 text-right">Avg duration (h)</th>
                   <th className="px-3 py-2 text-right">Top variant share</th>
-                  <th className="px-3 py-2 text-right">Duration percentile</th>
+                  <th
+                    className="px-3 py-2 text-right"
+                    title="Share of the other selected processes with a shorter average case duration. 100 is the slowest, 0 the fastest."
+                  >
+                    Slower than (% of others)
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -303,7 +308,7 @@ export default function BenchmarkPage() {
                         {Math.round(p.kpis.top_variant_share * 100)}%
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">
-                        {Math.round((p.kpis.duration_percentile || 0) * 100)}
+                        {p.kpis.duration_percentile != null ? Math.round(p.kpis.duration_percentile * 100) : '—'}
                       </td>
                     </tr>
                   ))}

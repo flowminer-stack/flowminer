@@ -233,7 +233,6 @@ async def test_calendar_heatmap_weekday_and_hour_utc(audit):
     assert body["off_hours_events"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="A-512: calendar heatmap buckets by UTC, not the log's local time")
 async def test_calendar_heatmap_uses_local_time(audit):
     rows = []
     for i in range(10):
@@ -282,14 +281,12 @@ async def test_text_to_widget_kpi_values(audit):
     assert dict(zip(res["x"], res["y"])) == counts.to_dict()
 
 
-@pytest.mark.xfail(strict=True, reason="A-513: text-to-widget variants chart reads a missing key, every bar is 0")
 async def test_text_to_widget_variants_counts(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/analytics/text-to-widget", {"event_log_id": lid, "question": "top variants"})
     assert sorted(body["y"], reverse=True) == sorted(ref.variants(running_example_df()).values(), reverse=True)
 
 
-@pytest.mark.xfail(strict=True, reason="A-513: text-to-widget rework chart reads missing keys, comes back empty")
 async def test_text_to_widget_rework_counts(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/analytics/text-to-widget", {"event_log_id": lid, "question": "show rework"})

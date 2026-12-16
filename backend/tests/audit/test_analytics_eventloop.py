@@ -91,7 +91,6 @@ INLINE_ENDPOINTS = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method,path,body", INLINE_ENDPOINTS, ids=[p for _m, p, _b in INLINE_ENDPOINTS])
-@pytest.mark.xfail(strict=True, reason="A-001: competitive/analytics handlers run pandas on the event loop")
 async def test_inline_handlers_block_the_event_loop(audit, wide_log_id, method, path, body):
     await _warm_df(audit, wide_log_id)
     if body is not None:

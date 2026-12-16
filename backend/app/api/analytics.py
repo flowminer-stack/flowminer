@@ -6,20 +6,36 @@ Analytics endpoints covering the high-value competitor gaps:
 - SQL sandbox
 - Calendar heatmap
 - Text-to-Widget natural-language query parser
+
+Handlers run their pandas work in the thread pool, so one slow request
+doesn't stall the event loop (A-001), and cache results in the mining
+result cache (A-018). Event logs load through the same helper as the
+mining router, which applies the project's privacy config.
 """
 
 import logging
 import os
 import re
+import threading
+from typing import Any, Callable
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import _user_can_access_project, get_current_active_user
+from app.api._mining_deps import (
+    _assert_event_log_access,
+    _get_cached,
+    _load_event_log_and_df,
+    _run_in_thread,
+    _set_cached,
+)
 from app.database import get_db
 from app.models import EventLog, Project, User
 from app.services.ai.agent_mining import analyze_agents
@@ -36,54 +52,37 @@ async def _load_df(
     db: AsyncSession,
     user: User,
 ) -> tuple[EventLog, pd.DataFrame]:
-    result = await db.execute(select(EventLog).where(EventLog.id == event_log_id))
-    event_log = result.scalar_one_or_none()
-    if not event_log or not event_log.file_path or not os.path.exists(event_log.file_path):
-        raise HTTPException(status_code=404, detail="Event log not found")
+    """Access check, then the log's frame with the project's privacy config
+    applied. The parse runs in the thread pool."""
+    await _assert_event_log_access(event_log_id, db, user)
+    return await _load_event_log_and_df(event_log_id, db, user)
 
-    # Row-level authorization — don't let a caller analyze someone else's log
-    proj_result = await db.execute(select(Project).where(Project.id == event_log.project_id))
-    project = proj_result.scalar_one_or_none()
-    if project is None or not _user_can_access_project(user, project):
-        raise HTTPException(status_code=404, detail="Event log not found")
 
-    if not event_log.case_id_column:
-        raise HTTPException(status_code=400, detail="Column mapping not set")
-    df = mining_engine.load_event_log(
-        file_path=event_log.file_path,
-        case_id_col=event_log.case_id_column,
-        activity_col=event_log.activity_column,
-        timestamp_col=event_log.timestamp_column,
-        resource_col=event_log.resource_column,
-        cost_col=event_log.cost_column,
-    )
+async def _cached_compute(
+    event_log_id: UUID,
+    kind: str,
+    params: dict | None,
+    db: AsyncSession,
+    user: User,
+    compute: Callable[..., Any],
+    *args: Any,
+) -> Any:
+    """Serve an analysis from the result cache, or compute it off the event loop.
 
-    # Enforce per-project privacy config — same logic as mining.py path.
-    try:
-        from app.models import PrivacyConfig, UserRole
-        from app.services.anonymizer import anonymize_df
-
-        if user is not None and user.role != UserRole.admin:
-            pc_result = await db.execute(
-                select(PrivacyConfig).where(PrivacyConfig.project_id == event_log.project_id)
-            )
-            pc = pc_result.scalar_one_or_none()
-            if pc is not None:
-                role_sees_raw = (
-                    (user.role == UserRole.analyst and pc.analyst_sees_raw)
-                    or (user.role == UserRole.viewer and pc.viewer_sees_raw)
-                )
-                if not role_sees_raw or pc.anonymize_resources or pc.anonymize_case_ids or pc.masked_columns:
-                    df = anonymize_df(
-                        df,
-                        anonymize_resources=pc.anonymize_resources or not role_sees_raw,
-                        anonymize_case_ids=pc.anonymize_case_ids or not role_sees_raw,
-                        masked_columns=pc.masked_columns or [],
-                    )
-    except Exception as e:
-        logger.warning("Privacy enforcement failed on analytics path: %s", e)
-
-    return event_log, df
+    Same cache and key as the mining router (log, kind, parameters, role);
+    every entry for a log is dropped when its file or column mapping changes.
+    ``compute(event_log, df, *args)`` runs in the thread pool and must return
+    JSON-serialisable data. Don't mutate the result: on a hit it is the
+    cached object.
+    """
+    await _assert_event_log_access(event_log_id, db, user)
+    cached = _get_cached(event_log_id, kind, params)
+    if cached is not None:
+        return cached
+    event_log, df = await _load_event_log_and_df(event_log_id, db, user)
+    result = await _run_in_thread(compute, event_log, df, *args)
+    _set_cached(event_log_id, kind, result, params)
+    return result
 
 
 # ─── Sustainability / ESG ────────────────────────────────────────────────────
@@ -102,8 +101,13 @@ async def sustainability(
     current_user: User = Depends(get_current_active_user),
 ):
     """Return ESG metrics (CO2, energy, water, cost) per activity and over time."""
-    _el, df = await _load_df(body.event_log_id, db, current_user)
-    return compute_sustainability(df, factors=body.factors, activity_overrides=body.activity_overrides)
+    params = {"factors": body.factors, "activity_overrides": body.activity_overrides}
+    return await _cached_compute(
+        body.event_log_id, "analytics_sustainability", params, db, current_user,
+        lambda _el, df: compute_sustainability(
+            df, factors=body.factors, activity_overrides=body.activity_overrides,
+        ),
+    )
 
 
 # ─── Agent mining ────────────────────────────────────────────────────────────
@@ -116,8 +120,10 @@ async def agent_mining(
     current_user: User = Depends(get_current_active_user),
 ):
     """Classify resources as bot/human and analyze handoff patterns."""
-    _el, df = await _load_df(event_log_id, db, current_user)
-    return analyze_agents(df)
+    return await _cached_compute(
+        event_log_id, "analytics_agent_mining", None, db, current_user,
+        lambda _el, df: analyze_agents(df),
+    )
 
 
 # ─── Federated / cross-process benchmarking ──────────────────────────────────
@@ -131,33 +137,45 @@ def _process_kpis(df: pd.DataFrame) -> dict:
     """Aggregate KPIs for a single process — the output is safe to share federation-wide."""
     if df.empty:
         return {}
-    case_durations = df.groupby(CASE_COL)[TIMESTAMP_COL].apply(
-        lambda x: (x.max() - x.min()).total_seconds()
-    )
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    variant_series = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].apply(lambda x: "→".join(x))
-    top_variant_share = float(variant_series.value_counts(normalize=True).iloc[0]) if len(variant_series) > 0 else 0
+    case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+    case_durations = (case_times["max"] - case_times["min"]).dt.total_seconds()
+
+    # Variants: each case's activity sequence in timestamp order, ties in
+    # the loader's order, the same as /mining/variants.
+    ordered = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    case_codes, _ = pd.factorize(ordered[CASE_COL])
+    act_codes, _ = pd.factorize(ordered[ACTIVITY_COL])
+    starts = np.flatnonzero(np.r_[True, case_codes[1:] != case_codes[:-1]])
+    pieces = np.split(act_codes, starts[1:])
+    variant_counts = pd.Series([p.tobytes() for p in pieces]).value_counts()
+    n_cases = len(pieces)
+
     return {
         "cases": int(df[CASE_COL].nunique()),
         "events": int(len(df)),
         "activities": int(df[ACTIVITY_COL].nunique()),
         "resources": int(df[RESOURCE_COL].nunique()) if RESOURCE_COL in df.columns else 0,
-        "variants": int(variant_series.nunique()),
+        "variants": int(len(variant_counts)),
         "avg_case_duration_sec": float(case_durations.mean()) if len(case_durations) > 0 else 0,
         "median_case_duration_sec": float(case_durations.median()) if len(case_durations) > 0 else 0,
         "p95_case_duration_sec": float(case_durations.quantile(0.95)) if len(case_durations) > 0 else 0,
-        "top_variant_share": round(top_variant_share, 3),
+        "top_variant_share": round(float(variant_counts.iloc[0]) / n_cases, 3) if n_cases else 0,
         "date_start": str(df[TIMESTAMP_COL].min()),
         "date_end": str(df[TIMESTAMP_COL].max()),
     }
 
 
-def _percentile_rank(values: list[float], value: float) -> float:
-    """Zero-indexed percentile rank of value within values (higher = 'better'-relative)."""
-    if not values:
-        return 0.5
+def _percentile_rank(values: list[float], value: float) -> float | None:
+    """Share of the other processes with a lower value, 0..1 (A-516).
+
+    With n processes the slowest is 1.0 and the fastest 0.0. Ties count
+    half. None when there is no other process to compare with.
+    """
+    if len(values) < 2:
+        return None
     below = sum(1 for v in values if v < value)
-    return round(below / len(values), 3)
+    ties = sum(1 for v in values if v == value) - 1
+    return round((below + 0.5 * ties) / (len(values) - 1), 3)
 
 
 @router.post("/benchmark")
@@ -170,6 +188,10 @@ async def benchmark(
     Compute aggregate KPIs for each selected event log and a benchmark summary
     (avg / min / max) across all selected processes. Raw event data never leaves
     each process's KPI block — this is the federated-analysis guarantee.
+
+    ``duration_percentile`` is the share of the other selected processes with a
+    shorter average case duration: 1.0 is the slowest, 0.0 the fastest, null
+    with a single process.
     """
     if not body.event_log_ids:
         raise HTTPException(status_code=400, detail="At least one event_log_id required")
@@ -177,13 +199,13 @@ async def benchmark(
     per_process = []
     for elid in body.event_log_ids:
         try:
-            # Row-level authorization: pass current_user through so
-            # _load_df's access check runs. Without it, a caller who
-            # guesses an event_log_id they can't see in the UI would
-            # still get KPIs for it.
-            el, df = await _load_df(elid, db, current_user)
-            kpis = _process_kpis(df)
-            per_process.append({"event_log_id": str(elid), "name": el.name, "kpis": kpis})
+            # Row-level authorization runs inside _cached_compute, so a caller
+            # who guesses an event_log_id they can't see gets no KPIs for it.
+            kpis = await _cached_compute(
+                elid, "analytics_benchmark_kpis", None, db, current_user,
+                lambda el, df: {"name": el.name, "kpis": _process_kpis(df)},
+            )
+            per_process.append({"event_log_id": str(elid), "name": kpis["name"], "kpis": dict(kpis["kpis"])})
         except HTTPException:
             # 403/404 from the access check — don't leak whether the
             # id exists; report a generic failure.
@@ -208,10 +230,12 @@ async def benchmark(
             "avg": float(sum(values) / len(values)),
         }
 
-    # Annotate each process with its percentile rank for "avg_case_duration_sec"
+    # Rank each process on average case duration among the selected ones.
+    all_values = [p["kpis"].get("avg_case_duration_sec", 0) for p in successful]
     for p in successful:
-        all_values = [pp["kpis"]["avg_case_duration_sec"] for pp in successful]
-        p["kpis"]["duration_percentile"] = _percentile_rank(all_values, p["kpis"]["avg_case_duration_sec"])
+        p["kpis"]["duration_percentile"] = _percentile_rank(
+            all_values, p["kpis"].get("avg_case_duration_sec", 0),
+        )
 
     return {
         "processes": per_process,
@@ -314,16 +338,20 @@ async def _load_staging_dataframe(
         raise HTTPException(status_code=404, detail="Staging table not found")
 
     ext = os.path.splitext(resolved)[1].lower()
+    if ext not in (".csv", ".parquet", ".xlsx", ".xls"):
+        raise HTTPException(status_code=400, detail=f"Unsupported staging file type: {ext}")
+    return await _run_in_thread(_read_staging_file, resolved, ext)
+
+
+def _read_staging_file(path: str, ext: str) -> pd.DataFrame:
     if ext == ".csv":
         try:
-            return pd.read_csv(resolved, encoding="utf-8")
+            return pd.read_csv(path, encoding="utf-8")
         except UnicodeDecodeError:
-            return pd.read_csv(resolved, encoding="latin-1")
+            return pd.read_csv(path, encoding="latin-1")
     if ext == ".parquet":
-        return pd.read_parquet(resolved)
-    if ext in (".xlsx", ".xls"):
-        return pd.read_excel(resolved)
-    raise HTTPException(status_code=400, detail=f"Unsupported staging file type: {ext}")
+        return pd.read_parquet(path)
+    return pd.read_excel(path)
 
 
 _ALLOWED_SQL_PREFIX = re.compile(r"^\s*select\b", re.IGNORECASE)
@@ -422,14 +450,35 @@ async def sql_sandbox(
     # refuse the query rather than silently continuing with it enabled,
     # because the denylist alone is known to be incomplete.
     wrapped_query = f"SELECT * FROM ({q_stripped}) LIMIT {limit}"
+    return await _run_in_thread(_run_sql, df, extra_tables, wrapped_query, limit)
+
+
+# Per-query limits (X-022). The query runs in the thread pool, so the event
+# loop keeps serving other requests, but a runaway cross join would still
+# hold a thread, cores and memory. DuckDB stops it at these limits.
+_SQL_TIMEOUT_S = 30.0
+_SQL_MEMORY_LIMIT = "1GB"
+_SQL_THREADS = 2
+
+
+def _run_sql(
+    df: pd.DataFrame, extra_tables: dict[str, pd.DataFrame], wrapped_query: str, limit: int,
+) -> dict:
+    """Run the vetted query in a fresh in-memory database (thread pool)."""
     try:
         import duckdb  # type: ignore
         con = duckdb.connect(database=":memory:", read_only=False)
+        timer = threading.Timer(_SQL_TIMEOUT_S, con.interrupt)
         try:
             try:
+                # Times and hour()/day() follow UTC, whatever the host's TZ (A-514).
+                con.execute("SET TimeZone = 'UTC'")
+                con.execute(f"SET memory_limit = '{_SQL_MEMORY_LIMIT}'")
+                con.execute(f"SET threads = {_SQL_THREADS}")
                 con.execute("SET enable_external_access = false")
+                # Nothing in the query can change the settings above.
+                con.execute("SET lock_configuration = true")
             except Exception as setting_err:
-                con.close()
                 raise HTTPException(
                     status_code=503,
                     detail=(
@@ -442,8 +491,16 @@ async def sql_sandbox(
             con.register("log", df)
             for name, extra_df in extra_tables.items():
                 con.register(name, extra_df)
-            result_df = con.execute(wrapped_query).fetchdf()
+            timer.start()
+            try:
+                result_df = con.execute(wrapped_query).fetchdf()
+            except duckdb.InterruptException:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Query stopped after {_SQL_TIMEOUT_S:.0f} s. Narrow it with WHERE or LIMIT.",
+                )
         finally:
+            timer.cancel()
             try:
                 con.close()
             except Exception:
@@ -477,30 +534,137 @@ async def sql_sandbox(
 
 
 # ─── Calendar heatmap ────────────────────────────────────────────────────────
+#
+# The loader turns every timestamp into UTC, so an office working 09:00-17:30
+# at +02:00 showed up at 07 and 15 (A-512). By default the heatmap uses the
+# wall-clock time each event was recorded at: the source file's own offsets,
+# read again from the file. Naive times count as written. A caller can ask for
+# UTC or for an IANA time zone instead, and the response says which it used.
+
+_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+# An offset only counts when it follows a clock time, so "2024-06-03" isn't
+# read as "-03".
+_OFFSET_RE = r"\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*(Z|z|[+-]\d{2}:?\d{2})\s*$"
+_XES_TS_RE = re.compile(
+    r'<date\s+(?:key="time:timestamp"\s+value="([^"]+)"|value="([^"]+)"\s+key="time:timestamp")'
+)
 
 
-@router.get("/calendar-heatmap/{event_log_id}")
-async def calendar_heatmap(
-    event_log_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    """Return event counts bucketed by day-of-week x hour-of-day."""
-    _el, df = await _load_df(event_log_id, db, current_user)
+def _offset_minutes(raw: pd.Series) -> np.ndarray:
+    """UTC offset in minutes written at the end of each timestamp string, 0 if none."""
+    found = raw.astype(str).str.extract(_OFFSET_RE, expand=False)
+    out = np.zeros(len(raw), dtype=np.int64)
+    has = found.notna().to_numpy() & (found.str.upper() != "Z").to_numpy()
+    if has.any():
+        digits = found[has].str.replace(":", "", regex=False)
+        sign = np.where(digits.str[0] == "-", -1, 1)
+        out[has] = sign * (digits.str[1:3].astype(int) * 60 + digits.str[3:5].astype(int)).to_numpy()
+    return out
+
+
+def _local_from_strings(raw: pd.Series) -> tuple[pd.Series, set[int]]:
+    """Wall-clock times as written, and the set of offsets seen (minutes)."""
+    utc = pd.to_datetime(raw, utc=True)  # the call ingestion uses
+    offsets = _offset_minutes(raw)
+    local = utc.dt.tz_localize(None) + pd.to_timedelta(offsets, unit="m")
+    return local, set(np.unique(offsets[utc.notna().to_numpy()]).tolist())
+
+
+def _source_local_times(event_log: EventLog, n_events: int) -> tuple[pd.Series, set[int]] | None:
+    """Each event's wall-clock time as recorded in the source file.
+
+    Returns None when the file's format or contents don't allow it (the
+    caller then falls back to UTC and says so). The row count must match
+    the loaded log, as a check that the same events were read.
+    """
+    path = event_log.file_path
+    name = (path or "").lower()
+    case_col, ts_col = event_log.case_id_column, event_log.timestamp_column
+    try:
+        if name.endswith(".csv") or name.endswith(".csv.gz"):
+            raw = None
+            for encoding in ("utf-8", "latin-1", "cp1252"):
+                try:
+                    raw = pd.read_csv(path, usecols=[case_col, ts_col], encoding=encoding,
+                                      converters={case_col: str, ts_col: str})
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if raw is None:
+                return None
+        elif name.endswith(".parquet"):
+            raw = pd.read_parquet(path, columns=[case_col, ts_col])
+        elif name.endswith(".xlsx") or name.endswith(".xls"):
+            raw = pd.read_excel(path, usecols=[case_col, ts_col], converters={case_col: str})
+        elif name.endswith(".xes"):
+            stamps: list[str] = []
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    for m in _XES_TS_RE.finditer(line):
+                        stamps.append(m.group(1) or m.group(2))
+            if len(stamps) != n_events:
+                return None
+            return _local_from_strings(pd.Series(stamps))
+        else:
+            return None
+    except Exception as e:  # noqa: BLE001 - fall back to UTC
+        logger.info("calendar heatmap: could not re-read offsets from %s: %s", path, e)
+        return None
+
+    # Same rows as ingestion: drop events without a case id.
+    case = raw[case_col]
+    raw = raw[case.notna() & (case.astype(str).str.strip() != "")]
+    if len(raw) != n_events:
+        return None
+    ts = raw[ts_col]
+    if pd.api.types.is_datetime64_any_dtype(ts):
+        if ts.dt.tz is None:
+            return ts.reset_index(drop=True), {0}
+        offsets = ts.map(lambda t: t.utcoffset().total_seconds() // 60 if pd.notna(t) else 0)
+        return ts.dt.tz_localize(None).reset_index(drop=True), set(int(o) for o in offsets.unique())
+    return _local_from_strings(ts.reset_index(drop=True))
+
+
+def _format_offset(minutes: int) -> str:
+    sign = "+" if minutes >= 0 else "-"
+    m = abs(int(minutes))
+    return f"UTC{sign}{m // 60:02d}:{m % 60:02d}"
+
+
+def _calendar_heatmap(event_log: EventLog, df: pd.DataFrame, tz: str) -> dict:
     if df.empty:
-        return {"matrix": [], "days": [], "hours": list(range(24))}
+        return {"matrix": [], "days": [], "hours": list(range(24)), "time_basis": "utc",
+                "time_zone_label": "UTC", "time_zone_note": None}
 
-    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    # dayofweek: 0 = Monday
-    df2 = df.copy()
-    df2["dow"] = df2[TIMESTAMP_COL].dt.dayofweek
-    df2["hour"] = df2[TIMESTAMP_COL].dt.hour
+    note = None
+    if tz.lower() == "utc":
+        local, basis, label = df[TIMESTAMP_COL], "utc", "UTC"
+    elif tz.lower() == "source":
+        found = _source_local_times(event_log, len(df))
+        if found is None:
+            local, basis, label = df[TIMESTAMP_COL], "utc", "UTC"
+            note = ("The file's original time offsets could not be read, so hours are in UTC. "
+                    "Pick a time zone to see local hours.")
+        else:
+            local, offsets = found
+            basis = "source"
+            if offsets == {0}:
+                label = "as recorded in the file"
+            elif len(offsets) == 1:
+                label = f"as recorded ({_format_offset(next(iter(offsets)))})"
+            else:
+                label = "as recorded (" + ", ".join(_format_offset(o) for o in sorted(offsets)) + ")"
+    else:
+        local, basis, label = df[TIMESTAMP_COL].dt.tz_convert(tz), "time_zone", tz
 
-    grouped = df2.groupby(["dow", "hour"]).size().to_dict()
+    dow = local.dt.dayofweek
+    hour = local.dt.hour
+    grouped = pd.DataFrame({"dow": dow.to_numpy(), "hour": hour.to_numpy()}).dropna()
+    grouped = grouped.astype(int).groupby(["dow", "hour"]).size().to_dict()
+    total = int(len(df))
     matrix = []
-    total = int(len(df2))
     for d in range(7):
-        row = {"day": days[d], "values": []}
+        row = {"day": _DAYS[d], "values": []}
         for h in range(24):
             count = int(grouped.get((d, h), 0))
             row["values"].append({"hour": h, "count": count, "share": round(count / total, 4) if total else 0})
@@ -512,14 +676,48 @@ async def calendar_heatmap(
 
     return {
         "matrix": matrix,
-        "days": days,
+        "days": _DAYS,
         "hours": list(range(24)),
         "total_events": total,
-        "peak_day": days[peak_dow],
-        "peak_hour": peak_hour,
+        "peak_day": _DAYS[peak_dow],
+        "peak_hour": int(peak_hour),
         "off_hours_events": off_hours_events,
         "off_hours_share": round(off_hours_events / total, 3) if total else 0,
+        "time_basis": basis,
+        "time_zone_label": label,
+        "time_zone_note": note,
     }
+
+
+def _check_tz(tz: str) -> str:
+    if tz.lower() in ("source", "utc"):
+        return tz.lower()
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(status_code=400, detail=f"Unknown time zone '{tz}'")
+    return tz
+
+
+@router.get("/calendar-heatmap/{event_log_id}")
+async def calendar_heatmap(
+    event_log_id: UUID,
+    tz: str = Query(
+        "source",
+        description="'source' (default): the wall-clock time each event was recorded at, "
+        "from the file's own offsets. 'UTC', or an IANA zone such as 'Europe/Berlin'.",
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Return event counts bucketed by day-of-week x hour-of-day.
+
+    ``time_zone_label`` says which clock the hours follow.
+    """
+    tz = _check_tz(tz)
+    return await _cached_compute(
+        event_log_id, "analytics_calendar", {"tz": tz}, db, current_user, _calendar_heatmap, tz,
+    )
 
 
 # ─── Text-to-Widget (NL query parser) ────────────────────────────────────────
@@ -546,34 +744,9 @@ _NL_PATTERNS = [
 ]
 
 
-@router.post("/text-to-widget")
-async def text_to_widget(
-    body: TextToWidgetRequest,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    """
-    Parse a natural language question into a widget configuration.
-
-    This is a lightweight keyword router — not an LLM call. It picks the best
-    endpoint and chart type to answer the question, and executes it.
-    """
-    _el, df = await _load_df(body.event_log_id, db, current_user)
-    q = body.question.lower()
-
-    chosen = None
-    for pattern, kind in _NL_PATTERNS:
-        if re.search(pattern, q):
-            chosen = kind
-            break
-
-    if chosen is None:
-        # Default to case duration distribution
-        chosen = "case_duration"
-
-    # Build a widget config and compute its data
-    widget: dict = {"question": body.question, "kind": chosen}
-
+def _widget_data(event_log: EventLog, df: pd.DataFrame, chosen: str) -> dict:
+    """The chart data for one widget kind (thread pool)."""
+    widget: dict = {}
     if chosen == "bottleneck":
         data = mining_engine.run_bottleneck_analysis(df)
         top = data.get("bottlenecks", [])[:10]
@@ -585,23 +758,28 @@ async def text_to_widget(
             "y_label": "avg duration (s)",
         })
     elif chosen == "rework":
+        # get_rework returns {"activities": [{activity, cases_with_rework, ...}]} (A-513).
         data = mining_engine.get_rework(df)
-        items = data.get("rework_activities", [])[:10]
+        items = sorted(
+            (a for a in data.get("activities", []) if a.get("cases_with_rework", 0) > 0),
+            key=lambda a: -a.get("cases_with_rework", 0),
+        )[:10]
         widget.update({
             "title": "Activities with most rework",
             "chart_type": "bar",
             "x": [a.get("activity") for a in items],
-            "y": [a.get("rework_count", 0) for a in items],
-            "y_label": "rework count",
+            "y": [a.get("cases_with_rework", 0) for a in items],
+            "y_label": "cases with rework",
         })
     elif chosen == "variants":
+        # Variants carry their case count as "frequency" (A-513).
         data = mining_engine.run_variant_analysis(df)
         vs = data.get("variants", [])[:10]
         widget.update({
             "title": "Top process variants",
             "chart_type": "bar",
             "x": [f"#{i+1}" for i in range(len(vs))],
-            "y": [v.get("case_count", 0) for v in vs],
+            "y": [int(v.get("frequency", 0)) for v in vs],
             "y_label": "cases",
         })
     elif chosen == "conformance":
@@ -619,9 +797,8 @@ async def text_to_widget(
             "value": int(df[CASE_COL].nunique()),
         })
     elif chosen == "case_duration":
-        durations = df.groupby(CASE_COL)[TIMESTAMP_COL].apply(
-            lambda x: (x.max() - x.min()).total_seconds()
-        )
+        case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+        durations = (case_times["max"] - case_times["min"]).dt.total_seconds()
         widget.update({
             "title": "Case duration distribution (seconds)",
             "chart_type": "histogram",
@@ -636,7 +813,7 @@ async def text_to_widget(
                 "title": "Busiest resources",
                 "chart_type": "bar",
                 "x": top.index.astype(str).tolist(),
-                "y": top.values.tolist(),
+                "y": [int(v) for v in top.values],
                 "y_label": "events",
             })
         else:
@@ -647,15 +824,14 @@ async def text_to_widget(
             "title": "Most frequent activities",
             "chart_type": "bar",
             "x": top.index.astype(str).tolist(),
-            "y": top.values.tolist(),
+            "y": [int(v) for v in top.values],
             "y_label": "events",
         })
     elif chosen == "calendar":
-        cal = await calendar_heatmap(body.event_log_id, db, current_user=current_user)  # type: ignore
         widget.update({
             "title": "Activity by day and hour",
             "chart_type": "heatmap",
-            "data": cal,
+            "data": _calendar_heatmap(event_log, df, "source"),
         })
     elif chosen == "agent_mining":
         data = analyze_agents(df)
@@ -675,15 +851,39 @@ async def text_to_widget(
             "y_label": "CO2 (g)",
         })
     elif chosen == "trend":
-        df2 = df.copy()
-        df2["month"] = df2[TIMESTAMP_COL].dt.to_period("M").astype(str)
-        monthly = df2.groupby("month")[CASE_COL].nunique()
+        ts = df[TIMESTAMP_COL]
+        months = (ts.dt.tz_convert(None) if ts.dt.tz is not None else ts).dt.to_period("M").astype(str)
+        monthly = df[CASE_COL].groupby(months).nunique()
         widget.update({
             "title": "Cases per month",
             "chart_type": "line",
             "x": monthly.index.tolist(),
-            "y": monthly.values.tolist(),
+            "y": [int(v) for v in monthly.values],
             "y_label": "cases",
         })
-
     return widget
+
+
+@router.post("/text-to-widget")
+async def text_to_widget(
+    body: TextToWidgetRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Parse a natural language question into a widget configuration.
+
+    This is a lightweight keyword router — not an LLM call. It picks the best
+    endpoint and chart type to answer the question, and executes it.
+    """
+    q = body.question.lower()
+    chosen = next((kind for pattern, kind in _NL_PATTERNS if re.search(pattern, q)), None)
+    if chosen is None:
+        # Default to case duration distribution
+        chosen = "case_duration"
+
+    data = await _cached_compute(
+        body.event_log_id, "analytics_text_to_widget", {"kind": chosen}, db, current_user,
+        _widget_data, chosen,
+    )
+    return {"question": body.question, "kind": chosen, **data}
