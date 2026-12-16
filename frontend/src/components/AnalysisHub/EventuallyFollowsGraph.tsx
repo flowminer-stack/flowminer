@@ -4,7 +4,9 @@ import type { EFGResponse } from '@/types';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { SegmentedControl } from '@/components/ui';
+import { shortLabels } from '@/components/MapViz/shortLabels';
 import { RequestProgress } from './analysisKit';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { HeatLegend, VizCard, fmtInt, heatFill, heatText, vizColor } from '@/components/viz/vizKit';
 
 // Eventually-follows (FollowsMatrix.dc.html): how often one step happens
@@ -16,10 +18,6 @@ interface Props {
 
 const short = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
-
-function abbrev(name: string): string {
-  return name.length > 9 ? `${name.slice(0, 8)}.` : name;
-}
 
 export default function EventuallyFollowsGraph({ eventLogId }: Props) {
   const { data, loading, error, retry, elapsedSec } = useAnalysisData<EFGResponse>(
@@ -89,7 +87,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
           bestV = get(a, b);
           best = [a, b];
         }
-    return { order, get, out, max, notes, best };
+    return { order, get, out, max, notes, best, labels: shortLabels(order) };
   }, [data]);
 
   if (loading) return <RequestProgress label="Counting which steps come later in each case" elapsedSec={elapsedSec} />;
@@ -103,7 +101,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-3">
+      <AnalysisHeaderActions>
         <SegmentedControl
           label="Show"
           variant="muted"
@@ -115,7 +113,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
           ]}
         />
         <HeatLegend low="Rare" high="Common" width={110} />
-      </div>
+      </AnalysisHeaderActions>
 
       <VizCard label="Eventually-follows matrix" className="py-3 pl-3 pr-2">
         <div className="max-h-[640px] overflow-auto">
@@ -135,7 +133,9 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
                     title={c}
                     className="sticky top-0 z-10 whitespace-nowrap bg-surface-2 pb-1.5 text-center font-medium text-fg-secondary"
                   >
-                    {abbrev(c)}
+                    <abbr title={c} className="no-underline">
+                      {model.labels.get(c) ?? c}
+                    </abbr>
                   </th>
                 ))}
               </tr>
