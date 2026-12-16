@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { auth as authApi } from '@/api/client';
-import { AuthCard, AuthNotice } from '@/components/Auth/AuthLayout';
+import { AuthCard, AuthField, AuthFooter, AuthNotice, authLinkClass } from '@/components/Auth/AuthLayout';
+import { Button } from '@/components/ui';
 import { apiErrorMessage } from '@/utils/apiError';
 
 // "Forgot password?" from the sign-in page. The server emails a single-use
@@ -40,7 +41,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthCard
       title="Reset your password"
-      subtitle="Enter your account's email address and we'll send you a link to set a new password."
+      subtitle="Enter the email address on your account. We'll send a link to set a new password."
     >
       {emailEnabled === false && (
         <AuthNotice tone="info">
@@ -56,33 +57,28 @@ export default function ForgotPasswordPage() {
       )}
       {error && <AuthNotice tone="error">{error}</AuthNotice>}
 
-      <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-        <div>
-          <label htmlFor="email" className="block text-[12px] font-medium text-fg-muted">
-            Email address
-          </label>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoComplete="email"
-            placeholder="you@company.com"
-            className="input mt-1.5"
-          />
-        </div>
-        <button type="submit" disabled={loading || !email.trim()} className="btn-primary w-full py-2.5">
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <AuthField
+          id="email"
+          label="Email address"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          autoComplete="email"
+          placeholder="you@company.com"
+        />
+        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={loading || !email.trim()}>
           {loading ? 'Sending...' : sent ? 'Send another link' : 'Send reset link'}
-        </button>
+        </Button>
       </form>
 
-      <p className="mt-7 text-center text-[12px] text-fg-muted">
+      <AuthFooter>
         Remembered it?{' '}
-        <Link to="/login" className="font-medium text-accent hover:text-accent-hover">
+        <Link to="/login" className={authLinkClass}>
           Back to sign in
         </Link>
-      </p>
+      </AuthFooter>
     </AuthCard>
   );
 }

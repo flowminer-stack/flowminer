@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { auth as authApi } from '@/api/client';
-import { AuthCard, AuthNotice } from '@/components/Auth/AuthLayout';
+import { AuthCard, AuthField, AuthFooter, AuthNotice, authLinkClass } from '@/components/Auth/AuthLayout';
+import { Button, ButtonLink } from '@/components/ui';
 import { apiErrorMessage } from '@/utils/apiError';
 
 // /reset-password?token=... from the reset email, or from a link an admin
@@ -14,12 +15,14 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mismatch, setMismatch] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setMismatch(false);
     if (password !== confirm) {
-      setError("Passwords don't match.");
+      setMismatch(true);
       return;
     }
     setLoading(true);
@@ -37,18 +40,17 @@ export default function ResetPasswordPage() {
     return (
       <AuthCard title="Password changed">
         <AuthNotice tone="success">
-          Your new password is set. Other devices that were signed in to this account have been
-          signed out.
+          Your new password is set. We signed this account out on every other device.
         </AuthNotice>
-        <Link to="/login" className="btn-primary mt-6 w-full py-2.5">
+        <ButtonLink to="/login" variant="primary" size="lg" className="mt-6 w-full">
           Sign in
-        </Link>
+        </ButtonLink>
       </AuthCard>
     );
   }
 
   return (
-    <AuthCard title="Choose a new password" subtitle="Use at least 10 characters. Mix letters, numbers and symbols.">
+    <AuthCard title="Choose a new password" subtitle="Setting it signs this account out on every other device.">
       {!token && (
         <AuthNotice tone="error">
           This link is missing its token. Open the link from your email again, or ask for a new one.
@@ -63,51 +65,44 @@ export default function ResetPasswordPage() {
         </AuthNotice>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-        <div>
-          <label htmlFor="password" className="block text-[12px] font-medium text-fg-muted">
-            New password
-          </label>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoComplete="new-password"
-            placeholder="At least 10 characters"
-            className="input mt-1.5"
-          />
-        </div>
-        <div>
-          <label htmlFor="confirm" className="block text-[12px] font-medium text-fg-muted">
-            Confirm password
-          </label>
-          <input
-            id="confirm"
-            type="password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            required
-            autoComplete="new-password"
-            placeholder="Repeat the new password"
-            className="input mt-1.5"
-          />
-        </div>
-        <button
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <AuthField
+          id="password"
+          label="New password"
+          help="At least 10 characters. A mix of letters, numbers and symbols is harder to guess."
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoComplete="new-password"
+        />
+        <AuthField
+          id="confirm"
+          label="Confirm password"
+          error={mismatch ? "The two passwords don't match." : null}
+          type="password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          required
+          autoComplete="new-password"
+          placeholder="Type it again"
+        />
+        <Button
           type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
           disabled={loading || !token || !password || !confirm}
-          className="btn-primary w-full py-2.5"
         >
           {loading ? 'Saving...' : 'Set new password'}
-        </button>
+        </Button>
       </form>
 
-      <p className="mt-7 text-center text-[12px] text-fg-muted">
-        <Link to="/login" className="font-medium text-accent hover:text-accent-hover">
+      <AuthFooter>
+        <Link to="/login" className={authLinkClass}>
           Back to sign in
         </Link>
-      </p>
+      </AuthFooter>
     </AuthCard>
   );
 }
