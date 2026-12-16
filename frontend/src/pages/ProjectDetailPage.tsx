@@ -276,7 +276,11 @@ export default function ProjectDetailPage() {
   }
 
   const readyLogs = eventLogs.filter((el) => el.status === 'ready');
-  const totalCases = readyLogs.reduce((sum, el) => sum + el.total_cases, 0);
+  // An OCEL log stores its object count in total_cases. Objects aren't
+  // cases, so they stay out of the project's case total.
+  const totalCases = readyLogs
+    .filter((el) => el.log_type !== 'ocel')
+    .reduce((sum, el) => sum + el.total_cases, 0);
   const totalActivities = readyLogs.reduce((sum, el) => sum + el.total_activities, 0);
   const lastIngested = lastIngestedAt(readyLogs);
 
@@ -545,7 +549,9 @@ function EventLogCard({
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-fg-muted">
                 <span>{eventLog.total_events.toLocaleString()} events</span>
                 <span className="text-fg-ghost">·</span>
-                <span>{eventLog.total_cases.toLocaleString()} cases</span>
+                <span>
+                  {eventLog.total_cases.toLocaleString()} {eventLog.log_type === 'ocel' ? 'objects' : 'cases'}
+                </span>
                 <span className="text-fg-ghost">·</span>
                 <span>{eventLog.total_activities} activities</span>
                 <span className="text-fg-ghost">·</span>
