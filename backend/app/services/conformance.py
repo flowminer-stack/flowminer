@@ -227,6 +227,10 @@ class ConformanceService:
             logger.warning("Unknown conformance method %s, falling back to token_replay", method)
             method = "token_replay"
 
+        # Every pm4py call below gets this frame; pm4py may add helper
+        # columns, and the caller's frame is often the cached log.
+        df = df.copy(deep=False)
+
         try:
             # Get or discover the Petri net
             if reference_model is not None:
@@ -823,6 +827,9 @@ class ConformanceService:
                 log_variants_count   – int
                 model_traces_sampled – int
         """
+        if df is not None:
+            # pm4py may add helper columns; keep the caller's frame as is.
+            df = df.copy(deep=False)
         if df is None or df.empty:
             return {
                 "emd_distance": 1.0,

@@ -942,7 +942,7 @@ async def export_bpmn(
             net, im, fm = rs_net
         else:
             net, im, fm = pm4py.discover_petri_net_inductive(
-                df,
+                df.copy(deep=False),  # pm4py may add columns; not to the shared frame
                 case_id_key="case:concept:name",
                 activity_key="concept:name",
                 timestamp_key="time:timestamp",

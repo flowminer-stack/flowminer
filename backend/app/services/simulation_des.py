@@ -98,7 +98,9 @@ class DESSimulator:
                 "DataFrame must contain case, activity, and timestamp columns"
             )
 
-        # Ensure timestamps are datetime
+        # Ensure timestamps are datetime, on a copy: the caller's frame is
+        # often the cached log and must not change.
+        df = df.copy(deep=False)
         df[ts_col] = pd.to_datetime(df[ts_col], utc=True, errors="coerce")
         df = df.dropna(subset=[ts_col])
         # Stable sort by [case, ts] establishes a single deterministic event
