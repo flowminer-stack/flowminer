@@ -35,6 +35,7 @@ import {
 } from '@/components/patterns';
 import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
+import { useWriteLock } from '@/store/authStore';
 
 // Blueprint: what to fix or automate first, ranked by what it could save in
 // a year. The rates and factors are kept per project in this browser, since
@@ -648,6 +649,7 @@ function ItemDetail({
   onTrack: (item: BlueprintItem) => void;
   onTask: (item: BlueprintItem) => void;
 }) {
+  const writeLock = useWriteLock();
   return (
     <>
       <DetailHeader eyebrow={`${item.rank}. ${TYPE_LABEL[item.type]}`} title={item.title}>
@@ -694,10 +696,10 @@ function ItemDetail({
           </ButtonLink>
         }
         secondary={[
-          <Button key="track" variant="secondary" disabled={!projectId} onClick={() => onTrack(item)}>
+          <Button key="track" variant="secondary" disabled={!projectId || !!writeLock} title={writeLock ?? undefined} onClick={() => onTrack(item)}>
             Track as initiative
           </Button>,
-          <Button key="task" variant="secondary" disabled={!projectId || taskBusy} onClick={() => onTask(item)}>
+          <Button key="task" variant="secondary" disabled={!projectId || taskBusy || !!writeLock} title={writeLock ?? undefined} onClick={() => onTask(item)}>
             {taskBusy ? 'Creating…' : 'Create a task'}
           </Button>,
         ]}
