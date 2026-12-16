@@ -1,0 +1,7 @@
+# Fake values flagged by a full-history gitleaks scan. Each is a test
+# fixture or a documentation placeholder, not a real credential:
+# an MFA test secret, a test bearer token, and the fmk_YOUR_API_KEY
+# example in the BI export card.
+40d89c46680961fe1db32c2cbf31052d5a2dad7d:backend/tests/audit/test_security_regressions.py:generic-api-key:166
+61b1ab0edbe24d7ddfa0ef6cc68f8c255e364dff:backend/tests/test_connector_etl_security.py:generic-api-key:460
+960fb9c6fe09b9d5b18ffe4865bd53c73f4c6a8b:frontend/src/components/BI/BiExportCard.tsx:curl-auth-header:502
