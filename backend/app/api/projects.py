@@ -319,8 +319,19 @@ async def delete_project(
     """
     Delete a project and all associated data (event logs, dashboards, alerts).
     Cascade delete is handled by the ORM relationship configuration.
+
+    Connectors are deleted first, with their sync runs. connectors.project_id
+    has no ON DELETE CASCADE, so Postgres refuses to drop a project that still
+    has a connector.
     """
+    from sqlalchemy import delete as sa_delete
+
+    from app.models.connector import Connector, ConnectorSyncRun
+
     project_id = project.id
+    connector_ids = select(Connector.id).where(Connector.project_id == project_id)
+    await db.execute(sa_delete(ConnectorSyncRun).where(ConnectorSyncRun.connector_id.in_(connector_ids)))
+    await db.execute(sa_delete(Connector).where(Connector.project_id == project_id))
     await db.delete(project)
     await db.commit()
 
