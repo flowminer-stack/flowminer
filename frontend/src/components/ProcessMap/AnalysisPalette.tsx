@@ -162,6 +162,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       page('drift', 'Concept Drift', 'Detect process behavioural shifts', TrendingUp, ['change', 'shift', 'over time']),
       page('dotted-chart', 'Dotted Chart', 'Events plotted over time', ScatterChart, ['scatter', 'events', 'timeline']),
       page('comparison', 'Compare', 'Diff two time periods', GitCompareArrows, ['diff', 'before', 'after', 'periods']),
+      page('compare-logs', 'Compare two logs', 'Two logs side by side: map, variants, numbers', GitCompareArrows, ['diff', 'versus', 'benchmark', 'two logs', 'other log']),
       page('animation', 'Animation Theater', 'Full-screen replay with timeline scrubber & speed control', Film, ['replay', 'token', 'movie', 'playback']),
       page('pulse', 'Live Pulse', 'Watch cases flow through the map', Radio, ['live', 'streaming', 'real-time']),
       hub('efg'),

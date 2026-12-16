@@ -165,7 +165,11 @@ export interface ConformanceData {
   precision: number | null;
   precision_reason: string | null;
   method: string;
+  /** The model in a sentence, as the conformance page and PDF say it. */
   model: string;
+  model_source?: 'reference_model' | 'discovered_from_log';
+  /** File name of the stored reference model; null for a discovered model. */
+  model_name?: string | null;
 }
 
 export interface ProcessMapData {

@@ -864,23 +864,30 @@ def _cases(log: _Log, p: dict) -> dict:
 
 
 def _conformance(log: _Log, p: dict, reference_model: dict | None) -> dict:
-    if reference_model:
-        model = (
-            "Reference model attached to this log when it was built"
-            " (checked as stored, not rediscovered)"
-        )
-    else:
+    # The same model description the conformance page, the PDF and MCP give
+    # (app.services.reference_models.describe_model).
+    from app.services.reference_models import describe_model
+
+    described = describe_model(reference_model)
+    model = described["model"]
+    if reference_model is None:
         model = (
             "Inductive Miner model discovered from the same filtered cases, with no noise"
-            " threshold, so fitness is 1.0 or close to it by construction"
+            " threshold, so fitness is 1.0 or close to it by construction. No reference"
+            " model is stored with this log."
         )
+    about = {
+        "model": model,
+        "model_source": described["model_source"],
+        "model_name": described["model_name"],
+    }
     if log.n_cases == 0:
         return {
             "fitness": None,
             "precision": None,
             "precision_reason": "No cases match the current filters.",
             "method": "none",
-            "model": model,
+            **about,
         }
     from app.services.mining_engine import mining_engine
 
@@ -912,7 +919,7 @@ def _conformance(log: _Log, p: dict, reference_model: dict | None) -> dict:
         "precision": float(precision) if precision is not None else None,
         "precision_reason": reason,
         "method": method,
-        "model": model,
+        **about,
     }
 
 

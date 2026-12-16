@@ -46,11 +46,13 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame
     The sample is deterministic (no RNG) so repeated runs on the same log
     yield identical results.
     """
+    # Every caller hands the frame to pm4py, which may add helper columns to
+    # it; a shallow copy keeps the caller's frame (often the cached log) as is.
     if CASE_COL not in df.columns:
-        return df, {"sampled": False, "cases_used": None, "cases_in_log": None}
+        return df.copy(deep=False), {"sampled": False, "cases_used": None, "cases_in_log": None}
     n_cases = int(df[CASE_COL].nunique())
     if n_cases <= _MAX_CASES_FOR_ML:
-        return df, {"sampled": False, "cases_used": n_cases, "cases_in_log": n_cases}
+        return df.copy(deep=False), {"sampled": False, "cases_used": n_cases, "cases_in_log": n_cases}
     # Stable order of first appearance — deterministic, no shuffling.
     kept = pd.unique(df[CASE_COL])[:_MAX_CASES_FOR_ML]
     logger.warning(
@@ -378,6 +380,9 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
         # the same three columns the pandas path computes. The inter-arrival
         # and branching steps below read them from ``sorted_df`` on both paths
         # (A-304: this branch used to leave ``sorted_df`` unset, a 500).
+        # The columns go on a shallow copy: the caller's frame (often the
+        # cached log) must not grow columns.
+        df = df.copy(deep=False)
         df["dur"] = _t.duration_secs
         df.loc[_t.is_last, "dur"] = np.nan
         df["next_activity"] = pd.Series(

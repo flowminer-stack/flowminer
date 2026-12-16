@@ -260,6 +260,10 @@ export interface ConformanceResponse {
   model_source?: 'reference_model' | 'discovered_from_log' | null;
   /** model_source in a sentence. */
   model?: string | null;
+  /** File name of the stored reference model; null for a discovered model. */
+  model_name?: string | null;
+  /** bpmn, pnml, recipe or json; null for a discovered model. */
+  model_format?: string | null;
   /** jsd only: Jensen-Shannon distance between log and model paths. */
   jsd?: number | null;
 }
@@ -354,4 +358,41 @@ export interface CausalDagResponse {
   /** Cases in the log; above 5,000 a seeded sample is used. */
   total_cases?: number;
   sampled?: boolean;
+}
+
+/** Which model conformance checks against: the stored reference model when
+ *  there is one (auto), the stored model only (reference), or a model
+ *  discovered from the log (discovered). */
+export type ConformanceModelChoice = 'auto' | 'reference' | 'discovered';
+
+export interface ReferenceModelEdge {
+  source: string;
+  target: string;
+  /** Times the log has target directly after source; 0 means never. */
+  log_count: number;
+}
+
+/** GET /mining/reference-model/{id}: the model stored with a log. */
+export interface ReferenceModelInfo {
+  stored: boolean;
+  max_upload_bytes: number;
+  name?: string | null;
+  format?: string | null;
+  source?: string | null;
+  uploaded_at?: string | null;
+  uploaded_by?: string | null;
+  activities?: string[];
+  visible_transitions?: number;
+  silent_transitions?: number;
+  places?: number;
+  matched_activities?: number | null;
+  model_activities_not_in_log?: string[];
+  log_activities_not_in_model?: string[];
+  case_mismatches?: Array<{ model: string; log: string }>;
+  graph?: {
+    nodes: Array<{ activity: string; is_start: boolean; is_end: boolean; log_count: number }>;
+    edges: ReferenceModelEdge[];
+    log_only_edges: ReferenceModelEdge[];
+    truncated: boolean;
+  } | null;
 }

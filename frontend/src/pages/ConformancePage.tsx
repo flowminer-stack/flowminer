@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import ChartA11y from '@/components/common/ChartA11y';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useState } from 'react';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -20,6 +19,8 @@ import SideBySideConformance from '@/components/Conformance/SideBySideConformanc
 import StochasticConformancePanel from '@/components/Conformance/StochasticConformancePanel';
 import ConformanceDeviationHeatmap from '@/components/Conformance/ConformanceDeviationHeatmap';
 import AlignmentPanel, { type ConformanceView } from '@/components/Conformance/AlignmentPanel';
+import ReferenceModelPanel from '@/components/Conformance/ReferenceModelPanel';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import ExplainButton from '@/components/AI/ExplainButton';
 import { mining as miningApi } from '@/api/client';
 import { useUIStore } from '@/store';
@@ -36,7 +37,12 @@ import { useEventLogData } from '@/hooks/useProcessMining';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import DataTable from '@/components/common/DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
-import type { ConformanceResponse, Deviation } from '@/types';
+import type {
+  ConformanceModelChoice,
+  ConformanceResponse,
+  Deviation,
+  ReferenceModelInfo,
+} from '@/types';
 
 const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   {
@@ -151,6 +157,35 @@ export default function ConformancePage() {
 
   const { eventLog } = useEventLogData(eventLogId);
 
+  // The filter chips scope every number on the page (A-007), and the
+  // picker chooses the model (A-108). Both go to every request below.
+  const filters = useActiveProcessFilter(eventLogId);
+  const [modelChoice, setModelChoice] = useState<ConformanceModelChoice>('auto');
+  const scope = useMemo(() => ({ model: modelChoice, filters }), [modelChoice, filters]);
+  const [refInfo, setRefInfo] = useState<ReferenceModelInfo | null>(null);
+  const [refLoading, setRefLoading] = useState(true);
+  const [modelVersion, setModelVersion] = useState(0);
+
+  useEffect(() => {
+    if (!eventLogId) return;
+    let cancelled = false;
+    setRefLoading(true);
+    miningApi
+      .getReferenceModel(eventLogId)
+      .then((info) => {
+        if (!cancelled) setRefInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setRefInfo(null);
+      })
+      .finally(() => {
+        if (!cancelled) setRefLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventLogId]);
+
   const trackAsInitiative = () => {
     if (!eventLog?.project_id || !conformance) return;
     navigate(`/initiatives/${eventLog.project_id}`, {
@@ -184,6 +219,7 @@ export default function ConformancePage() {
       await miningApi.downloadConformancePdf(
         eventLogId,
         showingAlignment ? 'alignment' : 'auto',
+        scope,
       );
     } catch (err) {
       addNotification({
@@ -198,11 +234,18 @@ export default function ConformancePage() {
 
   useEffect(() => {
     if (eventLogId) {
-      fetchConformance(eventLogId);
+      if (modelVersion > 0) useMiningStore.setState({ conformance: null });
+      fetchConformance(eventLogId, filters, modelChoice);
     }
     setView('token_replay');
     setAlignmentResult(null);
-  }, [eventLogId, fetchConformance]);
+  }, [eventLogId, fetchConformance, filters, modelChoice, modelVersion]);
+
+  const onModelChanged = (info: ReferenceModelInfo) => {
+    setRefInfo(info);
+    // The stored model changed: results for the old model are stale.
+    setModelVersion((v) => v + 1);
+  };
 
   if (conformanceLoading) {
     return <PageLoading title="Conformance checking" icon={ShieldCheck} what="conformance" />;
@@ -214,7 +257,7 @@ export default function ConformancePage() {
         title="Conformance checking"
         icon={ShieldCheck}
         message={error}
-        onRetry={() => eventLogId && fetchConformance(eventLogId)}
+        onRetry={() => eventLogId && fetchConformance(eventLogId, filters, modelChoice)}
       />
     );
   }
@@ -246,11 +289,14 @@ export default function ConformancePage() {
         title="Conformance checking"
         icon={ShieldCheck}
         backTo={-1}
+        filterScope="applied"
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
         subtitle={`${eventLog?.name ?? 'Event Log'}: ${
           tokenReplay?.model_source === 'discovered_from_log'
             ? 'checked against a model discovered from the same log'
-            : 'comparing actual behavior against the reference model'
+            : tokenReplay?.model_name
+              ? `checked against the reference model "${tokenReplay.model_name}"`
+              : 'checked against the reference model'
         }`}
         actions={
           conformance ? (
@@ -276,6 +322,17 @@ export default function ConformancePage() {
           ) : undefined
         }
       />
+
+      {eventLogId && (
+        <ReferenceModelPanel
+          eventLogId={eventLogId}
+          info={refInfo}
+          loading={refLoading}
+          choice={modelChoice}
+          onChoiceChange={setModelChoice}
+          onModelChanged={onModelChanged}
+        />
+      )}
 
       {/* Tab switcher */}
       <div className="mt-6 flex gap-1 border-b border-line">
@@ -310,7 +367,12 @@ export default function ConformancePage() {
       {/* Stochastic tab */}
       {activeTab === 'stochastic' && eventLogId && (
         <div className="mt-6">
-          <StochasticConformancePanel eventLogId={eventLogId} />
+          <StochasticConformancePanel
+            key={modelVersion}
+            eventLogId={eventLogId}
+            model={modelChoice}
+            filters={filters}
+          />
         </div>
       )}
 
@@ -321,18 +383,24 @@ export default function ConformancePage() {
         >
           <AlertCircle size={14} className="mt-0.5 shrink-0 text-warning" />
           <p>
-            <span className="font-semibold text-fg">No reference model is stored with this log.</span>{' '}
+            <span className="font-semibold text-fg">
+              {refInfo?.stored
+                ? 'Checked against a model discovered from this log, as you chose.'
+                : 'No reference model is stored with this log.'}
+            </span>{' '}
             It was checked against a model the Inductive Miner discovered from the same cases, so
             fitness near 100% is expected and says nothing about compliance with your target
             process. Deviations here are cases the discovered model could not fit, not breaches of
-            a rule. Logs built from a process recipe carry a reference model.
+            a rule. Upload your process as BPMN or PNML above to check against it.
           </p>
         </div>
       )}
 
       {activeTab === 'token_replay' && eventLogId && tokenReplay && (
         <AlignmentPanel
+          key={`${modelChoice}|${modelVersion}|${JSON.stringify(filters ?? {})}`}
           eventLogId={eventLogId}
+          scope={scope}
           pageResult={tokenReplay}
           view={view}
           onViewChange={setView}
@@ -536,7 +604,10 @@ export default function ConformancePage() {
       {/* Side-by-side conformance (ARIS parity) — token-replay tab only */}
       {activeTab === 'token_replay' && eventLogId && conformance && (
         <div className="mt-8">
-          <SideBySideConformance eventLogId={eventLogId} />
+          <SideBySideConformance
+            eventLogId={eventLogId}
+            reference={modelChoice !== 'discovered' && refInfo?.stored ? refInfo : null}
+          />
         </div>
       )}
     </div>

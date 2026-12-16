@@ -30,6 +30,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import HintTooltip from '@/components/common/Tooltip';
 import { getStochasticConformance } from '@/api/stochasticConformance';
+import type { ConformanceModelChoice, ProcessFilter } from '@/types';
 import type { StochasticConformanceResult, DeviatingVariant } from '@/types/stochastic';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -260,8 +261,13 @@ function DeviatingVariantsTable({ variants }: { variants: DeviatingVariant[] }) 
 
 export default function StochasticConformancePanel({
   eventLogId,
+  model = 'auto',
+  filters,
 }: {
   eventLogId: string;
+  /** Same model choice as the rest of the conformance page. */
+  model?: ConformanceModelChoice;
+  filters?: ProcessFilter;
 }) {
   const [data, setData] = useState<StochasticConformanceResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -271,7 +277,7 @@ export default function StochasticConformancePanel({
     if (!eventLogId) return;
     setLoading(true);
     setError(null);
-    getStochasticConformance(eventLogId)
+    getStochasticConformance(eventLogId, { model, filters })
       .then(setData)
       .catch((e) => {
         setError(
@@ -281,7 +287,7 @@ export default function StochasticConformancePanel({
         );
       })
       .finally(() => setLoading(false));
-  }, [eventLogId]);
+  }, [eventLogId, model, filters]);
 
   if (loading) {
     return (
@@ -299,7 +305,7 @@ export default function StochasticConformancePanel({
         onRetry={() => {
           setError(null);
           setLoading(true);
-          getStochasticConformance(eventLogId)
+          getStochasticConformance(eventLogId, { model, filters })
             .then(setData)
             .catch((e) =>
               setError(e instanceof Error ? e.message : 'Failed to reload.'),
@@ -329,7 +335,7 @@ export default function StochasticConformancePanel({
           <p className="text-[11px] text-fg-muted">
             Measures how closely the log's variant frequency distribution
             matches the model — a 0.1% deviation is distinguished from a 30%
-            deviation.{' '}
+            deviation.{data.model ? ` Compared with: ${data.model}` : ''}{' '}
             <HintTooltip
               text="Earth Mover's Distance between the log's variant distribution and 1,000 traces sampled from the model. Moving probability from one trace to another costs their edit distance over activities, divided by the longer trace's length. 0 means the same distribution, 1 means nothing in common. Ref: Leemans, Syring and van der Aalst, BPM Forum 2019."
             >

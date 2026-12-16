@@ -69,23 +69,6 @@ def fits_inline_alignment(df: pd.DataFrame) -> bool:
     return ok and len(counter) <= INLINE_ALIGNMENT_MAX_VARIANTS
 
 
-def describe_model(has_reference_model: bool) -> tuple[str, str]:
-    """(model_source, sentence) for the model a result was checked against.
-
-    Without a stored reference model the log is checked against a model mined
-    from itself, which fits by construction; saying "the reference model"
-    presented that as a compliance finding (A-108).
-    """
-    if has_reference_model:
-        return "reference_model", "Reference model stored with this event log, checked as stored."
-    return (
-        "discovered_from_log",
-        "No reference model is stored with this log, so it was checked against a model "
-        "the Inductive Miner discovered from the same log. Fitness near 100% is expected "
-        "by construction and is no evidence of compliance.",
-    )
-
-
 def _to_event_log(df: pd.DataFrame):
     """Convert the frame to a pm4py EventLog once, plus the case id of each
     trace in the same order.
@@ -136,11 +119,22 @@ class ConformanceService:
             "transitions": [{"name": str, "label": str or None}, ...],
             "places": [{"name": str}, ...],
             "arcs": [{"source": str, "target": str}, ...],
-            "initial_marking": [str, ...],  # list of place names
-            "final_marking": [str, ...],     # list of place names
+            "initial_marking": [str, ...] or {place: 1, ...},
+            "final_marking": [str, ...] or {place: 1, ...},
+            "meta": {...},  # optional, see app.services.reference_models
         }
+
+        Arcs have weight 1 and a marked place holds one token, as the Rust
+        replay (rust_accel._serialise_net) reads the net; imports refuse
+        anything else.
+
+        Labels are matched against the log after whitespace runs become one
+        space (``reference_models.normalize_label``): modelling tools wrap
+        long task names onto several lines.
         """
         from pm4py.objects.petri_net.obj import PetriNet, Marking
+
+        from app.services.reference_models import normalize_label
 
         net = PetriNet("reference_model")
 
@@ -152,7 +146,7 @@ class ConformanceService:
 
         transition_map = {}
         for t_def in reference_model.get("transitions", []):
-            label = t_def.get("label")
+            label = normalize_label(t_def.get("label"))
             transition = PetriNet.Transition(t_def["name"], label)
             net.transitions.add(transition)
             transition_map[t_def["name"]] = transition
@@ -171,15 +165,16 @@ class ConformanceService:
                 source.out_arcs.add(arc)
                 target.in_arcs.add(arc)
 
-        initial_marking = Marking()
-        for pname in reference_model.get("initial_marking", []):
-            if pname in place_map:
-                initial_marking[place_map[pname]] = 1
+        def marking(raw) -> Marking:
+            m = Marking()
+            items = raw.items() if isinstance(raw, dict) else ((p, 1) for p in (raw or []))
+            for pname, tokens in items:
+                if pname in place_map and int(tokens) > 0:
+                    m[place_map[pname]] = 1
+            return m
 
-        final_marking = Marking()
-        for pname in reference_model.get("final_marking", []):
-            if pname in place_map:
-                final_marking[place_map[pname]] = 1
+        initial_marking = marking(reference_model.get("initial_marking"))
+        final_marking = marking(reference_model.get("final_marking"))
 
         return net, initial_marking, final_marking
 
@@ -226,6 +221,10 @@ class ConformanceService:
         if method not in {"token_replay", "alignment", "decomposed", "footprints", "jsd"}:
             logger.warning("Unknown conformance method %s, falling back to token_replay", method)
             method = "token_replay"
+
+        # Every pm4py call below gets this frame; pm4py may add helper
+        # columns, and the caller's frame is often the cached log.
+        df = df.copy(deep=False)
 
         try:
             # Get or discover the Petri net
@@ -823,6 +822,9 @@ class ConformanceService:
                 log_variants_count   – int
                 model_traces_sampled – int
         """
+        if df is not None:
+            # pm4py may add helper columns; keep the caller's frame as is.
+            df = df.copy(deep=False)
         if df is None or df.empty:
             return {
                 "emd_distance": 1.0,

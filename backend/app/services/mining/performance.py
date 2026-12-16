@@ -369,7 +369,7 @@ def get_case_overlap(df: pd.DataFrame) -> dict:
     else:
         import pm4py
         overlap_list = [int(x) for x in pm4py.get_case_overlap(
-            df,
+            df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
             activity_key=ACTIVITY_COL,
             timestamp_key=TIMESTAMP_COL,
             case_id_key=CASE_COL,

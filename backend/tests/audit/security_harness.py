@@ -719,6 +719,9 @@ def owner_idmap(world: World) -> dict[str, str]:
     m.setdefault("event_log_ids", m["event_log_id"])
     m.setdefault("source_event_log_id", m["event_log_id"])
     m.setdefault("linked_event_log_ids", m["event_log_id"])
+    # POST /mining/compare-logs names its two logs event_log_id_a and _b.
+    m.setdefault("event_log_id_a", m["event_log_id"])
+    m.setdefault("event_log_id_b", m.get("event_log_id_2", m["event_log_id"]))
     m.setdefault("assignee_id", world.actors["owner"].id)
     m.setdefault("owner_id", world.actors["owner"].id)
     m.setdefault("key_id", world.personal_ids.get("key_id", ""))

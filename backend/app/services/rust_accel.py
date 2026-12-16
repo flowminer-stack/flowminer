@@ -73,8 +73,10 @@ def discover_dfg(df: pd.DataFrame):
     """
     if not RUST_AVAILABLE:
         import pm4py
+        # pm4py adds helper columns (start_timestamp) to the frame it gets,
+        # which is the caller's. A shallow copy has its own column set.
         return pm4py.discover_dfg(
-            df, case_id_key=CASE_COL, activity_key=ACTIVITY_COL,
+            df.copy(deep=False), case_id_key=CASE_COL, activity_key=ACTIVITY_COL,
             timestamp_key=TIMESTAMP_COL,
         )
     p = _encode(df)
@@ -89,8 +91,10 @@ def discover_performance_dfg(df: pd.DataFrame):
     """
     if not RUST_AVAILABLE:
         import pm4py
+        # pm4py adds a start_timestamp column to the frame it gets (the
+        # caller's); after that the Split Miner map took the start-time path.
         return pm4py.discover_performance_dfg(
-            df, case_id_key=CASE_COL, activity_key=ACTIVITY_COL,
+            df.copy(deep=False), case_id_key=CASE_COL, activity_key=ACTIVITY_COL,
             timestamp_key=TIMESTAMP_COL,
         )
     p = _encode(df)

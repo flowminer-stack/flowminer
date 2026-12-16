@@ -119,7 +119,7 @@ def get_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
         import pm4py
         try:
             sna = pm4py.discover_handover_of_work_network(
-                df,
+                df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
                 resource_key=RESOURCE_COL,
                 timestamp_key=TIMESTAMP_COL,
                 case_id_key=CASE_COL,
@@ -233,7 +233,7 @@ def get_org_roles(df: pd.DataFrame) -> dict:
 
     try:
         roles_raw = pm4py.discover_organizational_roles(
-            df,
+            df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
             activity_key=ACTIVITY_COL,
             resource_key=RESOURCE_COL,
             timestamp_key=TIMESTAMP_COL,

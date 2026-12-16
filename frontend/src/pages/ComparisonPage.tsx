@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { GitCompare, AlertCircle, ChevronDown } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
 import { useActiveProcessFilter } from '@/store/filterStore';
@@ -180,6 +180,18 @@ export default function ComparisonPage() {
         backTo={-1}
         description="Split the event log by an attribute value and compare two process variants side by side. Highlights added, removed, and frequency-changed flows."
         subtitle={eventLog?.name ?? 'Event Log'}
+        actions={
+          eventLogId ? (
+            <Link
+              to={`/compare-logs/${eventLogId}`}
+              className="btn-secondary flex items-center gap-1.5"
+              title="Compare this log with another log"
+            >
+              <GitCompare size={14} />
+              Compare two logs
+            </Link>
+          ) : undefined
+        }
       />
 
       {/* Configuration panel */}

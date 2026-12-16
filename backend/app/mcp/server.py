@@ -203,14 +203,16 @@ TOOLS: list[types.Tool] = [
         "behaviour the model can replay), precision (0-1, how little extra behaviour the model allows; token "
         "replay only), generalization, conformant cases and deviations. Logs small enough to align in a few "
         "seconds are checked by alignment (exact), larger ones by token replay; method says which. The log is "
-        "checked against the reference model stored with it if there is one; otherwise against a model "
-        "discovered from the same log, where fitness is about 1 by construction and is no evidence of "
-        "compliance. reference_model says which. If someone ran the full alignment of a larger log in the UI, "
-        "'alignment' carries its numbers too.",
+        "checked against the reference model stored with it if there is one (from a process recipe, or a BPMN "
+        "or PNML file a user uploaded on the conformance page); otherwise against a model discovered from the "
+        "same log, where fitness is about 1 by construction and is no evidence of compliance. reference_model "
+        "and model_source say which, model_name names the uploaded file and model says it in a sentence. If "
+        "someone ran the full alignment of a larger log in the UI, 'alignment' carries its numbers too.",
         {"event_log_id": _LOG_ID},
         ["event_log_id"],
         _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}, method={"type": "string"},
-             alignment=_OBJ),
+             model_source={"type": "string"}, model_name={"type": ["string", "null"]},
+             model={"type": "string"}, alignment=_OBJ),
     ),
     _tool(
         "get_dfg",
@@ -962,20 +964,26 @@ async def _tool_get_conformance(args: dict) -> dict:
     from app.api._conformance_deps import cached_alignment, conformance_result
     from app.api._mining_deps import _assert_event_log_access
     from app.database import async_session
-    from app.services.log_builder_recipes import read_reference_model_sidecar
+    from app.services import reference_models
 
     event_log, _df, df, env = await _load_filtered({"event_log_id": args.get("event_log_id")})
     # Binds this user to the result-cache scope, as the REST routes do, so
     # the tool reads and shares the conformance page's cached result.
     async with async_session() as db:
         await _assert_event_log_access(event_log.id, db, _ctx.user)
-    # Same model choice as GET /mining/conformance: a reference model stored
-    # next to the log wins over discovery from the log itself.
-    reference = read_reference_model_sidecar(event_log.file_path)
+    # Same model choice as GET /mining/conformance (model=auto): the reference
+    # model stored with the log (a recipe's, or a BPMN or PNML upload) wins
+    # over discovery from the log itself.
+    reference, stored = reference_models.resolve_model(event_log.file_path, "auto")
     # "auto", like the conformance page and the dashboard widget, so all three
     # report the same number (M-011, A-003).
-    result = await conformance_result(event_log.id, df, reference, "auto")
+    result = await conformance_result(event_log.id, df, reference, "auto", stored=stored)
     devs = result.get("deviations") or []
+    model = result.get("model") or ""
+    if reference is None:
+        model += (
+            " Low precision means the model allows much more behaviour than the log shows."
+        )
     out = {
         **env,
         "fitness": result.get("fitness"),
@@ -986,13 +994,9 @@ async def _tool_get_conformance(args: dict) -> dict:
         "deviations": devs[:20],
         "method": result.get("method", "token_replay"),
         "reference_model": bool(reference),
-        "model": (
-            "Reference model stored with this event log"
-            if reference
-            else "Inductive Miner model discovered from this same log: fitness is about 1 by construction and "
-            "says nothing about compliance with a target process. Low precision means the model allows much "
-            "more behaviour than the log shows."
-        ),
+        "model_source": result.get("model_source"),
+        "model_name": result.get("model_name"),
+        "model": model,
         "ui_url": _ui_url(f"/conformance/{event_log.id}"),
     }
     notes = [result["note"]] if result.get("note") else []

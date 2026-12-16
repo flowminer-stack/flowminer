@@ -31,7 +31,20 @@ import type {
   DESScenario,
   DESSimulationResult,
   ProcessFilter,
+  ConformanceModelChoice,
+  ReferenceModelInfo,
 } from '@/types';
+
+/** Which model a conformance call uses, and the cases it covers. */
+export interface ConformanceScope {
+  model?: ConformanceModelChoice;
+  filters?: ProcessFilter | null;
+}
+
+function scopeParams(scope?: ConformanceScope, extra?: Record<string, string>) {
+  const model = scope?.model && scope.model !== 'auto' ? { model: scope.model } : {};
+  return filterParams(scope?.filters, { ...model, ...(extra ?? {}) });
+}
 
 /**
  * Query params carrying the active filter. Analysis GETs take the same
@@ -125,37 +138,60 @@ export const mining = {
 
   getConformance: async (
     eventLogId: string,
-    templateId?: string,
+    scope?: ConformanceScope,
   ): Promise<ConformanceResponse> => {
-    const params = templateId ? `?template_id=${templateId}` : '';
     const response = await api.get<ConformanceResponse>(
-      `/mining/conformance/${eventLogId}${params}`,
+      `/mining/conformance/${eventLogId}`,
+      { params: scopeParams(scope) },
     );
     return response.data;
   },
 
   /** State of the background alignment job, with its result once done. */
-  getAlignmentJob: async (eventLogId: string): Promise<AlignmentJobStatus> => {
+  getAlignmentJob: async (eventLogId: string, scope?: ConformanceScope): Promise<AlignmentJobStatus> => {
     const response = await api.get<AlignmentJobStatus>(
       `/mining/conformance/${eventLogId}/alignment`,
+      { params: scopeParams(scope) },
     );
     return response.data;
   },
 
   /** Start alignment in the background worker, or join the running job. */
-  startAlignmentJob: async (eventLogId: string): Promise<AlignmentJobStatus> => {
+  startAlignmentJob: async (eventLogId: string, scope?: ConformanceScope): Promise<AlignmentJobStatus> => {
     const response = await api.post<AlignmentJobStatus>(
       `/mining/conformance/${eventLogId}/alignment`,
+      undefined,
+      { params: scopeParams(scope) },
     );
     return response.data;
+  },
+
+  /** The reference model stored with a log, if any. */
+  getReferenceModel: async (eventLogId: string): Promise<ReferenceModelInfo> => {
+    const r = await api.get<ReferenceModelInfo>(`/mining/reference-model/${eventLogId}`);
+    return r.data;
+  },
+
+  /** Store a BPMN or PNML file as the log's reference model. */
+  uploadReferenceModel: async (eventLogId: string, file: File): Promise<ReferenceModelInfo> => {
+    const form = new FormData();
+    form.append('file', file);
+    const r = await api.put<ReferenceModelInfo>(`/mining/reference-model/${eventLogId}`, form);
+    return r.data;
+  },
+
+  deleteReferenceModel: async (eventLogId: string): Promise<ReferenceModelInfo> => {
+    const r = await api.delete<ReferenceModelInfo>(`/mining/reference-model/${eventLogId}`);
+    return r.data;
   },
 
   downloadConformancePdf: async (
     eventLogId: string,
     method: 'auto' | 'token_replay' | 'alignment' | 'footprints' = 'auto',
+    scope?: ConformanceScope,
   ): Promise<void> => {
     const response = await api.get(`/mining/conformance/${eventLogId}/pdf`, {
-      params: { method },
+      params: scopeParams(scope, { method }),
       responseType: 'blob',
     });
     const url = URL.createObjectURL(response.data);
@@ -317,8 +353,10 @@ export const mining = {
     return r.data;
   },
 
-  getQuality: async (eventLogId: string): Promise<DataQualityResponse> => {
-    const r = await api.get<DataQualityResponse>(`/mining/quality/${eventLogId}`);
+  getQuality: async (eventLogId: string, filters?: ProcessFilter): Promise<DataQualityResponse> => {
+    const r = await api.get<DataQualityResponse>(`/mining/quality/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return r.data;
   },
 

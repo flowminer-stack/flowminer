@@ -2,8 +2,9 @@
 
 ``POST /api/v1/mining/conformance/{id}/alignment`` queues ``run_alignment``.
 The task loads the log the way the API does for the user who asked (same
-column mapping, same privacy redaction for their role), runs alignment, and
-writes the result into the mining result cache under the key the API reads.
+column mapping, same privacy redaction for their role, same filters), runs
+alignment, and writes the result into the mining result cache under the key
+the API reads.
 ``app.services.conformance_jobs`` holds the status record that deduplicates
 requests and reports progress.
 
@@ -26,9 +27,10 @@ logger = logging.getLogger(__name__)
 TASK_NAME = "app.workers.conformance_tasks.run_alignment"
 
 
-async def _load_df_for_user(event_log_id: str, user_id: str):
+async def _load_df_for_user(event_log_id: str, user_id: str, filters: dict | None = None):
     """The DataFrame the API would analyse for this user, loaded through the
-    same helper (mapping, OCEL refusal, privacy redaction by role).
+    same helper (mapping, OCEL refusal, privacy redaction by role, and the
+    filters the request carried).
 
     A NullPool engine because every task runs on a fresh event loop, and
     pooled asyncpg connections can't move between loops.
@@ -41,14 +43,18 @@ async def _load_df_for_user(event_log_id: str, user_id: str):
     from app.api._mining_deps import _load_event_log_and_df
     from app.config import settings
     from app.models import User
+    from app.schemas.mining import ProcessFilter
 
+    process_filter = ProcessFilter.model_validate(filters) if filters else None
     engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as db:
             user = await db.get(User, UUID(user_id))
             if user is None or not user.is_active:
                 raise RuntimeError("the user who started this job no longer exists or is inactive")
-            _event_log, df = await _load_event_log_and_df(UUID(event_log_id), db, user)
+            _event_log, df = await _load_event_log_and_df(
+                UUID(event_log_id), db, user, filters=process_filter
+            )
             return df
     finally:
         await engine.dispose()
@@ -119,13 +125,14 @@ def run_alignment(
     params_hash: str,
     job_id: str,
     reference_model: dict | None = None,
+    filters: dict | None = None,
 ) -> str:
     return run_alignment_job(
         event_log_id,
         params_hash,
         job_id,
         reference_model,
-        load_df=lambda: asyncio.run(_load_df_for_user(event_log_id, user_id)),
+        load_df=lambda: asyncio.run(_load_df_for_user(event_log_id, user_id, filters)),
     )
 
 
@@ -135,8 +142,10 @@ def dispatch_alignment(
     params_hash: str,
     job_id: str,
     reference_model: dict | None,
+    filters: dict | None = None,
 ) -> None:
-    """Send the job to the worker. Raises when the broker is unreachable."""
+    """Send the job to the worker. Raises when the broker is unreachable.
+    ``filters`` is a ProcessFilter as JSON-ready dict, or None."""
     run_alignment.apply_async(
         kwargs={
             "event_log_id": event_log_id,
@@ -144,6 +153,7 @@ def dispatch_alignment(
             "params_hash": params_hash,
             "job_id": job_id,
             "reference_model": reference_model,
+            "filters": filters,
         },
         retry=False,
     )

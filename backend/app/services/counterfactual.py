@@ -200,7 +200,7 @@ def _discover_filtered_model(df: pd.DataFrame, noise_threshold: float) -> dict:
     import pm4py
 
     net, im, fm = pm4py.discover_petri_net_inductive(
-        df,
+        df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
         noise_threshold=noise_threshold,
         case_id_key=CASE_COL,
         activity_key=ACTIVITY_COL,

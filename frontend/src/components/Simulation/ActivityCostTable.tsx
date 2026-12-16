@@ -1,23 +1,37 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DollarSign, Clock, TrendingDown, Save } from 'lucide-react';
-import { mining as miningApi } from '@/api/client';
+import { competitive } from '@/api/client';
+import type { AutomationCandidatesResponse } from '@/types';
 
 // IBM Process Mining-style editable cost table. Each row is an activity
-// with user-editable hourly-cost / headcount / automation-% fields.
-// Computing the column totals on-the-fly gives an ROI-style as-is vs
-// to-be comparison without a full what-if simulation run.
+// with user-editable hourly-cost and automation-% fields. Computing the
+// column totals on the fly gives an as-is vs to-be comparison without a
+// full what-if simulation run.
 //
-// The numbers are derived from the bottleneck analysis the user
-// already ran (avg_duration × frequency). We don't re-query per edit
-// — the edit is local state and the projected savings are a simple
-// multiplication the browser does instantly.
+// Only work time is priced (U-023, as Automation ROI does since 2B-7). The
+// time between one event and the next is mostly waiting (a queue, an
+// inbox), and pricing it as labour made a 5-day wait look like 120 hours of
+// work. Work time comes from GET /competitive/automation-candidates: it is
+// measured when the log has start timestamps or start/complete events.
+// Otherwise the user enters the hands-on minutes per run for each row, and
+// a row without them is not priced.
 
 interface Row {
   activity: string;
   frequency: number;
-  avgDuration: number;
+  /** Measured hands-on seconds per run, or null when the log has none. */
+  measuredSec: number | null;
+  /** Minutes per run the user entered, for rows without a measured time. */
+  minutesPerRun: number | null;
+  /** Mean time to the next event: waiting, shown but never priced. */
+  waitSec: number | null;
   hourlyCost: number;
   automationPct: number;
+}
+
+function workSec(r: Row): number | null {
+  if (r.measuredSec != null) return r.measuredSec;
+  return r.minutesPerRun != null && r.minutesPerRun > 0 ? r.minutesPerRun * 60 : null;
 }
 
 function fmtDur(s: number): string {
@@ -36,25 +50,29 @@ function fmtMoney(v: number): string {
 export default function ActivityCostTable({ eventLogId }: { eventLogId: string }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [source, setSource] = useState<AutomationCandidatesResponse['work_time_source']>('none');
   const [defaultHourly, setDefaultHourly] = useState(50);
 
   useEffect(() => {
     setLoading(true);
-    miningApi
-      .getBottlenecks(eventLogId)
+    setFailed(false);
+    competitive
+      .automationCandidates(eventLogId)
       .then((r) => {
-        const initial: Row[] = r.bottlenecks
-          .sort((a, b) => b.frequency * b.avg_duration - a.frequency * a.avg_duration)
-          .slice(0, 15)
-          .map((b) => ({
-            activity: b.activity,
-            frequency: b.frequency,
-            avgDuration: b.avg_duration,
-            hourlyCost: 50,
-            automationPct: 0,
-          }));
+        setSource(r.work_time_source);
+        const initial: Row[] = r.candidates.slice(0, 15).map((c) => ({
+          activity: c.activity,
+          frequency: c.frequency,
+          measuredSec: c.work_time_basis === 'measured' ? c.work_seconds_per_run : null,
+          minutesPerRun: null,
+          waitSec: c.avg_gap_to_next_seconds,
+          hourlyCost: 50,
+          automationPct: 0,
+        }));
         setRows(initial);
       })
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, [eventLogId]);
 
@@ -63,7 +81,9 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
     let toBeCost = 0;
     let savedSec = 0;
     for (const r of rows) {
-      const totalSec = r.frequency * r.avgDuration;
+      const perRun = workSec(r);
+      if (perRun == null) continue;
+      const totalSec = r.frequency * perRun;
       const asIs = (totalSec / 3600) * r.hourlyCost;
       const savedFrac = r.automationPct / 100;
       const toBe = asIs * (1 - savedFrac);
@@ -88,8 +108,11 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
         </h3>
       </div>
       <p className="text-[11px] text-fg-muted">
-        Edit cost per hour and automation % per activity. Totals update live —
-        export the scenario to save it for a stakeholder review.
+        Prices hands-on work only: runs × work per run × hourly rate. Waiting between steps is shown
+        but not priced.{' '}
+        {source === 'none'
+          ? 'This log records one timestamp per event, so it has no work time. Enter the minutes one run takes to price a row.'
+          : `Work per run is measured from the log's ${source === 'lifecycle' ? 'start and complete events' : 'start timestamps'}.`}
       </p>
       <div className="mt-3 flex items-center gap-3">
         <label className="flex items-center gap-2 text-[11px] text-fg-muted">
@@ -108,6 +131,8 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
       </div>
       {loading ? (
         <p className="mt-4 text-[11px] text-fg-muted">Loading activity list…</p>
+      ) : failed ? (
+        <p className="mt-4 text-[11px] text-danger">The activity list could not be loaded.</p>
       ) : (
         <>
           <div className="mt-4 overflow-auto rounded-lg border border-line">
@@ -116,7 +141,10 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
                 <tr className="border-b border-line bg-surface-1">
                   <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
                   <th className="px-3 py-2 text-right font-semibold text-fg-faint">Frequency</th>
-                  <th className="px-3 py-2 text-right font-semibold text-fg-faint">Avg dwell</th>
+                  <th className="px-3 py-2 text-right font-semibold text-fg-faint">Work per run</th>
+                  <th className="px-3 py-2 text-right font-semibold text-fg-faint" title="Mean time to the next event. Mostly waiting, so it is not priced.">
+                    Wait after (not priced)
+                  </th>
                   <th className="px-3 py-2 text-right font-semibold text-fg-faint">$/hr</th>
                   <th className="px-3 py-2 text-right font-semibold text-fg-faint">Automation %</th>
                   <th className="px-3 py-2 text-right font-semibold text-fg-faint">As-is cost</th>
@@ -125,9 +153,9 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const totalSec = r.frequency * r.avgDuration;
-                  const asIs = (totalSec / 3600) * r.hourlyCost;
-                  const saved = asIs * (r.automationPct / 100);
+                  const perRun = workSec(r);
+                  const asIs = perRun == null ? null : ((r.frequency * perRun) / 3600) * r.hourlyCost;
+                  const saved = asIs == null ? 0 : asIs * (r.automationPct / 100);
                   return (
                     <tr key={r.activity} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
                       <td className="px-3 py-1.5 text-fg">{r.activity}</td>
@@ -135,8 +163,32 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
                         {r.frequency.toLocaleString()}
                       </td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
-                        <Clock size={9} className="mr-1 inline" />
-                        {fmtDur(r.avgDuration)}
+                        {r.measuredSec != null ? (
+                          <>
+                            <Clock size={9} className="mr-1 inline" />
+                            {fmtDur(r.measuredSec)}
+                          </>
+                        ) : (
+                          <label className="inline-flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="min"
+                              value={r.minutesPerRun ?? ''}
+                              onChange={(e) =>
+                                updateRow(i, {
+                                  minutesPerRun: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              aria-label={`Minutes of work per run of ${r.activity}`}
+                              className="w-14 rounded border border-line bg-surface-0 px-1 py-0.5 text-right tabular-nums"
+                            />
+                            <span className="text-fg-faint">min</span>
+                          </label>
+                        )}
+                      </td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-fg-faint">
+                        {r.waitSec != null ? fmtDur(r.waitSec) : '—'}
                       </td>
                       <td className="px-3 py-1.5 text-right">
                         <input
@@ -157,7 +209,7 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
                         />
                       </td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-fg">
-                        {fmtMoney(asIs)}
+                        {asIs == null ? <span className="text-fg-faint">not priced</span> : fmtMoney(asIs)}
                       </td>
                       <td className="px-3 py-1.5 text-right tabular-nums text-success">
                         {saved > 0 ? `-${fmtMoney(saved)}` : '—'}
@@ -168,7 +220,7 @@ export default function ActivityCostTable({ eventLogId }: { eventLogId: string }
               </tbody>
               <tfoot>
                 <tr className="border-t border-line bg-surface-1 font-semibold">
-                  <td colSpan={5} className="px-3 py-2 text-right text-fg-faint">
+                  <td colSpan={6} className="px-3 py-2 text-right text-fg-faint">
                     Total
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-fg">

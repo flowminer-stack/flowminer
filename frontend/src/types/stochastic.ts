@@ -35,4 +35,8 @@ export interface StochasticConformanceResult {
   log_variants_count: number;
   /** Traces sampled from the model during stochastic playout. */
   model_traces_sampled: number;
+  model_source?: 'reference_model' | 'discovered_from_log' | null;
+  /** The model in a sentence. */
+  model?: string | null;
+  model_name?: string | null;
 }
