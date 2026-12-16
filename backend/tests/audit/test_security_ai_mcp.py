@@ -118,7 +118,6 @@ async def test_mcp_tools_not_covered_upstream_refuse_other_users_logs(db_session
             assert body["error"].startswith("Event log not found"), (tool, body)
 
 
-@pytest.mark.xfail(strict=True, reason="X-043: the MCP server keeps the user it loaded at startup; deactivation doesn't apply")
 async def test_x043_mcp_keeps_serving_a_deactivated_user(db_session, make_user, mcp_session, tmp_path):
     from app.models import User
 

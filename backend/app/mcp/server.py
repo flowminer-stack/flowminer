@@ -16,7 +16,8 @@ Every tool call runs as the single FlowMiner user named by
 ``FLOWMINER_MCP_USER_EMAIL`` and goes through the same access checks as the
 REST API, so a client only sees what that user sees in the web UI. The server
 refuses to start without the variable, for an unknown user, or for a
-deactivated one. Each tool call is logged to stderr with the tool name and the
+deactivated one. The user is read again before every tool call, so a
+deactivation or a role or team change applies to the next call. Each tool call is logged to stderr with the tool name and the
 user's email. No tool writes to the database.
 
 Output conventions
@@ -357,7 +358,8 @@ SERVER_INSTRUCTIONS = (
 
 
 class _Ctx:
-    """The user every tool call runs as. Set once at startup."""
+    """The user every tool call runs as. Bound at startup, and re-read from
+    the database before each tool call (``_refresh_user``)."""
 
     user_email: str | None = None
     user = None  # app.models.User
@@ -400,6 +402,32 @@ async def _resolve_user() -> None:
     _ctx.user = user
     _ctx.user_email = email
     logger.info("MCP server bound to user %s", email)
+
+
+async def _refresh_user() -> None:
+    """Load the bound user again, by id, before a tool call.
+
+    The server used to keep the row it loaded at startup, so deactivating
+    the user, changing their role or moving them out of a team only took
+    effect after a restart (X-043). Now each call sees the current row and
+    stops with a ToolError when the account is gone or deactivated.
+    """
+    from sqlalchemy import select
+
+    from app.database import async_session
+    from app.models import User
+
+    bound = _ctx.user
+    if bound is None:
+        raise ToolError("This MCP server isn't bound to a FlowMiner user.")
+    async with async_session() as db:
+        user = (await db.execute(select(User).where(User.id == bound.id))).scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise ToolError(
+            f"The FlowMiner user {_ctx.user_email or ''} no longer exists or is deactivated. "
+            "Ask an admin, then restart this server."
+        )
+    _ctx.user = user
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -1528,6 +1556,7 @@ async def _on_call_tool(ctx, params: types.CallToolRequestParams) -> types.CallT
     if handler is None:
         return _result({"error": f"Unknown tool: {name}"}, is_error=True)
     try:
+        await _refresh_user()
         out = await handler(args)
     except Exception as e:
         if not isinstance(e, ToolError) and _http_error_text(e) is None:
