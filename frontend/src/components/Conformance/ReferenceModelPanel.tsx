@@ -1,69 +1,33 @@
-import { useRef, useState } from 'react';
-import { FileUp, Trash2, Loader2, FileCheck2, AlertCircle } from 'lucide-react';
+import { useRef, useState, type DragEvent } from 'react';
+import { FileUp, Trash2, Loader2, FileCheck2 } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
 import { useCanWrite } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
-import type { ConformanceModelChoice, ReferenceModelInfo } from '@/types';
+import { Button, Card, CardHeader, CardBody, Pill } from '@/components/ui';
+import type { ReferenceModelInfo } from '@/types';
+
+const ACCEPT = '.bpmn,.pnml,.xml';
 
 function detailOf(err: unknown): string | null {
   const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
   return typeof detail === 'string' ? detail : null;
 }
 
-function NameList({ label, names }: { label: string; names: string[] }) {
-  if (names.length === 0) return null;
-  const shown = names.slice(0, 12);
-  return (
-    <p className="text-[11px] leading-relaxed text-fg-muted">
-      <span className="font-medium text-fg-secondary">{label}: </span>
-      {shown.join(', ')}
-      {names.length > shown.length ? `, and ${names.length - shown.length} more` : ''}
-    </p>
-  );
-}
-
-/**
- * Picks the model the conformance page checks against, and stores a BPMN
- * or PNML file as the log's reference model (A-108, R-009). The choice
- * applies to every tab, the alignment job and the PDF.
- */
-export default function ReferenceModelPanel({
-  eventLogId,
-  info,
-  loading,
-  choice,
-  onChoiceChange,
-  onModelChanged,
-}: {
-  eventLogId: string;
-  info: ReferenceModelInfo | null;
-  loading: boolean;
-  choice: ConformanceModelChoice;
-  onChoiceChange: (choice: ConformanceModelChoice) => void;
-  /** Called with the new state after an upload or a removal. */
-  onModelChanged: (info: ReferenceModelInfo) => void;
-}) {
-  const canWrite = useCanWrite();
-  const fileRef = useRef<HTMLInputElement>(null);
+/** Upload and removal of the stored model, with their busy and error state. */
+function useReferenceModelActions(eventLogId: string, onModelChanged: (info: ReferenceModelInfo) => void) {
   const [busy, setBusy] = useState<'upload' | 'remove' | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const stored = !!info?.stored;
-  const maxMb = Math.round((info?.max_upload_bytes ?? 5 * 1024 * 1024) / (1024 * 1024));
 
   const upload = async (file: File) => {
     setBusy('upload');
     setError(null);
     try {
-      const next = await miningApi.uploadReferenceModel(eventLogId, file);
-      onModelChanged(next);
-      onChoiceChange('auto');
+      onModelChanged(await miningApi.uploadReferenceModel(eventLogId, file));
     } catch (err) {
       setError(detailOf(err) ?? 'The model could not be uploaded.');
     } finally {
       setBusy(null);
-      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
@@ -74,9 +38,7 @@ export default function ReferenceModelPanel({
     setBusy('remove');
     setError(null);
     try {
-      const next = await miningApi.deleteReferenceModel(eventLogId);
-      onModelChanged(next);
-      onChoiceChange('auto');
+      onModelChanged(await miningApi.deleteReferenceModel(eventLogId));
     } catch (err) {
       setError(detailOf(err) ?? 'The model could not be removed.');
     } finally {
@@ -84,120 +46,218 @@ export default function ReferenceModelPanel({
     }
   };
 
-  const usingStored = stored && choice !== 'discovered';
-  const notInLog = info?.model_activities_not_in_log ?? [];
-  const notInModel = info?.log_activities_not_in_model ?? [];
-  const caseMismatches = info?.case_mismatches ?? [];
+  return { busy, error, upload, remove };
+}
+
+function NameList({ label, names }: { label: string; names: string[] }) {
+  if (names.length === 0) return null;
+  const shown = names.slice(0, 12);
+  return (
+    <p className="text-[13px] leading-normal text-fg-secondary">
+      <span className="font-medium text-fg">{label}. </span>
+      {shown.join(', ')}
+      {names.length > shown.length ? `, and ${names.length - shown.length} more` : ''}
+    </p>
+  );
+}
+
+function ErrorLine({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p className="text-[13px] text-danger" role="alert">
+      {error}
+    </p>
+  );
+}
+
+/**
+ * The dashed drop zone shown when no reference model is stored. Dropping a
+ * BPMN or PNML file (or choosing one) stores it as the log's model.
+ */
+export function ReferenceModelDropZone({
+  eventLogId,
+  maxUploadBytes,
+  onModelChanged,
+}: {
+  eventLogId: string;
+  maxUploadBytes?: number;
+  onModelChanged: (info: ReferenceModelInfo) => void;
+}) {
+  const canWrite = useCanWrite();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const { busy, error, upload } = useReferenceModelActions(eventLogId, onModelChanged);
+  const maxMb = Math.round((maxUploadBytes ?? 5 * 1024 * 1024) / (1024 * 1024));
+
+  const onDrop = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (!canWrite || busy) return;
+    const f = e.dataTransfer.files?.[0];
+    if (f) void upload(f);
+  };
 
   return (
-    <div className="card mt-6 p-4" data-testid="reference-model-panel">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[13px] font-semibold text-fg">Reference model</h2>
-          <p className="mt-0.5 text-[12px] text-fg-muted">
-            {loading
-              ? 'Checking for a stored model…'
-              : stored
-                ? 'The process this log should follow. Conformance compares every case with it.'
-                : 'No reference model is stored with this log. Upload the process you designed as a BPMN or PNML file to check the log against it.'}
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-[12px] text-fg-muted">
-            Check against
-            <select
-              value={stored ? (choice === 'discovered' ? 'discovered' : 'auto') : 'discovered'}
-              onChange={(e) => onChoiceChange(e.target.value as ConformanceModelChoice)}
-              disabled={!stored || loading}
-              className="input py-1 text-[12px]"
-              aria-label="Model to check against"
-            >
-              {stored && <option value="auto">{info?.name ?? 'Stored reference model'}</option>}
-              <option value="discovered">Model discovered from this log</option>
-            </select>
-          </label>
-          {canWrite && (
+    <section
+      aria-label="Upload your process"
+      onDragOver={(e) => {
+        if (!canWrite) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+      className={clsx(
+        'flex flex-col items-center gap-2.5 rounded-xl border-[1.5px] border-dashed px-6 py-12 text-center transition-colors',
+        dragging ? 'border-accent bg-accent-soft' : 'border-line-strong bg-surface-2',
+      )}
+    >
+      <span className="text-[17px] font-semibold text-fg">Drop your BPMN or PNML file here</span>
+      <span className="max-w-[520px] text-[14px] leading-normal text-fg-secondary">
+        Every case is checked against it. You'll see which cases skip steps, add steps or do them out of order, and how
+        often.
+      </span>
+      {canWrite ? (
+        <>
+          <input
+            ref={fileRef}
+            type="file"
+            accept={ACCEPT}
+            className="hidden"
+            aria-label="BPMN or PNML file"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void upload(f);
+              e.target.value = '';
+            }}
+          />
+          <Button
+            variant="primary"
+            size="lg"
+            className="mt-1.5"
+            disabled={busy !== null}
+            icon={busy === 'upload' ? <Loader2 size={15} className="animate-spin" /> : undefined}
+            onClick={() => fileRef.current?.click()}
+          >
+            {busy === 'upload' ? 'Uploading' : 'Choose a file'}
+          </Button>
+          <span className="text-[12px] text-fg-muted">
+            BPMN 2.0 (one process) or PNML, up to {maxMb} MB. Task names must match the log's activity names.
+          </span>
+        </>
+      ) : (
+        <span className="mt-1.5 max-w-[520px] text-[13px] text-fg-muted">
+          Your role can view this log but not change it. Ask an analyst or admin to upload the model.
+        </span>
+      )}
+      <ErrorLine error={error} />
+    </section>
+  );
+}
+
+/**
+ * The stored reference model: what it is, how its activities line up with
+ * the log, and buttons to replace or remove it (A-108, R-009).
+ */
+export default function ReferenceModelPanel({
+  eventLogId,
+  info,
+  onModelChanged,
+}: {
+  eventLogId: string;
+  info: ReferenceModelInfo;
+  /** Called with the new state after an upload or a removal. */
+  onModelChanged: (info: ReferenceModelInfo) => void;
+}) {
+  const canWrite = useCanWrite();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { busy, error, upload, remove } = useReferenceModelActions(eventLogId, onModelChanged);
+
+  const notInLog = info.model_activities_not_in_log ?? [];
+  const notInModel = info.log_activities_not_in_model ?? [];
+  const caseMismatches = info.case_mismatches ?? [];
+
+  return (
+    <Card aria-labelledby="ref-model-h" data-testid="reference-model-panel">
+      <CardHeader
+        id="ref-model-h"
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <FileCheck2 size={16} className="text-success" aria-hidden />
+            <span className="font-mono text-[15px] font-medium">{info.name ?? 'Reference model'}</span>
+            {info.format && <Pill shape="tag">{info.format.toUpperCase()}</Pill>}
+          </span>
+        }
+        subtitle={[
+          info.uploaded_at ? `Uploaded ${formatRelativeTime(info.uploaded_at)}` : null,
+          info.uploaded_by ? `by ${info.uploaded_by}` : null,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        action={
+          canWrite && (
             <>
               <input
                 ref={fileRef}
                 type="file"
-                accept=".bpmn,.pnml,.xml"
+                accept={ACCEPT}
                 className="hidden"
+                aria-label="Replacement BPMN or PNML file"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) void upload(f);
+                  e.target.value = '';
                 }}
               />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
+              <Button
+                size="sm"
                 disabled={busy !== null}
-                className="btn-secondary flex items-center gap-1.5"
+                icon={busy === 'upload' ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
+                onClick={() => fileRef.current?.click()}
               >
-                {busy === 'upload' ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-                {stored ? 'Replace model' : 'Upload BPMN or PNML'}
-              </button>
-              {stored && (
-                <button
-                  type="button"
-                  onClick={remove}
-                  disabled={busy !== null}
-                  className="btn-secondary flex items-center gap-1.5"
-                  title="Remove the stored reference model"
-                >
-                  {busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                  Remove
-                </button>
-              )}
+                Replace model
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy !== null}
+                icon={busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                onClick={() => void remove()}
+              >
+                Remove
+              </Button>
+            </>
+          )
+        }
+      />
+      <CardBody className="flex flex-col gap-2">
+        <p className="text-[13px] text-fg-secondary">
+          <span className="font-mono">{info.visible_transitions ?? 0}</span> activities
+          {info.silent_transitions ? (
+            <>
+              , <span className="font-mono">{info.silent_transitions}</span> silent steps
+            </>
+          ) : null}
+          .
+          {info.matched_activities != null && (
+            <>
+              {' '}
+              <span className="font-mono">{info.matched_activities}</span> of{' '}
+              <span className="font-mono">{info.activities?.length ?? 0}</span> model activities appear in this log.
+              Names must match the log exactly.
             </>
           )}
-        </div>
-      </div>
-
-      {error && (
-        <p className="mt-3 flex items-start gap-1.5 text-[12px] text-danger" role="alert">
-          <AlertCircle size={13} className="mt-0.5 shrink-0" />
-          {error}
         </p>
-      )}
-
-      {stored && info && (
-        <div className={clsx('mt-3 space-y-1.5 border-t border-line pt-3', !usingStored && 'opacity-60')}>
-          <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-fg-secondary">
-            <FileCheck2 size={13} className="text-success" />
-            <span className="font-medium text-fg">{info.name}</span>
-            <span className="text-fg-muted">
-              {info.format ? info.format.toUpperCase() : ''}
-              {info.uploaded_at ? `, uploaded ${formatRelativeTime(info.uploaded_at)}` : ''}
-              {info.uploaded_by ? ` by ${info.uploaded_by}` : ''}
-              {`. ${info.visible_transitions ?? 0} activities`}
-              {info.silent_transitions ? `, ${info.silent_transitions} silent steps` : ''}.
-            </span>
+        {caseMismatches.length > 0 && (
+          <p className="text-[13px] text-warning">
+            Same name, different letter case.{' '}
+            {caseMismatches.map((m) => `"${m.model}" in the model, "${m.log}" in the log`).join('; ')}.
           </p>
-          {info.matched_activities != null && (
-            <p className="text-[11px] text-fg-muted">
-              {info.matched_activities} of {info.activities?.length ?? 0} model activities appear in this log.
-              Names must match the log exactly.
-            </p>
-          )}
-          {caseMismatches.length > 0 && (
-            <p className="text-[11px] text-warning">
-              Same name, different letter case:{' '}
-              {caseMismatches.map((m) => `"${m.model}" in the model, "${m.log}" in the log`).join('; ')}.
-            </p>
-          )}
-          <NameList label="In the model, never in the log" names={notInLog} />
-          <NameList label="In the log, not in the model (each run is a deviation)" names={notInModel} />
-          {!usingStored && (
-            <p className="text-[11px] text-fg-muted">Not used now: you chose the model discovered from this log.</p>
-          )}
-        </div>
-      )}
-      {!stored && canWrite && (
-        <p className="mt-2 text-[11px] text-fg-faint">
-          BPMN 2.0 (one process) or PNML, up to {maxMb} MB. Task names must match the log&apos;s activity names.
-        </p>
-      )}
-    </div>
+        )}
+        <NameList label="In the model, never in the log" names={notInLog} />
+        <NameList label="In the log, not in the model (each run is a deviation)" names={notInModel} />
+        <ErrorLine error={error} />
+      </CardBody>
+    </Card>
   );
 }

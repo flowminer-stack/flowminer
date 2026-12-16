@@ -81,26 +81,26 @@ export default function RiskExplanationCard({
     data.predicted_value != null;
 
   return (
-    <div className="card p-5">
+    <div className="rounded-xl border border-line bg-surface-2 p-[18px]">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/10 text-accent">
-            <Sparkles size={14} />
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-tint text-fg-secondary">
+            <Sparkles size={14} aria-hidden />
           </div>
           <div>
-            <h3 className="text-[13px] font-semibold text-fg">
+            <h3 className="text-[15px] font-semibold text-fg">
               Why is case{' '}
-              <span className="font-mono text-fg-secondary">{caseId}</span> at
+              <span className="font-mono">{caseId}</span> at
               risk?
             </h3>
-            <p className="text-[11px] text-fg-faint">
-              SHAP feature contributions toward the predicted outcome
+            <p className="text-[12px] text-fg-muted">
+              What pushes its predicted outcome up or down (SHAP)
             </p>
           </div>
         </div>
         <button
           onClick={onClose}
-          className="rounded-md p-1 text-fg-faint hover:bg-tint hover:text-fg"
+          className="rounded-md p-1.5 text-fg-muted hover:bg-tint hover:text-fg"
           aria-label="Close explanation"
         >
           <X size={14} />
@@ -114,15 +114,15 @@ export default function RiskExplanationCard({
       )}
 
       {!loading && error && (
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[12px] text-danger">
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[13px] text-fg-secondary">
           <Info size={14} className="shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {!loading && !error && data && !data.available && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-line bg-tint px-3 py-2.5 text-[12px] text-fg-muted">
-          <Info size={14} className="mt-0.5 shrink-0 text-fg-faint" />
+        <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-surface-0 px-3.5 py-3 text-[13px] text-fg-secondary">
+          <Info size={14} aria-hidden className="mt-0.5 shrink-0 text-fg-muted" />
           <span>
             {data.reason ??
               'No explanation is available for this case yet. The outcome model may not be trained, or this prefix is unsupported.'}
@@ -132,7 +132,7 @@ export default function RiskExplanationCard({
 
       {!loading && !error && data && data.available && (
         <>
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-fg-muted">
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12.5px] text-fg-muted">
             {data.current_activity && (
               <span>
                 Current activity:{' '}
@@ -160,7 +160,7 @@ export default function RiskExplanationCard({
           </div>
 
           {contributions.length === 0 ? (
-            <p className="mt-4 text-[12px] text-fg-muted">
+            <p className="mt-4 text-[13px] text-fg-secondary">
               No feature contributions were returned for this case.
             </p>
           ) : canWaterfall ? (
@@ -173,11 +173,11 @@ export default function RiskExplanationCard({
                 const positive = c.contribution >= 0;
                 const widthPct = (Math.abs(c.contribution) / maxAbs) * 50; // half-axis
                 return (
-                  <div key={`${c.feature}-${i}`} className="text-[12px]">
+                  <div key={`${c.feature}-${i}`} className="text-[13px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 truncate text-fg-secondary">
                         {positive ? (
-                          <TrendingUp size={12} className="shrink-0 text-danger" />
+                          <TrendingUp size={12} className="shrink-0 text-accent-strong" />
                         ) : (
                           <TrendingDown
                             size={12}
@@ -187,14 +187,14 @@ export default function RiskExplanationCard({
                         <span className="truncate font-medium" title={c.feature}>
                           {c.feature}
                         </span>
-                        <span className="shrink-0 text-fg-faint">
+                        <span className="shrink-0 text-fg-muted">
                           = {formatValue(c.value)}
                         </span>
                       </span>
                       <span
                         className={clsx(
                           'shrink-0 font-mono tabular-nums',
-                          positive ? 'text-danger' : 'text-success',
+                          positive ? 'text-accent-strong' : 'text-success',
                         )}
                       >
                         {positive ? '+' : ''}
@@ -215,7 +215,7 @@ export default function RiskExplanationCard({
                       <div className="flex w-1/2 justify-start">
                         {positive && (
                           <div
-                            className="rounded-r-full bg-danger/70"
+                            className="rounded-r-full bg-accent/70"
                             style={{ width: `${widthPct * 2}%` }}
                           />
                         )}
@@ -227,13 +227,13 @@ export default function RiskExplanationCard({
             </div>
           )}
 
-          <div className="mt-4 flex items-center gap-4 text-[10px] text-fg-faint">
+          <div className="mt-4 flex flex-wrap items-center gap-4 text-[12px] text-fg-muted">
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-sm bg-danger/70" />
+              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-accent/70" />
               Increases breach risk
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-sm bg-success/70" />
+              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-success/70" />
               Decreases breach risk
             </span>
           </div>

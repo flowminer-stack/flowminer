@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { analytics as analyticsApi } from '@/api/client';
+import { Button } from '@/components/ui';
+import { AnalysisCard, Note, RequestError } from './analysisKit';
 
 interface Props {
   eventLogId: string;
@@ -30,67 +32,67 @@ export default function SqlSandbox({ eventLogId }: Props) {
   };
 
   return (
-    <div className="space-y-4">
-      <p className="text-[11px] text-fg-muted">
-        Run read-only SELECT queries against the event log exposed as table{' '}
-        <code className="rounded bg-tint px-1 text-[10px]">log</code>.
-      </p>
+    <div className="flex flex-col gap-3.5">
+      <Note>
+        Run read-only SELECT queries against the event log, exposed as the table{' '}
+        <code className="rounded bg-tint px-1 font-mono text-[12px] text-fg">log</code>.
+      </Note>
 
-      <div>
+      <AnalysisCard
+        title="Query"
+        action={
+          <Button variant="primary" size="sm" icon={<Play size={14} />} onClick={run} disabled={loading}>
+            {loading ? 'Running…' : 'Run query'}
+          </Button>
+        }
+      >
         <textarea
+          aria-label="SQL query"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          rows={6}
-          className="input w-full font-mono text-[11px]"
+          rows={7}
+          className="input w-full font-mono text-[13px]"
           spellCheck={false}
         />
-        <div className="mt-2 flex items-center justify-between">
-          <button
-            onClick={run}
-            disabled={loading}
-            className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <Play size={13} />
-            {loading ? 'Running...' : 'Run query'}
-          </button>
-          {result?.truncated && (
-            <span className="text-[10px] text-warning">Results truncated to {result.row_count} rows</span>
-          )}
-        </div>
-      </div>
+      </AnalysisCard>
 
-      {error && (
-        <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[11px] text-danger">
-          {error}
-        </div>
-      )}
+      {error && <RequestError message={String(error)} onRetry={run} />}
 
       {result && (
-        <div className="overflow-auto rounded-lg border border-line">
-          <table className="min-w-full text-[11px]">
-            <thead className="bg-tint/40 text-fg-faint">
-              <tr>
-                {result.columns.map((c: string) => (
-                  <th key={c} className="px-3 py-1.5 text-left">
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.rows.slice(0, 200).map((row: any, i: number) => (
-                <tr key={i} className="border-t border-line text-fg">
+        <AnalysisCard
+          title="Result"
+          subtitle={
+            <>
+              <span className="font-mono">{result.row_count}</span> rows returned
+              {result.truncated && ', cut off at the row limit'}
+              {result.rows.length > 200 && '. The first 200 are shown'}.
+            </>
+          }
+          padded={false}
+        >
+          <div className="max-h-[520px] overflow-auto">
+            <table className="fm-table">
+              <thead>
+                <tr>
                   {result.columns.map((c: string) => (
-                    <td key={c} className="px-3 py-1 tabular-nums">
-                      {String(row[c] ?? '')}
-                    </td>
+                    <th key={c} scope="col" className="whitespace-nowrap">{c}</th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="px-3 py-1.5 text-[10px] text-fg-faint">{result.row_count} rows returned</p>
-        </div>
+              </thead>
+              <tbody>
+                {result.rows.slice(0, 200).map((row: any, i: number) => (
+                  <tr key={i}>
+                    {result.columns.map((c: string) => (
+                      <td key={c} className="whitespace-nowrap font-mono text-[12.5px] text-fg-secondary">
+                        {String(row[c] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </AnalysisCard>
       )}
     </div>
   );

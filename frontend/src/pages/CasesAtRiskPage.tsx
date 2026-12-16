@@ -1,592 +1,537 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import {
-  ShieldAlert,
-  Clock,
-  AlertTriangle,
-  Activity,
-  ChevronRight,
-  RefreshCw,
-  Brain,
-} from 'lucide-react';
-import FeatureGuide from '@/components/common/FeatureGuide';
-import clsx from 'clsx';
-import PageHeader from '@/components/common/PageHeader';
-import EmptyState from '@/components/common/EmptyState';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { RefreshCw, ShieldAlert } from 'lucide-react';
 import ErrorState from '@/components/common/ErrorState';
-import { LoadingPanel } from '@/components/common/PageStates';
-import HintTooltip from '@/components/common/Tooltip';
+import LoadingSpinner from '@/components/common/LoadingSpinner';
 import RiskExplanationCard from '@/components/Predictive/RiskExplanationCard';
-import InsightBanner from '@/components/common/InsightBanner';
 import { predictive } from '@/api/predictive';
-import type {
-  CasesAtRiskResponse,
-  ModelHealthResponse,
-  ModelHealthEntry,
-} from '@/types/predictive';
+import type { CasesAtRiskResponse, ModelHealthResponse, ModelHealthEntry } from '@/types/predictive';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { Button, EmptyState, Pill, Table, buttonClasses, num } from '@/components/ui';
+import { useLogHeaderActions } from '@/components/Layout/LogFrame';
+import {
+  Callout,
+  DetailActions,
+  DetailFacts,
+  DetailHeader,
+  RankBar,
+  RankedListCard,
+  RankedListDetail,
+  RowSelectButton,
+  SetupAsideCard,
+  SetupBullets,
+  SetupFirst,
+  SetupPreview,
+  SummaryStrip,
+  calloutButtonClass,
+  rankedRowClass,
+} from '@/components/patterns';
 
-const DEFAULT_SLA_HOURS = 72;
-const DEFAULT_RISK_THRESHOLD = 0.7;
+const DEFAULT_SLA_DAYS = 7;
+const DEFAULT_THRESHOLD = 70;
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function riskTone(p: number): { bar: string; text: string } {
-  if (p >= 0.8) return { bar: 'bg-danger', text: 'text-danger' };
-  if (p >= 0.5) return { bar: 'bg-warning', text: 'text-warning' };
-  return { bar: 'bg-success', text: 'text-success' };
+interface Settings {
+  slaDays: number;
+  /** Percent, 40 to 95. */
+  threshold: number;
 }
 
-function metricLabel(kind: string, metrics: ModelHealthEntry['metrics']): string {
-  // The API sends validation_auc / validation_mae_seconds / validation_accuracy
-  // (plus short aliases). Reading only `auc` and `mae` showed "no AUC" on
-  // every trained model (A-320).
-  const auc = metrics.validation_auc ?? metrics.auc;
-  const mae = metrics.validation_mae_seconds ?? metrics.mae;
-  const acc = metrics.validation_accuracy ?? metrics.accuracy;
-  if (auc !== undefined) return `AUC ${auc.toFixed(2)}`;
-  if (mae !== undefined) return `typically off by ${formatDuration(mae)}`;
-  if (acc !== undefined) return `right ${(acc * 100).toFixed(0)}% of the time`;
-  if (metrics.rmse !== undefined) return `RMSE ${formatDuration(metrics.rmse)}`;
-  return kind.includes('time') || kind.includes('remaining') ? 'no error measured' : 'no AUC measured';
-}
-
-function metricHint(kind: string): string {
-  if (kind.startsWith('outcome')) {
-    return 'AUC: how well the model ranks breaching cases above the rest, measured on cases it never saw. 0.5 is a coin flip, 1.0 is perfect.';
+function loadSettings(logId: string): Settings | null {
+  try {
+    const raw = localStorage.getItem(`flowminer-at-risk::${logId}`);
+    return raw ? (JSON.parse(raw) as Settings) : null;
+  } catch {
+    return null;
   }
-  if (kind.includes('remaining')) {
-    return 'Mean absolute error of the predicted time left, measured on cases the model never saw.';
-  }
-  return 'Share of next steps predicted right, measured on cases the model never saw.';
 }
 
-/** A person-readable name for a stored model kind ("outcome__sla259200"). */
-function modelName(kind: string): string {
-  if (kind === 'remaining_time') return 'Remaining time';
-  if (kind === 'next_activity') return 'Next activity';
-  if (kind === 'outcome__median') return 'Slower than the median case';
-  const sla = /^outcome__sla([0-9.e+]+)$/.exec(kind);
-  if (sla) return `Breaches ${formatDuration(parseFloat(sla[1]))} SLA`;
-  if (kind === 'outcome') return 'SLA breach';
-  return kind.replace(/_/g, ' ');
+function saveSettings(logId: string, s: Settings) {
+  localStorage.setItem(`flowminer-at-risk::${logId}`, JSON.stringify(s));
 }
 
 function formatWhen(iso: string | null | undefined): string {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-// ─── Model-health strip ──────────────────────────────────────────────────────
+/** The three models the setup card lists, matched to stored model kinds. */
+const MODEL_ROWS: { name: string; match: (kind: string) => boolean }[] = [
+  { name: 'Breach risk', match: (k) => k === 'outcome' || k.startsWith('outcome__') },
+  { name: 'Time remaining', match: (k) => k === 'remaining_time' },
+  { name: 'Next step', match: (k) => k === 'next_activity' },
+];
 
-function ModelHealthStrip({ health }: { health: ModelHealthResponse | null }) {
-  if (!health || health.models.length === 0) return null;
-  return (
-    <div className="mt-6 flex flex-wrap gap-2">
-      {health.models.map((m) => (
-        <div
-          key={m.kind}
-          className={clsx(
-            'flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[11px]',
-            m.trained
-              ? 'border-line bg-surface-2'
-              : 'border-dashed border-line bg-tint',
-          )}
-        >
-          <Brain
-            size={14}
-            className={m.trained ? 'text-accent' : 'text-fg-faint'}
-          />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-fg-secondary">
-                {modelName(m.kind)}
-              </span>
-              <span
-                className={clsx(
-                  'rounded-full px-1.5 py-0.5 text-[9px] font-medium',
-                  m.trained
-                    ? 'bg-success/10 text-success'
-                    : 'bg-warning/10 text-warning',
-                )}
-              >
-                {m.trained ? 'trained' : 'not trained'}
-              </span>
-            </div>
-            <div className="mt-0.5 flex items-center gap-2 text-fg-faint">
-              {m.trained && (
-                <HintTooltip text={metricHint(m.kind)}>
-                  <span className="tabular-nums">{metricLabel(m.kind, m.metrics)}</span>
-                </HintTooltip>
-              )}
-              {m.n_cases != null && (
-                <span className="tabular-nums">{m.n_cases.toLocaleString()} cases</span>
-              )}
-              {m.trained_at && (
-                <span>{formatRelativeTime(m.trained_at)}</span>
-              )}
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+function metricLabel(m: ModelHealthEntry): string | null {
+  const x = m.metrics;
+  const auc = x.validation_auc ?? x.auc;
+  const mae = x.validation_mae_seconds ?? x.mae;
+  const acc = x.validation_accuracy ?? x.accuracy;
+  if (auc !== undefined) return `AUC ${auc.toFixed(2)}`;
+  if (mae !== undefined) return `off by ${formatDuration(mae)} typically`;
+  if (acc !== undefined) return `right ${(acc * 100).toFixed(0)}% of the time`;
+  return null;
 }
 
-// ─── Page ────────────────────────────────────────────────────────────────────
+function ModelList({ health, training }: { health: ModelHealthResponse | null; training: boolean }) {
+  return (
+    <ul className="m-0 flex list-none flex-col gap-3 p-0">
+      {MODEL_ROWS.map((row) => {
+        const entries = (health?.models ?? []).filter((m) => row.match(m.kind));
+        const trained = entries.find((m) => m.trained);
+        const status = trained ? 'Trained' : training ? 'Training' : 'Not trained';
+        const metric = trained ? metricLabel(trained) : null;
+        return (
+          <li key={row.name} className="flex items-center justify-between gap-2.5 text-[13px]">
+            <span className="flex min-w-0 flex-col">
+              <span className="text-fg">{row.name}</span>
+              {trained && (
+                <span className="font-mono text-[12px] text-fg-muted">
+                  {[metric, trained.trained_at ? formatRelativeTime(trained.trained_at) : null].filter(Boolean).join(' · ')}
+                </span>
+              )}
+            </span>
+            <Pill tone={trained ? 'success' : training ? 'info' : 'neutral'}>{status}</Pill>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export default function CasesAtRiskPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
 
-  // Controls (committed values drive the query; inputs are debounced via form).
-  const [slaHours, setSlaHours] = useState<number>(DEFAULT_SLA_HOURS);
-  const [riskThreshold, setRiskThreshold] = useState<number>(DEFAULT_RISK_THRESHOLD);
-  const [slaInput, setSlaInput] = useState<string>(String(DEFAULT_SLA_HOURS));
-  // Empty = let the server choose the cutoff (and tell us which it chose).
-  const [asOf, setAsOf] = useState<string>('');
-
-  const [data, setData] = useState<CasesAtRiskResponse | null>(null);
+  const [settings, setSettings] = useState<Settings>({ slaDays: DEFAULT_SLA_DAYS, threshold: DEFAULT_THRESHOLD });
+  const [slaInput, setSlaInput] = useState(String(DEFAULT_SLA_DAYS));
+  const [asOf, setAsOf] = useState('');
   const [health, setHealth] = useState<ModelHealthResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [healthLoaded, setHealthLoaded] = useState(false);
+  const [data, setData] = useState<CasesAtRiskResponse | null>(null);
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedCase, setSelectedCase] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const runSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
+  // Saved settings for this log, if the user has scored it before.
+  useEffect(() => {
     if (!eventLogId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await predictive.getCasesAtRisk(eventLogId, {
-        slaHours,
-        riskThreshold,
-        asOf: asOf ? new Date(asOf).toISOString() : undefined,
-      });
-      setData(res);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load cases at risk',
-      );
-    } finally {
-      setLoading(false);
+    const s = loadSettings(eventLogId);
+    if (s) {
+      setSettings(s);
+      setSlaInput(String(s.slaDays));
     }
-  }, [eventLogId, slaHours, riskThreshold, asOf]);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  // Model health is independent of the SLA controls — fetch once per log.
-  useEffect(() => {
-    if (!eventLogId) return;
-    let cancelled = false;
-    predictive
-      .getModelHealth(eventLogId)
-      .then((h) => {
-        if (!cancelled) setHealth(h);
-      })
-      .catch(() => {
-        if (!cancelled) setHealth(null);
-      });
-    return () => {
-      cancelled = true;
-    };
   }, [eventLogId]);
 
-  const applySla = () => {
-    const parsed = parseFloat(slaInput);
-    if (!Number.isNaN(parsed) && parsed > 0) setSlaHours(parsed);
-    else setSlaInput(String(slaHours));
+  const loadHealth = useCallback(() => {
+    if (!eventLogId) return Promise.resolve(null);
+    return predictive
+      .getModelHealth(eventLogId)
+      .then((h) => {
+        setHealth(h);
+        return h;
+      })
+      .catch(() => {
+        setHealth(null);
+        return null;
+      })
+      .finally(() => setHealthLoaded(true));
+  }, [eventLogId]);
+
+  const run = useCallback(
+    async (s: Settings, cutoff: string) => {
+      if (!eventLogId) return;
+      const id = ++runSeq.current;
+      setRunning(true);
+      setError(null);
+      try {
+        // Scoring trains the models first when they are missing, on the server.
+        const res = await predictive.getCasesAtRisk(eventLogId, {
+          slaHours: s.slaDays * 24,
+          riskThreshold: s.threshold / 100,
+          asOf: cutoff ? new Date(cutoff).toISOString() : undefined,
+        });
+        if (runSeq.current !== id) return;
+        saveSettings(eventLogId, s);
+        setData(res);
+        void loadHealth();
+      } catch (err) {
+        if (runSeq.current !== id) return;
+        const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+        setError(typeof detail === 'string' ? detail : err instanceof Error ? err.message : 'Scoring failed.');
+      } finally {
+        if (runSeq.current === id) setRunning(false);
+      }
+    },
+    [eventLogId, loadHealth],
+  );
+
+  // Once a breach model exists for this log, go straight to the results.
+  useEffect(() => {
+    if (!eventLogId) return;
+    setData(null);
+    setHealthLoaded(false);
+    void loadHealth().then((h) => {
+      const hasModel = !!h?.models.some((m) => m.trained && MODEL_ROWS[0].match(m.kind));
+      if (hasModel) void run(loadSettings(eventLogId) ?? settings, '');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId]);
+
+  const cancel = () => {
+    runSeq.current += 1;
+    setRunning(false);
   };
 
-  // Server sorts by breach_probability desc; re-sort defensively.
-  const cases = [...(data?.cases_at_risk ?? [])].sort(
-    (a, b) => b.breach_probability - a.breach_probability,
+  const commitSla = (): Settings => {
+    const parsed = parseFloat(slaInput);
+    const next = !Number.isNaN(parsed) && parsed > 0 ? { ...settings, slaDays: parsed } : settings;
+    if (next !== settings) setSettings(next);
+    else setSlaInput(String(settings.slaDays));
+    return next;
+  };
+
+  const cases = useMemo(
+    () => [...(data?.cases_at_risk ?? [])].sort((a, b) => b.breach_probability - a.breach_probability),
+    [data],
   );
-  const overSlaCount = cases.filter((c) => c.predicted_finish_over_sla).length;
-  const slaSeconds = data?.sla_seconds;
-  // A cutoff before the log's last event means the log is history and the
-  // "open" cases are the ones running at that past moment (U-034).
-  const historical =
-    !!data?.as_of && !!data?.log_end && new Date(data.as_of).getTime() < new Date(data.log_end).getTime();
+  const current = cases.find((c) => c.case_id === selected) ?? cases[0] ?? null;
 
-  return (
-    <div>
-      <PageHeader
-        title="Cases at risk"
-        icon={ShieldAlert}
-        description="Cases open at a cutoff, ranked by their predicted chance of breaching the SLA. Click a row to see why the model flagged it, and what is likely to happen next."
-        subtitle={`${eventLog?.name ?? 'Event Log'} — SLA-breach prediction`}
-        actions={
-          <button
-            onClick={fetchData}
-            className="btn-secondary text-[12px]"
-            disabled={loading}
-          >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : undefined} />
-            Refresh
-          </button>
-        }
-      />
+  useLogHeaderActions(
+    data ? (
+      <Button
+        variant="secondary"
+        icon={<RefreshCw size={14} className={running ? 'animate-spin' : undefined} />}
+        disabled={running}
+        onClick={() => run(settings, asOf)}
+      >
+        Rescore
+      </Button>
+    ) : null,
+    [data, running, settings, asOf, run],
+  );
 
-      <FeatureGuide
-        storageKey="cases-at-risk"
-        icon={ShieldAlert}
-        title="Predicting SLA breaches before they happen"
-        lead="A model trained on the log's cases scores each case that is open at the cutoff, using every event it had by then, for its chance of breaching the SLA. Each case is scored by a model that never saw it. Expand a case to see the factors driving its score."
-        steps={[
-          { label: 'Sort by risk', detail: 'the highest breach-probability cases sit at the top' },
-          { label: 'Open the explanation', detail: 'the SHAP waterfall shows what pushes each case\'s risk up or down' },
-          { label: 'Act early', detail: 'escalate or reassign the cases most likely to breach' },
-        ]}
-      />
-
-      {/* Smart-narrative: the headline risk, in one sentence, above the table. */}
-      {data && data.count > 0 && (() => {
-        const counts = new Map<string, number>();
-        for (const c of data.cases_at_risk) {
-          counts.set(c.last_activity, (counts.get(c.last_activity) ?? 0) + 1);
-        }
-        let topAct = '';
-        let topN = 0;
-        counts.forEach((n, a) => {
-          if (n > topN) {
-            topN = n;
-            topAct = a;
-          }
-        });
-        return (
-          <InsightBanner icon={ShieldAlert} tone="danger">
-            <strong className="text-fg">{data.count.toLocaleString()}</strong>
-            {data.open_cases ? ` of ${data.open_cases.toLocaleString()}` : ''} case
-            {data.count === 1 && !data.open_cases ? '' : 's'} open on{' '}
-            <strong className="text-fg">{formatWhen(data.as_of)}</strong>{' '}
-            {data.count === 1 ? 'is' : 'are'} predicted to breach the{' '}
-            <strong className="text-fg">{slaHours}h</strong> SLA
-            {topAct ? (
-              <>
-                {' '}— most are currently stuck at <strong className="text-fg">“{topAct}”</strong>
-              </>
-            ) : null}
-            . The list is sorted by breach probability — act on the top cases first.
-          </InsightBanner>
-        );
-      })()}
-
-      {/* The cutoff, said out loud: on a historical log it is a past moment. */}
-      {data?.as_of && (
-        <div className="mt-6 rounded-lg border border-line bg-surface-2 px-4 py-3 text-[12px] text-fg-secondary">
-          Scored as of <strong className="text-fg">{formatWhen(data.as_of)}</strong>
-          {data.as_of_source === 'default' ? ' (chosen automatically)' : ''}:{' '}
-          {(data.open_cases ?? 0).toLocaleString()} case{data.open_cases === 1 ? ' was' : 's were'} open then.
-          {historical && (
-            <span className="text-fg-muted">
-              {' '}This log runs to {formatWhen(data.log_end)}, so the cutoff is a point in its past. The
-              cases counted as open are the ones still running at that moment; pick another cutoff below.
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Controls */}
-      <div className="card mt-6 flex flex-wrap items-end gap-5 p-4">
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-fg-muted">
-            <HintTooltip text="Cases whose elapsed (and predicted remaining) time exceeds this many hours are considered at risk of an SLA breach.">
-              SLA target (hours)
-            </HintTooltip>
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={1}
-              step={1}
-              aria-label="Service level target in hours"
-              value={slaInput}
-              onChange={(e) => setSlaInput(e.target.value)}
-              onBlur={applySla}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') applySla();
-              }}
-              className="input w-28 py-1.5 text-[12px]"
-            />
-            <button onClick={applySla} className="btn-secondary text-[12px]">
-              Apply
-            </button>
-          </div>
-        </div>
-
-        <div className="min-w-[220px]">
-          <label className="mb-1 block text-[11px] font-medium text-fg-muted">
-            <HintTooltip text="Only cases whose predicted breach probability is at or above this threshold are listed.">
-              Risk threshold
-            </HintTooltip>
-            <span className="ml-2 font-mono tabular-nums text-fg-secondary">
-              {(riskThreshold * 100).toFixed(0)}%
-            </span>
-          </label>
-          <input
-            type="range"
-            aria-label="Risk threshold"
-            min={0}
-            max={0.95}
-            step={0.05}
-            value={riskThreshold}
-            onChange={(e) => setRiskThreshold(parseFloat(e.target.value))}
-            className="w-full accent-accent"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-fg-muted">
-            <HintTooltip text="The moment treated as 'now'. Cases that had started but not finished by then are scored on the events they had. Leave empty for the automatic cutoff.">
-              Cutoff (as of)
-            </HintTooltip>
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="datetime-local"
-              aria-label="Cutoff (as of)"
-              value={asOf}
-              onChange={(e) => setAsOf(e.target.value)}
-              className="input py-1.5 text-[12px]"
-            />
-            {asOf && (
-              <button onClick={() => setAsOf('')} className="btn-secondary text-[12px]">
-                Automatic
-              </button>
-            )}
-          </div>
-        </div>
+  if (!healthLoaded) {
+    return (
+      <div role="status" className="flex min-h-[40vh] items-center justify-center">
+        <LoadingSpinner size="md" />
       </div>
+    );
+  }
 
-      {/* Model health */}
-      <ModelHealthStrip health={health} />
-
-      {/* Summary cards */}
-      {!loading && !error && data && (
-        <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="card p-4">
-            <div className="flex items-center gap-3">
-              <div className="rounded-md bg-danger/10 p-2">
-                <ShieldAlert size={18} className="text-danger" />
-              </div>
-              <div>
-                <p className="text-xl font-bold tabular-nums text-fg">{data.count}</p>
-                <p className="text-[12px] text-fg-muted">Cases at risk</p>
-              </div>
-            </div>
-          </div>
-          <div className="card p-4">
-            <div className="flex items-center gap-3">
-              <div className="rounded-md bg-warning/10 p-2">
-                <AlertTriangle size={18} className="text-warning" />
-              </div>
-              <div>
-                <p className="text-xl font-bold tabular-nums text-fg">{overSlaCount}</p>
-                <p className="text-[12px] text-fg-muted">Predicted over SLA</p>
-              </div>
-            </div>
-          </div>
-          <div className="card p-4">
-            <div className="flex items-center gap-3">
-              <div className="rounded-md bg-accent/10 p-2">
-                <Clock size={18} className="text-accent" />
-              </div>
-              <div>
-                <p className="text-xl font-bold tabular-nums text-fg">
-                  {slaSeconds !== undefined ? formatDuration(slaSeconds) : '—'}
-                </p>
-                <p className="text-[12px] text-fg-muted">SLA target</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* States */}
-      {loading && (
-        <LoadingPanel what="open cases at risk" />
-      )}
-
-      {!loading && error && (
-        <div className="mt-6">
-          <ErrorState message={error} onRetry={fetchData} />
-        </div>
-      )}
-
-      {!loading && !error && data && cases.length === 0 && (
-        <EmptyState
-          className="mt-10"
-          icon={ShieldAlert}
-          title="No cases at risk"
-          description={
-            data.reason
-              ? `Nothing was scored: ${data.reason}.`
-              : 'No case open at the cutoff reaches the risk threshold for this SLA target. Lower the threshold, shorten the SLA or move the cutoff to widen the net.'
+  // ── Pattern B: set up and train first ───────────────────────────────────
+  if (!data) {
+    const nCases = eventLog?.total_cases;
+    return (
+      <div className="flex flex-col gap-3.5">
+        <SetupFirst
+          title="Spot cases before they breach the SLA"
+          description="FlowMiner learns from finished cases, then scores every open case for its chance of missing the SLA. Two settings and one click get you there."
+          steps={[
+            {
+              title: 'What counts as late?',
+              hint: 'Cases longer than this breach the SLA.',
+              children: (
+                <label className="flex h-10 w-fit items-center gap-2 rounded-[9px] border border-line-strong bg-surface-2 px-3 text-[14px] focus-within:border-fg-faint">
+                  <span className="text-fg-secondary">SLA</span>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={1}
+                    aria-label="SLA in days"
+                    value={slaInput}
+                    onChange={(e) => setSlaInput(e.target.value)}
+                    onBlur={commitSla}
+                    className="w-12 border-0 bg-transparent font-mono text-[14px] text-fg outline-none"
+                  />
+                  <span className="text-fg-secondary">days</span>
+                </label>
+              ),
+            },
+            {
+              title: 'When should a case be flagged?',
+              hint: 'Lower catches more breaches but flags more false alarms.',
+              children: (
+                <div className="flex flex-wrap items-center gap-3.5">
+                  <input
+                    type="range"
+                    min={40}
+                    max={95}
+                    step={5}
+                    value={settings.threshold}
+                    onChange={(e) => setSettings((s) => ({ ...s, threshold: Number(e.target.value) }))}
+                    aria-label="Risk threshold"
+                    className="max-w-[360px] flex-[1_1_260px] accent-accent"
+                  />
+                  <span className="font-mono text-[14px] font-medium text-fg">{settings.threshold}% risk or more</span>
+                </div>
+              ),
+            },
+            {
+              title: 'Train the models',
+              state: running ? 'running' : 'todo',
+              hint: running
+                ? 'Started. Scores appear here when it finishes.'
+                : `Learns from the ${nCases != null ? nCases.toLocaleString() + ' ' : ''}cases in this log. Runs on the server.`,
+              children: (
+                <>
+                  {!running && (
+                    <Button variant="primary" size="lg" className="self-start" onClick={() => run(commitSla(), '')}>
+                      Train and score open cases
+                    </Button>
+                  )}
+                  {running && (
+                    <Callout
+                      tone="info"
+                      action={
+                        <button type="button" onClick={cancel} className={calloutButtonClass('info')}>
+                          Cancel
+                        </button>
+                      }
+                    >
+                      Training on the server. On a large log this takes a few minutes. If you leave, the server
+                      finishes and keeps the result, so it shows when you come back.
+                    </Callout>
+                  )}
+                  {error && <ErrorState message={error} onRetry={() => run(settings, '')} />}
+                </>
+              ),
+            },
+          ]}
+          aside={
+            <>
+              <SetupAsideCard title="Models">
+                <ModelList health={health} training={running} />
+              </SetupAsideCard>
+              <SetupAsideCard title="Once scored, you'll see">
+                <SetupPreview />
+                <SetupBullets
+                  items={[
+                    'Open cases ranked by breach risk, highest first.',
+                    'Why each case was flagged: the factors that raise or lower its risk.',
+                    'Its likely next step and time left, so you can escalate early.',
+                  ]}
+                  footnote="Each case is scored by a model that never saw it during training."
+                />
+              </SetupAsideCard>
+            </>
           }
         />
-      )}
+      </div>
+    );
+  }
 
-      {/* Table */}
-      {!loading && !error && cases.length > 0 && (
-        <div className="mt-6 overflow-hidden rounded-lg border border-line bg-surface-2">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-line bg-surface-3">
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  Case
-                </th>
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  Last activity
-                </th>
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  <HintTooltip text="Time from the case's first event to the cutoff.">
-                    Elapsed
-                  </HintTooltip>
-                </th>
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  <HintTooltip text="Model-estimated probability that this case breaches the SLA.">
-                    P(breach)
-                  </HintTooltip>
-                </th>
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  <HintTooltip text="Predicted time left after the cutoff until the case completes.">
-                    Predicted remaining
-                  </HintTooltip>
-                </th>
-                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  Likely next
-                </th>
-                <th className="px-4 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {cases.map((c) => {
-                const tone = riskTone(c.breach_probability);
-                const isOpen = selectedCase === c.case_id;
-                return (
-                  <Fragment key={c.case_id}>
-                    <tr
-                      onClick={() =>
-                        setSelectedCase(isOpen ? null : c.case_id)
-                      }
-                      className={clsx(
-                        'cursor-pointer border-b border-line/40 transition-colors last:border-0 hover:bg-surface-3',
-                        isOpen && 'bg-surface-3',
-                      )}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[12px] font-medium text-fg-secondary">
+  // ── Results: Pattern A ──────────────────────────────────────────────────
+  const historical =
+    !!data.as_of && !!data.log_end && new Date(data.as_of).getTime() < new Date(data.log_end).getTime();
+  const lastActs = new Map<string, number>();
+  for (const c of cases) lastActs.set(c.last_activity, (lastActs.get(c.last_activity) ?? 0) + 1);
+  const topAct = [...lastActs.entries()].sort((a, b) => b[1] - a[1])[0];
+
+  const settingsBar = (
+    <section
+      aria-label="Scoring settings"
+      className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 px-4 py-3"
+    >
+      <label className="flex flex-col gap-1 text-[12px] text-fg-muted">
+        SLA in days
+        <input
+          type="number"
+          min={0.1}
+          step={1}
+          value={slaInput}
+          onChange={(e) => setSlaInput(e.target.value)}
+          onBlur={commitSla}
+          className="input h-8 w-24 font-mono text-[13px]"
+        />
+      </label>
+      <label className="flex min-w-[220px] flex-col gap-1 text-[12px] text-fg-muted">
+        <span>
+          Flag at <span className="font-mono text-fg">{settings.threshold}%</span> risk or more
+        </span>
+        <input
+          type="range"
+          min={40}
+          max={95}
+          step={5}
+          value={settings.threshold}
+          onChange={(e) => setSettings((s) => ({ ...s, threshold: Number(e.target.value) }))}
+          className="accent-accent"
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-[12px] text-fg-muted">
+        Cutoff (empty picks one)
+        <input
+          type="datetime-local"
+          value={asOf}
+          onChange={(e) => setAsOf(e.target.value)}
+          className="input h-8 text-[13px]"
+        />
+      </label>
+      <Button size="sm" variant="secondary" disabled={running} onClick={() => run(commitSla(), asOf)}>
+        {running ? 'Scoring…' : 'Apply'}
+      </Button>
+    </section>
+  );
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      {error && <ErrorState message={error} onRetry={() => run(settings, asOf)} />}
+      <RankedListDetail
+        detailLabel="Selected case"
+        summary={
+          <>
+            <SummaryStrip
+              ariaLabel="Risk summary"
+              value={data.count.toLocaleString()}
+              emphasis={data.count > 0}
+              label={`open ${data.count === 1 ? 'case is' : 'cases are'} likely to breach the ${formatDuration(data.sla_seconds)} SLA`}
+              sub={data.open_cases != null ? `of ${data.open_cases.toLocaleString()} open` : undefined}
+            >
+              <p className="m-0">
+                Scored as of {formatWhen(data.as_of)}
+                {data.as_of_source === 'default' ? ', a cutoff picked automatically' : ''}.{' '}
+                {historical
+                  ? `This log runs to ${formatWhen(data.log_end)}, so the cutoff is a point in its past and "open" means still running then. `
+                  : ''}
+                {topAct ? `Most flagged cases are waiting after ${topAct[0]}.` : ''}
+              </p>
+            </SummaryStrip>
+            {settingsBar}
+          </>
+        }
+        list={
+          <RankedListCard
+            id="risk-h"
+            title="Open cases by breach risk"
+            subtitle="Highest risk first. Select a case to see why it was flagged."
+            footer={
+              cases.length > 0
+                ? `Showing ${cases.length.toLocaleString()} cases at ${settings.threshold}% risk or more.`
+                : undefined
+            }
+          >
+            {cases.length === 0 ? (
+              <EmptyState
+                variant="inline"
+                icon={ShieldAlert}
+                title="No cases at risk"
+                description={
+                  data.reason
+                    ? `Nothing was scored. ${data.reason}.`
+                    : 'No open case reaches the threshold for this SLA. Lower the threshold, shorten the SLA or move the cutoff.'
+                }
+              />
+            ) : (
+              <Table minWidth={640} className="[&_tr>:first-child]:!pl-2.5">
+                <thead>
+                  <tr>
+                    <th scope="col" className="!pl-4">
+                      Case
+                    </th>
+                    <th scope="col">Waiting after</th>
+                    <th scope="col" className="!text-right">
+                      Elapsed
+                    </th>
+                    <th scope="col" className="w-[30%]">
+                      Breach risk
+                    </th>
+                    <th scope="col" className="!text-right">
+                      Time left
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cases.map((c) => {
+                    const isSel = current?.case_id === c.case_id;
+                    return (
+                      <tr key={c.case_id} className={rankedRowClass(isSel)}>
+                        <th scope="row" className="!py-1.5">
+                          <RowSelectButton mono selected={isSel} onSelect={() => setSelected(c.case_id)}>
                             {c.case_id}
-                          </span>
-                          {c.predicted_finish_over_sla && (
-                            <HintTooltip text="Predicted to finish after the SLA target.">
-                              <span className="rounded-full bg-danger/10 px-1.5 py-0.5 text-[9px] font-medium text-danger">
-                                over SLA
-                              </span>
-                            </HintTooltip>
-                          )}
-                        </div>
-                        <span className="text-[10px] text-fg-faint">
-                          prefix {c.prefix_length}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-[12px] text-fg-secondary">
-                        <span className="flex items-center gap-1.5">
-                          <Activity size={11} className="text-fg-faint" />
-                          {c.last_activity}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-[12px] text-fg-secondary tabular-nums">
-                        {formatDuration(c.elapsed_seconds)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-tint">
-                            <div
-                              className={clsx('h-full rounded-full', tone.bar)}
-                              style={{
-                                width: `${Math.min(c.breach_probability * 100, 100)}%`,
-                              }}
-                            />
+                          </RowSelectButton>
+                        </th>
+                        <td className="!py-1.5 text-fg-secondary">{c.last_activity}</td>
+                        <td className={`${num} !py-1.5 text-fg-secondary`}>{formatDuration(c.elapsed_seconds)}</td>
+                        <td className="!py-1.5">
+                          <div className="flex items-center gap-2.5">
+                            <span className="min-w-[40px] font-mono">{Math.round(c.breach_probability * 100)}%</span>
+                            <RankBar share={c.breach_probability} />
                           </div>
-                          <span
-                            className={clsx(
-                              'text-[12px] font-semibold tabular-nums',
-                              tone.text,
-                            )}
-                          >
-                            {(c.breach_probability * 100).toFixed(0)}%
-                          </span>
-                        </div>
-                        <span className="text-[10px] capitalize text-fg-faint">
-                          {c.risk_label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-[12px] text-fg-secondary tabular-nums">
-                        {c.predicted_remaining_seconds != null
-                          ? formatDuration(c.predicted_remaining_seconds)
-                          : '—'}
-                        {c.predicted_total_seconds != null && (
-                          <span className="block text-[10px] text-fg-faint">
-                            total {formatDuration(c.predicted_total_seconds)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {c.top_next_activities.slice(0, 3).map((n, i) => (
-                            <HintTooltip
-                              key={`${n.activity}-${i}`}
-                              text={`${(n.probability * 100).toFixed(0)}% likely next`}
-                            >
-                              <span className="rounded-md bg-tint px-1.5 py-0.5 text-[10px] text-fg-muted">
-                                {n.activity}
-                                <span className="ml-1 tabular-nums text-fg-faint">
-                                  {(n.probability * 100).toFixed(0)}%
-                                </span>
-                              </span>
-                            </HintTooltip>
-                          ))}
-                          {c.top_next_activities.length === 0 && (
-                            <span className="text-[11px] text-fg-faint">—</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <ChevronRight
-                          size={14}
-                          className={clsx(
-                            'text-fg-faint transition-transform',
-                            isOpen && 'rotate-90',
-                          )}
-                        />
-                      </td>
-                    </tr>
-                    {isOpen && (
-                      <tr className="bg-surface-3">
-                        <td colSpan={7} className="px-4 py-3">
-                          <RiskExplanationCard
-                            eventLogId={eventLogId!}
-                            caseId={c.case_id}
-                            slaThreshold={slaSeconds}
-                            asOf={data?.as_of ?? undefined}
-                            onClose={() => setSelectedCase(null)}
-                          />
+                        </td>
+                        <td className={`${num} !py-1.5 text-fg-secondary`}>
+                          {c.predicted_remaining_seconds != null ? formatDuration(c.predicted_remaining_seconds) : '-'}
                         </td>
                       </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                    );
+                  })}
+                </tbody>
+              </Table>
+            )}
+          </RankedListCard>
+        }
+        detail={
+          current && (
+            <>
+              <DetailHeader eyebrow="Case" title={current.case_id} mono>
+                {Math.round(current.breach_probability * 100)}% likely to breach the SLA
+                {current.predicted_finish_over_sla ? ', and predicted to finish after it.' : '.'} It has had{' '}
+                {current.prefix_length} events so far and is waiting after {current.last_activity}.
+              </DetailHeader>
+              <DetailFacts
+                facts={[
+                  { label: 'Elapsed', value: formatDuration(current.elapsed_seconds) },
+                  {
+                    label: 'Time left',
+                    value:
+                      current.predicted_remaining_seconds != null ? formatDuration(current.predicted_remaining_seconds) : '-',
+                  },
+                ]}
+              />
+              {current.top_next_activities.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[12px] text-fg-muted">Likely next step</span>
+                  <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                    {current.top_next_activities.slice(0, 3).map((n) => (
+                      <li key={n.activity} className="flex items-center justify-between gap-2 text-[13px]">
+                        <span className="text-fg">{n.activity}</span>
+                        <span className="font-mono text-fg-secondary">{Math.round(n.probability * 100)}%</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <RiskExplanationCard
+                key={current.case_id}
+                eventLogId={eventLogId!}
+                caseId={current.case_id}
+                slaThreshold={data.sla_seconds}
+                asOf={data.as_of ?? undefined}
+                onClose={() => setSelected(null)}
+              />
+              <DetailActions
+                primary={
+                  <Link
+                    to={`/process/${eventLogId}?tab=cases&case=${encodeURIComponent(current.case_id)}`}
+                    className={buttonClasses({ variant: 'primary' })}
+                  >
+                    Open case
+                  </Link>
+                }
+              />
+            </>
+          )
+        }
+      />
+      <section aria-label="Models" className="flex flex-col gap-3 rounded-xl border border-line bg-surface-2 p-[18px]">
+        <h2 className="m-0 text-[15px] font-semibold text-fg">Models</h2>
+        <ModelList health={health} training={running} />
+        <span className="text-[12px] leading-[1.45] text-fg-muted">
+          Each case is scored by a model that never saw it during training.
+        </span>
+      </section>
     </div>
   );
 }

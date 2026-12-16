@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Loader2, Play, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { ConformanceScope } from '@/api/mining';
 import { useCanWrite } from '@/store/authStore';
@@ -30,56 +29,59 @@ function pct(v: number): string {
   return `${(v * 100).toFixed(1)}%`;
 }
 
+export interface AlignmentState {
+  /** The page result is already exact alignment numbers. */
+  pageAligned: boolean;
+  job: AlignmentJobStatus | null;
+  /** A finished alignment result, ready to show. */
+  result: ConformanceResponse | null;
+  /** The job is queued or running. */
+  busy: boolean;
+  starting: boolean;
+  /** The user may start (or restart) the job. */
+  canStart: boolean;
+  start: () => void;
+  /** What is going on, in one or two plain sentences. */
+  status: string;
+}
+
 /**
- * Says which method produced the numbers on screen and runs alignment as a
- * background job on request. The page loads alignment for logs small enough
- * to align in a few seconds and token replay for the rest. For those, a full
- * alignment can take many minutes, so the worker runs it and this panel
- * polls until it is done. Once it is, the user can switch the page to it.
+ * Runs exact alignment as a background job and tracks it. The page loads
+ * alignment for logs small enough to align in a few seconds and token replay
+ * for the rest. For those, a full alignment can take many minutes, so the
+ * worker runs it and this hook polls until it is done.
  */
-export default function AlignmentPanel({
+export function useAlignmentJob({
   eventLogId,
-  pageResult,
-  view,
-  onViewChange,
-  onAlignmentResult,
   scope,
+  pageResult,
+  tokenReplayShown,
 }: {
   eventLogId: string;
   /** The model and filters the page result used; the job uses the same. */
   scope?: ConformanceScope;
   /** What GET /mining/conformance returned for the page. */
-  pageResult: ConformanceResponse;
-  view: ConformanceView;
-  onViewChange: (view: ConformanceView) => void;
-  onAlignmentResult: (result: ConformanceResponse | null) => void;
-}) {
+  pageResult: ConformanceResponse | null;
+  /** True while the page shows the fast result (for the status line). */
+  tokenReplayShown: boolean;
+}): AlignmentState {
   const canWrite = useCanWrite();
   const [job, setJob] = useState<AlignmentJobStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
 
-  const apply = useCallback(
-    (next: AlignmentJobStatus) => {
-      setJob(next);
-      onAlignmentResult(next.status === 'done' ? next.result : null);
-    },
-    [onAlignmentResult],
-  );
+  const pageAligned = pageResult?.method === 'alignment';
 
-  // The page result is already an alignment: nothing to run.
-  const pageAligned = pageResult.method === 'alignment';
-
-  // Load the current state once per log.
+  // Load the current state once per log and scope.
   useEffect(() => {
     let cancelled = false;
     setJob(null);
     setRequestError(null);
-    if (pageAligned) return;
+    if (pageAligned || !pageResult) return;
     miningApi
       .getAlignmentJob(eventLogId, scope)
       .then((s) => {
-        if (!cancelled) apply(s);
+        if (!cancelled) setJob(s);
       })
       .catch(() => {
         if (!cancelled) setRequestError('Could not read the alignment status.');
@@ -87,18 +89,20 @@ export default function AlignmentPanel({
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, apply, pageAligned, scope]);
+    // pageResult only matters for whether it exists and is aligned.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, pageAligned, scope, !!pageResult]);
 
   // Poll while the job is queued or running.
-  const active = job?.status === 'queued' || job?.status === 'running';
+  const busy = job?.status === 'queued' || job?.status === 'running';
   useEffect(() => {
-    if (!active) return;
+    if (!busy) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       miningApi
         .getAlignmentJob(eventLogId, scope)
         .then((s) => {
-          if (!cancelled) apply(s);
+          if (!cancelled) setJob(s);
         })
         .catch(() => {
           // Keep the last known state; the next render retries.
@@ -109,97 +113,55 @@ export default function AlignmentPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, job, eventLogId, apply, scope]);
+  }, [busy, job, eventLogId, scope]);
 
-  const start = async () => {
+  const start = useCallback(async () => {
     setStarting(true);
     setRequestError(null);
     try {
-      apply(await miningApi.startAlignmentJob(eventLogId, scope));
+      setJob(await miningApi.startAlignmentJob(eventLogId, scope));
     } catch (err) {
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
       setRequestError(detail ?? 'Could not start alignment.');
     } finally {
       setStarting(false);
     }
-  };
-
-  const shown = view === 'alignment' && job?.result ? job.result : pageResult;
+  }, [eventLogId, scope]);
 
   let status = '';
-  let action: ReactNode = null;
-  const runButton = (label: string, Icon: typeof Play) =>
-    canWrite ? (
-      <button
-        type="button"
-        onClick={start}
-        disabled={starting}
-        className="btn-secondary flex items-center gap-1.5"
-      >
-        {starting ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />}
-        {label}
-      </button>
-    ) : null;
-
+  let canStart = false;
   switch (pageAligned ? 'page_aligned' : job?.status) {
     case 'page_aligned':
-      status =
-        'This log is small enough to align while the page loads, so these are exact alignment numbers.';
+      status = 'This log is small enough to align while the page loads, so these are exact alignment numbers.';
       break;
     case undefined:
-      status = requestError ?? 'Checking whether an alignment result exists…';
+      status = requestError ?? (pageResult ? 'Checking whether an alignment result exists.' : '');
       break;
     case 'not_started':
+      canStart = canWrite;
       status =
         'Token replay is fast and approximate. Alignment is exact but slow, minutes on logs with many variants. It runs in the background, so you can keep working.' +
         (canWrite ? '' : ' An analyst or admin can start it.');
-      action = runButton('Run alignment', Play);
       break;
     case 'queued':
     case 'running':
       if (!job) break;
       status = `Alignment is ${job.status === 'queued' ? 'waiting for a worker' : 'running'} in the background, started ${formatRelativeTime(
         (job.started_at ?? job.queued_at) as string,
-      )}. You can leave this page; the result is kept for 12 hours.`;
-      action = (
-        <span className="flex items-center gap-1.5 text-[12px] text-fg-muted">
-          <Loader2 size={14} className="animate-spin text-accent" />
-          {job.status === 'queued' ? 'Queued' : 'Running'}
-        </span>
-      );
+      )}. You can leave this page. The result is kept for 12 hours.`;
       break;
     case 'done': {
       if (!job) break;
       const r = job.result;
       status = r
-        ? `Alignment finished${job.finished_at ? ` ${formatRelativeTime(job.finished_at)}` : ''}: fitness ${pct(r.fitness)} against ${pct(pageResult.fitness)} with ${conformanceMethodLabel(pageResult.method)}.`
+        ? `Alignment finished${job.finished_at ? ` ${formatRelativeTime(job.finished_at)}` : ''}. Fitness is ${pct(r.fitness)} with alignment and ${pct(pageResult?.fitness ?? 0)} with ${conformanceMethodLabel(pageResult?.method)}.`
         : 'Alignment finished.';
-      action = (
-        <div className="segment-group" role="group" aria-label="Conformance method shown">
-          <button
-            type="button"
-            onClick={() => onViewChange('token_replay')}
-            className={`segment-btn ${view === 'token_replay' ? 'segment-btn-active' : ''}`}
-            aria-pressed={view === 'token_replay'}
-          >
-            Token replay
-          </button>
-          <button
-            type="button"
-            onClick={() => onViewChange('alignment')}
-            className={`segment-btn ${view === 'alignment' ? 'segment-btn-active' : ''}`}
-            aria-pressed={view === 'alignment'}
-          >
-            Alignment
-          </button>
-        </div>
-      );
+      if (tokenReplayShown && r) status += ' Pick "Alignment" to see its numbers.';
       break;
     }
     case 'failed':
+      canStart = canWrite;
       status = `Alignment did not finish. ${job?.error ?? ''}`.trim();
-      action = runButton('Try again', RotateCcw);
       break;
     case 'unavailable':
       status = job?.message ?? 'Alignment is not available for this log.';
@@ -207,18 +169,14 @@ export default function AlignmentPanel({
   }
   if (requestError && job) status = `${status} ${requestError}`;
 
-  return (
-    <div className="card mt-6 flex flex-wrap items-center justify-between gap-3 p-4">
-      <div className="min-w-0 flex-1">
-        <p className="text-[12px] font-semibold text-fg">
-          Showing {conformanceMethodLabel(shown.method)}
-        </p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">{status}</p>
-        {shown.note && (
-          <p className="mt-1 text-[11px] leading-relaxed text-warning">{shown.note}</p>
-        )}
-      </div>
-      {action}
-    </div>
-  );
+  return {
+    pageAligned,
+    job,
+    result: job?.status === 'done' ? job.result ?? null : null,
+    busy,
+    starting,
+    canStart,
+    start: () => void start(),
+    status,
+  };
 }

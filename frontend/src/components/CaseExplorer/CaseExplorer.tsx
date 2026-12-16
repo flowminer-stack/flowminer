@@ -1,187 +1,217 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import type { ProcessFilter } from '@/types';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
-import { type ColumnDef } from '@tanstack/react-table';
-import {
-  X,
-  ChevronRight,
-  Clock,
-  Hash,
-  ArrowRight,
-  User,
-  Loader2,
-  AlertCircle,
-  Inbox,
-} from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { X, Search, Inbox, Loader2, AlertCircle } from 'lucide-react';
 import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
-import DataTable from '@/components/common/DataTable';
+import type { ProcessFilter, CaseInfo, CaseDetailResponse } from '@/types';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { mining, isFilteredToZero } from '@/api/client';
 import { formatDuration } from '@/utils/format';
-import type { CaseInfo, CaseDetailResponse } from '@/types';
+import { useFilterStore } from '@/store/filterStore';
+import { Button, ButtonLink, Pill } from '@/components/ui';
+import {
+  RankedListDetail,
+  RowSelectButton,
+  rankedRowClass,
+  DetailHeader,
+  DetailFacts,
+  DetailActions,
+} from '@/components/patterns';
+import { buildPathColors, hasRepeat, repeatedSteps, splitPath, OTHER_COLOR, type PathColors } from './pathColors';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+const THIRTY_DAYS = 30 * 86400;
+/** Ticks drawn per row before the rest collapse into "+N". */
+const MAX_TICKS = 36;
+/** Rows rendered at a time; "Show more" adds another page. */
+const PAGE = 50;
+
 function formatTimestamp(ts: string): string {
   try {
-    // The year is always shown. A log can span several years, and "Oct 12"
-    // alone does not say which one.
+    // The year is always shown. A log can span several years.
     return format(parseISO(ts), 'MMM d, yyyy, HH:mm');
   } catch {
     return ts;
   }
 }
 
-// ─── Case Detail Panel ────────────────────────────────────────────────────────
-
-interface CaseDetailPanelProps {
-  eventLogId: string;
-  caseId: string;
-  onClose: () => void;
+function dur(v: number | null | undefined): string {
+  return v == null ? '-' : formatDuration(v);
 }
 
-const CaseDetailPanel: React.FC<CaseDetailPanelProps> = ({
+type QuickFilter = 'all' | 'end' | 'long' | 'repeat';
+type SortKey = 'case' | 'events' | 'duration';
+
+interface Row {
+  info: CaseInfo;
+  path: string[];
+}
+
+/**
+ * The end activity worth calling out: the most common end that isn't the
+ * usual one, when at least 5% of cases end there. Null when the log has a
+ * single dominant ending.
+ */
+function calloutEnd(rows: Row[]): string | null {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.info.end_activity, (counts.get(r.info.end_activity) ?? 0) + 1);
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (ranked.length < 2) return null;
+  const [name, n] = ranked[1];
+  return n / rows.length >= 0.05 ? name : null;
+}
+
+// ─── Path ticks ──────────────────────────────────────────────────────────────
+
+function PathTicks({ path, colors }: { path: string[]; colors: PathColors }) {
+  const shown = path.slice(0, MAX_TICKS);
+  const rest = path.length - shown.length;
+  return (
+    <span
+      role="img"
+      aria-label={`${path.length} events: ${path.join(', ')}`}
+      className="flex max-w-[320px] flex-wrap items-center gap-0.5"
+    >
+      {shown.map((a, i) => (
+        <span key={i} className={clsx('h-4 w-2 rounded-[2px]', colors.colorOf(a))} />
+      ))}
+      {rest > 0 && <span className="ml-1 font-mono text-[11px] text-fg-muted">+{rest}</span>}
+    </span>
+  );
+}
+
+// ─── Case detail ─────────────────────────────────────────────────────────────
+
+function CaseDetail({
   eventLogId,
-  caseId,
+  row,
+  colors,
+  callout,
   onClose,
-}) => {
+}: {
+  eventLogId: string;
+  row: Row;
+  colors: PathColors;
+  callout: string | null;
+  onClose?: () => void;
+}) {
+  const navigate = useNavigate();
+  const addChip = useFilterStore((s) => s.addChip);
+  const caseId = row.info.case_id;
   const [detail, setDetail] = useState<CaseDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setError(null);
+    setDetail(null);
     mining
       .getCaseDetail(eventLogId, caseId)
-      .then((data) => {
-        setDetail(data);
-        setLoading(false);
+      .then((d) => {
+        if (!cancelled) setDetail(d);
       })
       .catch(() => {
-        setError('Failed to load case details.');
-        setLoading(false);
+        if (!cancelled) setError('The steps of this case could not be loaded.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [eventLogId, caseId]);
 
+  const reps = repeatedSteps(row.path);
+  const note = [
+    callout && row.info.end_activity === callout ? `Ended at ${callout}.` : '',
+    reps.length ? `Repeated: ${reps.join(', ')}.` : 'No repeated steps.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const findSimilar = () => {
+    addChip({
+      type: 'variant',
+      label: `variant: ${row.path[0] ?? '?'} → … (${row.path.length} steps)`,
+      payload: { activities: row.path },
+    });
+  };
+
+  const replay = () => {
+    addChip({ type: 'case', label: `case ${caseId}`, payload: { case_ids: [caseId] } });
+    navigate(`/animation/${eventLogId}`);
+  };
+
   return (
-    <div className="flex h-full flex-col border-l border-line bg-surface-1">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-            Case Detail
-          </p>
-          <p className="mt-0.5 font-mono text-[12px] font-semibold text-fg">
-            {caseId}
-          </p>
+    <>
+      <div className="flex items-start justify-between gap-2">
+        <DetailHeader eyebrow="Case" title={caseId} mono />
+        {onClose && (
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close case" icon={<X size={14} />} onClick={onClose} />
+        )}
+      </div>
+      <DetailFacts
+        facts={[
+          { label: 'Duration', value: dur(detail?.total_duration ?? row.info.duration_seconds) },
+          { label: 'Events', value: (detail?.events.length ?? row.info.event_count).toLocaleString() },
+        ]}
+      />
+      <span className="text-[13px] leading-[1.45] text-fg-secondary">{note}</span>
+
+      {loading && (
+        <div role="status" className="flex items-center gap-2 py-4 text-[13px] text-fg-muted">
+          <Loader2 size={14} className="animate-spin" aria-hidden /> Loading steps
         </div>
-        <button
-          onClick={onClose}
-          className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-        >
-          <X size={14} />
-        </button>
-      </div>
+      )}
+      {error && (
+        <p role="alert" className="flex items-center gap-2 text-[13px] text-danger">
+          <AlertCircle size={14} aria-hidden /> {error}
+        </p>
+      )}
+      {detail && (
+        <ol className="m-0 flex max-h-[330px] list-none flex-col overflow-y-auto p-0 pr-1">
+          {detail.events.map((evt, i) => (
+            <li key={i} className="flex gap-2.5 py-1 text-[13px]">
+              <span className="w-5 shrink-0 pt-px text-right font-mono text-[11px] text-fg-muted">{i + 1}</span>
+              <span aria-hidden className={clsx('mt-[5px] h-2 w-2 shrink-0 rounded-[2px]', colors.colorOf(evt.activity))} />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-fg">{evt.activity}</span>
+                <span className="font-mono text-[11px] text-fg-muted">
+                  {formatTimestamp(evt.timestamp)}
+                  {evt.resource ? ` · ${evt.resource}` : ''}
+                  {i < detail.events.length - 1 && evt.duration_to_next != null
+                    ? ` · +${formatDuration(evt.duration_to_next)}`
+                    : ''}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4">
-        {loading && (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 size={18} className="animate-spin text-fg-muted" />
-          </div>
-        )}
-
-        {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-danger/20 bg-danger/5 px-3 py-2.5 text-[12px] text-danger">
-            <AlertCircle size={14} />
-            {error}
-          </div>
-        )}
-
-        {detail && !loading && (
-          <>
-            {/* Summary */}
-            <div className="mb-4 grid grid-cols-2 gap-2">
-              <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                <p className="text-[10px] text-fg-faint uppercase tracking-wider">Events</p>
-                <p className="mt-0.5 text-sm font-semibold text-fg">
-                  {detail.events.length}
-                </p>
-              </div>
-              <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                <p className="text-[10px] text-fg-faint uppercase tracking-wider">Duration</p>
-                <p className="mt-0.5 text-sm font-semibold text-fg">
-                  {detail.total_duration == null ? '—' : formatDuration(detail.total_duration)}
-                </p>
-              </div>
-            </div>
-
-            {/* Vertical timeline */}
-            <div className="space-y-0">
-              {detail.events.map((evt, idx) => {
-                const isLast = idx === detail.events.length - 1;
-                const isFirst = idx === 0;
-                return (
-                  <div key={idx} className="flex gap-3">
-                    {/* Timeline track */}
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={clsx(
-                          'z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border',
-                          isFirst
-                            ? 'border-success/40 bg-success/10 text-success'
-                            : isLast
-                            ? 'border-danger/40 bg-danger/10 text-danger'
-                            : 'border-line bg-surface-2 text-fg-muted',
-                        )}
-                      >
-                        <span className="text-[9px] font-bold">{idx + 1}</span>
-                      </div>
-                      {!isLast && (
-                        <div className="w-px flex-1 bg-line my-0.5" />
-                      )}
-                    </div>
-
-                    {/* Event card */}
-                    <div className={clsx('flex-1 pb-3', isLast && 'pb-0')}>
-                      <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                        <p className="text-[12px] font-medium text-fg">
-                          {evt.activity}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-fg-muted">
-                          <span className="flex items-center gap-1">
-                            <Clock size={9} />
-                            {formatTimestamp(evt.timestamp)}
-                          </span>
-                          {evt.resource && (
-                            <span className="flex items-center gap-1">
-                              <User size={9} />
-                              {evt.resource}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {/* Duration to next */}
-                      {!isLast && evt.duration_to_next !== null && (
-                        <div className="flex items-center gap-1 px-3 py-1 text-[10px] text-fg-faint">
-                          <ArrowRight size={9} />
-                          <span>{formatDuration(evt.duration_to_next)}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+      <DetailActions
+        primary={
+          <Button variant="primary" size="lg" onClick={findSimilar} title="Scope the log to cases with exactly this path">
+            Find similar cases
+          </Button>
+        }
+        secondary={[
+          <Button key="replay" size="lg" onClick={replay} title="Scope to this case and replay it">
+            Replay on map
+          </Button>,
+          <ButtonLink key="tag" size="lg" to={`/process/${eventLogId}?tab=analysis&analysis=case-tags`}>
+            Tag case
+          </ButtonLink>,
+        ]}
+      />
+    </>
   );
-};
+}
 
-// ─── Main Component ───────────────────────────────────────────────────────────
+// ─── Main component ──────────────────────────────────────────────────────────
 
 interface CaseExplorerProps {
   eventLogId: string;
@@ -210,265 +240,298 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
   const [totalCases, setTotalCases] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCaseId ?? null);
+  const [quick, setQuick] = useState<QuickFilter>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'duration', desc: true });
+  const [limit, setLimit] = useState(PAGE);
+  const [reload, setReload] = useState(0);
 
   useEscapeKey(onClose, isOpen && !embedded);
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     setLoading(true);
     setError(null);
     mining
       .getCases(eventLogId, filters)
       .then((data) => {
+        if (cancelled) return;
         setCases(data.cases);
         setTotalCases(data.total_cases);
-        if (initialCaseId) setSelectedCaseId(initialCaseId);
-        setLoading(false);
       })
       .catch((err) => {
+        if (cancelled) return;
         if (isFilteredToZero(err)) {
           setCases([]);
           setTotalCases(0);
         } else {
-          setError('Failed to load cases.');
+          setError('The cases could not be loaded.');
         }
-        setLoading(false);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-    // initialCaseId only seeds the first load; later selection is the user's.
+    return () => {
+      cancelled = true;
+    };
     // fKey stands in for filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventLogId, isOpen, fKey]);
+  }, [eventLogId, isOpen, fKey, reload]);
 
-  const handleRowClick = useCallback((caseInfo: CaseInfo) => {
-    setSelectedCaseId((prev) =>
-      prev === caseInfo.case_id ? null : caseInfo.case_id,
-    );
-  }, []);
+  const rows = useMemo<Row[]>(() => cases.map((info) => ({ info, path: splitPath(info.variant) })), [cases]);
+  const callout = useMemo(() => calloutEnd(rows), [rows]);
+  const colors = useMemo(() => buildPathColors(rows.map((r) => r.path), callout), [rows, callout]);
 
-  const handleTableClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const tr = (e.target as HTMLElement).closest('tbody tr');
-    if (!tr) return;
-    const tbody = tr.closest('tbody');
-    if (!tbody) return;
-    const rows = Array.from(tbody.querySelectorAll('tr'));
-    const idx = rows.indexOf(tr as HTMLTableRowElement);
-    if (idx >= 0 && cases[idx]) {
-      handleRowClick(cases[idx]);
-    }
-  }, [cases, handleRowClick]);
+  const chips = useMemo(() => {
+    const list: { id: QuickFilter; label: string }[] = [{ id: 'all', label: 'All' }];
+    if (callout) list.push({ id: 'end', label: `Ended at ${callout}` });
+    if (rows.some((r) => (r.info.duration_seconds ?? 0) > THIRTY_DAYS)) list.push({ id: 'long', label: 'Over 30 days' });
+    if (rows.some((r) => hasRepeat(r.path))) list.push({ id: 'repeat', label: 'With repeated steps' });
+    return list;
+  }, [rows, callout]);
 
-  const columns = useMemo<ColumnDef<CaseInfo, unknown>[]>(
-    () => [
-      {
-        accessorKey: 'case_id',
-        header: 'Case ID',
-        cell: ({ getValue }) => (
-          <span className="font-mono text-[11px] text-fg">
-            {String(getValue())}
-          </span>
-        ),
-        size: 140,
-      },
-      {
-        accessorKey: 'event_count',
-        header: 'Events',
-        cell: ({ getValue }) => (
-          <span className="flex items-center gap-1 text-[12px] text-fg-secondary">
-            <Hash size={10} className="text-fg-faint" />
-            {String(getValue())}
-          </span>
-        ),
-        size: 70,
-      },
-      {
-        accessorKey: 'duration_seconds',
-        header: 'Duration',
-        cell: ({ getValue }) => (
-          <span className="flex items-center gap-1 text-[12px] text-fg-secondary">
-            <Clock size={10} className="text-fg-faint" />
-            {(() => {
-              const v = getValue() as number | null;
-              return v == null ? '—' : formatDuration(v);
-            })()}
-          </span>
-        ),
-        size: 90,
-      },
-      {
-        accessorKey: 'start_activity',
-        header: 'First activity',
-        cell: ({ getValue }) => (
-          <span className="inline-block max-w-[140px] truncate rounded-md bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary" title={String(getValue())}>
-            {String(getValue())}
-          </span>
-        ),
-        size: 130,
-      },
-      {
-        accessorKey: 'end_activity',
-        header: 'Last activity',
-        cell: ({ getValue }) => (
-          <span className="inline-block max-w-[140px] truncate rounded-md bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary" title={String(getValue())}>
-            {String(getValue())}
-          </span>
-        ),
-        size: 130,
-      },
-      {
-        accessorKey: 'variant',
-        header: 'Variant',
-        cell: ({ getValue }) => (
-          <span className="block max-w-[26rem] truncate text-[11px] text-fg-muted" title={String(getValue())}>
-            {String(getValue())}
-          </span>
-        ),
-      },
-      {
-        id: 'expand',
-        header: '',
-        cell: ({ row }) => (
-          <ChevronRight
-            size={13}
-            className={clsx(
-              'transition-transform text-fg-faint',
-              selectedCaseId === (row.original as CaseInfo).case_id && 'rotate-90 text-accent',
-            )}
-          />
-        ),
-        size: 30,
-        enableSorting: false,
-      },
-    ],
-    [selectedCaseId],
-  );
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const kept = rows.filter((r) => {
+      if (quick === 'end' && r.info.end_activity !== callout) return false;
+      if (quick === 'long' && !((r.info.duration_seconds ?? 0) > THIRTY_DAYS)) return false;
+      if (quick === 'repeat' && !hasRepeat(r.path)) return false;
+      if (q && !r.info.case_id.toLowerCase().includes(q) && !r.info.variant.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const dir = sort.desc ? -1 : 1;
+    kept.sort((a, b) => {
+      if (sort.key === 'case') return dir * a.info.case_id.localeCompare(b.info.case_id, undefined, { numeric: true });
+      if (sort.key === 'events') return dir * (a.info.event_count - b.info.event_count);
+      return dir * ((a.info.duration_seconds ?? -1) - (b.info.duration_seconds ?? -1));
+    });
+    return kept;
+  }, [rows, quick, query, callout, sort]);
+
+  // Reset paging when the list changes shape.
+  useEffect(() => setLimit(PAGE), [quick, query, sort, cases]);
+
+  // Keep a selection: the requested case, else the first visible row.
+  const selected =
+    visible.find((r) => r.info.case_id === selectedId) ??
+    rows.find((r) => r.info.case_id === selectedId) ??
+    visible[0] ??
+    null;
 
   if (!isOpen) return null;
 
-  const bodyContent = (
-    <>
-      {error ? (
-        <div className="flex items-center gap-2 rounded-lg border border-danger/20 bg-danger/5 px-3 py-2.5 text-[12px] text-danger">
-          <AlertCircle size={14} />
-          {error}
-        </div>
-      ) : loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 size={22} className="animate-spin text-fg-muted" />
-        </div>
-      ) : cases.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-16 text-fg-faint">
-          <Inbox size={24} />
-          <p className="text-[12px]">{filters ? 'No cases match the active filters' : 'No cases found'}</p>
-        </div>
-      ) : (
-        <div
-          className="[&_tr]:cursor-pointer"
-          onClick={handleTableClick}
-        >
-          <DataTable
-            data={cases}
-            columns={columns}
-            loading={false}
-            searchable
-            searchPlaceholder="Search cases..."
-            paginated
-            pageSize={20}
-            emptyMessage="No cases found"
-            emptyDescription="No cases match your search."
-          />
-        </div>
-      )}
-    </>
-  );
-
-  // Embedded mode: render inline (used as a tab in ProcessViewPage)
-  if (embedded) {
+  const sortHeader = (key: SortKey, label: string, align: 'left' | 'right') => {
+    const active = sort.key === key;
     return (
-      <div className="flex h-full gap-3">
-        <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface-2">
-          {!loading && !error && (
-            <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-[11px] text-fg-muted">
-              {filters ? (
-                <>
-                  <span className="rounded bg-accent/10 px-1 font-semibold text-accent">Filtered</span>
-                  <span className="tabular-nums">
-                    {totalCases.toLocaleString()}
-                    {logCases != null ? ` of ${logCases.toLocaleString()}` : ''} cases match the active filters
-                  </span>
-                </>
-              ) : (
-                <span className="tabular-nums">{totalCases.toLocaleString()} cases</span>
-              )}
-              {cases.length < totalCases && (
-                <span className="text-fg-faint">· the list shows the first {cases.length.toLocaleString()}</span>
-              )}
-            </div>
-          )}
-          <div className="flex-1 overflow-auto p-4">
-            {bodyContent}
-          </div>
-        </div>
-        {selectedCaseId && (
-          <div className="w-80 shrink-0 overflow-hidden rounded-lg border border-line">
-            <CaseDetailPanel
-              eventLogId={eventLogId}
-              caseId={selectedCaseId}
-              onClose={() => setSelectedCaseId(null)}
-            />
+      <th
+        scope="col"
+        aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : 'none'}
+        className={clsx(align === 'right' && 'text-right')}
+      >
+        <button
+          type="button"
+          onClick={() => setSort(active ? { key, desc: !sort.desc } : { key, desc: key !== 'case' })}
+          className={clsx('font-medium hover:text-fg', active && 'text-fg')}
+        >
+          {label}
+          {active ? (sort.desc ? ' ↓' : ' ↑') : ''}
+        </button>
+      </th>
+    );
+  };
+
+  const truncated = cases.length < totalCases;
+  const heading = loading ? 'Cases' : `${totalCases.toLocaleString()} ${totalCases === 1 ? 'case' : 'cases'}`;
+
+  let body: React.ReactNode;
+  if (error) {
+    body = (
+      <div role="alert" className="m-4 flex flex-wrap items-center gap-3 rounded-[10px] border border-danger/30 bg-danger/5 px-4 py-3">
+        <p className="flex-1 text-[13px] text-fg-secondary">{error}</p>
+        <Button size="sm" onClick={() => setReload((n) => n + 1)}>
+          Try again
+        </Button>
+      </div>
+    );
+  } else if (loading) {
+    body = (
+      <div role="status" className="flex items-center justify-center gap-2 py-16 text-[13px] text-fg-muted">
+        <Loader2 size={18} className="animate-spin" aria-hidden /> Loading cases
+      </div>
+    );
+  } else if (visible.length === 0) {
+    body = (
+      <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+        <Inbox size={20} className="text-fg-muted" aria-hidden />
+        <p className="text-[14px] font-medium text-fg">
+          {rows.length === 0 ? (filters ? 'No cases match the active filters' : 'No cases in this log') : 'No cases match'}
+        </p>
+        {rows.length > 0 && (
+          <p className="text-[13px] text-fg-secondary">Try another quick filter or clear the search.</p>
+        )}
+      </div>
+    );
+  } else {
+    body = (
+      <div className="overflow-x-auto">
+        <table className="fm-table min-w-[640px]">
+          <thead>
+            <tr>
+              {sortHeader('case', 'Case', 'left')}
+              <th scope="col">Path</th>
+              {sortHeader('events', 'Events', 'right')}
+              {sortHeader('duration', 'Duration', 'right')}
+              <th scope="col">Ended at</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.slice(0, limit).map((r) => {
+              const isSel = selected?.info.case_id === r.info.case_id;
+              return (
+                <tr key={r.info.case_id} className={rankedRowClass(isSel)}>
+                  <td className="w-[12%] !py-1.5 !pl-2.5">
+                    <RowSelectButton mono selected={isSel} onSelect={() => setSelectedId(r.info.case_id)}>
+                      {r.info.case_id}
+                    </RowSelectButton>
+                  </td>
+                  <td className="w-[42%] !py-2">
+                    <PathTicks path={r.path} colors={colors} />
+                  </td>
+                  <td className="w-[10%] text-right font-mono tabular-nums text-fg-secondary">
+                    {r.info.event_count.toLocaleString()}
+                  </td>
+                  <td className="w-[14%] whitespace-nowrap text-right font-mono font-medium tabular-nums text-fg">
+                    {dur(r.info.duration_seconds)}
+                  </td>
+                  <td className="w-[22%]">
+                    <Pill shape="tag" tone={r.info.end_activity === callout ? 'critical' : 'neutral'} className="!text-[12px] !font-medium">
+                      {r.info.end_activity}
+                    </Pill>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {visible.length > limit && (
+          <div className="flex justify-center border-t border-line-divider py-3">
+            <Button size="sm" onClick={() => setLimit((n) => n + PAGE)}>
+              Show {Math.min(PAGE, visible.length - limit)} more
+            </Button>
           </div>
         )}
       </div>
     );
   }
 
-  // Slide-over mode (original)
+  const list = (
+    <section aria-labelledby="cs-h" className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-line-divider px-3.5 py-3">
+        <h2 id="cs-h" className="m-0 ml-1 mr-1.5 text-[15px] font-semibold text-fg">
+          {heading}
+          {!loading && filters && logCases != null && (
+            <span className="ml-1.5 text-[13px] font-normal text-fg-muted">of {logCases.toLocaleString()}, filtered</span>
+          )}
+        </h2>
+        {rows.length > 0 && (
+          <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-1.5">
+            {chips.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-pressed={quick === c.id}
+                onClick={() => setQuick(c.id)}
+                className={clsx(
+                  'h-[30px] rounded-full border px-2.5 text-[12.5px] transition-colors',
+                  quick === c.id
+                    ? 'border-ink bg-ink font-medium text-ink-fg'
+                    : 'border-line-strong bg-surface-2 text-fg-secondary hover:text-fg',
+                )}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="ml-auto flex h-[34px] items-center gap-2 rounded-lg border border-line-strong px-2.5 text-[13px] text-fg-muted focus-within:border-fg-muted">
+          <Search size={14} aria-hidden />
+          <input
+            type="text"
+            aria-label="Search cases"
+            placeholder="Case ID or activity…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-[140px] border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-muted"
+          />
+        </label>
+      </div>
+      {body}
+      {!loading && !error && rows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-secondary">
+          <span className="flex flex-wrap gap-x-3.5 gap-y-1">
+            {colors.legend.map((l) => (
+              <span key={l.activity} className="flex items-center gap-[5px]">
+                <span aria-hidden className={clsx('h-2 w-2 rounded-[2px]', l.color)} />
+                {l.activity}
+              </span>
+            ))}
+            {colors.hasOther && (
+              <span className="flex items-center gap-[5px]">
+                <span aria-hidden className={clsx('h-2 w-2 rounded-[2px]', OTHER_COLOR)} />
+                Other
+              </span>
+            )}
+          </span>
+          <span>
+            Showing <span className="font-mono">{visible.length.toLocaleString()}</span> of{' '}
+            <span className="font-mono">{totalCases.toLocaleString()}</span>
+            {truncated && <> · the list holds the first {cases.length.toLocaleString()}</>}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+
+  const content = (
+    <RankedListDetail
+      list={list}
+      detailLabel="Selected case"
+      detailWidth={320}
+      detail={
+        selected && !loading && !error ? (
+          <CaseDetail
+            key={selected.info.case_id}
+            eventLogId={eventLogId}
+            row={selected}
+            colors={colors}
+            callout={callout}
+          />
+        ) : undefined
+      }
+    />
+  );
+
+  if (embedded) {
+    return <div className="h-full overflow-y-auto pb-6">{content}</div>;
+  }
+
+  // Slide-over mode.
   return (
     <div className="fixed inset-0 z-40 flex items-stretch justify-end">
-      <div
-        className="absolute inset-0 bg-black/20 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
+      <div className="absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Case Explorer"
-        className={clsx(
-          'relative z-50 flex h-full w-full max-w-5xl shadow-2xl',
-          'animate-in slide-in-from-right duration-200',
-        )}
+        aria-label="Cases"
+        className="relative z-50 flex h-full w-full max-w-6xl flex-col bg-surface-0 shadow-2xl"
       >
-        <div className="flex flex-1 flex-col bg-surface-0">
-          <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3.5">
-            <div className="flex items-center gap-3">
-              <h2 className="text-[14px] font-semibold text-fg">Case explorer</h2>
-              {!loading && (
-                <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-fg-muted">
-                  {totalCases.toLocaleString()} cases
-                </span>
-              )}
-            </div>
-            <button
-              onClick={onClose}
-              className="rounded-md p-1.5 text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-              aria-label="Close Case Explorer"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="flex-1 overflow-auto p-4">
-            {bodyContent}
-          </div>
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3.5">
+          <h2 className="text-[16px] font-semibold text-fg">Cases</h2>
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close cases" icon={<X size={16} />} onClick={onClose} />
         </div>
-        {selectedCaseId && (
-          <div className="w-80 shrink-0">
-            <CaseDetailPanel
-              eventLogId={eventLogId}
-              caseId={selectedCaseId}
-              onClose={() => setSelectedCaseId(null)}
-            />
-          </div>
-        )}
+        <div className="flex-1 overflow-y-auto p-4">{content}</div>
       </div>
     </div>
   );

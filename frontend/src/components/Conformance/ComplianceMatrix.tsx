@@ -47,23 +47,24 @@ export default function ComplianceMatrix({
   };
 
   return (
-    <div className="card p-5">
-      <div className="mb-2 flex items-center gap-2">
-        <ShieldCheck size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">Compliance matrix</h3>
+    <div className="card h-full px-[18px] py-4">
+      <div className="mb-1.5 flex items-center gap-2">
+        <ShieldCheck size={15} className="text-fg-secondary" aria-hidden />
+        <h2 className="text-[15px] font-semibold text-fg">Compliance by team</h2>
       </div>
-      <p className="text-[11px] text-fg-muted">
+      <p className="text-[13px] leading-normal text-fg-secondary">
         Rule pass rate per segment. Each cell shows the share of the segment's cases
         that meet the rule; red marks concentrated non-compliance. A case belongs to
         the segment of its first non-empty value in the chosen column.
       </p>
-      <div className="mt-3 flex items-center gap-2 text-[11px]">
-        <label className="text-fg-muted">Segment by column</label>
+      <div className="mt-3 flex items-center gap-2 text-[12px]">
+        <label htmlFor="cm-segment" className="text-fg-muted">Segment by column</label>
         <input
+          id="cm-segment"
           type="text"
           value={segment}
           onChange={(e) => setSegment(e.target.value)}
-          className="input w-48 py-1 text-[11px]"
+          className="input w-48 py-1 font-mono text-[12px]"
           placeholder="e.g. org:resource"
         />
       </div>

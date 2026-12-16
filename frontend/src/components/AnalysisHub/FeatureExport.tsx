@@ -1,8 +1,8 @@
 import { mining as miningApi } from '@/api/client';
 import type { FeatureExportResponse } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Download } from 'lucide-react';
-import ErrorState from '@/components/common/ErrorState';
+import { Button, EmptyState } from '@/components/ui';
+import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { csvCell } from '@/utils/csv';
 
@@ -32,71 +32,69 @@ export default function FeatureExport({ eventLogId }: Props) {
     URL.revokeObjectURL(url);
   };
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <ErrorState compact message={error} onRetry={retry} />;
+  if (loading) return <RequestProgress label="Building the per-case features" elapsedSec={0} />;
+  if (error) return <RequestError message={error} onRetry={retry} />;
   if (!data) return null;
 
   const previewRows = data.rows.slice(0, 10);
 
   return (
-    <div className="space-y-4">
-      <p className="mb-3 text-[11px] text-fg-muted">Machine learning features extracted per case. Download as CSV for use in external analytics or prediction tools.</p>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-[12px] font-semibold text-fg">Case Feature Matrix</p>
-          <p className="text-[11px] text-fg-faint">
-            {data.total_cases.toLocaleString()} cases × {data.columns.length} features.
-            {data.total_cases > 10 && ` Showing first 10 rows.`}
-          </p>
-          {data.sampled && data.sample_note && (
-            <p className="mt-1 text-[11px] text-warning">{data.sample_note}</p>
-          )}
-        </div>
-        <button
-          onClick={downloadCsv}
-          className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-accent/90"
-        >
-          <Download size={12} />
-          Download CSV
-        </button>
-      </div>
-
-      {/* Preview table */}
-      {data.columns.length === 0 ? (
-        <p className="py-4 text-center text-[11px] text-fg-muted">No feature columns found.</p>
-      ) : (
-        <div className="overflow-auto rounded-lg border border-line">
-          <table className="min-w-full text-[11px]">
-            <thead>
-              <tr className="border-b border-line bg-surface-1">
-                {data.columns.map((col) => (
-                  <th key={col} className="px-3 py-2 text-left font-semibold text-fg-faint whitespace-nowrap" title={col}>
-                    {col.length > 16 ? col.slice(0, 16) + '…' : col}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {previewRows.length === 0 ? (
-                <tr><td colSpan={data.columns.length} className="py-6 text-center text-fg-muted">No rows available.</td></tr>
-              ) : previewRows.map((row, i) => (
-                <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                  {data.columns.map((col) => {
-                    const val = row[col];
-                    const s = val === null || val === undefined ? '—' : String(val);
-                    return (
-                      <td key={col} className="px-3 py-1.5 tabular-nums text-fg-secondary whitespace-nowrap" title={s}>
-                        {s.length > 14 ? s.slice(0, 14) + '…' : s}
-                      </td>
-                    );
-                  })}
+    <div className="flex flex-col gap-3.5">
+      <Note>
+        Features worked out per case, for machine learning or BI tools. Download them as CSV.
+      </Note>
+      {data.sampled && data.sample_note && <Note>{data.sample_note}</Note>}
+      <AnalysisCard
+        title="Case feature matrix"
+        subtitle={
+          <>
+            <span className="font-mono">{data.total_cases.toLocaleString()}</span> cases by{' '}
+            <span className="font-mono">{data.columns.length}</span> features.
+            {data.total_cases > 10 && ' The preview shows the first 10 rows.'}
+          </>
+        }
+        action={
+          <Button variant="primary" size="sm" icon={<Download size={14} />} onClick={downloadCsv} disabled={data.columns.length === 0}>
+            Download CSV
+          </Button>
+        }
+        padded={false}
+      >
+        {data.columns.length === 0 ? (
+          <EmptyState variant="inline" title="No feature columns" description="FlowMiner found no features to export for this log." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="fm-table">
+              <thead>
+                <tr>
+                  {data.columns.map((col) => (
+                    <th key={col} scope="col" className="whitespace-nowrap" title={col}>
+                      {col.length > 18 ? col.slice(0, 18) + '…' : col}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {previewRows.length === 0 ? (
+                  <tr><td colSpan={data.columns.length} className="py-6 text-center text-fg-muted">No rows available.</td></tr>
+                ) : previewRows.map((row, i) => (
+                  <tr key={i}>
+                    {data.columns.map((col) => {
+                      const val = row[col];
+                      const s = val === null || val === undefined ? '-' : String(val);
+                      return (
+                        <td key={col} className="whitespace-nowrap font-mono text-[12.5px] text-fg-secondary" title={s}>
+                          {s.length > 16 ? s.slice(0, 16) + '…' : s}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </AnalysisCard>
     </div>
   );
 }

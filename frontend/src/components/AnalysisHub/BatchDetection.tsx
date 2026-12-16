@@ -1,9 +1,21 @@
+import { useMemo, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
-import type { BatchResponse } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
+import type { BatchInfo, BatchResponse } from '@/types';
 import { Layers } from 'lucide-react';
-import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { EmptyState, Pill, Table, num } from '@/components/ui';
+import {
+  RankedListDetail,
+  RankedListCard,
+  RowSelectButton,
+  rankedRowClass,
+  RankBar,
+  SummaryStrip,
+  DetailHeader,
+  DetailFacts,
+  DetailInset,
+} from '@/components/patterns';
+import { RequestError, RequestProgress } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -15,64 +27,135 @@ const batchTypeLabel: Record<string, string> = {
   batching: 'Batching',
 };
 
-const batchTypeBadge: Record<string, string> = {
-  sequential: 'bg-accent/10 text-accent',
-  concurrent: 'bg-accent/10 text-accent',
-  parallel: 'bg-warning/10 text-warning',
-  simultaneous: 'bg-success/10 text-success',
-  batching: 'bg-accent/10 text-accent',
+const batchTypeHelp: Record<string, string> = {
+  sequential: 'One case is picked up right after the previous one ends.',
+  concurrent: 'Cases overlap in time, started one after another.',
+  parallel: 'Cases run side by side for part of their time.',
+  simultaneous: 'Cases start and end at the same moment.',
+  batching: 'Cases wait and are then handled together.',
 };
+
+interface ActivityBatches {
+  activity: string;
+  rows: BatchInfo[];
+  cases: number;
+}
 
 export default function BatchDetection({ eventLogId }: Props) {
   const { data, loading, error, retry } = useAnalysisData<BatchResponse>(
     eventLogId, 'batches', miningApi.getBatches, 'Failed to load batch detection',
     { applyFilters: true },
   );
+  const [selected, setSelected] = useState(0);
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <ErrorState compact message={error} onRetry={retry} />;
+  // One row per activity, most batched cases first.
+  const ranked = useMemo<ActivityBatches[]>(() => {
+    const by = new Map<string, ActivityBatches>();
+    for (const b of data?.batches ?? []) {
+      const e = by.get(b.activity) ?? { activity: b.activity, rows: [], cases: 0 };
+      e.rows.push(b);
+      e.cases += b.num_cases;
+      by.set(b.activity, e);
+    }
+    return [...by.values()].sort((a, b) => b.cases - a.cases);
+  }, [data]);
+
+  if (loading) return <RequestProgress label="Looking for work handled in batches" elapsedSec={0} />;
+  if (error) return <RequestError message={error} onRetry={retry} />;
   if (!data) return null;
 
   if (data.batches.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-14 text-center">
-        <Layers size={28} className="mb-2 text-fg-ghost" />
-        <p className="text-[12px] font-medium text-fg-muted">No batches detected</p>
-        <p className="mt-1 text-[11px] text-fg-faint">No batch processing patterns were found in this event log.</p>
-      </div>
+      <EmptyState
+        icon={Layers}
+        title="No batches found"
+        description="No step in this log is handled in batches. Each case is picked up on its own."
+      />
     );
   }
 
+  const max = ranked[0]?.cases || 1;
+  const sel = ranked[Math.min(selected, ranked.length - 1)];
+
   return (
-    <div>
-      <p className="mb-3 text-[11px] text-fg-muted">Activities processed in batches rather than individually. Batching can improve efficiency but may increase waiting times.</p>
-      <p className="mb-3 text-[11px] text-fg-faint">{data.batches.length} batch{data.batches.length !== 1 ? 'es' : ''} detected across activities and resources.</p>
-      <div className="overflow-auto rounded-lg border border-line">
-        <table className="min-w-full text-[11px]">
-          <thead>
-            <tr className="border-b border-line bg-surface-1">
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Resource</th>
-              <th className="px-3 py-2 text-center font-semibold text-fg-faint">Type</th>
-              <th className="px-3 py-2 text-right font-semibold text-fg-faint">Cases</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.batches.map((b, i) => (
-              <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                <td className="px-3 py-1.5 font-medium text-fg">{b.activity}</td>
-                <td className="px-3 py-1.5 text-fg-secondary">{b.resource || '—'}</td>
-                <td className="px-3 py-1.5 text-center">
-                  <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${batchTypeBadge[b.batch_type] ?? 'bg-tint text-fg-muted'}`}>
-                    {batchTypeLabel[b.batch_type] ?? b.batch_type}
-                  </span>
-                </td>
-                <td className="px-3 py-1.5 text-right tabular-nums font-medium text-fg">{b.num_cases.toLocaleString()}</td>
+    <RankedListDetail
+      summary={
+        <SummaryStrip
+          ariaLabel="Batching summary"
+          emphasis={false}
+          value={ranked.length.toLocaleString()}
+          label={ranked.length === 1 ? 'step handled in batches' : 'steps handled in batches'}
+          sub={`${data.batches.length.toLocaleString()} batch pattern${data.batches.length === 1 ? '' : 's'}`}
+        >
+          Work that piles up and is then handled together. Batching can save effort, but the cases that arrive
+          first wait for the rest.
+        </SummaryStrip>
+      }
+      list={
+        <RankedListCard id="batch-h" title="Steps handled in batches" subtitle="Cases in batches per step. Select a row to see who batches it and how.">
+          <Table minWidth={480}>
+            <thead>
+              <tr>
+                <th scope="col" className="w-[34%]">Activity</th>
+                <th scope="col">Cases in batches</th>
+                <th scope="col" className="!text-right">Patterns</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {ranked.map((r, i) => {
+                const on = r === sel;
+                return (
+                  <tr key={r.activity} className={rankedRowClass(on)}>
+                    <td className="!py-1.5">
+                      <RowSelectButton selected={on} onSelect={() => setSelected(i)}>{r.activity}</RowSelectButton>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-2.5">
+                        <RankBar share={r.cases / max} tone="ink" />
+                        <span className="min-w-[48px] text-right font-mono text-fg-secondary">{r.cases.toLocaleString()}</span>
+                      </div>
+                    </td>
+                    <td className={num + ' text-fg-secondary'}>{r.rows.length}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </RankedListCard>
+      }
+      detailLabel="Selected step"
+      detail={
+        sel && (
+          <>
+            <DetailHeader eyebrow="Activity" title={sel.activity}>
+              {sel.cases.toLocaleString()} cases were handled in batches here, across {sel.rows.length} pattern
+              {sel.rows.length === 1 ? '' : 's'}.
+            </DetailHeader>
+            <DetailFacts
+              facts={[
+                { label: 'Cases in batches', value: sel.cases.toLocaleString() },
+                { label: 'Resources', value: new Set(sel.rows.map((r) => r.resource || '-')).size },
+              ]}
+            />
+            <DetailInset title="Who batches it">
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {sel.rows
+                  .slice()
+                  .sort((a, b) => b.num_cases - a.num_cases)
+                  .map((r, i) => (
+                    <li key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate text-fg">{r.resource || 'Unknown resource'}</span>
+                      <Pill tone="neutral" shape="tag" title={batchTypeHelp[r.batch_type]}>
+                        {batchTypeLabel[r.batch_type] ?? r.batch_type}
+                      </Pill>
+                      <span className="font-mono text-fg-secondary">{r.num_cases.toLocaleString()}</span>
+                    </li>
+                  ))}
+              </ul>
+            </DetailInset>
+          </>
+        )
+      }
+    />
   );
 }

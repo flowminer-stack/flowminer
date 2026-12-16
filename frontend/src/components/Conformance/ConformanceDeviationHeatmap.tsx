@@ -67,7 +67,7 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
   if (activities.length === 0) {
     const pct = (conformance.fitness * 100).toFixed(1);
     return (
-      <div className="card mt-6 flex flex-col items-center justify-center gap-3 p-10">
+      <div className="card flex flex-col items-center justify-center gap-3 p-10">
         <CheckCircle2 size={36} className="text-success" />
         <p className="text-[14px] font-semibold text-fg">No deviations detected</p>
         <p className="text-[12px] text-fg-muted">
@@ -169,7 +169,7 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
   };
 
   return (
-    <div className="card mt-6 p-5">
+    <div className="card p-5">
       <h2 className="text-[14px] font-semibold text-fg">
         Where deviations concentrate (by activity)
       </h2>

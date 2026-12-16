@@ -5,7 +5,9 @@ import { mining as miningApi } from '@/api/client';
 import advancedAnalyses, { type CounterfactualResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import type { CaseInfo } from '@/types';
-import { Fact, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { Button, SegmentedControl } from '@/components/ui';
+import { SetupAsideCard, SetupBullets, SetupFirst, SetupPreview } from '@/components/patterns';
+import { AnalysisCard, Fact, FactRow, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -44,9 +46,9 @@ function diffTraces(a: string[], b: string[]): Step[] {
 }
 
 const NOISE_OPTIONS = [
-  { value: 0.1, label: 'Paths in at least 10% of cases' },
-  { value: 0.2, label: 'Paths in at least 20% of cases' },
-  { value: 0.3, label: 'Paths in at least 30% of cases' },
+  { value: '0.1', label: '10% of cases' },
+  { value: '0.2', label: '20% of cases' },
+  { value: '0.3', label: '30% of cases' },
 ];
 
 export default function Counterfactual({ eventLogId }: Props) {
@@ -100,45 +102,78 @@ export default function Counterfactual({ eventLogId }: Props) {
   const fits = (data?.final_fitness ?? 0) >= 0.999;
 
   return (
-    <div className="space-y-4">
-      <Note>
-        Pick a case that doesn&apos;t follow the usual process. FlowMiner looks for the smallest change to its steps that
-        would make it fit a model of this log&apos;s usual behaviour, while keeping every &quot;A always comes before B&quot;
-        order seen in the log. It is a search over small edits, not a proof: it can miss a smaller fix, and a fix that
-        needs many edits means the case took an unusual route, not that it was wrong.
-      </Note>
-
-      <div className="flex flex-wrap items-end gap-2 text-[11px]">
-        <div>
-          <label htmlFor="r006-cf-case" className="mb-1 block font-medium text-fg-secondary">Case ID</label>
-          <input
-            id="r006-cf-case"
-            list="r006-cf-cases"
-            value={caseInput}
-            onChange={(e) => setCaseInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && run()}
-            placeholder="Type or pick a case"
-            className="w-48 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
-          />
-          <datalist id="r006-cf-cases">
-            {cases.map((c) => <option key={c.case_id} value={c.case_id}>{`${c.event_count} events, ${c.start_activity} to ${c.end_activity}`}</option>)}
-          </datalist>
-        </div>
-        <div>
-          <label htmlFor="r006-cf-noise" className="mb-1 block font-medium text-fg-secondary">Usual behaviour means</label>
-          <select
-            id="r006-cf-noise"
-            value={noise}
-            onChange={(e) => setNoise(parseFloat(e.target.value))}
-            className="rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
-          >
-            {NOISE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </div>
-        <button onClick={run} disabled={req.loading || !caseInput.trim()} className="btn-primary text-[11px]">
-          <Wand2 size={12} /> Find a fitting version
-        </button>
-      </div>
+    <div className="flex flex-col gap-3.5">
+      <SetupFirst
+        id="counterfactual-h"
+        title="Find the smallest change that makes a case fit"
+        description={'FlowMiner looks for the smallest edit to a case\'s steps that would make it fit a model of this log\'s usual behaviour, while keeping every "A always comes before B" order seen in the log. It is a search over small edits, not a proof. A fix that needs many edits means the case took an unusual route, not that it was wrong.'}
+        steps={[
+          {
+            title: 'Pick a case',
+            hint: "Usually one that doesn't follow the usual process.",
+            children: (
+              <>
+                <input
+                  id="r006-cf-case"
+                  aria-label="Case ID"
+                  list="r006-cf-cases"
+                  value={caseInput}
+                  onChange={(e) => setCaseInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && run()}
+                  placeholder="Type or pick a case"
+                  className="input h-10 max-w-[280px] py-0 font-mono text-[14px]"
+                />
+                <datalist id="r006-cf-cases">
+                  {cases.map((c) => <option key={c.case_id} value={c.case_id}>{`${c.event_count} events, ${c.start_activity} to ${c.end_activity}`}</option>)}
+                </datalist>
+              </>
+            ),
+          },
+          {
+            title: 'What counts as usual?',
+            hint: 'Only paths taken by at least this share of cases go into the model.',
+            children: (
+              <div>
+                <SegmentedControl
+                  label="Usual behaviour means paths in at least"
+                  variant="muted"
+                  value={String(noise)}
+                  onChange={(v) => setNoise(parseFloat(v))}
+                  options={NOISE_OPTIONS}
+                />
+              </div>
+            ),
+          },
+          {
+            title: 'Search for a fix',
+            hint: 'Mining the model takes most of the time on a large log.',
+            state: req.loading ? 'running' : data && !data.error ? 'done' : 'todo',
+            children: (
+              <Button
+                variant="primary"
+                size="lg"
+                className="self-start"
+                icon={<Wand2 size={15} />}
+                onClick={run}
+                disabled={req.loading || !caseInput.trim()}
+              >
+                Find a fitting version
+              </Button>
+            ),
+          },
+        ]}
+        aside={
+          <SetupAsideCard title="Once found, you'll see">
+            <SetupPreview />
+            <SetupBullets
+              items={[
+                'How well the case fits before and after the change.',
+                'The case with each dropped and added step marked.',
+              ]}
+            />
+          </SetupAsideCard>
+        }
+      />
 
       {req.loading && (
         <RequestProgress
@@ -151,13 +186,13 @@ export default function Counterfactual({ eventLogId }: Props) {
       {data?.error && !req.loading && <RequestError message={data.error} />}
 
       {data && !data.error && !req.loading && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <>
+          <FactRow>
             <Fact label="Fit before" value={pct(data.initial_fitness)} title="Token-replay fitness against the model of usual behaviour" />
             <Fact label="Fit after" value={pct(data.final_fitness)} />
             <Fact label="Edits needed" value={data.edit_distance ?? 0} />
             <Fact label="Steps" value={`${data.original_trace?.length ?? 0} to ${data.counterfactual_trace?.length ?? 0}`} />
-          </div>
+          </FactRow>
           {data.note && <Note>{data.note}</Note>}
           {!data.note && !fits && (
             <Note>
@@ -165,16 +200,18 @@ export default function Counterfactual({ eventLogId }: Props) {
             </Note>
           )}
           {data.edit_distance !== 0 && (
-            <div>
-              <p className="mb-1.5 text-[11px] font-medium text-fg-secondary">The case, with the changes marked</p>
-              <div className="flex flex-wrap items-center gap-1">
+            <AnalysisCard
+              title={<>Case <span className="font-mono">{data.case_id ?? asked?.caseId}</span>, with the changes marked</>}
+              subtitle="Struck through means dropped. A plus sign means added. A moved step shows as dropped in one place and added in another."
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
                 {steps.map((s, i) => (
                   <span
                     key={i}
                     className={clsx(
-                      'rounded px-1.5 py-0.5 text-[10px]',
-                      s.kind === 'same' && 'bg-surface-2 text-fg-secondary',
-                      s.kind === 'removed' && 'bg-danger/10 text-danger line-through',
+                      'rounded-md px-2 py-0.5 text-[12.5px]',
+                      s.kind === 'same' && 'bg-tint text-fg-secondary',
+                      s.kind === 'removed' && 'bg-accent-soft text-accent-strong line-through',
                       s.kind === 'added' && 'bg-success/10 text-success',
                     )}
                     title={s.kind === 'removed' ? 'Dropped' : s.kind === 'added' ? 'Added' : 'Kept'}
@@ -183,13 +220,12 @@ export default function Counterfactual({ eventLogId }: Props) {
                   </span>
                 ))}
               </div>
-              <p className="mt-1.5 text-[10px] text-fg-faint">Struck through: dropped. Plus sign: added. A moved step shows as dropped in one place and added in another.</p>
-            </div>
+            </AnalysisCard>
           )}
           {data.reference_model?.description && (
             <Note>Model of usual behaviour: {data.reference_model.description} Fit is token-replay fitness against it, from 0% to 100%.</Note>
           )}
-        </div>
+        </>
       )}
     </div>
   );

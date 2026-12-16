@@ -1,15 +1,23 @@
 import { mining as miningApi } from '@/api/client';
 import type { PerformanceSpectrumResponse } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { EmptyState } from '@/components/ui';
+import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
-// Consistent activity colors
+// Activity colours from the theme tokens, so they follow light and dark.
 const PALETTE = [
-  '#4f63b2', '#7c3aed', '#0891b2', '#059669', '#d97706',
-  '#dc2626', '#db2777', '#4338ca', '#0d9488', '#65a30d',
+  'rgb(var(--c-info))',
+  'rgb(var(--c-accent))',
+  'rgb(var(--c-success))',
+  'rgb(var(--c-warning))',
+  'rgb(var(--c-fg2))',
+  'rgb(var(--c-info) / 0.45)',
+  'rgb(var(--c-accent) / 0.45)',
+  'rgb(var(--c-success) / 0.45)',
+  'rgb(var(--c-warning) / 0.45)',
+  'rgb(var(--c-fg2) / 0.4)',
 ];
 
 export default function PerformanceSpectrum({ eventLogId }: Props) {
@@ -18,9 +26,11 @@ export default function PerformanceSpectrum({ eventLogId }: Props) {
     { applyFilters: true },
   );
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <ErrorState compact message={error} onRetry={retry} />;
-  if (!data || data.cases.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No spectrum data available.</p>;
+  if (loading) return <RequestProgress label="Placing every event on the timeline" elapsedSec={0} />;
+  if (error) return <RequestError message={error} onRetry={retry} />;
+  if (!data || data.cases.length === 0) {
+    return <EmptyState title="No timeline to show" description="No case in scope has events to place." />;
+  }
 
   // At most 50 rows, still spread over the whole period (the cases arrive in
   // start order), so the chart doesn't show only the first weeks (A-209).
@@ -49,59 +59,55 @@ export default function PerformanceSpectrum({ eventLogId }: Props) {
   const span = globalMax - globalMin || 1;
 
   return (
-    <div className="space-y-3">
-      <p className="mb-3 text-[11px] text-fg-muted">Timeline view of individual cases showing when each activity occurs. Helps identify delays and parallel execution.</p>
-      {displayCases.length < totalCases && (
-        <p className="text-[11px] text-fg-muted">
-          Showing {displayCases.length.toLocaleString()} of {totalCases.toLocaleString()} cases, spread evenly
-          over the log&apos;s start times.
-        </p>
-      )}
-      <div className="flex items-start justify-between">
-        <p className="text-[11px] text-fg-faint">
-          Gantt-style view of up to 50 cases. Each block is an activity event, positioned by timestamp.
-          {data.cases.length > 50 && ` (Showing 50 of ${data.cases.length})`}
-        </p>
-      </div>
-
-      {/* Legend */}
-      <div className="flex flex-wrap gap-2">
-        {allActivities.slice(0, 10).map((a) => (
-          <div key={a} className="flex items-center gap-1">
-            <div className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: actColor.get(a) }} />
-            <span className="text-[10px] text-fg-faint">{a.length > 12 ? a.slice(0, 12) + '…' : a}</span>
-          </div>
-        ))}
-        {allActivities.length > 10 && <span className="text-[10px] text-fg-faint">+{allActivities.length - 10} more</span>}
-      </div>
-
-      {/* Cases */}
-      <div className="overflow-y-auto rounded-lg border border-line" style={{ maxHeight: 480 }}>
-        {displayCases.map((c) => (
-          <div key={c.case_id} className="group flex items-center border-b border-line last:border-b-0">
-            {/* Case ID label */}
-            <div className="w-24 shrink-0 px-2 py-1.5 text-[10px] text-fg-faint group-hover:text-fg-secondary transition-colors truncate" title={c.case_id}>
-              {c.case_id}
+    <div className="flex flex-col gap-3.5">
+      <Note>
+        Each row is a case and each mark an event, placed by its timestamp. Gaps show where time goes, and marks that
+        line up across rows show steps done at the same moment.
+        {displayCases.length < totalCases &&
+          ` Showing ${displayCases.length.toLocaleString()} of ${totalCases.toLocaleString()} cases, spread evenly over the log's start times.`}
+      </Note>
+      <AnalysisCard
+        title="Case timelines"
+        subtitle={
+          <span className="flex flex-wrap gap-x-3.5 gap-y-1 pt-1">
+            {allActivities.slice(0, 10).map((a) => (
+              <span key={a} className="flex items-center gap-1.5 text-[12px] text-fg-secondary">
+                <span aria-hidden className="h-2 w-2 rounded-[2px]" style={{ backgroundColor: actColor.get(a) }} />
+                {a}
+              </span>
+            ))}
+            {allActivities.length > 10 && <span className="text-[12px] text-fg-muted">and {allActivities.length - 10} more</span>}
+          </span>
+        }
+        padded={false}
+      >
+        <div className="max-h-[520px] overflow-y-auto">
+          {displayCases.map((c) => (
+            <div key={c.case_id} className="group flex items-center border-b border-line-divider last:border-b-0">
+              <div
+                className="w-24 shrink-0 truncate px-4 py-1.5 font-mono text-[12px] text-fg-muted group-hover:text-fg"
+                title={c.case_id}
+              >
+                {c.case_id}
+              </div>
+              <div className="relative mr-4 h-7 flex-1 group-hover:bg-row-hover">
+                {c.events.map((e, ei) => {
+                  const t = new Date(e.timestamp).getTime();
+                  const left = ((t - globalMin) / span) * 100;
+                  return (
+                    <div
+                      key={ei}
+                      title={`${e.activity}\n${new Date(e.timestamp).toLocaleString()}`}
+                      className="absolute top-1.5 h-4 w-1.5 rounded-[2px]"
+                      style={{ left: `${left}%`, backgroundColor: actColor.get(e.activity) ?? 'rgb(var(--c-fgm))' }}
+                    />
+                  );
+                })}
+              </div>
             </div>
-            {/* Bar area */}
-            <div className="relative flex-1 h-6 bg-surface-0 group-hover:bg-tint transition-colors">
-              {c.events.map((e, ei) => {
-                const t = new Date(e.timestamp).getTime();
-                const left = ((t - globalMin) / span) * 100;
-                const color = actColor.get(e.activity) ?? '#888';
-                return (
-                  <div
-                    key={ei}
-                    title={`${e.activity}\n${new Date(e.timestamp).toLocaleString()}`}
-                    className="absolute top-1 h-4 w-1.5 rounded-sm opacity-80 hover:opacity-100 hover:scale-110 transition-transform cursor-default"
-                    style={{ left: `${left}%`, backgroundColor: color }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </AnalysisCard>
     </div>
   );
 }
