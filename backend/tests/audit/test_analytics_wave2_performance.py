@@ -390,3 +390,52 @@ def test_quality_without_a_file_report_still_runs():
     out = compute_data_quality(df)
     assert out["rows_read"] == 3
     assert any(i["category"] == "timestamps" and i["affected_count"] == 1 for i in out["issues"])
+
+
+# ─── batches (A-013, Python path) ────────────────────────────────────────────
+
+
+def _batch_rows(spec: list[tuple[str, str, str, str]]) -> pd.DataFrame:
+    """(case, activity, resource, HH:MM on 2024-01-01) rows."""
+    return pd.DataFrame([
+        {"case": c, "activity": a, "resource": r, "timestamp": f"2024-01-01T{t}:00Z"} for c, a, r, t in spec
+    ])
+
+
+async def test_batches_cluster_by_15_minute_gaps(audit):
+    """Planted: ann checks c1-c3 at 09:00, 09:10, 09:20 (one chain: every gap
+    is 10 min), then c4 at 13:00 (alone, hours later). bob approves c1 and
+    c2 at the same instant, 10:00. ann's 09:00 Approve is alone; an event
+    without a resource never counts."""
+    spec = [
+        ("c1", "Check", "ann", "09:00"), ("c2", "Check", "ann", "09:10"), ("c3", "Check", "ann", "09:20"),
+        ("c4", "Check", "ann", "13:00"),
+        ("c1", "Approve", "bob", "10:00"), ("c2", "Approve", "bob", "10:00"),
+        ("c3", "Approve", "ann", "09:30"), ("c4", "Approve", None, "13:05"),
+    ]
+    lid = await audit.add_log(_batch_rows(spec), name="batches.csv")
+    body = await audit.get(f"/mining/batches/{lid}")
+    got = [(b["activity"], b["resource"], b["batch_type"], b["num_cases"],
+            pd.Timestamp(b["start_time"]).strftime("%H:%M"), pd.Timestamp(b["end_time"]).strftime("%H:%M"))
+           for b in body["batches"]]
+    assert got == [
+        ("Check", "ann", "Concurrent batching", 3, "09:00", "09:20"),
+        ("Approve", "bob", "Simultaneous", 2, "10:00", "10:00"),
+    ]
+
+
+def test_batches_gap_rule_splits_at_more_than_15_minutes_and_sorts():
+    from app.services.ingestion import ACTIVITY_COL, CASE_COL, RESOURCE_COL, TIMESTAMP_COL
+    from app.services.mining.performance import get_batches
+
+    rows = []
+    # 16 minutes apart: two separate pairs, not one batch of four.
+    for i, minute in enumerate((0, 1, 17, 18)):
+        rows.append((f"k{i}", "Pay", "zed", pd.Timestamp("2024-01-02T08:00Z") + pd.Timedelta(minutes=minute)))
+    # Exactly 15 minutes apart still chains.
+    for i, minute in enumerate((0, 15, 30)):
+        rows.append((f"m{i}", "Ship", "amy", pd.Timestamp("2024-01-02T08:00Z") + pd.Timedelta(minutes=minute)))
+    df = pd.DataFrame(rows, columns=[CASE_COL, ACTIVITY_COL, RESOURCE_COL, TIMESTAMP_COL])
+    got = [(b["activity"], b["num_cases"], b["start_time"][11:16]) for b in get_batches(df)["batches"]]
+    # Most cases first, then activity, resource, start.
+    assert got == [("Ship", 3, "08:00"), ("Pay", 2, "08:00"), ("Pay", 2, "08:17")]

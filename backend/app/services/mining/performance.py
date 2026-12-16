@@ -206,11 +206,78 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
     return _cap_temporal_deviations({"profiles": profiles, "deviations": deviations})
 
 
+_BATCH_MERGE_SECONDS = 15 * 60
+_BATCH_MIN_EVENTS = 2
+
+
+def _sort_batches(batches: list[dict]) -> list[dict]:
+    """Most cases first, then activity, resource and start time."""
+    batches.sort(key=lambda b: (-b["num_cases"], b["activity"], b["resource"], b["start_time"]))
+    return batches
+
+
+def _batches_by_gap(df: pd.DataFrame, merge_seconds: int = _BATCH_MERGE_SECONDS,
+                    min_events: int = _BATCH_MIN_EVENTS) -> list[dict]:
+    """Batch detection for single-timestamp logs, the rule the Rust
+    ``compute_batches`` uses.
+
+    Events of the same activity and resource are ordered by time (ties by
+    case id). Consecutive events no more than ``merge_seconds`` apart form
+    one cluster, and a cluster of at least ``min_events`` events is a batch:
+    "Simultaneous" when every event has the same timestamp, else
+    "Concurrent batching". Events without a resource are ignored.
+
+    pm4py's ``discover_batches`` merged intervals in heap order, so events
+    hours apart could land in one batch: 53 batches on sepsis where this
+    rule finds 1,466 (A-013).
+    """
+    d = df[[CASE_COL, ACTIVITY_COL, RESOURCE_COL, TIMESTAMP_COL]].dropna(subset=[RESOURCE_COL, TIMESTAMP_COL])
+    if d.empty:
+        return []
+    ts = d[TIMESTAMP_COL]
+    if ts.dt.tz is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    d = pd.DataFrame({
+        "act": d[ACTIVITY_COL].astype(str).to_numpy(),
+        "res": d[RESOURCE_COL].astype(str).to_numpy(),
+        "case": d[CASE_COL].astype(str).to_numpy(),
+        "ts": ts.to_numpy().astype("datetime64[ns]").astype(np.int64),
+    }).sort_values(["act", "res", "ts", "case"], kind="stable", ignore_index=True)
+
+    same_group = (d["act"].eq(d["act"].shift())) & (d["res"].eq(d["res"].shift()))
+    close = d["ts"].diff().le(merge_seconds * 1_000_000_000)
+    d["cluster"] = (~(same_group & close)).cumsum()
+
+    agg = d.groupby("cluster", sort=False).agg(
+        activity=("act", "first"),
+        resource=("res", "first"),
+        num_events=("ts", "size"),
+        num_cases=("case", "nunique"),
+        start_ns=("ts", "min"),
+        end_ns=("ts", "max"),
+    )
+    agg = agg[agg["num_events"] >= min_events]
+    return [
+        {
+            "activity": row.activity,
+            "resource": row.resource,
+            "batch_type": "Simultaneous" if row.start_ns == row.end_ns else "Concurrent batching",
+            "num_cases": int(row.num_cases),
+            "start_time": pd.Timestamp(int(row.start_ns), tz="UTC").isoformat(),
+            "end_time": pd.Timestamp(int(row.end_ns), tz="UTC").isoformat(),
+        }
+        for row in agg.itertuples()
+    ]
+
+
 def get_batches(df: pd.DataFrame) -> dict:
     """
-    Detect batch execution patterns (activities performed in batches by a
-    resource). Returns an empty list if no resource column is present or if
-    pm4py raises an error.
+    Detect batch execution patterns: an activity a resource performs for
+    several cases within 15 minutes of each other. Returns an empty list if
+    no resource column is present.
+
+    Both code paths apply the rule in ``_batches_by_gap`` and order the
+    batches the same way.
 
     Returns:
         dict with key: batches (list of {activity, resource, batch_type,
@@ -219,9 +286,6 @@ def get_batches(df: pd.DataFrame) -> dict:
     if RESOURCE_COL not in df.columns:
         return {"batches": []}
 
-    # Rust fast path (also fixes the previous pm4py-output mis-parse, which made
-    # this endpoint always return []). Faithful to pm4py's batch detection for
-    # single-timestamp logs.
     rs = _rs_batches(df)
     if rs is not None:
         batches = []
@@ -236,38 +300,9 @@ def get_batches(df: pd.DataFrame) -> dict:
                 "start_time": start_time,
                 "end_time": end_time,
             })
-        return {"batches": batches}
+        return {"batches": _sort_batches(batches)}
 
-    # Pure-Python fallback via pm4py (only when Rust is unavailable).
-    import pm4py
-    try:
-        raw = pm4py.discover_batches(
-            df, activity_key=ACTIVITY_COL, timestamp_key=TIMESTAMP_COL,
-            case_id_key=CASE_COL, resource_key=RESOURCE_COL,
-        )
-    except Exception:
-        return {"batches": []}
-
-    batches = []
-    for item in raw:
-        # pm4py returns ((activity, resource), count, {batch_type: [batches]})
-        if not (isinstance(item, (tuple, list)) and len(item) == 3):
-            continue
-        (activity, resource), _count, by_type = item
-        for batch_type, blist in (by_type or {}).items():
-            for b in blist:
-                events = b[2] if len(b) >= 3 else []
-                cases = {e[2] for e in events}
-                batches.append({
-                    "activity": str(activity),
-                    "resource": str(resource),
-                    "batch_type": str(batch_type),
-                    "num_cases": len(cases),
-                    "start_time": pd.Timestamp(b[0], unit="s", tz="UTC").isoformat(),
-                    "end_time": pd.Timestamp(b[1], unit="s", tz="UTC").isoformat(),
-                })
-    batches.sort(key=lambda x: -x["num_cases"])
-    return {"batches": batches}
+    return {"batches": _sort_batches(_batches_by_gap(df))}
 
 
 _CONCURRENCY_POINTS = 300
