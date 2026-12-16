@@ -168,3 +168,20 @@ def test_the_doctor_reads_the_markers(tmp_path):
     assert markers[0]["last_unclean_memory"] == [100 * MIB, 1000 * MIB]
 
 
+
+
+def test_a_forked_child_cannot_end_the_watch(tmp_path):
+    """A Celery pool process inherits the watch object. Its shutdown must not
+    mark the container's run as clean while the main process still runs."""
+    watch, _ = _watch(tmp_path, [(100, 1000, 0)])
+    watch.start()
+    try:
+        watch._pid = watch._pid + 1  # as if this were the child
+        watch.stop()
+        marker = json.loads(next((tmp_path / "rt").glob("*.json")).read_text())
+        assert marker["clean"] is False
+    finally:
+        watch._pid = watch._pid - 1
+        watch.stop()
+    marker = json.loads(next((tmp_path / "rt").glob("*.json")).read_text())
+    assert marker["clean"] is True

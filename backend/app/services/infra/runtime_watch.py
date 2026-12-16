@@ -20,6 +20,7 @@ stopped answering (S-024). Two things here make the cause readable:
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
@@ -167,6 +168,7 @@ class RuntimeWatch:
         self._oom_seen = 0
         self._peak = 0
         self._state: dict = {}
+        self._pid = os.getpid()
 
     # ── marker file ────────────────────────────────────────────────
     def _load(self) -> dict:
@@ -259,6 +261,10 @@ class RuntimeWatch:
 
     def stop(self) -> None:
         """Record a clean shutdown."""
+        if os.getpid() != self._pid:
+            # A forked child (a Celery pool process) inherited this object.
+            # Only the process that started the watch may end it.
+            return
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
@@ -360,6 +366,10 @@ def start_watch(role: str) -> RuntimeWatch | None:
     try:
         _watch = RuntimeWatch(role, runtime_dir())
         _watch.start()
+        # Celery and uvicorn exit through different paths; this covers the
+        # ones that end the interpreter normally. SIGKILL skips it, which is
+        # the case the marker exists to catch.
+        atexit.register(stop_watch)
         return _watch
     except Exception:  # noqa: BLE001
         logger.warning("Could not start the runtime watch", exc_info=True)

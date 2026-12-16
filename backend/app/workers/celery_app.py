@@ -130,14 +130,17 @@ celery_app.conf.beat_schedule = {
 
 # Memory pressure and clean-shutdown trace, as in the API (S-024). The worker
 # main process samples the whole container's memory, children included.
-from celery.signals import beat_init, worker_ready, worker_shutdown  # noqa: E402
+from celery.signals import beat_init, worker_ready, worker_shutdown, worker_shutting_down  # noqa: E402
 
 
 @worker_ready.connect
-def _start_runtime_watch(**_kwargs) -> None:
+def _start_runtime_watch(sender=None, **_kwargs) -> None:
     from app.services.infra.runtime_watch import start_watch
 
-    start_watch("worker")
+    # The compose files name each worker after its queue (interactive@host),
+    # so make doctor can say which one stopped.
+    name = str(getattr(sender, "hostname", "") or "").split("@")[0]
+    start_watch(f"worker-{name}" if name else "worker")
 
 
 @beat_init.connect
@@ -147,6 +150,10 @@ def _start_beat_runtime_watch(**_kwargs) -> None:
     start_watch("beat")
 
 
+# Connected to both: worker_shutting_down fires from the SIGTERM handler, and
+# worker_shutdown once the worker has stopped. On a live worker only the
+# first one was seen to mark the shutdown clean.
+@worker_shutting_down.connect
 @worker_shutdown.connect
 def _stop_runtime_watch(**_kwargs) -> None:
     from app.services.infra.runtime_watch import stop_watch
