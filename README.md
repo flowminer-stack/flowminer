@@ -59,7 +59,7 @@ no six-figure contract and no open-core paywall. See the full comparison
 - Annotations, case tags, dashboards, scheduled PDF reports
 - Audit log of every mutation
 - JWT auth with token revocation
-- Optional SAML / SSO
+- Optional SSO (OpenID Connect)
 
 **Operational**
 - Postgres + Redis + Celery worker + beat scheduler

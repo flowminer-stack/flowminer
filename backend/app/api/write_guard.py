@@ -48,7 +48,6 @@ ANONYMOUS: dict[str, str] = {
     "POST /api/v1/auth/send-verification": "request a verification email",
     "POST /api/v1/auth/verify-email": "verify with the emailed token",
     "POST /api/v1/auth/sso/callback": "OIDC sign in",
-    "POST /api/v1/auth/saml/acs": "SAML sign in",
     "POST /api/v1/dashboard-data/shared/{share_token}/widgets/{widget_id}":
         "widget data for a public share link",
     "POST /api/v1/webhooks/shopify/{connector_id}": "HMAC-signed Shopify webhook",

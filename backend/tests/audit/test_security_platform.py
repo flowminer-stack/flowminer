@@ -267,6 +267,21 @@ async def test_x044_shopify_topic_must_look_like_a_topic():
     assert buffered == []
 
 
+# ─── X-047: dormant SAML ─────────────────────────────────────────────────────
+
+
+async def test_x047_saml_routes_are_gone(client):
+    """The SAML module could never run (python3-saml isn't installed) and had
+    no replay or InResponseTo checks, so it was removed with its routes."""
+    import importlib.util
+
+    assert importlib.util.find_spec("app.api.saml") is None
+    for method, path in (("GET", "/api/v1/auth/saml/status"), ("GET", "/api/v1/auth/saml/login"),
+                         ("POST", "/api/v1/auth/saml/acs")):
+        r = await client.request(method, path)
+        assert r.status_code in (401, 404, 405), (path, r.status_code)
+
+
 # ─── X-046: share links ──────────────────────────────────────────────────────
 
 

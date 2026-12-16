@@ -242,7 +242,6 @@ _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.change_requests", "/api/v1/change-requests", ["change-requests"]),
     ("app.api.usage", "/api/v1/usage", ["usage"]),
     ("app.api.scorecards", "/api/v1/scorecards", ["scorecards"]),
-    ("app.api.saml", "/api/v1/auth", ["saml"]),
     ("app.api.bi", "/api/v1/bi", ["bi"]),
     ("app.api.process_analytics", "/api/v1/competitive", ["competitive"]),
     ("app.api.governance", "/api/v1/governance", ["governance"]),
