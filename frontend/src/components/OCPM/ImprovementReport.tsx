@@ -15,16 +15,21 @@ import {
   MessageSquare,
   X,
   FileDown,
+  RotateCcw,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { ocel as ocelApi } from '@/api/client';
 import type {
   OCPMImprovementFinding,
   OCPMImprovementReport,
+  OCPMImprovementReportJob,
   OCPMObjectTypeSection,
 } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { downloadHtmlReport } from '@/utils/htmlReport';
+import { formatRelativeTime } from '@/utils/format';
+
+const REPORT_POLL_MS = 3000;
 
 // ── Presentation helpers ──────────────────────────────────────────────
 
@@ -379,6 +384,8 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [explainTarget, setExplainTarget] = useState<OCPMImprovementFinding | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
+  const [job, setJob] = useState<OCPMImprovementReportJob | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   // Save the printable HTML report as a file. Opening it in a blob: URL tab
   // would give it the app's origin, and the LLM narrative in it could then
@@ -393,38 +400,96 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
     }
   };
 
+  // The report runs as a background job: start it (or join the one that is
+  // running, or get the finished report) and poll until it is done.
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
     setLoading(true);
     setError(null);
+    setReport(null);
+    setJob(null);
+
+    const finish = (r: OCPMImprovementReport) => {
+      if (cancelled) return;
+      setReport(r);
+      setLoading(false);
+    };
+    const fail = (message: string) => {
+      if (cancelled) return;
+      setError(message);
+      setLoading(false);
+    };
+    const poll = () => {
+      ocelApi
+        .getImprovementReportJob(ocelId)
+        .then(apply)
+        .catch(() => {
+          // Keep the last known state and try again.
+          if (!cancelled) timer = window.setTimeout(poll, REPORT_POLL_MS);
+        });
+    };
+    function apply(next: OCPMImprovementReportJob) {
+      if (cancelled) return;
+      setJob(next);
+      if (next.status === 'done' && next.result) {
+        finish(next.result);
+      } else if (next.status === 'failed') {
+        fail(next.error ?? 'The report did not finish.');
+      } else {
+        timer = window.setTimeout(poll, REPORT_POLL_MS);
+      }
+    }
+
     ocelApi
-      .getImprovementReport(ocelId)
-      .then((r) => {
-        if (!cancelled) setReport(r);
-      })
+      .startImprovementReportJob(ocelId)
+      .then(apply)
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to load report');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        const status = (e as { response?: { status?: number } })?.response?.status;
+        if (status === 403) {
+          // A read-only demo session can't queue jobs. Ask for the report
+          // directly instead; the server builds it while the request waits.
+          ocelApi
+            .getImprovementReport(ocelId)
+            .then(finish)
+            .catch(() => fail('The report could not be built. Try again in a minute.'));
+          return;
+        }
+        fail('The report could not be started. Try again in a minute.');
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [ocelId]);
+  }, [ocelId, attempt]);
 
   if (loading) {
+    const since = job?.started_at ?? job?.queued_at;
+    const text =
+      job?.status === 'running'
+        ? `Building the report for every object type, started ${since ? formatRelativeTime(since) : 'just now'}. A large log can take a minute or more. You can leave this page; the report is kept for 12 hours.`
+        : job?.status === 'queued'
+          ? 'The report is waiting for a background worker to pick it up.'
+          : 'Loading the improvement report.';
     return (
       <div className="flex h-64 items-center justify-center">
-        <LoadingSpinner size="lg" text="Compiling improvement report across every object type — this can take 30–60 s on first run…" />
+        <LoadingSpinner size="lg" text={text} />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="rounded-lg border border-danger/30 bg-danger/5 p-4">
+      <div className="flex items-start justify-between gap-3 rounded-lg border border-danger/30 bg-danger/5 p-4">
         <p className="text-[12px] text-danger">{error}</p>
+        <button
+          type="button"
+          onClick={() => setAttempt((n) => n + 1)}
+          className="btn-secondary flex shrink-0 items-center gap-1.5 text-[12px]"
+        >
+          <RotateCcw size={13} />
+          Try again
+        </button>
       </div>
     );
   }

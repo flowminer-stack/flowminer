@@ -120,7 +120,7 @@ export default function CommentThread({
             onKeyDown={(e) => {
               if (e.key === 'Enter') post();
             }}
-            placeholder="Add a comment — @mentions supported"
+            placeholder="Add a comment"
             className="flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-ghost"
           />
           <button

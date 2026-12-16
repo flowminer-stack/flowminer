@@ -153,6 +153,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       hub('declare'),
       hub('log-skeleton'),
       hub('four-eyes'),
+      hub('ltl-check'),
     ],
   },
   {
@@ -167,6 +168,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       page('pulse', 'Live Pulse', 'Watch cases flow through the map', Radio, ['live', 'streaming', 'real-time']),
       hub('efg'),
       hub('clustering'),
+      hub('density-clusters'),
     ],
   },
   {
@@ -176,6 +178,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       hub('org-roles'),
       hub('sna'),
       hub('agent-mining'),
+      hub('staff-assignment'),
     ],
   },
   {
@@ -186,6 +189,9 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       page('automation-roi', 'Automation ROI', 'Where automation pays off, in $', Bot, ['savings', 'cost', 'money', 'rpa']),
       page('causal-map', 'Causal Map', 'What actually causes slowdowns', Workflow, ['causality', 'cause', 'why']),
       page('simulate', 'Simulate', 'What-if modifications', FlaskConical, ['what-if', 'scenario', 'forecast']),
+      hub('predictions'),
+      hub('counterfactual'),
+      hub('monte-carlo'),
       page('sustainability', 'Sustainability', 'CO₂ & ESG footprint', Leaf, ['co2', 'carbon', 'esg', 'green']),
     ],
   },
@@ -196,6 +202,8 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       hub('features'),
       hub('sql-sandbox'),
       hub('ask'),
+      hub('export-log'),
+      hub('case-tags'),
     ],
   },
   {

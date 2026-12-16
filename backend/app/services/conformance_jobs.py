@@ -14,6 +14,10 @@ the key ``GET /mining/conformance/{id}?method=alignment`` reads.
 Records live in Redis under the event log's result-cache prefix, so changing
 the column mapping (which clears that prefix) also forgets the job. Without
 Redis (tests, a bare dev run) they fall back to a dict in this process.
+
+Other background analyses keep their records here too, under their own
+``kind`` (the OCEL improvement report uses ``ocel_improvement_job``). The
+default kind is the alignment job's.
 """
 
 from __future__ import annotations
@@ -49,8 +53,11 @@ _QUEUED_GRACE_S = 60 * 60
 RECORD_TTL_S = 12 * 60 * 60
 
 
-def _key(event_log_id: str, params_hash: str) -> str:
-    return f"flowminer:cache:{event_log_id}:conformance_job:{params_hash}"
+CONFORMANCE_KIND = "conformance_job"
+
+
+def _key(event_log_id: str, params_hash: str, kind: str = CONFORMANCE_KIND) -> str:
+    return f"flowminer:cache:{event_log_id}:{kind}:{params_hash}"
 
 
 def _now() -> datetime:
@@ -186,23 +193,30 @@ def _with_staleness(record: dict | None) -> dict | None:
     return record
 
 
-def get_job(event_log_id: str, params_hash: str) -> dict | None:
+def get_job(event_log_id: str, params_hash: str, kind: str = CONFORMANCE_KIND) -> dict | None:
     """The job record, with a job whose worker vanished reported as failed."""
-    return _with_staleness(_read(_key(event_log_id, params_hash)))
+    return _with_staleness(_read(_key(event_log_id, params_hash, kind)))
 
 
 def is_active(record: dict | None) -> bool:
     return record is not None and record.get("status") in (QUEUED, RUNNING)
 
 
-def start_job(event_log_id: str, params_hash: str, method: str, dispatch) -> tuple[dict, bool]:
+def start_job(
+    event_log_id: str,
+    params_hash: str,
+    method: str,
+    dispatch,
+    kind: str = CONFORMANCE_KIND,
+    what: str = "alignment",
+) -> tuple[dict, bool]:
     """Queue a job unless one is already queued or running for this key.
 
     ``dispatch(job_id)`` sends the task to the worker. Returns the record
     and whether this call started it. A failed dispatch (no broker) leaves a
-    failed record that says why.
+    failed record that says why; ``what`` names the job in that message.
     """
-    key = _key(event_log_id, params_hash)
+    key = _key(event_log_id, params_hash, kind)
     raw = _read_raw(key)
     current = _with_staleness(_parse(raw))
     if is_active(current):
@@ -224,60 +238,64 @@ def start_job(event_log_id: str, params_hash: str, method: str, dispatch) -> tup
         # set_nx then lets exactly one of them in.
         store.delete_if(key, raw)
     if not store.set_nx(key, json.dumps(record)):
-        winner = get_job(event_log_id, params_hash)
+        winner = get_job(event_log_id, params_hash, kind)
         return (winner or record), False
 
     try:
         dispatch(record["job_id"])
     except Exception as e:  # noqa: BLE001
-        logger.warning("Could not queue alignment for %s: %s", event_log_id, e)
+        logger.warning("Could not queue %s for %s: %s", what, event_log_id, e)
         record = {
             **record,
             "status": FAILED,
             "finished_at": _iso(_now()),
-            "error": "The background worker could not be reached, so alignment did not start. Try again later.",
+            "error": f"The background worker could not be reached, so {what} did not start. Try again later.",
         }
         _write(key, record)
     return record, True
 
 
-def _owned(event_log_id: str, params_hash: str, job_id: str) -> dict | None:
-    record = _read(_key(event_log_id, params_hash))
+def _owned(event_log_id: str, params_hash: str, job_id: str, kind: str = CONFORMANCE_KIND) -> dict | None:
+    record = _read(_key(event_log_id, params_hash, kind))
     if record is None or record.get("job_id") != job_id:
         return None
     return record
 
 
-def mark_running(event_log_id: str, params_hash: str, job_id: str) -> bool:
+def mark_running(event_log_id: str, params_hash: str, job_id: str, kind: str = CONFORMANCE_KIND) -> bool:
     """Called by the worker when it starts. False when the job was replaced
     or its record cleared (the column mapping changed), so it should stop."""
-    record = _owned(event_log_id, params_hash, job_id)
+    record = _owned(event_log_id, params_hash, job_id, kind)
     if record is None:
         return False
     record.update(status=RUNNING, started_at=_iso(_now()))
-    _write(_key(event_log_id, params_hash), record)
+    _write(_key(event_log_id, params_hash, kind), record)
     return True
 
 
-def mark_done(event_log_id: str, params_hash: str, job_id: str, store_result) -> bool:
+def mark_done(
+    event_log_id: str, params_hash: str, job_id: str, store_result, kind: str = CONFORMANCE_KIND
+) -> bool:
     """Store the result (``store_result()``) and mark the job done, unless
     the record was cleared or replaced meanwhile: then the result describes
     a mapping that no longer exists and is dropped."""
-    record = _owned(event_log_id, params_hash, job_id)
+    record = _owned(event_log_id, params_hash, job_id, kind)
     if record is None:
         return False
     store_result()
     record.update(status=DONE, finished_at=_iso(_now()), error=None)
-    _write(_key(event_log_id, params_hash), record)
+    _write(_key(event_log_id, params_hash, kind), record)
     return True
 
 
-def mark_failed(event_log_id: str, params_hash: str, job_id: str, error: str) -> None:
-    record = _owned(event_log_id, params_hash, job_id)
+def mark_failed(
+    event_log_id: str, params_hash: str, job_id: str, error: str, kind: str = CONFORMANCE_KIND
+) -> None:
+    record = _owned(event_log_id, params_hash, job_id, kind)
     if record is None:
         return
     record.update(status=FAILED, finished_at=_iso(_now()), error=error)
-    _write(_key(event_log_id, params_hash), record)
+    _write(_key(event_log_id, params_hash, kind), record)
 
 
 def public_view(record: dict | None) -> dict[str, Any]:

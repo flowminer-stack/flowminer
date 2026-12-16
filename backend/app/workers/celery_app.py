@@ -163,4 +163,8 @@ def _stop_runtime_watch(**_kwargs) -> None:
 
 celery_app.autodiscover_tasks(["app.workers"])
 # Task modules besides app.workers.tasks (autodiscovery only finds "tasks").
-celery_app.conf.include = [*(celery_app.conf.include or ()), "app.workers.conformance_tasks"]
+celery_app.conf.include = [
+    *(celery_app.conf.include or ()),
+    "app.workers.conformance_tasks",
+    "app.workers.ocel_improvement_tasks",
+]

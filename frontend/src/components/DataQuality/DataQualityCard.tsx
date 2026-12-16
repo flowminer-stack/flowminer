@@ -92,7 +92,7 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
   if (loading) {
     return (
       <div className="card mt-6 p-6">
-        <LoadingSpinner text="Analyzing data quality..." />
+        <LoadingSpinner text="Checking data quality" />
       </div>
     );
   }
@@ -111,11 +111,11 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
         <div>
           <h2 className="text-[14px] font-semibold text-fg">Data quality report</h2>
           <p className="mt-0.5 text-[12px] text-fg-muted">
-            {data.total_events.toLocaleString()} events analysed
+            {data.total_events.toLocaleString()} events checked
             {data.rows_read != null && data.rows_read !== data.total_events &&
-              ` (of ${data.rows_read.toLocaleString()} rows in the file)`}{' '}
-            &mdash; {data.issues.length} issue
-            {data.issues.length !== 1 ? 's' : ''} found
+              ` (of ${data.rows_read.toLocaleString()} rows in the file)`}
+            . {data.issues.length} issue
+            {data.issues.length !== 1 ? 's' : ''} found.
           </p>
         </div>
 
@@ -138,7 +138,7 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
       {data.issues.length === 0 ? (
         <div className="mt-5 flex items-center gap-2 text-[13px] text-success">
           <ShieldCheck size={15} />
-          No issues detected. Your data looks clean!
+          No issues found. The log looks clean.
         </div>
       ) : (
         <div className="mt-5 divide-y divide-line/60 rounded-lg border border-line">
@@ -163,7 +163,23 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
                   <p className="mt-0.5 text-[11px] text-fg-faint">
                     Affects {issue.affected_count.toLocaleString()} rows (
                     {issue.affected_percentage.toFixed(1)}%)
+                    {issue.pattern && (
+                      <span title="Event-log imperfection pattern (Suriadi et al. 2017)">
+                        . Pattern: {issue.pattern}
+                      </span>
+                    )}
                   </p>
+                  {issue.examples && issue.examples.length > 0 && (
+                    <p className="mt-1 text-[11px] text-fg-muted">
+                      For example: {issue.examples.join('; ')}
+                    </p>
+                  )}
+                  {issue.fix && (
+                    <p className="mt-1 text-[11px] text-fg-secondary">
+                      <span className="font-semibold">What to do: </span>
+                      {issue.fix}
+                    </p>
+                  )}
                 </div>
               </div>
             );
@@ -183,7 +199,7 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
                 <p className="text-warning">Outliers detected: {repairPreview.outliers_found} (manual review recommended)</p>
               )}
               {repairPreview.ties_fixed === 0 && repairPreview.inversions_fixed === 0 && (
-                <p className="text-success">No timestamp issues found — no repair needed.</p>
+                <p className="text-success">No ties or inversions to repair.</p>
               )}
             </div>
             {(repairPreview.ties_fixed > 0 || repairPreview.inversions_fixed > 0) && (

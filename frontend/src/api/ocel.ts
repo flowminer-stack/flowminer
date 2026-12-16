@@ -16,6 +16,7 @@ import type {
   OPeraPerformanceResponse,
   StateAwareResponse,
   OCPMImprovementReport,
+  OCPMImprovementReportJob,
   OCPMImprovementFinding,
 } from '@/types';
 
@@ -25,6 +26,7 @@ export type {
   OCPMImprovementFinding,
   OCPMObjectTypeSection,
   OCPMImprovementReport,
+  OCPMImprovementReportJob,
 } from '@/types';
 
 // ─── OCEL ────────────────────────────────────────────────────────────────────
@@ -101,6 +103,14 @@ export const ocel = {
 
   getImprovementReport: async (ocelId: string) =>
     (await api.get(`/ocel/${ocelId}/improvement-report`)).data as OCPMImprovementReport,
+
+  /** State of the background report job, with the report once it is done. */
+  getImprovementReportJob: async (ocelId: string) =>
+    (await api.get<OCPMImprovementReportJob>(`/ocel/${ocelId}/improvement-report/job`)).data,
+
+  /** Start the report in the background worker, or join the running job. */
+  startImprovementReportJob: async (ocelId: string) =>
+    (await api.post<OCPMImprovementReportJob>(`/ocel/${ocelId}/improvement-report/job`)).data,
 
   narrateImprovementReport: async (ocelId: string) =>
     (await api.post(`/ocel/${ocelId}/improvement-report/narrate`)).data as {

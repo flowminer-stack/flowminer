@@ -57,7 +57,7 @@ async def test_from_template_binds_log(client, db_session, make_user, tmp_path):
     )
     assert r.status_code == 201, r.text
     dash = r.json()
-    assert dash["name"] == "Order to cash"
+    assert dash["name"] == "Order to cash: log.csv"  # names the log it reads (M-018)
     assert dash["project_id"] == project_id
     assert dash["layout"] == {"filters": None, "refresh_interval_s": 0}
     assert len(dash["widgets"]) >= 8

@@ -214,7 +214,8 @@ export default function UploadPage() {
           ? `~${cases} cases · ${acts} activities (from sample) — opening your process map.`
           : 'Opening your process map…',
       });
-      navigate(`/mission-control/${eventLogId}`);
+      // justUploaded: Mission Control shows the data-quality score even when it is good.
+      navigate(`/mission-control/${eventLogId}`, { state: { justUploaded: true } });
     } catch {
       addNotification({
         type: 'error',
@@ -466,7 +467,7 @@ export default function UploadPage() {
                 {/* Primary CTA: See Insights — most valuable next step */}
                 {eventLogId && uploadedLogType !== 'ocel' && (
                   <button
-                    onClick={() => navigate(`/mission-control/${eventLogId}`)}
+                    onClick={() => navigate(`/mission-control/${eventLogId}`, { state: { justUploaded: true } })}
                     className="btn-primary"
                   >
                     <BarChart2 size={16} />

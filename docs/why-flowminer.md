@@ -26,16 +26,21 @@ capability is on the roadmap rather than shipped, it says so.
 
 ## At a glance
 
-| | **FlowMiner** | Celonis | Apromore CE | Disco | pm4py |
+| | **FlowMiner** | Celonis | Apromore CE (archived Aug 2025) | Disco | pm4py |
 |---|---|---|---|---|---|
 | **License** | MIT (permissive) | Proprietary | Open-core (LGPL core; enterprise features closed) | Proprietary | AGPL-3.0 (copyleft) |
-| **Self-host** | Yes — full stack | No (cloud-only) | Yes (CE), enterprise for the rest | Desktop only | Yes (library) |
+| **Self-host** | Yes — full stack | Not yet. A self-hosted "Sovereign" option was announced on 2 Dec 2026, with no date | The CE was self-hosted until it was archived | Desktop only | Yes (library) |
 | **Conformance** | Yes (fitness / precision / deviations) | Yes | Enterprise tier | No | Yes (library) |
-| **Simulation** | Yes (discrete-event, Simod-style) | Yes | Enterprise tier | No | Partial (library) |
+| **Simulation** | Yes (discrete-event, parameters mined from the log) | Yes | Enterprise tier | No | Partial (library) |
 | **OCEL / object-centric** | Yes — OCEL 2.0 + state-aware OCPM | Yes (flagship) | Limited | No | Yes (library) |
 | **AI assistant** | Yes — data-grounded chat + tool use + MCP | Yes (Process Copilot, cloud) | No | No | No |
-| **Connectors** | CSV, XES, OCEL 2.0, REST, SQL, Jira, GitHub, Zendesk, Odoo | 150+ (enterprise) | Enterprise tier | File import only | File import (library) |
-| **Pricing** | Free (MIT) | Six-figure, multi-year | Free CE / paid enterprise | Per-seat licence | Free (AGPL) |
+| **Connectors** | CSV, XES, OCEL 2.0, REST, SQL, Jira, GitHub, Zendesk, Odoo | 60 to 100+ (enterprise) | Enterprise tier | File import only | File import (library) |
+| **Pricing** | Free (MIT) | Six-figure, multi-year | Paid enterprise (the free CE is archived) | Per-seat licence | Free (AGPL) |
+
+Self-hosting alone doesn't set FlowMiner apart. IBM Process Mining (on
+OpenShift), UiPath (Automation Suite), QPR ProcessAnalyzer and mpmX also
+run on your own infrastructure, under commercial licences. What FlowMiner
+adds is that the whole product is free, MIT-licensed and self-hosted.
 
 The table is the short version. The rest of this page is the argument.
 
@@ -59,9 +64,9 @@ alternatives.
   casually commercialise. FlowMiner's own application code is MIT;
   pm4py remains a dependency under its own terms.
 
-- **Apromore is open-core.** The community edition is real and useful,
-  but conformance checking, simulation, and most of the connectors live
-  in the enterprise edition. The open and closed editions are not the
+- **Apromore is open-core.** Its community edition was archived on 29
+  August 2025, and even before that conformance checking, simulation,
+  and most of the connectors lived in the enterprise edition. The open and closed editions are not the
   same product — the community edition is the on-ramp, and the features
   that matter most to a serious deployment are on the other side of a
   sales conversation.
@@ -185,7 +190,9 @@ hand.
 
 ## 5. On-prem and sovereign by default
 
-Celonis and Signavio are cloud-only by architecture. For a bank, a
+Celonis and Signavio are cloud-only by architecture. Celonis announced
+a self-hosted "Sovereign" option on 2 December 2026, with no release
+date yet. For a bank, a
 hospital, a defence supplier, or any organisation under data-residency
 rules, "cloud-only" is not a deployment preference — it is a structural
 disqualification. These are buyers the incumbents cannot serve without
@@ -255,7 +262,7 @@ state enrichment for object-centric logs are all here.
 
 To keep this credible, the cases where you should *not* pick FlowMiner:
 
-- You need 150+ pre-built, vendor-maintained enterprise connectors with
+- You need a large catalogue of pre-built, vendor-maintained enterprise connectors with
   an SLA. FlowMiner has a solid connector set, but it is not Celonis's
   catalogue.
 - You want a vendor to own the data model, the rollout, and the support

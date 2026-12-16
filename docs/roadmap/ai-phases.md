@@ -74,7 +74,7 @@ locally.
 
 ---
 
-## Phase 3 — MCP server: first open-source process-mining MCP
+## Phase 3 — MCP server
 
 **Deliverable.** A standalone `flowminer-mcp` Python package that
 speaks Anthropic's Model Context Protocol and exposes every mining
@@ -86,9 +86,10 @@ agent out of the box.
 2025 and marketed it as "the industry's first MCP server for process
 intelligence." That claim is valuable *and* locally defeasible — MCP
 is a small, well-specified protocol and we can ship a fully working
-implementation in a week. Being first in open source gives us a real
-moat with developer-tool buyers and with the Ollama / local-LLM crowd
-that Celonis structurally cannot serve.
+implementation in a week. We are not first in open source (a community
+`pm4py-mcp` server exists), but a server on top of a whole product, with
+access checks and dashboards, still matters to developer-tool buyers and
+to the Ollama / local-LLM crowd that Celonis structurally cannot serve.
 
 **Estimated effort.** 1 week for a functional v1, 1 more week for
 polish + docs + example walkthroughs.
@@ -118,8 +119,9 @@ polish + docs + example walkthroughs.
    `claude_desktop_config.json` snippet people can copy-paste.
    Include a worked example: "Claude, summarise the bottlenecks in
    the HR onboarding log."
-6. Blog post positioning: "The first open-source process-mining MCP
-   server — ask Claude Desktop about your process in one click."
+6. Blog post positioning: "Ask Claude Desktop about your process, on
+   your own server." Don't call it the first open-source process-mining
+   MCP server: a community `pm4py-mcp` server exists.
 
 **Anti-goal.** Don't re-implement mining logic in the MCP server. It
 is a thin proxy to the existing FastAPI endpoints — nothing more.

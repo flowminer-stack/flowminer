@@ -378,9 +378,10 @@ async def test_other_users_log_is_refused(db_session, make_user, mcp_session, tm
     log_id = await make_log(db_session, await _project(db_session, owner), tmp_path)
 
     async with mcp_session(stranger) as client:
+        extra = {"get_case": {"case_id": "1"}, "get_activity": {"activity": "A"}, "ask_natural_language": {"question": "x"}}
         for tool in ("get_log_summary", "get_bottlenecks", "get_kpis", "get_dfg", "get_case", "get_activity",
                      "list_cases", "get_drift", "get_root_causes", "ask_natural_language"):
-            is_error, body = await _call(client, tool, {"event_log_id": log_id, "question": "x", "case_id": "1", "activity": "A"})
+            is_error, body = await _call(client, tool, {"event_log_id": log_id, **extra.get(tool, {})})
             assert is_error, tool
             assert body["error"].startswith("Event log not found"), (tool, body)
             assert "list_event_logs" in body["error"]

@@ -9,6 +9,17 @@ Checks for missing values, duplicate events, timestamp anomalies,
 single-event cases, high-frequency catch-all activities, and rare activities,
 then returns a scored summary with individual issues.
 
+``imperfection_pattern_issues`` adds checks for four of the event-log
+imperfection patterns in Suriadi et al., "Event log imperfection patterns
+for process mining" (Information Systems 64, 2017) that a flat event log
+shows reliably: form-based event capture (events of a case that share one
+timestamp), coarse or mixed timestamp precision (dates without a time of
+day), and polluted and synonymous labels (instance ids inside activity
+names, one activity spelled several ways). Elusive cases (rows without a
+case id) are the dropped-rows check. Patterns that need outside knowledge,
+such as typos between two real activities or clock errors, are left out:
+on a flat log they can't be told apart from real behaviour.
+
 The returned ``issues`` are plain ``dict`` payloads (already ``model_dump``-ed)
 so the result dict is JSON-serializable for caching and can be fed straight
 into ``DataQualityResponse(**result)`` by the caller.
@@ -24,6 +35,7 @@ operation, which slowed per-case loops by about 60%.
 
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 
@@ -138,6 +150,8 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
                 ),
                 affected_count=dropped,
                 affected_percentage=round(100.0 * dropped / rows_read, 2) if rows_read else 0.0,
+                pattern="elusive case",
+                fix="Fill in the case id for these rows in the source file and import the log again.",
             )
         )
 
@@ -174,6 +188,11 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
                 message=f"{dup_count} duplicate events (same case, activity, timestamp)",
                 affected_count=dup_count,
                 affected_percentage=pct,
+                pattern="collateral events",
+                fix=(
+                    "If the source records one action twice, remove the copies before import. "
+                    "Rework and activity counts include them until then."
+                ),
             )
         )
 
@@ -249,6 +268,11 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
                     ),
                     affected_count=out_of_order,
                     affected_percentage=pct,
+                    pattern="inadvertent time travel",
+                    fix=(
+                        "Check a few of these cases in the source. If the file order is the real order, "
+                        "Repair timestamps swaps each out-of-order pair."
+                    ),
                 )
             )
     except Exception:
@@ -280,8 +304,8 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
                     severity="info",
                     category="outliers",
                     message=(
-                        f"Activity '{activity}' appears in {pct:.1f}% of events — "
-                        "may be a catch-all category"
+                        f"Activity '{activity}' appears in {pct:.1f}% of events. "
+                        "It may be a catch-all category"
                     ),
                     affected_count=int(count),
                     affected_percentage=round(pct, 2),
@@ -310,6 +334,9 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
             )
         )
 
+    # --- 7. Event-log imperfection patterns (Suriadi et al. 2017) ---
+    issues.extend(imperfection_pattern_issues(df))
+
     # --- Score: start at 100, subtract per severity ---
     score = 100.0
     for issue in issues:
@@ -322,3 +349,191 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
         "rows_read": rows_read,
         "issues": [i.model_dump() for i in issues],
     }
+
+
+# Thresholds for the imperfection-pattern checks. A share of tied events
+# above TIE_WARNING_PCT changes process maps enough to warn about.
+TIE_WARNING_PCT = 5.0
+# A log with hour precision puts about 4% of its events at 00:00 by chance,
+# so a date-only mix needs a clearly larger share, and a few events.
+MIDNIGHT_MIX_PCT = 10.0
+MIDNIGHT_MIX_MIN_EVENTS = 20
+# Labels that differ only in a number of 3+ digits are one activity with an
+# id in its name once at least this many of them exist.
+POLLUTED_MIN_LABELS = 3
+_ID_DIGITS = re.compile(r"\d{3,}")
+_NOT_ALNUM = re.compile(r"[^0-9a-z]+")
+
+
+def _pct(part: int, whole: int) -> float:
+    return round(100.0 * part / whole, 2) if whole else 0.0
+
+
+def imperfection_pattern_issues(df: pd.DataFrame) -> list[DataQualityIssue]:
+    """Issues for the imperfection patterns a flat log shows reliably.
+
+    Vectorised over the events, then per distinct activity label, so it stays
+    under a second on BPIC 2019 (1.6M events, 42 labels).
+    """
+    issues: list[DataQualityIssue] = []
+    total = len(df)
+    if not total or TIMESTAMP_COL not in df.columns or CASE_COL not in df.columns:
+        return issues
+
+    keys = df[[CASE_COL, TIMESTAMP_COL]]
+    keys = keys[keys[TIMESTAMP_COL].notna()]
+
+    # Form-based event capture: events of one case that share a timestamp.
+    # Their order in every analysis is the order of the rows, not a
+    # recorded order. Three or more at once usually means one form or batch
+    # wrote them together.
+    try:
+        tied_rows = keys[keys.duplicated(keep=False)]
+        tied = len(tied_rows)
+        if tied:
+            group_size = tied_rows.groupby([CASE_COL, TIMESTAMP_COL], sort=False)[CASE_COL].transform("size")
+            batch = int((group_size >= 3).sum())
+            share = _pct(tied, total)
+            cases = int(tied_rows[CASE_COL].nunique())
+            message = (
+                f"{tied} events share their exact timestamp with another event of the same case "
+                f"({cases} cases), so the order of those events is a guess"
+            )
+            if batch:
+                message += f". {batch} of them come in groups of three or more, which usually means one form or batch job recorded them together"
+            issues.append(
+                DataQualityIssue(
+                    severity="warning" if share >= TIE_WARNING_PCT else "info",
+                    category="timestamps",
+                    message=message,
+                    affected_count=tied,
+                    affected_percentage=share,
+                    pattern="form-based event capture",
+                    fix=(
+                        "Process maps, variants and rework count these events in the order of the rows in the "
+                        "file. If the file lists each case's events in the order they happened, Repair "
+                        "timestamps keeps that order by spacing tied events 1 ms apart. Otherwise re-import "
+                        "with a more precise timestamp or a sequence column."
+                    ),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001 — one check must not sink the report
+        logger.warning("Same-timestamp check failed: %s", exc)
+
+    # Coarse or mixed timestamp precision: a date with no time of day. The
+    # loader stores timestamps in UTC; a date-only value lands on 00:00:00.
+    try:
+        t = keys[TIMESTAMP_COL]
+        if t.dt.tz is not None:
+            t = t.dt.tz_convert("UTC")
+        # Nanoseconds since the epoch, in UTC: a multiple of a day is 00:00:00.
+        ns = t.to_numpy(dtype="datetime64[ns]").view("int64")
+        at_midnight = int((ns % 86_400_000_000_000 == 0).sum())
+        n = len(t)
+        if n and at_midnight == n:
+            issues.append(
+                DataQualityIssue(
+                    severity="info",
+                    category="timestamps",
+                    message=(
+                        "Every timestamp is a date without a time of day. Durations are whole days, and "
+                        "events of a case on the same day have no recorded order"
+                    ),
+                    affected_count=at_midnight,
+                    affected_percentage=_pct(at_midnight, total),
+                    pattern="coarse timestamps",
+                    fix="If the source system keeps the time of day, export it and import the log again.",
+                )
+            )
+        elif at_midnight >= MIDNIGHT_MIX_MIN_EVENTS and _pct(at_midnight, n) >= MIDNIGHT_MIX_PCT:
+            issues.append(
+                DataQualityIssue(
+                    severity="warning",
+                    category="timestamps",
+                    message=(
+                        f"{at_midnight} events have a date but no time of day (00:00:00), while the others "
+                        "have times. Those events sort before everything else on their day, so durations "
+                        "and order around them can be off by up to a day"
+                    ),
+                    affected_count=at_midnight,
+                    affected_percentage=_pct(at_midnight, total),
+                    pattern="mixed timestamp precision",
+                    fix=(
+                        "Find which activities or source systems record dates only, and add the time of day "
+                        "there, or filter those activities out of time-based analyses."
+                    ),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Timestamp precision check failed: %s", exc)
+
+    if ACTIVITY_COL not in df.columns:
+        return issues
+    try:
+        counts = df[ACTIVITY_COL].value_counts()
+        counts.index = counts.index.astype(str)
+        counts = counts.groupby(level=0).sum()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Label checks failed: %s", exc)
+        return issues
+
+    # Synonymous labels: one activity written several ways (case, spaces,
+    # punctuation). Each spelling becomes its own node on the map.
+    spellings: dict[str, list[str]] = {}
+    for label in counts.index:
+        key = _NOT_ALNUM.sub(" ", label.lower()).strip()
+        if key:
+            spellings.setdefault(key, []).append(label)
+    variant_groups = [labels for labels in spellings.values() if len(labels) > 1]
+    if variant_groups:
+        labels = [label for group in variant_groups for label in group]
+        affected = int(counts[labels].sum())
+        examples = [" / ".join(f"'{x}'" for x in group[:3]) for group in variant_groups[:5]]
+        issues.append(
+            DataQualityIssue(
+                severity="warning",
+                category="labels",
+                message=(
+                    f"{len(variant_groups)} activities are written in more than one way (differing only in "
+                    f"capital letters, spaces or punctuation), so each spelling shows up as its own step"
+                ),
+                affected_count=affected,
+                affected_percentage=_pct(affected, total),
+                pattern="synonymous labels",
+                fix="Make the spellings the same in the source file or the log builder, then import the log again.",
+                examples=examples,
+            )
+        )
+
+    # Polluted labels: an id or number inside the activity name, so one
+    # activity splits into many ("Call customer 4711", "Call customer 4712").
+    shapes: dict[str, list[str]] = {}
+    for label in counts.index:
+        if _ID_DIGITS.search(label):
+            shapes.setdefault(_ID_DIGITS.sub("#", label), []).append(label)
+    polluted = {shape: labels for shape, labels in shapes.items() if len(labels) >= POLLUTED_MIN_LABELS}
+    if polluted:
+        labels = [label for group in polluted.values() for label in group]
+        affected = int(counts[labels].sum())
+        examples = [shape.replace("#", "<number>") for shape in sorted(polluted, key=lambda k: -len(polluted[k]))[:5]]
+        issues.append(
+            DataQualityIssue(
+                severity="warning",
+                category="labels",
+                message=(
+                    f"{len(labels)} activity names differ only by a number of three or more digits "
+                    f"({len(polluted)} pattern{'s' if len(polluted) != 1 else ''}). An id or amount inside "
+                    "the name splits one activity into many"
+                ),
+                affected_count=affected,
+                affected_percentage=_pct(affected, total),
+                pattern="polluted label",
+                fix=(
+                    "Move the number into its own column and keep the activity name the same for every "
+                    "case, then import the log again."
+                ),
+                examples=examples,
+            )
+        )
+
+    return issues

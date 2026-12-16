@@ -466,13 +466,24 @@ class DataQualityIssue(BaseModel):
         ...,
         description=(
             "Issue category: 'missing_values', 'duplicates', 'timestamps', "
-            "'outliers'"
+            "'outliers', 'labels'"
         ),
     )
     message: str = Field(..., description="Human-readable description of the issue")
     affected_count: int = Field(..., description="Number of affected events or cases")
     affected_percentage: float = Field(
         ..., description="Percentage of total events / cases affected"
+    )
+    pattern: str | None = Field(
+        default=None,
+        description=(
+            "The event-log imperfection pattern this matches (Suriadi et al. 2017), "
+            "e.g. 'form-based event capture', 'polluted label'"
+        ),
+    )
+    fix: str | None = Field(default=None, description="What the user can do about it, in plain words")
+    examples: list[str] | None = Field(
+        default=None, description="A few of the affected activity labels, at most 5"
     )
 
 

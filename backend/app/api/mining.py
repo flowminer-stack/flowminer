@@ -1472,7 +1472,8 @@ async def get_data_quality(
     they belong to no case, so no filter can select them.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "quality", _filter_cache_params(filters))
+    # v2: imperfection-pattern checks, and a fix for each issue (R-002).
+    cached = _get_cached(event_log_id, "quality_v2", _filter_cache_params(filters))
     if cached is not None:
         return DataQualityResponse(**cached)
 
@@ -1490,7 +1491,7 @@ async def get_data_quality(
         return compute_data_quality(df, report)
 
     result = await _run_in_thread(_quality)
-    _set_cached(event_log_id, "quality", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "quality_v2", result, _filter_cache_params(filters))
     return DataQualityResponse(**result)
 
 
