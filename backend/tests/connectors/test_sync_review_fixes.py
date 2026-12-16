@@ -401,3 +401,33 @@ async def test_api_refuses_a_zero_interval(client, make_user, source_db):
     c = await _create(client, token, pid)
     r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token), json={"schedule": "0m"})
     assert r.status_code == 422 and "5 minutes" in r.json()["detail"]
+
+
+# ─── 10. Deleting the connector during a sync fails the run cleanly ──────────
+
+
+def test_connector_deleted_mid_sync_returns_a_failed_run(worker_db, monkeypatch):
+    import asyncio
+
+    from sqlalchemy import delete
+
+    from app.models import Connector, ConnectorSyncRun
+    from app.services.connectors.csv_connector import CsvConnector
+    from app.workers import tasks
+
+    Session, connector_id = worker_db
+    real = CsvConnector.fetch_data
+
+    async def fetch_then_delete(self, config, column_mapping, **kw):
+        path = await real(self, config, column_mapping, **kw)
+        # What DELETE /connectors/{id} does, from another request.
+        with Session() as s:
+            s.execute(delete(ConnectorSyncRun).where(ConnectorSyncRun.connector_id == connector_id))
+            s.execute(delete(Connector).where(Connector.id == connector_id))
+            s.commit()
+        return path
+
+    monkeypatch.setattr(CsvConnector, "fetch_data", fetch_then_delete)
+    result = asyncio.run(tasks._run_sync_in_task(connector_id=str(connector_id), trigger="manual"))
+    assert result["status"] == "failed"
+    assert "deleted" in result["message"]

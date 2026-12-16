@@ -330,13 +330,15 @@ async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> C
     if connector is None:
         return await fail_run(db, run, "The connector was deleted.")
     run_pk, connector_pk = run.id, connector.id
+    trigger, created_at = run.trigger, run.created_at
+    stage_name = [None]
 
     async def stage(name: str) -> None:
-        run.stage = name
+        run.stage = stage_name[0] = name
         await db.commit()
 
     run.status = SyncRunStatus.running.value
-    run.started_at = _now()
+    run.started_at = started_at = _now()
     await stage("connecting")
 
     fetched_path: str | None = None
@@ -497,12 +499,23 @@ async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> C
         else:
             # Anything else may quote a remote server; the log keeps detail.
             shown = f"Sync failed: {type(e).__name__}"
-        logger.error("Connector %s sync failed: %s", connector_pk, e, exc_info=True)
         run = await db.get(ConnectorSyncRun, run_pk)
         connector = await db.get(Connector, connector_pk)
-        if connector is not None:
-            connector.status = ConnectorStatus.error
-            connector.error_message = shown[:1000]
+        if run is None or connector is None:
+            # The connector was deleted while this ran (deleting it deletes
+            # its runs too). Nothing is left to record the failure on, so
+            # hand back a run that isn't saved.
+            logger.info("Connector %s was deleted during its sync (%s)", connector_pk, type(e).__name__)
+            await db.rollback()
+            gone = "The source was deleted during the sync."
+            return ConnectorSyncRun(
+                id=run_pk, connector_id=connector_pk, status=SyncRunStatus.failed.value,
+                stage=stage_name[0], rows_fetched=0, trigger=trigger, error=gone, message=gone,
+                created_at=created_at, started_at=started_at, finished_at=_now(),
+            )
+        logger.error("Connector %s sync failed: %s", connector_pk, e, exc_info=True)
+        connector.status = ConnectorStatus.error
+        connector.error_message = shown[:1000]
         run.status = SyncRunStatus.failed.value
         run.error = run.message = shown[:1000]
         run.finished_at = _now()
