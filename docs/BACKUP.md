@@ -10,7 +10,9 @@ FlowMiner's durable state is three things:
 
 Redis (`redis_data`) is Celery job state + cache. It is **not** part of a backup and should **not** be restored — let it start fresh.
 
-> ⚠️ **The encryption key is the silent killer of restores.** `FLOWMINER_ENCRYPTION_KEY` (or, if unset, a key derived from `SECRET_KEY`) decrypts every stored connector credential and LLM API key. It is **not** in any database dump. Restore a database onto an instance with a *different* key and the app boots fine — but every credential is unreadable garbage, with no error. **Store the key (and `.env`) separately and securely** — a password manager or secrets vault, not next to the dumps.
+> **The encryption key decides whether a restore works.** `FLOWMINER_ENCRYPTION_KEY` (or, if unset, a key derived from `SECRET_KEY`) decrypts every stored connector credential and LLM API key. It is **not** in any database dump. Restore a database onto an instance with a *different* key and the app boots fine, but every credential comes back as ciphertext. **Store the key (and `.env`) separately and securely**, in a password manager or secrets vault, not next to the dumps.
+>
+> Two checks catch a mismatch. `make backup` writes the key's fingerprint (a hash, not the key) next to each dump, and `make restore-test` prints it. `make doctor` prints the running key's fingerprint and FAILs when any stored secret can't be decrypted with it, naming the settings and connectors affected.
 
 ---
 
@@ -28,6 +30,9 @@ This (stack must be running):
 2. `tar czf` the uploads volume → `./backups/uploads-<UTC-stamp>.tar.gz`.
    The DB is dumped **first** so any file referenced by a captured row already
    exists on disk when the uploads are archived (consistent ordering).
+3. Writes the encryption key's fingerprint →
+   `./backups/flowminer-<UTC-stamp>.key-fingerprint`. It tells you which
+   `.env` this backup needs; it can't be used to decrypt anything.
 
 Override the destination with `BACKUP_OUTPUT_DIR=/path make backup`.
 
@@ -51,10 +56,14 @@ make restore-test            # newest dump in ./backups
 ./scripts/restore-test.sh path/to/specific.dump
 ```
 
-Spins up a throwaway Postgres 16 container, `pg_restore`s the dump, and asserts
-the core tables (`users`, `projects`, `event_logs`) restored. Catches empty
-dumps, corruption, and version drift. Run it after taking a backup and on a
-schedule — an unverified backup is a guess.
+Spins up a throwaway Postgres 16 container and `pg_restore`s the dump over TCP
+once the final server is up. It fails, and shows pg_restore's messages, if
+pg_restore reports any error, if a core table (`users`, `projects`,
+`event_logs`) is missing, or if an event-log file the database points at is not
+in the `uploads-<stamp>.tar.gz` taken with the dump. It also prints the key
+fingerprint recorded with the backup. Catches empty dumps, corruption, version
+drift and missing files. Run it after taking a backup and on a schedule. An
+unverified backup is a guess.
 
 ---
 
@@ -79,6 +88,13 @@ docker compose exec -T backend sh -c 'tar xzf - -C /data/uploads' < ./backups/up
 docker compose up -d
 make doctor
 ```
+
+`make doctor` must show the same key fingerprint as the
+`flowminer-<stamp>.key-fingerprint` file of the backup, and its "stored
+secrets" check must pass. If it FAILs there, this instance runs with another
+key than the one the backup was encrypted with: put back the `.env` that
+belongs to the backup and restart. If that key is lost, enter the listed
+secrets again (Settings → AI for the LLM key, and each connector's form).
 
 For moving an entire install to a new server, see the migration runbook
 (roadmap item — `MIGRATION_RUNBOOK.md`). The short version: logical

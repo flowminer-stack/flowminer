@@ -197,7 +197,6 @@ async def test_x011_old_jwt_survives_password_reset(db_session, client):
 # ─── X-012: revocation fails open ────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-012: logout says 'Logged out' but the token keeps working without Redis")
 async def test_x012_logout_without_redis_leaves_token_valid(make_user, client, monkeypatch):
     from app.services.infra import token_revocation
 
@@ -314,7 +313,6 @@ async def test_x015_registration_can_be_closed(client, monkeypatch):
 # ─── X-016: login rate limit key ─────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-016: any bearer token moves a login attempt into a fresh rate-limit bucket")
 async def test_x016_bearer_header_resets_login_bucket(make_user, client):
     from app.services.infra.rate_limit import _key
 

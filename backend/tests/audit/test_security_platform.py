@@ -117,7 +117,6 @@ async def test_x033_demo_user_can_write(demo_mode):
 # ─── X-034: the documented install runs in development mode ──────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-034: .env.example (copied by make init-env) sets ENV=development")
 def test_x034_env_template_defaults_to_production():
     env = (REPO / ".env.example").read_text()
     m = re.search(r"^ENV=(\S+)", env, re.M)

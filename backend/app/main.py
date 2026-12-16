@@ -1,6 +1,6 @@
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,10 +26,47 @@ configure_logging()
 init_sentry()
 
 
+# Any fixed 64-bit number works; this one spells "flowmine" in ASCII.
+_STARTUP_LOCK_KEY = 0x666C6F776D696E65
+
+
+@contextmanager
+def _startup_lock():
+    """Run startup in one API process at a time.
+
+    Every uvicorn process (WEB_CONCURRENCY > 1) and every replica (the Helm
+    chart runs two) executes this lifespan. Unserialized, they raced each
+    other through create_all or `alembic upgrade head` on the same database,
+    and the demo seeder could create its projects twice. A Postgres
+    session-level advisory lock makes the others wait; they then find the
+    schema at head and the seed data present. SQLite (tests) has no such
+    lock and needs none.
+    """
+    from sqlalchemy import text
+
+    from app.database import sync_engine
+
+    if sync_engine.dialect.name != "postgresql":
+        yield
+        return
+    with sync_engine.connect() as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _STARTUP_LOCK_KEY})
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _STARTUP_LOCK_KEY})
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown events."""
-    # Startup
+    with _startup_lock():
+        await _startup()
+    yield
+    # Shutdown (cleanup if needed)
+
+
+async def _startup() -> None:
     await init_db()
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 
@@ -73,9 +110,6 @@ async def lifespan(app: FastAPI):
             await bootstrap_admin_from_env(session)
     except Exception:
         logger.exception("bootstrap-admin failed — continuing anyway")
-
-    yield
-    # Shutdown (cleanup if needed)
 
 
 _IS_PRODUCTION = settings.ENV.lower() == "production"

@@ -83,7 +83,7 @@ pytest-recording
 # by demo_seeder to build the bundled TPC-H demo project at boot.
 duckdb
 structlog
-sentry-sdk[fastapi]
+sentry-sdk
 slowapi
 email-validator
 reportlab

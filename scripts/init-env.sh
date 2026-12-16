@@ -11,6 +11,12 @@
 #   * FLOWMINER_ENCRYPTION_KEY — Fernet key (32 random bytes,
 #                                URL-safe base64-encoded)
 #
+# It also writes the compose settings plain `docker compose` commands
+# need: COMPOSE_FILE (the localhost override that publishes the UI on a
+# host port, or the base file only with --behind-proxy) and
+# COMPOSE_PROJECT_NAME (the current folder name, so renaming the folder
+# later keeps the same volumes).
+#
 # Refuses to overwrite an existing .env unless --force is passed.
 
 set -euo pipefail
@@ -20,20 +26,25 @@ ENV_FILE="${REPO_ROOT}/.env"
 TEMPLATE="${REPO_ROOT}/.env.example"
 
 force=false
+behind_proxy=false
 for arg in "$@"; do
     case "$arg" in
         -f|--force) force=true ;;
+        --behind-proxy) behind_proxy=true ;;
         -h|--help)
             cat <<EOF
-Usage: $(basename "$0") [-f|--force]
+Usage: $(basename "$0") [-f|--force] [--behind-proxy]
 
 Copies .env.example to .env and fills in the four required secret
 fields with strong values. Refuses to overwrite an existing .env
 unless --force is passed.
 
-  -f, --force   Overwrite an existing .env (the existing file is
-                backed up to .env.bak first).
-  -h, --help    Show this message.
+  -f, --force       Overwrite an existing .env (the existing file is
+                    backed up to .env.bak first).
+  --behind-proxy    For a host where a reverse proxy (Dokploy, Traefik,
+                    your own nginx) reaches the frontend over the Docker
+                    network: no host port is published.
+  -h, --help        Show this message.
 EOF
             exit 0 ;;
         *)
@@ -84,14 +95,45 @@ sed -i.tmp \
     "$ENV_FILE"
 rm -f "${ENV_FILE}.tmp"
 
+# Compose settings. The template already selects the localhost override;
+# a proxied host gets the base file only, so nothing binds a host port.
+if [[ "$behind_proxy" == "true" ]]; then
+    sed -i.tmp -e "s|^COMPOSE_FILE=.*|COMPOSE_FILE=docker-compose.yml|" "$ENV_FILE"
+    rm -f "${ENV_FILE}.tmp"
+fi
+# Pin the project name compose derives from the folder name today
+# (lower case; letters, digits, '-' and '_'). Without it, renaming the
+# folder makes compose start a new, empty project next to the old one.
+project_name=$(basename "$REPO_ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+project_name="${project_name#[-_]}"
+if [[ -n "$project_name" ]]; then
+    sed -i.tmp -e "s|^# COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=${project_name}|" "$ENV_FILE"
+    rm -f "${ENV_FILE}.tmp"
+fi
+
 chmod 600 "$ENV_FILE"
 
-cat <<EOF
+if [[ "$behind_proxy" == "true" ]]; then
+    cat <<EOF
+Wrote $ENV_FILE with fresh secrets (mode 600).
+No host port is published: point your reverse proxy at the 'frontend'
+service, port 80, on the Docker network.
+
+Next:
+  docker compose up -d --wait
+
+Upgrade later with 'make upgrade' (see README.md, "Upgrading").
+The first user you register will be promoted to admin automatically.
+EOF
+else
+    cat <<EOF
 Wrote $ENV_FILE with fresh secrets (mode 600).
 
 Next:
-  docker compose -f docker-compose.yml -f docker-compose.localhost.yml up -d
-  open http://localhost:3000
+  make up                  # or: docker compose up -d && make wait
+  open http://localhost:${FLOWMINER_FRONTEND_PORT:-3000}
 
+Upgrade later with 'make upgrade' (see README.md, "Upgrading").
 The first user you register will be promoted to admin automatically.
 EOF
+fi

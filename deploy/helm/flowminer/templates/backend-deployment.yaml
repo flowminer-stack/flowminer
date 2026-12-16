@@ -68,6 +68,10 @@ spec:
               value: /data/uploads
             - name: FLOWMINER_CONNECTOR_ALLOWED_NETWORKS
               value: {{ .Values.connectors.allowedNetworks | default "" | quote }}
+            - name: WEB_CONCURRENCY
+              value: {{ .Values.webConcurrency | default 1 | quote }}
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ .Values.trustedProxies | quote }}
           volumeMounts:
             - name: uploads
               mountPath: /data/uploads

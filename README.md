@@ -87,8 +87,10 @@ cd flowminer
 make init-env
 # (Or run `./scripts/init-env.sh` directly. The script generates
 #  SECRET_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD, and a Fernet
-#  FLOWMINER_ENCRYPTION_KEY; everything else is left at template
-#  defaults for you to fill in.)
+#  FLOWMINER_ENCRYPTION_KEY. It also writes COMPOSE_FILE, so plain
+#  `docker compose` commands publish the UI on port 3000 like
+#  `make up` does. Everything else is left at template defaults for
+#  you to fill in.)
 
 # 3. Start the full stack and wait until it's ready
 make up
@@ -110,10 +112,12 @@ open http://localhost:3000
    auto-detect for standard formats.
 4. Explore the process map.
 
-> **Deploying behind a reverse proxy / Dokploy / Traefik?** Skip the
-> `docker-compose.localhost.yml` override — the bare
+> **Deploying behind a reverse proxy / Dokploy / Traefik?** Run
+> `make init-env proxy=1` (it writes `COMPOSE_FILE=docker-compose.yml`)
+> and start with `docker compose up -d --wait`. The bare
 > `docker-compose.yml` keeps the SPA off any host port and lets your
-> proxy route traffic to the container over the Docker network.
+> proxy route traffic to the `frontend` container (port 80) over the
+> Docker network.
 
 **Want the AI features?** After logging in as an admin, go to
 `Settings → AI` and paste an OpenRouter / Anthropic / OpenAI key.
@@ -139,6 +143,63 @@ command (also covers `activate` / `deactivate`).
 
 ---
 
+## Upgrading
+
+Check out the release you want, then run `make upgrade`:
+
+```bash
+git fetch --tags
+git checkout v0.1.2      # docker-compose.yml names the images of its release
+make upgrade
+```
+
+`make upgrade` runs `scripts/upgrade.sh`, which:
+
+1. takes a backup with `make backup` while the old version still runs
+   (`make upgrade backup=0` skips it);
+2. pulls the new images (`make upgrade build=1` builds them from your
+   checkout instead);
+3. recreates the containers and waits until every service is healthy.
+   The backend applies database migrations when it starts;
+4. checks that the UI answers on its port and runs `make doctor`.
+
+If `.env` pins `FLOWMINER_VERSION`, change it to the new tag first. A pin
+wins over the version `docker-compose.yml` names.
+
+The plain commands work as well:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+They keep the UI on its host port only when `.env` has a `COMPOSE_FILE`
+line. `make init-env` writes one; older `.env` files don't have it.
+
+**Installs set up before `.env` had a `COMPOSE_FILE` line** (v0.1.1 and
+earlier). There, `docker compose up -d` recreates the frontend without
+its host port and the browser gets "connection refused" until you run
+`make up`. `make upgrade` adds the line for you, based on whether the
+running frontend publishes a port. To add it by hand, put these two lines
+in `.env`:
+
+```bash
+COMPOSE_PATH_SEPARATOR=:
+COMPOSE_FILE=docker-compose.yml:docker-compose.localhost.yml
+```
+
+Behind a reverse proxy, use `COMPOSE_FILE=docker-compose.yml` instead.
+Those older `.env` files also set `ENV=development`, which puts exception
+text in error responses and password-reset tokens in the backend log.
+Change it to `ENV=production` (`make upgrade` reminds you).
+
+**Going back.** Database migrations only move forward. To return to the
+previous release, check out its tag, restore the backup `make upgrade`
+took (see [`docs/BACKUP.md`](./docs/BACKUP.md)), then run
+`make upgrade backup=0`.
+
+---
+
 ## Development
 
 Dev mode bind-mounts the source trees into the containers and runs
@@ -160,7 +221,7 @@ tool, code style, testing — see [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 ```
 ┌────────────────────┐     ┌────────────────────────┐
 │  React SPA (Vite)  │────▶│  FastAPI backend       │
-│  Tailwind + Zustand│     │  (uvicorn, 2 workers)  │
+│  Tailwind + Zustand│     │  (uvicorn)             │
 └────────┬───────────┘     └──────┬─────────────────┘
          │                        │
          ▼                        ▼

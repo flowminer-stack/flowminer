@@ -1,8 +1,10 @@
-.PHONY: init-env dev prod setup migrate seed clean test test-quick test-backend test-frontend localhost wait backup restore-test doctor
+.PHONY: init-env dev prod setup migrate seed clean test test-quick test-backend test-frontend localhost wait up upgrade backup restore-test doctor
 
-# First-run helper — generate .env with strong secrets.
+# First-run helper: generate .env with strong secrets and the compose
+# settings plain `docker compose` commands need. `proxy=1` is for hosts
+# where a reverse proxy serves the UI (no host port is published).
 init-env:
-	./scripts/init-env.sh $(if $(force),--force,)
+	./scripts/init-env.sh $(if $(force),--force,) $(if $(proxy),--behind-proxy,)
 
 # Dev: full stack with hot-reload bind mounts. Foregrounded so logs
 # are visible. The legacy `make dev` target that backgrounded uvicorn
@@ -26,14 +28,26 @@ wait:
 # One-shot: start the stack on localhost AND wait for it to be ready.
 up: localhost wait
 
-# Production
-prod:
-	docker compose --profile production up --build -d
+# Upgrade in place: back up, pull the images docker-compose.yml names
+# (build=1 builds them from this checkout instead), recreate the
+# containers, wait until healthy, run the doctor. backup=0 skips the
+# backup. See README.md, "Upgrading".
+upgrade:
+	./scripts/upgrade.sh $(if $(build),--build,) $(if $(filter 0 no false,$(backup)),--no-backup,)
 
-# Setup
+# Build from this checkout and start without a host port, for hosts
+# where a reverse proxy serves the UI. (docker-compose.yml has no
+# "production" profile; the base file alone is the proxied setup.)
+prod:
+	docker compose -f docker-compose.yml up --build -d
+
+# Local (non-Docker) setup. Installs the same pinned, hash-checked
+# packages as the backend image (requirements.lock targets Linux and
+# Python 3.11; on other systems use `make dev`), and the frontend
+# packages from package-lock.json.
 setup:
-	cd backend && pip install -r requirements.txt
-	cd frontend && npm install
+	cd backend && pip install --require-hashes --no-deps -r requirements.lock && pip check
+	cd frontend && npm ci
 
 # Database
 migrate:
@@ -47,11 +61,12 @@ seed:
 	curl -X POST http://localhost:8000/api/v1/templates/seed -H "Authorization: Bearer $(token)"
 
 # ── Backups & DR ─────────────────────────────────────────────────────
-# backup        — pg_dump (custom format, pg_restore-able) + tar of the
+# backup        pg_dump (custom format, pg_restore-able) + tar of the
 #                 uploads volume into ./backups. Stack must be running.
-#                 NOTE: does NOT capture FLOWMINER_ENCRYPTION_KEY — store
+#                 NOTE: does NOT capture FLOWMINER_ENCRYPTION_KEY (only its fingerprint); store
 #                 that (and .env) separately; see docs/BACKUP.md.
-# restore-test  — verify the newest dump restores into a throwaway PG 16.
+# restore-test  verify the newest dump restores into a throwaway PG 16 and
+#                 that its uploads archive holds every event-log file.
 backup:
 	./scripts/backup.sh
 

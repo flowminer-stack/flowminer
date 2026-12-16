@@ -121,6 +121,8 @@ Add `scripts/upgrade.sh` + a `make upgrade` target (~60 lines, modeled on PostHo
 
 Add a `--dry-run` flag.
 
+**Status (2026-12-16).** `make upgrade` (`scripts/upgrade.sh`) exists. It differs from the plan above: migrations still run when the backend starts (the lifespan now holds a Postgres advisory lock, so several processes or replicas don't race), there is no `--dry-run`, and a stack that isn't running is upgraded without a backup (the script says so). It also adds `COMPOSE_FILE` to an `.env` that predates it, because plain `docker compose up -d` on those installs dropped the UI's host port (S-006). `build=1` builds from the checkout instead of pulling. README.md, "Upgrading", is the user-facing version.
+
 **Dokploy note (production SaaS path).** Prod runs Dokploy+Traefik, *not* vanilla `docker compose pull && up -d`. Document the Dokploy-specific flow separately: SaaS continuous-deploy is git-push → Dokploy rebuild; for an image-tag bump, set the new `FLOWMINER_VERSION` in the Dokploy stack env and redeploy via Dokploy's UI/webhook. Verify the `migrate` one-shot service behaves as `service_completed_successfully` inside Dokploy's stack concept (it manages compose stacks but its lifecycle handling of `restart: "no"` one-shots should be confirmed before relying on it).
 
 ### 2.7 Breaking-change comms

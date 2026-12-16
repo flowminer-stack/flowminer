@@ -21,6 +21,23 @@ celery_app.conf.update(
     task_track_started=True,
     task_time_limit=3600,
     task_soft_time_limit=3000,
+    # A task is acknowledged when it finishes, not when a worker takes it.
+    # If the worker process dies mid-task (OOM kill, deploy, crash) the
+    # message goes back on the queue instead of vanishing, which used to
+    # leave an upload "processing" forever (S-018). Retries of a task that
+    # keeps killing its worker are capped in app.workers.tasks
+    # (_LOST_RUN_LIMIT), and fail_stuck_event_logs below catches whatever
+    # still never finishes.
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    # With late acks a worker should only hold the task it is running,
+    # not a prefetched backlog a crash would delay.
+    worker_prefetch_multiplier=1,
+    # When the whole worker container dies, its unacknowledged messages
+    # return to the queue after this many seconds. It must exceed the
+    # task time limit, or a long task still running would be handed to a
+    # second worker.
+    broker_transport_options={"visibility_timeout": 3600 + 300},
 )
 
 # ─── Celery Beat schedule ────────────────────────────────────────────────────
@@ -60,6 +77,12 @@ celery_app.conf.beat_schedule = {
     "connector-auto-sync": {
         "task": "app.workers.tasks.scan_connector_schedules",
         "schedule": 600.0,  # every 10 minutes
+    },
+    # Marks uploads that never finished processing as failed, with a
+    # message the UI shows, instead of leaving them "processing" (S-018).
+    "fail-stuck-event-logs": {
+        "task": "app.workers.tasks.fail_stuck_event_logs",
+        "schedule": 300.0,  # every 5 minutes
     },
     # Demo instance: wipe and re-seed every hour. The task itself
     # no-ops unless settings.DEMO_MODE is true, so this entry is safe
