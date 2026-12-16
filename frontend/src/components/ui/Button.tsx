@@ -19,9 +19,9 @@ const ICON_SIZE: Record<ButtonSize, string> = {
 };
 
 const VARIANT: Record<ButtonVariant, string> = {
-  primary: 'bg-ink text-ink-fg font-medium hover:bg-ink/85',
-  secondary: 'border border-line-strong bg-surface-2 text-fg hover:bg-surface-3',
-  ghost: 'text-fg-secondary hover:bg-tint hover:text-fg',
+  primary: 'bg-ink text-ink-fg font-medium hover:bg-ink/85 disabled:hover:bg-ink',
+  secondary: 'border border-line-strong bg-surface-2 text-fg hover:bg-surface-3 disabled:hover:bg-surface-2',
+  ghost: 'text-fg-secondary hover:bg-tint hover:text-fg disabled:hover:bg-transparent disabled:hover:text-fg-secondary',
 };
 
 /** Class names for a button look, for elements that are not a <button>. */
@@ -38,7 +38,10 @@ export function buttonClasses({
 } = {}) {
   return clsx(
     'inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-colors duration-100',
-    'disabled:pointer-events-none disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40',
+    // A disabled button keeps pointer events so its title (the reason it is
+    // off, see useWriteLock) shows on hover. A disabled link drops them so a
+    // click can't navigate.
+    'disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40',
     iconOnly ? ICON_SIZE[size] : SIZE[size],
     VARIANT[variant],
     className,
