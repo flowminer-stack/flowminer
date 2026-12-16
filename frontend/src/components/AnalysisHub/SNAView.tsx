@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { describeApiError } from '@/utils/apiError';
-import ErrorState from '@/components/common/ErrorState';
 import { mining as miningApi } from '@/api/client';
 import type { SNAResponse } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import clsx from 'clsx';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
+import { EmptyState, SegmentedControl } from '@/components/ui';
+import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -14,7 +13,7 @@ type SNAType = 'handover' | 'working_together' | 'subcontracting';
 
 const SNA_TYPES: { value: SNAType; label: string }[] = [
   { value: 'handover', label: 'Handover' },
-  { value: 'working_together', label: 'Working Together' },
+  { value: 'working_together', label: 'Working together' },
   { value: 'subcontracting', label: 'Subcontracting' },
 ];
 
@@ -22,9 +21,9 @@ const SNA_TYPES: { value: SNAType; label: string }[] = [
 // shares, with the diagonal cleared by the backend so they agree with the
 // Social Network page on which pairs are handovers.
 const CELL_MEANING: Record<SNAType, string> = {
-  handover: 'Cell = share of all consecutive steps in a case where work passed from the row resource to the column resource. A step that stays with one person is not a handover.',
-  working_together: 'Cell = share of cases in which both resources worked (0.25 = one case in four).',
-  subcontracting: 'Cell = A → B → A runs per case: how often the row resource handed work to the column resource and got it straight back.',
+  handover: 'Each cell is the share of all consecutive steps in a case where work passed from the row resource to the column resource. A step that stays with one person is not a handover.',
+  working_together: 'Each cell is the share of cases in which both resources worked (0.25 = one case in four).',
+  subcontracting: 'Each cell counts A, B, A runs per case. That is how often the row resource handed work to the column resource and got it straight back.',
 };
 
 export default function SNAView({ eventLogId }: Props) {
@@ -63,47 +62,37 @@ export default function SNAView({ eventLogId }: Props) {
   }, [eventLogId, snaType, fKey]);
 
   return (
-    <div className="space-y-4">
-      <p className="mb-3 text-[11px] text-fg-muted">How resources interact with each other. Handover shows work passing between people; Working Together shows collaboration.</p>
-      {/* Type selector */}
-      <div className="flex items-center gap-2">
-        <span className="text-[11px] font-medium text-fg-faint">Network type:</span>
-        <div className="flex rounded border border-line bg-surface-1 p-px">
-          {SNA_TYPES.map((t) => (
-            <button
-              key={t.value}
-              onClick={() => setSnaType(t.value)}
-              className={clsx(
-                'rounded px-2.5 py-1 text-[11px] font-medium transition-colors',
-                snaType === t.value ? 'bg-accent text-white' : 'text-fg-muted hover:bg-tint hover:text-fg',
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+    <div className="flex flex-col gap-3.5">
+      <Note>
+        How resources interact with each other. Handover shows work passing between people. Working together shows
+        who shares cases.
+      </Note>
+      <div>
+        <SegmentedControl label="Network type" showLabel variant="muted" value={snaType} onChange={setSnaType} options={SNA_TYPES} />
       </div>
 
-      {/* Content */}
       {loading ? (
-        <div className="flex items-center justify-center py-12"><LoadingSpinner size="md" /></div>
+        <RequestProgress label="Building the network" elapsedSec={0} />
       ) : error ? (
-        <ErrorState compact message={error} />
+        <RequestError message={error} />
       ) : !data || data.resources.length === 0 ? (
-        <p className="py-8 text-center text-[12px] text-fg-muted">No SNA data available. Resource column required.</p>
+        <EmptyState title="No network to show" description="This needs a resource column, so the log says who did each step." />
       ) : (
-        <div>
-          <p className="mb-3 text-[11px] text-fg-faint">
-            {data.resources.length} resources. {CELL_MEANING[snaType]} Darker = stronger relationship.
-          </p>
-          <div className="overflow-auto rounded-lg border border-line">
-            <table className="min-w-full text-[11px]">
+        <AnalysisCard
+          title={`${data.resources.length} resources`}
+          subtitle={`${CELL_MEANING[snaType]} Darker means a stronger link.`}
+          padded={false}
+        >
+          <div className="overflow-auto">
+            <table className="min-w-full border-separate border-spacing-0 text-[12px]">
               <thead>
-                <tr className="border-b border-line bg-surface-1">
-                  <th className="sticky left-0 z-10 bg-surface-1 px-3 py-2 text-left font-semibold text-fg-faint">Resource</th>
+                <tr>
+                  <th scope="col" className="sticky left-0 z-10 border-b border-line-divider bg-surface-2 px-4 py-2.5 text-left font-medium text-fg-muted">
+                    Resource
+                  </th>
                   {data.resources.map((r) => (
-                    <th key={r} className="px-2 py-2 text-center font-medium text-fg-secondary whitespace-nowrap" title={r}>
-                      {r.length > 8 ? r.slice(0, 8) + '…' : r}
+                    <th key={r} scope="col" className="whitespace-nowrap border-b border-line-divider px-2 py-2.5 text-center font-medium text-fg-muted" title={r}>
+                      {r.length > 10 ? r.slice(0, 10) + '…' : r}
                     </th>
                   ))}
                 </tr>
@@ -113,24 +102,28 @@ export default function SNAView({ eventLogId }: Props) {
                   const row = data.matrix[ri] ?? [];
                   const rowMax = Math.max(...row.filter((v) => v > 0), 0.001);
                   return (
-                    <tr key={src} className={ri % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                      <td className="sticky left-0 z-10 border-r border-line bg-inherit px-3 py-1.5 font-medium text-fg-secondary whitespace-nowrap" title={src}>
-                        {src.length > 12 ? src.slice(0, 12) + '…' : src}
-                      </td>
+                    <tr key={src}>
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 whitespace-nowrap border-b border-r border-line-divider bg-surface-2 px-4 py-1.5 text-left font-medium text-fg"
+                        title={src}
+                      >
+                        {src.length > 14 ? src.slice(0, 14) + '…' : src}
+                      </th>
                       {row.map((val, ci) => {
-                        const intensity = val > 0 ? Math.round((val / rowMax) * 70 + 8) : 0;
+                        const alpha = val > 0 ? ((val / rowMax) * 0.6 + 0.06).toFixed(2) : null;
                         return (
                           <td
                             key={ci}
-                            className="px-2 py-1.5 text-center"
-                            style={val > 0 ? { backgroundColor: `color-mix(in srgb, var(--color-accent) ${intensity}%, transparent)` } : undefined}
+                            className="border-b border-line-divider px-2 py-1.5 text-center"
+                            style={alpha ? { backgroundColor: `rgb(var(--c-accent) / ${alpha})` } : undefined}
                           >
                             {val > 0 ? (
-                              <span className="tabular-nums text-[10px] font-medium text-fg">
+                              <span className="font-mono text-[11.5px] font-medium text-fg">
                                 {val % 1 === 0 ? val.toLocaleString() : val.toFixed(2)}
                               </span>
                             ) : (
-                              <span className="text-fg-ghost">·</span>
+                              <span className="text-fg-faint">·</span>
                             )}
                           </td>
                         );
@@ -141,7 +134,7 @@ export default function SNAView({ eventLogId }: Props) {
               </tbody>
             </table>
           </div>
-        </div>
+        </AnalysisCard>
       )}
     </div>
   );
