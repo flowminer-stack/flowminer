@@ -28,10 +28,17 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
       data?.buckets.flatMap((b) => b.top_variants.map((v) => v.signature)) ?? [],
     ),
   ).slice(0, 8);
-  // Stable colours per unique variant signature.
+  // Stable colours per unique variant signature, from the theme tokens so
+  // the bands follow light and dark mode.
   const palette = [
-    '#06b6d4', '#f59e0b', '#8b5cf6', '#10b981',
-    '#ef4444', '#3b82f6', '#ec4899', '#84cc16',
+    'rgb(var(--c-ink))',
+    'rgb(var(--c-accent))',
+    'rgb(var(--c-info))',
+    'rgb(var(--c-success))',
+    'rgb(var(--c-warning))',
+    'rgb(var(--c-danger))',
+    'rgb(var(--c-fgm))',
+    'rgb(var(--c-lines))',
   ];
   const colour = (sig: string) => {
     const idx = uniqueVariants.indexOf(sig);
@@ -85,7 +92,7 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
                       />
                     ))}
                   </div>
-                  <span className="rotate-[-30deg] origin-left font-mono text-[10px] text-fg-muted">
+                  <span className="h-6 origin-top-left translate-x-2 rotate-[30deg] whitespace-nowrap font-mono text-[10px] text-fg-muted">
                     {b.period}
                   </span>
                 </div>
