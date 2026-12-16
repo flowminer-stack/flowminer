@@ -36,6 +36,8 @@ function label(w: DriftWindow | undefined, used: string | null | undefined): str
 
 const CHART_H = 200;
 
+const cases = (n: number) => `${fmtInt(n)} ${n === 1 ? 'case' : 'cases'}`;
+
 export default function DriftPage() {
   const { eventLogId = '' } = useParams<{ eventLogId: string }>();
   const filters = useActiveProcessFilter(eventLogId);
@@ -143,13 +145,16 @@ export default function DriftPage() {
       const top = [...flagged]
         .sort((a, b) => b.jsd - a.jsd)
         .slice(0, 3)
-        .map((s) => `${label(s.window, data?.window_used)} (${fmtInt(s.window.case_count)} cases)`);
+        .map((s) => `${label(s.window, data?.window_used)} (${cases(s.window.case_count)})`);
       const small = flagged.every((s) => s.window.case_count < 50);
+      const someSmall = flagged.filter((s) => s.window.case_count < 50).length;
       title = `${flagged.length} ${flagged.length === 1 ? `${one} stands out` : `${many} stand out`}`;
       text = `Biggest change: ${top.join(', ')}. ${
         small
           ? 'All of them hold fewer than 50 cases, so the shift may be noise from small samples.'
-          : 'Pick a point to see what changed.'
+          : someSmall
+            ? `${someSmall} of them hold fewer than 50 cases, where a few odd cases can move the score. Pick a point to see what changed.`
+            : 'Pick a point to see what changed.'
       }`;
     }
 
@@ -227,8 +232,8 @@ export default function DriftPage() {
                         key={s.index}
                         type="button"
                         aria-pressed={picked}
-                        title={`${label(s.window, data?.window_used)}: ${s.jsd.toFixed(3)} (${fmtInt(s.window.case_count)} cases)`}
-                        aria-label={`${label(s.window, data?.window_used)}, change ${s.jsd.toFixed(3)}, ${fmtInt(s.window.case_count)} cases${on ? ', flagged' : ''}`}
+                        title={`${label(s.window, data?.window_used)}: ${s.jsd.toFixed(3)} (${cases(s.window.case_count)})`}
+                        aria-label={`${label(s.window, data?.window_used)}, change ${s.jsd.toFixed(3)}, ${cases(s.window.case_count)}${on ? ', flagged' : ''}`}
                         onClick={() => setSelected(picked ? null : s.index)}
                         className={clsx(
                           'absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 p-0',
@@ -361,8 +366,8 @@ function ChangeDetail({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-medium text-fg">{title}</span>
           <span className="block text-[12px] text-fg-muted">
-            <span className="font-mono">{fmtInt(window.case_count)}</span> cases ·{' '}
-            <span className="font-mono">{fmtInt(window.variant_count)}</span> variants
+            <span className="font-mono">{fmtInt(window.case_count)}</span> {window.case_count === 1 ? 'case' : 'cases'} ·{' '}
+            <span className="font-mono">{fmtInt(window.variant_count)}</span> {window.variant_count === 1 ? 'variant' : 'variants'}
           </span>
         </span>
         <span className="font-mono text-[13px] font-medium text-fg">{jsd.toFixed(3)}</span>

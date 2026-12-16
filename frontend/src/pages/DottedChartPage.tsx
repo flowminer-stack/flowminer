@@ -273,6 +273,12 @@ function EveryEvent({
               : 0;
       buckets[slot.get(ev.activity) ?? otherSlot].push([t, y, i]);
     });
+    // Stray events years away from the rest squash the chart, so start
+    // zoomed to the 1st to 99th percentile of event times.
+    const times = buckets.flat().map((b) => b[0]).sort((a, b) => a - b);
+    const lo = times[Math.floor(times.length * 0.01)] ?? undefined;
+    const hi = times[Math.min(times.length - 1, Math.ceil(times.length * 0.99))] ?? undefined;
+    const pad = lo !== undefined && hi !== undefined ? (hi - lo) * 0.02 : 0;
     const categories = mode === 'activity' ? data.activities : mode === 'resource' ? data.resources : null;
     const events = data.events;
     return {
@@ -318,8 +324,8 @@ function EveryEvent({
             splitLine: { lineStyle: { color: grid } },
           },
       dataZoom: [
-        { type: 'inside', xAxisIndex: 0 },
-        { type: 'slider', xAxisIndex: 0, height: 18, bottom: 12, borderColor: grid, textStyle: { color: tick, fontSize: 10 } },
+        { type: 'inside', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined },
+        { type: 'slider', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined, height: 18, bottom: 12, borderColor: grid, textStyle: { color: tick, fontSize: 10 } },
       ],
       series: buckets.map((pts, i) => ({
         type: 'scatter',
