@@ -48,6 +48,9 @@ export default function FileUpload({
   >('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // The chips and the error message list what the dropzone really accepts.
+  const acceptedExtensions = Array.from(new Set(Object.values(accept).flat()));
+
   const onDrop = useCallback(
     (acceptedFiles: File[], rejections: FileRejection[]) => {
       if (rejections.length > 0) {
@@ -58,9 +61,7 @@ export default function FileUpload({
             `File is too large. Maximum size is ${formatFileSize(maxSize)}.`,
           );
         } else if (error.code === 'file-invalid-type') {
-          setErrorMessage(
-            'Invalid file type. Accepted: .csv, .xes, .xlsx, .parquet',
-          );
+          setErrorMessage(`Invalid file type. Accepted: ${acceptedExtensions.join(', ')}`);
         } else {
           setErrorMessage(error.message);
         }
@@ -76,7 +77,7 @@ export default function FileUpload({
         onFileSelect?.(file);
       }
     },
-    [maxSize, onFileSelect],
+    [maxSize, onFileSelect, acceptedExtensions.join()],
   );
 
   const { getRootProps, getInputProps, isDragActive, isDragReject } =
@@ -168,7 +169,7 @@ export default function FileUpload({
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-1.5">
-              {['.csv', '.xes', '.xlsx', '.parquet'].map((ext) => (
+              {acceptedExtensions.map((ext) => (
                 <span
                   key={ext}
                   className="rounded bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-muted"

@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { describeApiError, rememberApiError } from '@/utils/apiError';
 
 // ─── Axios Instance ──────────────────────────────────────────────────────────
 
@@ -31,7 +32,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 // Sign-in and demo-token calls answer 401 for bad credentials, which is not
 // an expired session.
-const SESSIONLESS_PATHS = ['/auth/login', '/auth/demo', '/auth/activate'];
+const SESSIONLESS_PATHS = [
+  '/auth/login',
+  '/auth/login/json',
+  '/auth/demo',
+  '/auth/activate',
+  '/auth/reset-password',
+  '/auth/verify-email',
+];
 
 // Response interceptor: a 401 means the token is no longer valid.
 api.interceptors.response.use(
@@ -49,6 +57,14 @@ api.interceptors.response.use(
           }
         }
       }
+    }
+    // Replace axios's "Request failed with status code 404" with a plain
+    // sentence. Pages that show `err.message` then read well, and ErrorState
+    // can look the raw details up by this sentence (U-025).
+    if (error && typeof error === 'object' && 'isAxiosError' in error) {
+      const info = describeApiError(error);
+      rememberApiError(info);
+      error.message = info.message;
     }
     return Promise.reject(error);
   },

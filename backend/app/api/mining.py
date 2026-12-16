@@ -112,6 +112,45 @@ from app.api._conformance_deps import (  # noqa: E402
 )
 
 
+def _filter_options(df: pd.DataFrame) -> dict:
+    """Activities, start and end activities, date and duration ranges, and
+    attribute values (columns with 2 to 100 distinct values) of a log."""
+    activities = sorted(df[ACTIVITY_COL].unique().tolist())
+
+    # Start/end activities. A stable sort keeps tied timestamps in file
+    # order, as the variants and the map do (A-102).
+    sorted_df = df.sort_values(TIMESTAMP_COL, kind="stable")
+    first_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].first()
+    last_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].last()
+
+    date_min = str(df[TIMESTAMP_COL].min()) if len(df) > 0 else None
+    date_max = str(df[TIMESTAMP_COL].max()) if len(df) > 0 else None
+
+    # Case duration range, vectorised: a per-case lambda took 19 s on BPIC2019.
+    bounds = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+    case_dur = (bounds["max"] - bounds["min"]).dt.total_seconds()
+
+    skip = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL}
+    attributes = {}
+    for col in df.columns:
+        if col in skip:
+            continue
+        nunique = df[col].nunique()
+        if 1 < nunique <= 100:
+            attributes[col] = sorted(df[col].dropna().astype(str).unique().tolist())
+
+    return {
+        "activities": activities,
+        "start_activities": sorted(first_acts.unique().tolist()),
+        "end_activities": sorted(last_acts.unique().tolist()),
+        "date_min": date_min,
+        "date_max": date_max,
+        "duration_min": float(case_dur.min()) if len(case_dur) > 0 else 0,
+        "duration_max": float(case_dur.max()) if len(case_dur) > 0 else 0,
+        "attributes": attributes,
+    }
+
+
 @router.get("/filter-options/{event_log_id}")
 async def get_filter_options(
     event_log_id: UUID,
@@ -126,45 +165,8 @@ async def get_filter_options(
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
 
-    activities = sorted(df[ACTIVITY_COL].unique().tolist())
-
-    # Start/end activities. A stable sort keeps tied timestamps in file
-    # order, as the variants and the map do (A-102).
-    sorted_df = df.sort_values(TIMESTAMP_COL, kind="stable")
-    first_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].first()
-    last_acts = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].last()
-    start_activities = sorted(first_acts.unique().tolist())
-    end_activities = sorted(last_acts.unique().tolist())
-
-    # Date range
-    date_min = str(df[TIMESTAMP_COL].min()) if len(df) > 0 else None
-    date_max = str(df[TIMESTAMP_COL].max()) if len(df) > 0 else None
-
-    # Case duration range
-    case_dur = df.groupby(CASE_COL)[TIMESTAMP_COL].apply(lambda x: (x.max() - x.min()).total_seconds())
-    dur_min = float(case_dur.min()) if len(case_dur) > 0 else 0
-    dur_max = float(case_dur.max()) if len(case_dur) > 0 else 0
-
-    # Filterable attribute columns (non-standard columns with <100 unique values)
-    skip = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL}
-    attributes = {}
-    for col in df.columns:
-        if col in skip:
-            continue
-        nunique = df[col].nunique()
-        if 1 < nunique <= 100:
-            attributes[col] = sorted(df[col].dropna().astype(str).unique().tolist())
-
-    result = {
-        "activities": activities,
-        "start_activities": start_activities,
-        "end_activities": end_activities,
-        "date_min": date_min,
-        "date_max": date_max,
-        "duration_min": dur_min,
-        "duration_max": dur_max,
-        "attributes": attributes,
-    }
+    # pandas work on a large log takes seconds; keep it off the event loop (A-001).
+    result = await _run_in_thread(_filter_options, df)
     _set_cached(event_log_id, "filter_options", result)
     return result
 
@@ -1978,7 +1980,8 @@ async def get_drift(
 
 from fastapi.responses import StreamingResponse
 import io
-import csv
+
+from app.services.infra.spreadsheet import csv_text, dataframe_to_xlsx
 
 
 # Analyses both export formats accept (A-216: one list for CSV and Excel).
@@ -2042,14 +2045,12 @@ async def export_csv(
     fieldnames: list[str] = []
     for row in rows:
         fieldnames.extend(k for k in row if k not in fieldnames)
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(rows)
+    # Cells that start with = + - @ get an apostrophe so a spreadsheet shows
+    # them as text instead of running them (X-021).
+    text = csv_text(rows, fieldnames)
 
-    buf.seek(0)
     return StreamingResponse(
-        iter([buf.getvalue()]),
+        iter([text]),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={analysis}_{event_log_id}.csv"},
     )
@@ -2068,12 +2069,11 @@ async def export_excel(
     rows = await _export_rows(analysis, df)
 
     export_df = pd.DataFrame(rows)
-    buf = io.BytesIO()
-    await _run_in_thread(export_df.to_excel, buf, index=False, engine="openpyxl")
-    buf.seek(0)
+    # Strings that look like formulas are stored as text cells (X-021).
+    content = await _run_in_thread(dataframe_to_xlsx, export_df)
 
     return StreamingResponse(
-        buf,
+        io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={analysis}_{event_log_id}.xlsx"},
     )

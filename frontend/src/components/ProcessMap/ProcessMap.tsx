@@ -14,6 +14,7 @@ import { formatNumber, formatDuration } from '../../utils/format';
 import { simplifyGraph } from '../../utils/simplifyGraph';
 import type { ProcessNode, ProcessEdge, Annotation } from '../../types';
 import { useUIStore } from '../../store';
+import { useMediaQuery, XL_QUERY } from '../../hooks/useMediaQuery';
 import ExportMenu from './ExportMenu';
 
 // Register cytoscape extensions once. Guard against double-registration
@@ -480,6 +481,18 @@ function focusOnNode(cy: Core, node: NodeSingular) {
 
 /* ── Component ────────────────────────────────────────────────────────── */
 
+// Fit the whole graph in the viewport. A wide or dense map fits at a zoom where
+// labels are unreadable, so below FLOOR the zoom stops there and the graph is
+// centred (pan to see the rest). Above it, every node is on screen.
+const FIT_FLOOR = 0.45;
+function frameGraph(cy: Core) {
+  cy.fit(undefined, 50);
+  if (cy.zoom() < FIT_FLOOR) {
+    cy.zoom(FIT_FLOOR);
+    cy.center();
+  }
+}
+
 const ProcessMap: React.FC<ProcessMapProps> = ({
   nodes,
   edges,
@@ -515,6 +528,10 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   // Last cursor position over the canvas (rendered px) so the zoom buttons
   // can anchor to where the user is looking instead of viewport center.
   const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
+  // True once the user pans or zooms. Until then a change in the container's
+  // size (the bars above the map finishing their layout, a window resize)
+  // frames the whole graph again.
+  const userMovedRef = useRef(false);
   // Current level-of-detail state, to avoid redundant class toggles.
   const lodFarRef = useRef(false);
   // Minimap (cytoscape-navigator): a bird's-eye overlay so users jump
@@ -526,6 +543,9 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   // Default the minimap open so the bird's-eye view is there without the user
   // having to discover the toggle (consistent across all graphs).
   const [showMinimap, setShowMinimap] = useState(true);
+  // Below xl the map is short and the thumbnail would cover a large part of
+  // it, so the minimap only shows on wide screens.
+  const wideEnoughForMinimap = useMediaQuery(XL_QUERY);
 
   // Latest selection, readable from the element-update effect (which must
   // NOT depend on selectedNode, or it would re-run the layout on every
@@ -621,12 +641,9 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           // at ~0.25-0.4 where labels are too small. Raise to a floor so
           // activity names are legible by default; the graph may overflow the
           // viewport (pan to see it all) but you no longer have to zoom in.
-          cy.fit(undefined, 50);
-          const FLOOR = 0.6;
-          if (cy.zoom() < FLOOR) {
-            cy.zoom(FLOOR);
-            cy.center();
-          }
+          frameGraph(cy);
+          // A fresh layout is framed again, and the user has not moved it yet.
+          userMovedRef.current = false;
         }
       });
       cy.layout(opts).run();
@@ -677,12 +694,30 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     };
     window.addEventListener('resize', handleResize);
 
+    // The map's height changes after the first layout while the bars above it
+    // settle. Until the user moves the camera, keep the whole graph framed.
+    let reframeTimer: ReturnType<typeof setTimeout> | undefined;
+    const sizeWatcher =
+      typeof ResizeObserver !== 'undefined' && containerRef.current
+        ? new ResizeObserver(() => {
+            clearTimeout(reframeTimer);
+            reframeTimer = setTimeout(() => {
+              cy.resize();
+              if (!userMovedRef.current && cy.nodes().nonempty()) frameGraph(cy);
+            }, 150);
+          })
+        : null;
+    if (sizeWatcher && containerRef.current) sizeWatcher.observe(containerRef.current);
+
     const container = containerRef.current;
 
     // Camera-yields-to-user: if the user grabs the graph mid-animation
     // (a programmatic fit/zoom-to-selection is running), stop it so their
     // input takes precedence instead of the camera "fighting back".
-    const stopAnim = () => cy.stop();
+    const stopAnim = () => {
+      cy.stop();
+      userMovedRef.current = true;
+    };
     // Track the cursor over the canvas so the zoom buttons can anchor to
     // it rather than the geometric viewport center.
     const trackMouse = (e: MouseEvent) => {
@@ -714,6 +749,8 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      clearTimeout(reframeTimer);
+      sizeWatcher?.disconnect();
       container.removeEventListener('wheel', stopAnim);
       container.removeEventListener('mousedown', stopAnim);
       container.removeEventListener('touchstart', stopAnim);
@@ -950,6 +987,46 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     );
   }, []);
 
+  // Keyboard control of the canvas: arrow keys pan, + and - zoom, 0 fits the
+  // whole graph. The on-screen buttons stay for the pointer.
+  const handleMapKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const cy = cyRef.current;
+      if (!cy || e.altKey || e.ctrlKey || e.metaKey) return;
+      const step = e.shiftKey ? 240 : 80;
+      switch (e.key) {
+        case 'ArrowLeft':
+          cy.panBy({ x: step, y: 0 });
+          break;
+        case 'ArrowRight':
+          cy.panBy({ x: -step, y: 0 });
+          break;
+        case 'ArrowUp':
+          cy.panBy({ x: 0, y: step });
+          break;
+        case 'ArrowDown':
+          cy.panBy({ x: 0, y: -step });
+          break;
+        case '+':
+        case '=':
+          handleZoomIn();
+          break;
+        case '-':
+        case '_':
+          handleZoomOut();
+          break;
+        case '0':
+          handleFit();
+          break;
+        default:
+          return;
+      }
+      userMovedRef.current = true;
+      e.preventDefault();
+    },
+    [handleZoomIn, handleZoomOut, handleFit],
+  );
+
   return (
     <div className="relative w-full h-full min-h-0 rounded-lg overflow-hidden bg-surface-2">
       {/* Floating controls — bottom-right for less visual clutter */}
@@ -958,6 +1035,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           onClick={handleZoomIn}
           className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
           title="Zoom in"
+          aria-label="Zoom in"
         >
           <ZoomIn size={14} />
         </button>
@@ -965,6 +1043,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           onClick={handleZoomOut}
           className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
           title="Zoom out"
+          aria-label="Zoom out"
         >
           <ZoomOut size={14} />
         </button>
@@ -973,6 +1052,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           onClick={handleFit}
           className="p-2 rounded-md text-fg-muted hover:bg-tint hover:text-fg transition-colors"
           title="Fit to screen"
+          aria-label="Fit to screen"
         >
           <Maximize2 size={14} />
         </button>
@@ -984,6 +1064,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
               : 'text-fg-muted hover:bg-tint hover:text-fg'
           }`}
           title={showMinimap ? 'Hide minimap' : 'Show minimap'}
+          aria-label="Minimap"
           aria-pressed={showMinimap}
         >
           <MapIcon size={14} />
@@ -1017,7 +1098,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           height: 120,
           zIndex: 10,
           background: isDark ? '#1e1e22' : '#ffffff',
-          display: showMinimap ? 'block' : 'none',
+          display: showMinimap && wideEnoughForMinimap ? 'block' : 'none',
         }}
       />
 
@@ -1049,13 +1130,17 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           on mobile without the browser hijacking them for page scroll. */}
       <div
         ref={containerRef}
-        role="img"
+        role="group"
+        aria-roledescription="process map"
+        tabIndex={0}
+        onKeyDown={handleMapKeyDown}
+        aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + - 0"
         aria-label={`Process map graph showing ${visibleNodeCount} ${
           visibleNodeCount === 1 ? 'activity' : 'activities'
         } and ${visibleEdgeCount} ${
           visibleEdgeCount === 1 ? 'transition' : 'transitions'
-        }. Use the on-screen zoom controls, or pinch to zoom and drag to pan on touch devices.`}
-        className="w-full h-full"
+        }. Arrow keys pan, plus and minus zoom, 0 fits the whole map. On touch devices, pinch to zoom and drag to pan.`}
+        className="w-full h-full rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         style={{ touchAction: 'none' }}
       />
 

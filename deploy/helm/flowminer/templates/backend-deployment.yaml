@@ -17,11 +17,15 @@ spec:
         app: flowminer
         component: backend
     spec:
+      securityContext:
+{{ toYaml .Values.podSecurityContext | indent 8 }}
       containers:
         - name: backend
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+          securityContext:
+{{ toYaml .Values.containerSecurityContext | indent 12 }}
           ports:
             - containerPort: 8000
           env:
@@ -75,6 +79,11 @@ spec:
           volumeMounts:
             - name: uploads
               mountPath: /data/uploads
+            # Uploads are spooled to /tmp before they reach /data/uploads.
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/flowminer
           readinessProbe:
             httpGet:
               path: /health/ready
@@ -95,6 +104,10 @@ spec:
 {{- else }}
           emptyDir: {}
 {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

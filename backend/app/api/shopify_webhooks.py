@@ -25,6 +25,13 @@ Design notes
   the buffer does not grow unboundedly.
 * The endpoint must return HTTP 200 quickly; Shopify retries on non-2xx
   within 48 h (up to 19 times).  All work is done inline but is O(1).
+* Only the body is signed. Shopify retries a delivery with the same
+  ``X-Shopify-Webhook-Id``, and someone who captured a signed body can send
+  it again with other headers. The router keeps the last
+  ``_SEEN_LIMIT`` delivery ids and (topic, body) digests per connector and
+  answers a repeat with 200 without buffering it again. The topic header
+  must look like a Shopify topic (``orders/create``), so it can't put an
+  arbitrary activity name into the log.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
@@ -76,6 +84,13 @@ _TOPIC_TO_ACTIVITY: dict[str, str] = {
 }
 
 
+# Shopify topics are lower-case words joined by "/", e.g. "orders/create".
+_TOPIC_RE = re.compile(r"[a-z0-9_]{1,40}(/[a-z0-9_]{1,40}){1,3}")
+
+# Delivery ids and body digests remembered per connector for replay checks.
+_SEEN_LIMIT = 5_000
+
+
 def _topic_to_activity(topic: str) -> str:
     """Resolve a Shopify webhook topic to a process-mining activity name."""
     mapped = _TOPIC_TO_ACTIVITY.get(topic)
@@ -105,9 +120,16 @@ def _verify_shopify_hmac(
         raw_body,
         hashlib.sha256,
     ).digest()
-    expected = base64.b64encode(digest).decode()
-    # Constant-time comparison to resist timing attacks
-    return hmac.compare_digest(expected, shopify_hmac_header)
+    expected = base64.b64encode(digest)
+    # Compare bytes, in constant time. compare_digest raises TypeError on a
+    # str with non-ASCII characters, which turned a bad header into a 500.
+    # Starlette decodes header values as latin-1, so encoding them back
+    # gives the bytes the client sent.
+    try:
+        provided = (shopify_hmac_header or "").encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(expected, provided)
 
 
 # ─── Event extraction ─────────────────────────────────────────────────────────
@@ -182,6 +204,10 @@ async def receive_shopify_webhook(
         default=None,
         alias="X-Shopify-Shop-Domain",
     ),
+    x_shopify_webhook_id: Optional[str] = Header(
+        default=None,
+        alias="X-Shopify-Webhook-Id",
+    ),
 ) -> dict:
     # 1. Load connector (no auth token — webhook is HMAC-authenticated)
     result = await db.execute(select(Connector).where(Connector.id == connector_id))
@@ -227,6 +253,27 @@ async def receive_shopify_webhook(
             detail="HMAC verification failed",
         )
 
+    # 4b. The topic header isn't signed. Accept only Shopify-shaped topics so
+    #     it can't carry an arbitrary activity name into the log.
+    topic = (x_shopify_topic or "").strip()
+    if not _TOPIC_RE.fullmatch(topic):
+        logger.warning("Shopify webhook: refusing topic %r for connector %s", topic[:80], connector_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unknown webhook topic",
+        )
+
+    # 4c. Replays: Shopify retries with the same delivery id, and a captured
+    #     body can be sent again under a new id. Either one is buffered once.
+    sync_state: dict = connector.sync_state or {}
+    seen: list = list(sync_state.get("webhook_seen", []))
+    keys = [f"body:{topic}:{hashlib.sha256(raw_body).hexdigest()}"]
+    if x_shopify_webhook_id:
+        keys.append(f"id:{x_shopify_webhook_id.strip()[:100]}")
+    if any(k in seen for k in keys):
+        logger.info("Shopify webhook: duplicate delivery for connector %s ignored", connector_id)
+        return {"status": "duplicate"}
+
     # 5. Parse payload
     try:
         payload: dict = json.loads(raw_body)
@@ -239,16 +286,20 @@ async def receive_shopify_webhook(
 
     # 6. Build the event record
     received_at = datetime.now(timezone.utc).isoformat()
-    event = _extract_event_from_payload(x_shopify_topic, payload, received_at)
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Malformed JSON payload",
+        )
+    event = _extract_event_from_payload(topic, payload, received_at)
 
     logger.info(
         "Shopify webhook: connector=%s topic=%s order_id=%s activity=%s",
-        connector_id, x_shopify_topic, event["Order ID"], event["Activity"],
+        connector_id, topic, event["Order ID"], event["Activity"],
     )
 
     # 7. Append to the connector's webhook buffer (sync_state["webhook_buffer"])
     #    The buffer is read + merged during the next scheduled sync run.
-    sync_state: dict = connector.sync_state or {}
     buffer: list = list(sync_state.get("webhook_buffer", []))
     buffer.append(event)
 
@@ -262,7 +313,8 @@ async def receive_shopify_webhook(
             connector_id,
         )
 
-    connector.sync_state = {**sync_state, "webhook_buffer": buffer}
+    seen = (seen + keys)[-_SEEN_LIMIT:]
+    connector.sync_state = {**sync_state, "webhook_buffer": buffer, "webhook_seen": seen}
 
     # SQLAlchemy JSON column mutation detection requires explicit flag
     from sqlalchemy.orm.attributes import flag_modified

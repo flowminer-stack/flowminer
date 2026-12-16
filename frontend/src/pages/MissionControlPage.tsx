@@ -10,8 +10,7 @@ import {
 } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
 import DataQualityBanner from '@/components/DataQuality/DataQualityBanner';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import { Markdown } from '@/components/common/Markdown';
 import AiUnavailableNotice from '@/components/AI/AiUnavailableNotice';
 import {
@@ -61,6 +60,7 @@ export default function MissionControlPage() {
   const [briefing, setBriefing] = useState<Briefing>({ state: 'loading' });
   const [loading, setLoading] = useState(true);
   const [allFailed, setAllFailed] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [topCost, setTopCost] = useState<number>(0);
   const [sla, setSla] = useState<SlaSummary | null>(null);
@@ -102,15 +102,24 @@ export default function MissionControlPage() {
   useEffect(() => {
     if (!eventLogId) return;
     setLoading(true);
+    // Each call is optional, so a failure is not thrown. The first one is kept
+    // so a missing log reads "not found", not "the server may be unreachable".
+    let firstFailure: unknown = null;
+    const keepFirstFailure = (e: unknown) => {
+      firstFailure = firstFailure ?? e;
+      return null;
+    };
+    setFailure(null);
     Promise.all([
-      miningApi.getInsights(eventLogId).catch(() => null),
-      competitive.automationCandidates(eventLogId).catch(() => null),
-      miningApi.getCases(eventLogId).catch(() => null),
+      miningApi.getInsights(eventLogId).catch(keepFirstFailure),
+      competitive.automationCandidates(eventLogId).catch(keepFirstFailure),
+      miningApi.getCases(eventLogId).catch(keepFirstFailure),
     ])
       .then(([ins, autoc, cases]) => {
         // Each call is individually optional, but if every one failed this is
         // an outage, not a healthy-but-quiet process — don't render "all clear".
         setAllFailed(!ins && !autoc && !cases);
+        setFailure(!ins && !autoc && !cases ? firstFailure : null);
         const combined: PriorityItem[] = [];
         if (ins) {
           for (const i of (ins as InsightsResponse).insights) {
@@ -181,12 +190,15 @@ export default function MissionControlPage() {
       .finally(() => setLoading(false));
   }, [eventLogId, slaDays, retryTick]);
 
-  if (loading) return <LoadingSpinner fullPage text="Assembling mission control…" />;
+  if (loading) return <PageLoading title="Mission control" icon={Target} what="the priority feed" />;
 
   if (allFailed) {
     return (
-      <ErrorState
-        message="Mission Control couldn't load any data — the server may be unreachable."
+      <PageError
+        title="Mission control"
+        icon={Target}
+        error={failure}
+        message="Mission control could not load any data for this log."
         onRetry={() => setRetryTick((t) => t + 1)}
       />
     );
@@ -198,7 +210,7 @@ export default function MissionControlPage() {
   return (
     <div>
       <PageHeader
-        title="Mission Control"
+        title="Mission control"
         icon={Target}
         description="Priority feed of the biggest process problems you can act on right now"
         backTo={-1}

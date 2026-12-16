@@ -47,7 +47,12 @@ export default function CaseGantt({ eventLogId }: { eventLogId: string }) {
       <p className="text-[11px] text-fg-muted">
         One lane per case. Each block is an activity; gaps are waiting time.
       </p>
-      <div className="mt-4 max-h-[480px] overflow-auto">
+      <div
+        className="mt-4 max-h-[480px] overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        tabIndex={0}
+        role="region"
+        aria-label="Case timeline"
+      >
         <div className="space-y-0.5">
           {data.cases.map((c) => {
             const caseStart = new Date(c.start).getTime();

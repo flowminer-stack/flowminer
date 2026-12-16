@@ -874,7 +874,7 @@ export default function ActionRulesPage() {
   return (
     <div>
       <PageHeader
-        title="Action Rules"
+        title="Action rules"
         icon={Zap}
         description="Close the loop — automatically create tasks, open tickets in Jira / ServiceNow, escalate, notify, or tag cases when they match a condition"
         actions={

@@ -15,8 +15,8 @@ import {
 } from 'recharts';
 import { analytics as analyticsApi } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
+import { describeApiError } from '@/utils/apiError';
 
 export default function SustainabilityPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
@@ -40,12 +40,12 @@ export default function SustainabilityPage() {
     analyticsApi
       .sustainability({ event_log_id: eventLogId })
       .then((r) => setData(r))
-      .catch(() => setError('Failed to load sustainability metrics'))
+      .catch((e) => setError(describeApiError(e, 'Failed to load sustainability metrics').message))
       .finally(() => setLoading(false));
   }, [eventLogId, retryCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (loading) return <LoadingSpinner size="lg" text="Computing emissions..." fullPage />;
-  if (error) return <ErrorState message={error} onRetry={retry} />;
+  if (loading) return <PageLoading title="Sustainability and ESG" icon={Leaf} what="emissions" />;
+  if (error) return <PageError title="Sustainability and ESG" icon={Leaf} message={error} onRetry={retry} />;
   // An empty/columnless log returns totals as {} (a truthy empty object), so
   // check a required field — not just `data.totals` — before rendering metrics.
   if (!data || !data.totals || data.totals.co2_kg == null)
@@ -57,7 +57,7 @@ export default function SustainabilityPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Sustainability / ESG"
+        title="Sustainability and ESG"
         icon={Leaf}
         iconColor="text-success"
         backTo={-1}

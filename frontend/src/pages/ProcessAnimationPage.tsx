@@ -10,7 +10,7 @@ import { format } from 'date-fns';
 import { mining as miningApi } from '@/api/client';
 import type { DiscoveryResponse, TimelineResponse } from '@/types';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import { getCyStyles } from '@/components/ProcessMap/ProcessMap';
 import { FLUID_CY_OPTS } from '@/utils/cyFluid';
 import { useUIStore } from '@/store';
@@ -232,14 +232,16 @@ export default function ProcessAnimationPage() {
   const total = timeline?.events.length || 0;
   const pct = total > 0 ? (Math.min(currentIdx, total) / total) * 100 : 0;
 
-  if (loading) return <LoadingSpinner size="lg" text="Loading animation..." fullPage />;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (loading) return <PageLoading title="Animation theater" icon={Play} backTo={eventLogId ? `/process/${eventLogId}` : -1} what="the replay" />;
+  if (error) {
+    return <PageError title="Animation theater" icon={Play} backTo={eventLogId ? `/process/${eventLogId}` : -1} message={error} />;
+  }
 
   return (
-    <div className="flex h-[calc(100vh-120px)] flex-col gap-3">
+    <div className="flex h-canvas-page-lg flex-col gap-3">
       <PageHeader
         filterScope="applied"
-        title="Animation Theater"
+        title="Animation theater"
         icon={Play}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
         description="Full-screen replay of the event log through the discovered map — nodes and edges brighten as events flow through them. For a quick inline replay while you work, use the Replay button on the process map instead."
@@ -256,7 +258,7 @@ export default function ProcessAnimationPage() {
       <div ref={containerRef} className="flex-1 rounded-lg border border-line bg-surface-1" />
 
       <div className="rounded-lg border border-line bg-surface-1 p-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={() => {
               setCurrentIdx(0);
@@ -288,7 +290,7 @@ export default function ProcessAnimationPage() {
           >
             <FastForward size={14} />
           </button>
-          <div className="ml-4 flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:ml-4">
             <span className="text-[11px] text-fg-faint">Speed</span>
             {SPEEDS.map((s) => (
               <button

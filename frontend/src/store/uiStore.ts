@@ -12,6 +12,15 @@ function getInitialTheme(): Theme {
   return 'light';
 }
 
+// Below the lg breakpoint the sidebar is a drawer over the page, so it has to
+// start closed. On wide screens it starts open as the full sidebar.
+export const DESKTOP_QUERY = '(min-width: 1024px)';
+
+function getInitialSidebarOpen(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return true;
+  return window.matchMedia(DESKTOP_QUERY).matches;
+}
+
 function applyTheme(theme: Theme) {
   const root = document.documentElement;
   if (theme === 'dark') {
@@ -82,7 +91,7 @@ function getInitialLastProject(): string | null {
 }
 
 export const useUIStore = create<UISlice>()((set, get) => ({
-  sidebarOpen: true,
+  sidebarOpen: getInitialSidebarOpen(),
   theme: initialTheme,
   notifications: [],
   aiChatOpen: false,

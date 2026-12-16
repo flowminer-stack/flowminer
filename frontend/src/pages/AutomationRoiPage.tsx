@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams } from 'react-router-dom';
 import { Sparkles, Coins, Bot, ShieldCheck, Clock } from 'lucide-react';
 import FeatureGuide from '@/components/common/FeatureGuide';
@@ -14,8 +15,7 @@ import {
   Cell,
 } from 'recharts';
 import PageHeader from '@/components/common/PageHeader';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import EmptyState from '@/components/common/EmptyState';
 import { competitive } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -86,6 +86,7 @@ export default function AutomationRoiPage() {
   const [data, setData] = useState<AutomationCandidatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   // Hourly cost and automatable share re-price client-side, no refetch.
   const [hourlyCost, setHourlyCost] = useState(50);
@@ -107,6 +108,7 @@ export default function AutomationRoiPage() {
     if (!eventLogId) return;
     let cancelled = false;
     setError(null);
+    setLoading(true);
     // Neutral price inputs: total_work_seconds doesn't depend on them.
     competitive
       .automationCandidates(eventLogId, 1, 1, minutesPerRun)
@@ -122,7 +124,7 @@ export default function AutomationRoiPage() {
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, minutesPerRun]);
+  }, [eventLogId, minutesPerRun, retryTick]);
 
   const rows: Row[] = useMemo(
     () =>
@@ -182,10 +184,10 @@ export default function AutomationRoiPage() {
   };
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Scoring automation candidates…" fullPage />;
+    return <PageLoading title="Automation ROI" icon={Bot} what="automation candidates" />;
   }
   if (error) {
-    return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+    return <PageError title="Automation ROI" icon={Bot} message={error} onRetry={() => setRetryTick((t) => t + 1)} />;
   }
 
   const span =
@@ -372,7 +374,7 @@ export default function AutomationRoiPage() {
           {/* Bubble chart + ranked list */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="card p-4 lg:col-span-2">
-              <div className="h-[460px] w-full">
+              <ChartA11y className="h-[460px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ScatterChart margin={{ top: 16, right: 24, bottom: 36, left: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--c-line) / 0.5)" />
@@ -437,7 +439,7 @@ export default function AutomationRoiPage() {
                     </Scatter>
                   </ScatterChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartA11y>
               <p className="mt-1 pl-2 text-center text-[10px] text-fg-faint">
                 {measuredLog
                   ? 'X: measured work time per run (log scale)'

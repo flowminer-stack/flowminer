@@ -2,7 +2,10 @@
 #
 # Activate with:
 #
-#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#     docker compose -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.dev.yml up --build
+#
+# (`make dev` runs that. docker-compose.build.yml tags the build as
+# :local, so it doesn't overwrite a release image you pulled.)
 #
 # What this adds on top of the production-safe base:
 #
@@ -38,6 +41,20 @@ services:
       - ./backend:/app
     user: "${UID:-1000}:${GID:-1000}"
 
+  worker-scheduled:
+    environment:
+      ENV: development
+    volumes:
+      - ./backend:/app
+    user: "${UID:-1000}:${GID:-1000}"
+
+  worker-heavy:
+    environment:
+      ENV: development
+    volumes:
+      - ./backend:/app
+    user: "${UID:-1000}:${GID:-1000}"
+
   beat:
     environment:
       ENV: development
@@ -57,7 +74,11 @@ services:
       dockerfile: Dockerfile
       target: builder
     entrypoint: []
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "80"]
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080"]
+    # The Vite dev server runs as root and writes to the bind mount and
+    # node_modules, so it can't use the production hardening.
+    read_only: false
+    cap_drop: !reset []
     volumes:
       - ./frontend:/app
       - /app/node_modules

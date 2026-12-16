@@ -2,23 +2,20 @@ import { mining as miningApi } from '@/api/client';
 import type { FeatureExportResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Download } from 'lucide-react';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { csvCell } from '@/utils/csv';
 
 interface Props { eventLogId: string; }
 
 function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
-  const escape = (v: unknown): string => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return s.includes(',') || s.includes('"') || s.includes('\n')
-      ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const header = columns.map(escape).join(',');
-  const body = rows.map((r) => columns.map((c) => escape(r[c])).join(',')).join('\n');
+  const header = columns.map(csvCell).join(',');
+  const body = rows.map((r) => columns.map((c) => csvCell(r[c])).join(',')).join('\n');
   return `${header}\n${body}`;
 }
 
 export default function FeatureExport({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<FeatureExportResponse>(
+  const { data, loading, error, retry } = useAnalysisData<FeatureExportResponse>(
     eventLogId, 'features', miningApi.getFeatures, 'Failed to load feature data',
     { applyFilters: true },
   );
@@ -36,7 +33,7 @@ export default function FeatureExport({ eventLogId }: Props) {
   };
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return null;
 
   const previewRows = data.rows.slice(0, 10);

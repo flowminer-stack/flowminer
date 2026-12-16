@@ -75,9 +75,11 @@ class SAPConnector(BaseConnector):
                 import pyrfc
                 from app.services.connectors.net_policy import acheck_host
 
-                await acheck_host(config["ashost"])
+                ips = await acheck_host(config["ashost"])
                 conn = pyrfc.Connection(
-                    ashost=config["ashost"],
+                    # Connect to the address the check approved, not a
+                    # second DNS answer for the same name.
+                    ashost=ips[0] if ips else config["ashost"],
                     sysnr=config["sysnr"],
                     client=config["client"],
                     user=config["username"],
@@ -107,8 +109,8 @@ class SAPConnector(BaseConnector):
         elif mode == "rfc":
             from app.services.connectors.net_policy import acheck_host
 
-            await acheck_host(config["ashost"])
-            return self._fetch_rfc(config)
+            ips = await acheck_host(config["ashost"])
+            return self._fetch_rfc({**config, "ashost": ips[0] if ips else config["ashost"]})
         raise ValueError(f"Unknown SAP mode: {mode}")
 
     async def _fetch_odata(self, config: dict) -> str:

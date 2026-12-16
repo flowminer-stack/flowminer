@@ -7,16 +7,20 @@ import {
   Eye,
   EyeOff,
   Users,
+  UsersRound,
   ChevronRight,
   ScrollText,
   BarChart2,
 } from 'lucide-react';
-import api from '@/api/client';
+import { auth as authApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
+import MfaCard from './MfaCard';
+import ApiKeysCard from './ApiKeysCard';
 
 export default function SecurityTab() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const setToken = useAuthStore((s) => s.setToken);
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -61,17 +65,17 @@ export default function SecurityTab() {
 
     setSaving(true);
     try {
-      await api.post('/users/me/change-password', {
-        current_password: currentPassword,
-        new_password: newPassword,
-      });
+      // The change signs out every other session, this tab's token too, so
+      // keep going with the fresh token the server returns.
+      const { access_token } = await authApi.changePassword(currentPassword, newPassword);
+      setToken(access_token);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       addNotification({
         type: 'success',
         title: 'Password changed',
-        message: 'Your password has been updated.',
+        message: 'Other devices signed in to your account have been signed out.',
       });
     } catch (error) {
       let message = 'Failed to update password.';
@@ -93,7 +97,7 @@ export default function SecurityTab() {
     <div className="mt-6">
       <div className="card p-6">
         <h2 className="text-[14px] font-semibold text-fg">
-          Change Password
+          Change password
         </h2>
         <p className="mt-1 text-[12px] text-fg-muted">
           Update your password to keep your account secure.
@@ -200,13 +204,17 @@ export default function SecurityTab() {
               ) : (
                 <>
                   <Shield size={16} />
-                  Change Password
+                  Change password
                 </>
               )}
             </button>
           </div>
         </div>
       </div>
+
+      <MfaCard />
+
+      <ApiKeysCard />
 
       {/* Admin section */}
       {user?.role === 'admin' && (
@@ -226,9 +234,26 @@ export default function SecurityTab() {
                 <Users size={15} className="text-accent" />
               </div>
               <div>
-                <p className="text-[12px] font-semibold text-fg">User Management</p>
+                <p className="text-[12px] font-semibold text-fg">Users</p>
                 <p className="text-[11px] text-fg-muted">
-                  Manage users, roles, and access
+                  Invite people, change roles, and control registration
+                </p>
+              </div>
+            </div>
+            <ChevronRight size={14} className="text-fg-faint" />
+          </button>
+          <button
+            onClick={() => navigate('/admin/teams')}
+            className="mt-2 flex w-full items-center justify-between rounded-lg border border-line bg-surface-1 px-4 py-3 text-left transition-colors hover:border-line-strong hover:bg-tint"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent/10">
+                <UsersRound size={15} className="text-accent" />
+              </div>
+              <div>
+                <p className="text-[12px] font-semibold text-fg">Teams</p>
+                <p className="text-[11px] text-fg-muted">
+                  Group people so they share projects
                 </p>
               </div>
             </div>
@@ -274,7 +299,7 @@ export default function SecurityTab() {
       {/* Account info */}
       <div className="card mt-6 p-6" id="account-info">
         <h2 className="text-[14px] font-semibold text-fg">
-          Account Information
+          Account information
         </h2>
         <div className="mt-4 space-y-3">
           <div className="flex items-center justify-between py-2">

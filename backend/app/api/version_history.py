@@ -8,9 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import VersionHistory, User, Dashboard
-from app.api.deps import assert_dashboard_access, get_current_active_user
+from app.api.deps import (
+    assert_dashboard_access,
+    assert_event_log_access,
+    assert_project_access,
+    get_current_active_user,
+)
 
 router = APIRouter()
+
+# The entity types version history keeps. Each one has an access check in
+# ``_assert_entity_access``; anything else is refused, so a caller can't
+# write or read records for ids the API never checks.
+ENTITY_TYPES = ("dashboard", "event_log", "project")
 
 
 def _to_response(v: VersionHistory) -> dict:
@@ -27,15 +37,39 @@ def _to_response(v: VersionHistory) -> dict:
 
 
 async def _assert_entity_access(entity_type: str, entity_id: UUID, db, user) -> None:
-    """Verify the caller can access the entity that a version record belongs to."""
+    """Verify the caller can access the entity that a version record belongs to.
+
+    Unknown entity types and entities the caller can't open both answer 404,
+    the same as a missing row.
+    """
     if entity_type == "dashboard":
         dash_result = await db.execute(select(Dashboard).where(Dashboard.id == entity_id))
         dashboard = dash_result.scalar_one_or_none()
         if dashboard is None:
-            from fastapi import HTTPException as _HTTPException
-            raise _HTTPException(status_code=404, detail="Entity not found")
+            raise HTTPException(status_code=404, detail="Entity not found")
         await assert_dashboard_access(dashboard, db, user)
-    # Other entity types (event_log, etc.) can be added here as needed
+    elif entity_type == "event_log":
+        await assert_event_log_access(entity_id, db, user)
+    elif entity_type == "project":
+        await assert_project_access(entity_id, db, user)
+    else:
+        raise HTTPException(status_code=404, detail="Entity not found")
+
+
+# ``/detail/{version_id}`` must be declared before ``/{entity_type}/{entity_id}``:
+# the two-segment route would otherwise match it with entity_type="detail".
+@router.get("/detail/{version_id}")
+async def get_version(
+    version_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    result = await db.execute(select(VersionHistory).where(VersionHistory.id == version_id))
+    v = result.scalar_one_or_none()
+    if not v:
+        raise HTTPException(status_code=404, detail="Version not found")
+    await _assert_entity_access(v.entity_type, v.entity_id, db, current_user)
+    return _to_response(v)
 
 
 @router.get("/{entity_type}/{entity_id}")
@@ -57,20 +91,6 @@ async def list_versions(
         .offset(offset)
     )
     return [_to_response(v) for v in result.scalars().all()]
-
-
-@router.get("/detail/{version_id}")
-async def get_version(
-    version_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    result = await db.execute(select(VersionHistory).where(VersionHistory.id == version_id))
-    v = result.scalar_one_or_none()
-    if not v:
-        raise HTTPException(status_code=404, detail="Version not found")
-    await _assert_entity_access(v.entity_type, v.entity_id, db, current_user)
-    return _to_response(v)
 
 
 @router.post("/snapshot")

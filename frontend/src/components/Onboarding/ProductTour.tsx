@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { userScopedKey } from '@/utils/onboarding';
 import { useLocation } from 'react-router-dom';
 import { X, ChevronRight, Sparkles } from 'lucide-react';
 import { TOURS, type TourStep } from './tours.config';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 
 // Guided product tour (Signavio / most enterprise tools).
 // A tour is an ordered list of steps, each pointing at a DOM element
@@ -35,6 +38,8 @@ export function ProductTour() {
   const [steps, setSteps] = useState<TourStep[]>([]);
   const [idx, setIdx] = useState<number | null>(null);
   const [spotlight, setSpotlight] = useState<DOMRect | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   // Pick the best tour for the current route. A tour declares a
   // ``routePrefix`` (default '/') and the longest matching prefix
@@ -47,7 +52,7 @@ export function ProductTour() {
     ).sort((a, b) => b.routePrefix.length - a.routePrefix.length);
     const tour = candidates[0];
     if (!tour) return;
-    const key = `flowminer-tour-done::${tour.id}`;
+    const key = userScopedKey(`flowminer-tour-done::${tour.id}`);
     if (localStorage.getItem(key) === '1') return;
     // Delay so the page has a chance to mount its target elements.
     const t = setTimeout(() => {
@@ -89,7 +94,7 @@ export function ProductTour() {
 
   const skip = () => {
     if (tourId) {
-      localStorage.setItem(`flowminer-tour-done::${tourId}`, '1');
+      localStorage.setItem(userScopedKey(`flowminer-tour-done::${tourId}`), '1');
     }
     setTourId(null);
     setSteps([]);
@@ -103,6 +108,12 @@ export function ProductTour() {
       setIdx(idx + 1);
     }
   };
+
+  const touring = idx !== null && !!steps[idx];
+  // Escape ends the tour like the close button, and focus stays inside the
+  // card while it is open.
+  useEscapeKey(skip, touring);
+  useDialogFocus(cardRef, touring);
 
   if (idx === null) return null;
   const step = steps[idx];
@@ -126,6 +137,10 @@ export function ProductTour() {
         />
       )}
       <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="pointer-events-auto absolute max-w-sm rounded-lg border border-accent bg-surface-0 p-4 shadow-2xl"
         style={{
           top: spotlight
@@ -146,17 +161,19 @@ export function ProductTour() {
           <button
             type="button"
             onClick={skip}
+            aria-label="Close tour"
             className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
           >
-            <X size={12} />
+            <X size={12} aria-hidden />
           </button>
         </div>
-        <p className="text-[13px] font-semibold text-fg">{step.title}</p>
+        <p id={titleId} className="text-[13px] font-semibold text-fg">{step.title}</p>
         <p className="mt-1 text-[11px] text-fg-muted">{step.body}</p>
         <div className="mt-3 flex justify-end">
           <button
             type="button"
             onClick={next}
+            data-autofocus
             className="btn-primary text-[11px]"
           >
             {idx >= steps.length - 1 ? 'Finish' : 'Next'}

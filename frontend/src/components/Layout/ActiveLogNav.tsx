@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Map,
@@ -7,6 +8,15 @@ import {
   ShieldAlert,
   LayoutGrid,
   Boxes,
+  Gauge,
+  HeartPulse,
+  Search,
+  Repeat,
+  TrendingUp,
+  Workflow,
+  FlaskConical,
+  Bot,
+  ChevronDown,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useUIStore, useEventLogsStore } from '@/store';
@@ -26,7 +36,32 @@ const QUICK_LINKS: { label: string; icon: React.ElementType; to: (id: string) =>
   { label: 'Cases at Risk', icon: ShieldAlert, to: (id) => `/cases-at-risk/${id}` },
 ];
 
+// The next tier: still page-level analyses people ask for by name. They sit
+// behind a "More analyses" toggle so the sidebar stays short. Everything else
+// (and the in-page Analysis Hub items) is one search away in the palette.
+const MORE_LINKS: { label: string; icon: React.ElementType; segment: string }[] = [
+  { label: 'Mission Control', icon: Gauge, segment: 'mission-control' },
+  { label: 'Process Health', icon: HeartPulse, segment: 'health' },
+  { label: 'Root Cause', icon: Search, segment: 'root-cause' },
+  { label: 'Rework', icon: Repeat, segment: 'rework' },
+  { label: 'Concept Drift', icon: TrendingUp, segment: 'drift' },
+  { label: 'Causal Map', icon: Workflow, segment: 'causal-map' },
+  { label: 'Simulate', icon: FlaskConical, segment: 'simulate' },
+  { label: 'Automation ROI', icon: Bot, segment: 'automation-roi' },
+];
+
+const MORE_KEY = 'flowminer-sidebar-more-analyses';
+
+function loadMoreOpen(): boolean {
+  try {
+    return localStorage.getItem(MORE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function ActiveLogNav() {
+  const [moreOpen, setMoreOpen] = useState(loadMoreOpen);
   const location = useLocation();
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
@@ -45,6 +80,9 @@ export default function ActiveLogNav() {
   const links = isOcel
     ? [{ label: 'Object-centric view', icon: Boxes, to: (id: string) => `/ocpm/${id}` }]
     : QUICK_LINKS;
+  // The group with the current page stays open, like the sidebar sections.
+  const moreHoldsActive = MORE_LINKS.some((l) => location.pathname === `/${l.segment}/${logId}`);
+  const showMore = !isOcel && (moreOpen || moreHoldsActive);
 
   const labelClasses = clsx(
     'whitespace-nowrap transition-opacity duration-150',
@@ -75,6 +113,7 @@ export default function ActiveLogNav() {
                 if (window.innerWidth < 1024) setSidebarOpen(false);
               }}
               title={!sidebarOpen ? label : undefined}
+              aria-current={isActive ? 'page' : undefined}
               className={clsx(
                 'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors',
                 isActive ? 'bg-accent/10 text-accent' : 'text-fg-muted hover:bg-surface-3 hover:text-fg',
@@ -85,6 +124,62 @@ export default function ActiveLogNav() {
             </NavLink>
           );
         })}
+        {!isOcel && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (moreHoldsActive) return;
+                const next = !moreOpen;
+                setMoreOpen(next);
+                try {
+                  localStorage.setItem(MORE_KEY, next ? '1' : '0');
+                } catch {
+                  /* localStorage unavailable */
+                }
+              }}
+              aria-expanded={showMore}
+              aria-controls="sidebar-more-analyses"
+              aria-disabled={moreHoldsActive || undefined}
+              title={!sidebarOpen ? 'More analyses' : undefined}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-fg-muted transition-colors hover:bg-surface-3 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            >
+              <ChevronDown
+                size={15}
+                strokeWidth={1.8}
+                aria-hidden
+                className={clsx('shrink-0 transition-transform duration-150', !showMore && '-rotate-90')}
+              />
+              <span className={labelClasses}>More analyses</span>
+            </button>
+            {showMore && (
+              <div id="sidebar-more-analyses" className="space-y-0.5">
+                {MORE_LINKS.map(({ label, icon: Icon, segment }) => {
+                  const path = `/${segment}/${logId}`;
+                  const isActive = location.pathname === path;
+                  return (
+                    <NavLink
+                      key={segment}
+                      to={path}
+                      onClick={() => {
+                        if (window.innerWidth < 1024) setSidebarOpen(false);
+                      }}
+                      title={!sidebarOpen ? label : undefined}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={clsx(
+                        'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                        isActive ? 'bg-accent/10 text-accent' : 'text-fg-muted hover:bg-surface-3 hover:text-fg',
+                      )}
+                    >
+                      <Icon size={15} strokeWidth={1.8} className="shrink-0" />
+                      <span className={labelClasses}>{label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
         {isOcel && (
           <p
             className={clsx(
@@ -108,7 +203,7 @@ export default function ActiveLogNav() {
           <span className={labelClasses}>All analyses</span>
           <kbd
             className={clsx(
-              'ml-auto rounded border border-line bg-surface-1 px-1 py-px text-[9px] font-medium text-fg-faint',
+              'ml-auto rounded border border-line bg-surface-1 px-1 py-px text-[11px] font-medium text-fg-muted',
               sidebarOpen ? 'inline-block' : 'hidden max-lg:inline-block',
             )}
           >

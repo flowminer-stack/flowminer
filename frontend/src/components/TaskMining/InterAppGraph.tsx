@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Network } from 'lucide-react';
 import { competitive } from '@/api/client';
 import type { InterAppGraphResponse } from '@/api/client';
+import ErrorState from '@/components/common/ErrorState';
+import { describeApiError } from '@/utils/apiError';
 
 // Workfellow-style inter-application path graph. Shows every app as a
 // node and every observed "user switched from A to B" transition as
@@ -32,7 +34,7 @@ export default function InterAppGraph({
     competitive
       .interAppGraph(eventLogId, appColumn)
       .then(setData)
-      .catch((e) => setError(e?.response?.data?.detail ?? 'Failed to load graph'))
+      .catch((e) => setError(describeApiError(e, 'Could not load the application graph.').message))
       .finally(() => setLoading(false));
   }, [eventLogId, appColumn]);
 
@@ -54,10 +56,7 @@ export default function InterAppGraph({
   if (error) {
     return (
       <div className="card p-5">
-        <p className="text-[11px] text-fg-muted">
-          <Network size={12} className="mr-1 inline text-fg-faint" />
-          {error}
-        </p>
+        <ErrorState compact message={error} />
       </div>
     );
   }

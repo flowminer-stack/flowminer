@@ -22,8 +22,7 @@ import {
 } from 'recharts';
 import { useMiningStore } from '@/store';
 import { useEventLogData, useQueueAnalysis } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import { WhatIfSlider, AutomationCandidates } from '@/components/Bottlenecks/WhatIfAndAutomation';
 import CaseGantt from '@/components/CaseExplorer/CaseGantt';
 import { formatDuration } from '@/utils/format';
@@ -118,14 +117,14 @@ export default function BottlenecksPage() {
   }, [bottleneckItems, search, severityFilter, dbsmSort, dbsmByActivity]);
 
   if (bottlenecksLoading) {
-    return (
-      <LoadingSpinner size="lg" text="Analyzing bottlenecks..." fullPage />
-    );
+    return <PageLoading title="Bottleneck analysis" icon={Activity} what="bottlenecks" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Bottleneck analysis"
+        icon={Activity}
         message={error}
         onRetry={() => eventLogId && fetchBottlenecks(eventLogId, filters)}
       />
@@ -150,7 +149,7 @@ export default function BottlenecksPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Bottleneck Analysis"
+        title="Bottleneck analysis"
         icon={Activity}
         backTo={-1}
         description="Activities that cases take longest to reach, measured from the previous event in the same case (the wait for the step plus the work on it). Focus on critical items first."
@@ -489,7 +488,7 @@ export default function BottlenecksPage() {
       {/* Bottleneck details */}
       <div className="mt-6">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[14px] font-semibold text-fg">Activity Details</h2>
+          <h2 className="text-[14px] font-semibold text-fg">Activity details</h2>
           <span className="text-[11px] text-fg-faint">
             {filteredItems.length} of {bottleneckItems.length}
           </span>
@@ -593,8 +592,8 @@ export default function BottlenecksPage() {
                   bottleneck.is_bottleneck && 'border-line-strong',
                 )}
               >
-                <div className="flex items-start justify-between">
-                  <div>
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-[13px] font-semibold text-fg">
                         {bottleneck.activity}
@@ -653,7 +652,7 @@ export default function BottlenecksPage() {
                       />
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {bottleneck.too_few_events ? (
                       <HintTooltip
                         text={`Only ${bottleneck.frequency} measured ${bottleneck.frequency === 1 ? 'time' : 'times'}. Activities need ${minEventsToRate ?? 5} or more to be rated, so one long gap can't make a bottleneck.`}

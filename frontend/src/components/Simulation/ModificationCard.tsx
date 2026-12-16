@@ -34,6 +34,7 @@ export default function ModificationCard({ mod, activities, onChange, onDelete }
         </span>
         <button
           onClick={onDelete}
+          aria-label="Remove modification"
           className="rounded p-0.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
         >
           <X size={13} />

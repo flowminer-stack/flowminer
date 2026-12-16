@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { describeApiError } from '@/utils/apiError';
+import ErrorState from '@/components/common/ErrorState';
 import { mining as miningApi } from '@/api/client';
 import { useActiveProcessFilter } from '@/store/filterStore';
 import type { ClusterResponse } from '@/types';
@@ -41,7 +43,7 @@ export default function CaseClustering({ eventLogId }: Props) {
     setError(null);
     miningApi.clusterCases(eventLogId, n, filters)
       .then(setData)
-      .catch(() => setError('Failed to cluster cases'))
+      .catch((e) => setError(describeApiError(e, 'Failed to cluster cases').message))
       .finally(() => setLoading(false));
   };
 
@@ -77,7 +79,7 @@ export default function CaseClustering({ eventLogId }: Props) {
       {loading && !data && (
         <div className="flex items-center justify-center py-12"><LoadingSpinner size="md" /></div>
       )}
-      {error && <p className="py-4 text-center text-[12px] text-fg-muted">{error}</p>}
+      {error && <ErrorState compact message={error} onRetry={run} />}
       {data && !loading && (
         <div className="space-y-3">
           <p className="text-[11px] text-fg-faint">{nClusters} clusters computed. Each cluster represents a group of cases with similar process behaviour.</p>

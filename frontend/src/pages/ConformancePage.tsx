@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import {
@@ -32,8 +33,7 @@ import {
 } from 'recharts';
 import { useMiningStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import DataTable from '@/components/common/DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { ConformanceResponse, Deviation } from '@/types';
@@ -205,18 +205,14 @@ export default function ConformancePage() {
   }, [eventLogId, fetchConformance]);
 
   if (conformanceLoading) {
-    return (
-      <LoadingSpinner
-        size="lg"
-        text="Running conformance checking..."
-        fullPage
-      />
-    );
+    return <PageLoading title="Conformance checking" icon={ShieldCheck} what="conformance" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Conformance checking"
+        icon={ShieldCheck}
         message={error}
         onRetry={() => eventLogId && fetchConformance(eventLogId)}
       />
@@ -247,7 +243,7 @@ export default function ConformancePage() {
   return (
     <div>
       <PageHeader
-        title="Conformance Checking"
+        title="Conformance checking"
         icon={ShieldCheck}
         backTo={-1}
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
@@ -392,7 +388,7 @@ export default function ConformancePage() {
               <h2 className="text-[14px] font-semibold text-fg">
                 Case Distribution
               </h2>
-              <div className="mt-4 h-48">
+              <ChartA11y className="mt-4 h-48">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -420,7 +416,7 @@ export default function ConformancePage() {
                     />
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartA11y>
               <div className="mt-2 flex justify-center gap-6">
                 <div className="flex items-center gap-2 text-[12px]">
                   <div className="h-3 w-3 rounded-full bg-success" />

@@ -64,7 +64,6 @@ async def test_injected_tool_call_cannot_switch_to_another_tenants_log(fake_llm)
     assert "Start" in r.text  # the outsider's own activities came back instead
 
 
-@pytest.mark.xfail(strict=True, reason="X-042: log data goes into the prompt as plain text, with no data boundary")
 async def test_x042_activity_names_reach_the_prompt_undelimited(fake_llm):
     """An uploaded activity name lands in the user prompt verbatim, in the same
     channel as the instructions. Today the tools can't leak data and the chat
@@ -118,7 +117,6 @@ async def test_mcp_tools_not_covered_upstream_refuse_other_users_logs(db_session
             assert body["error"].startswith("Event log not found"), (tool, body)
 
 
-@pytest.mark.xfail(strict=True, reason="X-043: the MCP server keeps the user it loaded at startup; deactivation doesn't apply")
 async def test_x043_mcp_keeps_serving_a_deactivated_user(db_session, make_user, mcp_session, tmp_path):
     from app.models import User
 

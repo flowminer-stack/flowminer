@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_PASS: str = ""
     SMTP_FROM: str = "alerts@flowminer.io"
+    # Alert and action-rule emails go only to people with an account on this
+    # instance, plus any address in these comma-separated domains
+    # (e.g. "example.com,partner.example.org"). Stops the instance from
+    # mailing arbitrary addresses (X-045).
+    ALERT_EMAIL_ALLOWED_DOMAINS: str = ""
 
     # Observability
     SENTRY_DSN: str = ""
@@ -137,6 +142,32 @@ class Settings(BaseSettings):
     BOOTSTRAP_TOKEN_EXPIRES_HOURS: int = Field(
         default=168, validation_alias="FLOWMINER_BOOTSTRAP_TOKEN_EXPIRES_HOURS"
     )
+
+    # Self-registration at /register (X-015).
+    #   unset   the first account on a new install can register, and becomes
+    #           admin. After that an admin opens or closes registration in
+    #           Admin > Users; it starts closed.
+    #   true    anyone who can reach the server can create an account.
+    #   false   nobody can. A new install then gets its admin from
+    #           FLOWMINER_BOOTSTRAP_ADMIN_EMAIL, and people join by invitation.
+    # When set, the admin switch is read-only.
+    ALLOW_REGISTRATION: bool | None = None
+
+    @field_validator("ALLOW_REGISTRATION", mode="before")
+    @classmethod
+    def _blank_registration_is_unset(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    # Per-account sign-in lockout (X-016). After this many failed sign-ins in
+    # a row for one address, it waits 30 s, doubling up to the maximum.
+    # 0 turns the lockout off. The per-IP limit applies either way.
+    LOGIN_LOCKOUT_THRESHOLD: int = 5
+    LOGIN_LOCKOUT_MAX_SECONDS: int = 900
+
+    # How long an invitation link from Admin > Users stays valid.
+    INVITE_EXPIRE_HOURS: int = 168
 
     model_config = {
         "env_file": ".env",

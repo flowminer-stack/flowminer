@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { WidgetBoundary } from './WidgetStates';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import clsx from 'clsx';
 import { Copy, GripVertical, Settings, Trash2 } from 'lucide-react';
@@ -181,7 +182,7 @@ const WidgetFrame = memo(function WidgetFrame({
     >
       <header
         className={clsx(
-          'flex h-9 shrink-0 items-center gap-2 border-b border-line/70 pl-3 pr-1.5',
+          'relative flex min-h-9 shrink-0 items-center gap-2 border-b border-line/70 py-1 pl-3 pr-1.5',
           editable && 'fm-widget-drag cursor-grab active:cursor-grabbing',
         )}
       >
@@ -205,13 +206,13 @@ const WidgetFrame = memo(function WidgetFrame({
           ) : editable && onRename ? (
             <h3
               onDoubleClick={() => setEditingTitle(true)}
-              className="min-w-0 cursor-text truncate text-[12px] font-semibold text-fg-secondary"
+              className="min-w-0 cursor-text line-clamp-2 break-words text-[12px] font-semibold leading-tight text-fg-secondary"
               title={`${widget.title} (double-click to rename)`}
             >
               {widget.title}
             </h3>
           ) : (
-            <h3 className="min-w-0 truncate text-[12px] font-semibold text-fg-secondary" title={widget.title}>
+            <h3 className="min-w-0 line-clamp-2 break-words text-[12px] font-semibold leading-tight text-fg-secondary" title={widget.title}>
               {widget.title}
             </h3>
           )}
@@ -224,10 +225,12 @@ const WidgetFrame = memo(function WidgetFrame({
         {!readOnly && (
           <div
             className={clsx(
-              'fm-no-drag flex shrink-0 items-center gap-0.5 transition-opacity',
+              'fm-no-drag flex items-center gap-0.5 transition-opacity',
+              // Outside edit mode the buttons float over the header's right
+              // edge when shown, so a narrow tile keeps the room for its title.
               editable
-                ? 'opacity-100'
-                : 'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
+                ? 'shrink-0 opacity-100'
+                : 'absolute right-1 top-1/2 -translate-y-1/2 rounded-md bg-surface-2 pl-1 opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100',
             )}
             data-export-hide
           >
@@ -244,7 +247,9 @@ const WidgetFrame = memo(function WidgetFrame({
         )}
       </header>
       <div className="min-h-0 flex-1">
-        <WidgetBody widget={widget} />
+        <WidgetBoundary resetKey={JSON.stringify(widget)}>
+          <WidgetBody widget={widget} />
+        </WidgetBoundary>
       </div>
     </section>
   );

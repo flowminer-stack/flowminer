@@ -4,6 +4,7 @@ import { Download, Image, FileCode2, FileSpreadsheet, ChevronDown } from 'lucide
 import clsx from 'clsx';
 import type { ProcessNode, ProcessEdge } from '@/types';
 import { useUIStore } from '@/store';
+import { csvCell } from '@/utils/csv';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -17,12 +18,7 @@ interface ExportMenuProps {
 // ─── CSV helpers ──────────────────────────────────────────────────────────────
 
 function escapeCsv(val: string | number | boolean | null | undefined): string {
-  if (val === null || val === undefined) return '';
-  const str = String(val);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return csvCell(val);
 }
 
 function buildNodesCsv(nodes: ProcessNode[]): string {

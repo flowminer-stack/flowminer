@@ -19,6 +19,16 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    # The multi-process tests (tests/test_multi_process_state.py) need a real
+    # Redis. Without FLOWMINER_TEST_REDIS_URL they skip.
+    services:
+      redis:
+        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +60,7 @@ jobs:
           SECRET_KEY: ci-test-secret-key-long-enough
           DATABASE_URL: "sqlite+aiosqlite:///:memory:"
           SYNC_DATABASE_URL: "sqlite:///:memory:"
+          FLOWMINER_TEST_REDIS_URL: redis://localhost:6379/0
         run: |
           python -m pytest -q --tb=short
 
@@ -61,6 +72,16 @@ jobs:
   backend-rust:
     name: Backend tests (Rust accelerator)
     runs-on: ubuntu-latest
+    # The multi-process tests (tests/test_multi_process_state.py) need a real
+    # Redis. Without FLOWMINER_TEST_REDIS_URL they skip.
+    services:
+      redis:
+        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -121,6 +142,7 @@ jobs:
           # Fails the parity tests instead of skipping them if the module
           # did not load.
           FLOWMINER_EXPECT_ACCEL: "1"
+          FLOWMINER_TEST_REDIS_URL: redis://localhost:6379/0
         run: |
           python -m pytest -q --tb=short
 
@@ -146,7 +168,7 @@ jobs:
     services:
       postgres:
         # Same image as docker-compose.yml.
-        image: postgres:16.6-alpine
+        image: postgres:16.16-alpine@sha256:74da1b01945a2d0fa0970e7fdcb172e5b8efc45f87d0ead19be6f95f0c0e663d
         env:
           POSTGRES_USER: flowminer
           POSTGRES_PASSWORD: flowminer
@@ -202,18 +224,14 @@ jobs:
           alembic upgrade head
           alembic check
 
-      # Known broken (stability audit S-007): downgrading past
-      # a2b3c4d5e6f7 fails on any database the baseline created, because
-      # that migration drops a constraint name create_all never made. This
-      # step passes while the bug is there and fails once it is fixed, so
-      # whoever fixes it turns it into a plain `alembic downgrade base`.
-      - name: Full downgrade to base (expected to fail, S-007)
+      # The whole chain must roll back, not only the newest revision (S-007).
+      # The baseline builds the schema with create_all, so the downgrades of
+      # later revisions can't assume constraint names.
+      - name: Full downgrade to base, upgrade again, check
         run: |
-          if alembic downgrade base; then
-            echo "::error::alembic downgrade base works now. S-007 is fixed: make this step a normal downgrade base + upgrade head."
-            exit 1
-          fi
-          echo "::warning::alembic downgrade base still fails (S-007)."
+          alembic downgrade base
+          alembic upgrade head
+          alembic check
 
   frontend:
     name: Frontend typecheck & build
@@ -224,7 +242,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -305,6 +323,10 @@ jobs:
 
       # ─── Everything below runs on amd64 only ─────────────────────────
 
+      # init-env.sh writes COMPOSE_FILE (docker-compose.yml plus the localhost
+      # override that publishes the UI) into .env. Every compose command below
+      # is plain `docker compose` with no -f, so the job runs the setup a
+      # client gets, and fails if that default stops publishing the port.
       - name: Start the stack the way a client does
         if: matrix.arch == 'amd64'
         run: |
@@ -313,14 +335,29 @@ jobs:
             echo "FLOWMINER_VERSION=${FLOWMINER_VERSION}"
             echo "DEMO_MODE=0"
           } >> .env
-          docker compose -f docker-compose.yml -f docker-compose.localhost.yml up -d --no-build
+          grep -q '^COMPOSE_FILE=docker-compose.yml:docker-compose.localhost.yml$' .env
+          docker compose up -d --wait --wait-timeout 300
           TIMEOUT=300 ./scripts/wait-ready.sh
+
+      # Every service runs hardened (X-037), with a worker per queue (S-020).
+      - name: Check the running containers
+        if: matrix.arch == 'amd64'
+        run: |
+          docker compose port frontend 8080
+          docker compose ps --format '{{.Service}} {{.Health}}'
+          test "$(docker compose ps --format '{{.Service}}' | grep -c '^worker')" = 3
+          for id in $(docker compose ps -q); do
+            docker inspect -f '{{.Name}} readonly={{.HostConfig.ReadonlyRootfs}} pids={{.HostConfig.PidsLimit}} mem={{.HostConfig.Memory}} caps_dropped={{.HostConfig.CapDrop}}' "$id"
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")" = true
+            test "$(docker inspect -f '{{.State.RestartCount}}' "$id")" = 0
+          done
+          docker compose exec -T backend python -m app.cli doctor
 
       - name: Set up Node for the browser test
         if: matrix.arch == 'amd64'
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: scripts/stability/e2e/package-lock.json
 
@@ -342,16 +379,15 @@ jobs:
       - name: MCP stdio smoke test
         if: matrix.arch == 'amd64'
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.localhost.yml \
-            exec -T backend python - --email "${E2E_EMAIL}" --expect-log running-example \
+          docker compose exec -T backend python - --email "${E2E_EMAIL}" --expect-log running-example \
             < scripts/stability/mcp_smoke.py
 
       - name: Collect logs
         if: failure() && matrix.arch == 'amd64'
         run: |
           mkdir -p e2e-output
-          docker compose -f docker-compose.yml -f docker-compose.localhost.yml ps -a > e2e-output/compose-ps.txt 2>&1 || true
-          docker compose -f docker-compose.yml -f docker-compose.localhost.yml logs --no-color > e2e-output/compose-logs.txt 2>&1 || true
+          docker compose ps -a > e2e-output/compose-ps.txt 2>&1 || true
+          docker compose logs --no-color > e2e-output/compose-logs.txt 2>&1 || true
 
       - name: Upload screenshots and logs
         if: always() && matrix.arch == 'amd64'
@@ -364,7 +400,7 @@ jobs:
 
       - name: Stop the stack
         if: always() && matrix.arch == 'amd64'
-        run: docker compose -f docker-compose.yml -f docker-compose.localhost.yml down -v || true
+        run: docker compose down -v || true
 
   secret-scan:
     name: Secret scan (gitleaks)

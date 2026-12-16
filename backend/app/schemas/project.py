@@ -13,6 +13,9 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, description="Updated project name")
     description: str | None = Field(default=None, description="Updated description")
+    # Move the project into a team, or send null to take it out of its team.
+    # Leave the field out to keep the team as it is.
+    team_id: UUID | None = Field(default=None, description="Team to share the project with, or null")
 
 
 class ProjectResponse(BaseModel):

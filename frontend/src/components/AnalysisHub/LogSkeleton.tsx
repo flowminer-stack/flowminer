@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { LogSkeletonResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -67,7 +68,7 @@ function parseConstraints(constraints: Record<string, unknown>) {
 }
 
 export default function LogSkeleton({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<LogSkeletonResponse>(
+  const { data, loading, error, retry } = useAnalysisData<LogSkeletonResponse>(
     eventLogId, 'log_skeleton', miningApi.getLogSkeleton, 'Failed to load log skeleton',
     { applyFilters: true },
   );
@@ -81,7 +82,7 @@ export default function LogSkeleton({ eventLogId }: Props) {
   }, [data]);
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return null;
 
   const groups = parseConstraints(data.constraints ?? {});

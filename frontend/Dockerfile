@@ -9,10 +9,11 @@
 #     build.
 #   * Stage 2 (runtime) copies the static bundle into nginx.
 #
-# Pinned base-image tags so rebuilds are reproducible.
+# Base images are pinned by patch tag and digest, so rebuilds are reproducible.
+# Dependabot (.github/dependabot.yml) proposes new digests.
 
 # ─── Stage 1: builder ──────────────────────────────────────────────
-FROM node:20.18-alpine AS builder
+FROM node:24.24.0-alpine@sha256:15a7b52d570fc0d3f2a7700d7d7cbaefb5817d388bc0c93a895678c402e965a8 AS builder
 
 WORKDIR /app
 
@@ -38,22 +39,23 @@ RUN npm run build
 
 
 # ─── Stage 2: runtime ──────────────────────────────────────────────
-# Exact version: nginx.conf uses `server ... resolve` in an upstream
-# block, which open-source nginx has only since 1.27.3. A floating
-# 1.27 tag could be satisfied by an older image cached on the build host.
-FROM nginx:1.27.5-alpine AS runtime
+# nginx-unprivileged runs as uid 101 and listens on 8080, so the container
+# needs no root and no extra capabilities (X-037). nginx.conf uses
+# `server ... resolve` in an upstream block, which open-source nginx has
+# only since 1.27.3; this image is 1.28.
+FROM nginxinc/nginx-unprivileged:1.28.2-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8 AS runtime
 
-# Drop the default nginx config and ship our own.
-RUN rm /etc/nginx/conf.d/default.conf
-
+# Replaces the image's own default.conf with ours. nginx keeps its pid and
+# temp files under /tmp, which is the only place it writes, so the compose
+# file can run this container with a read-only root filesystem.
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-EXPOSE 80
+EXPOSE 8080
 
 # Healthcheck: the static bundle is served from / — a 200 means
 # nginx is up and has access to the html directory.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD wget --quiet --tries=1 --spider http://127.0.0.1/ || exit 1
+    CMD wget --quiet --tries=1 --spider http://127.0.0.1:8080/ || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

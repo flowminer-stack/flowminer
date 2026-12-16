@@ -9,8 +9,7 @@ import type { Core } from 'cytoscape';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { FLUID_CY_OPTS } from '@/utils/cyFluid';
 import { mining } from '@/api/client';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import { useUIStore } from '@/store';
 import type { SocialNetworkResponse, SocialNetworkNode } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
@@ -289,20 +288,20 @@ export default function SocialNetworkPage() {
   }, [data, isDark]);
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Building social network..." fullPage />;
+    return <PageLoading title="Resource handover network" icon={Users} what="the resource network" />;
   }
 
   if (error) {
-    return <ErrorState message={error} onRetry={retry} />;
+    return <PageError title="Resource handover network" icon={Users} message={error} onRetry={retry} />;
   }
 
   const hasNoResources = !loading && !error && data && data.nodes.length === 0;
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
+    <div className="flex h-canvas-page-lg flex-col">
       <PageHeader
         filterScope="applied"
-        title="Resource Handover Network"
+        title="Resource handover network"
         icon={Users}
         backTo={-1}
         description="Visualizes how work passes between resources. Node size reflects event volume; edge thickness reflects handover frequency."
@@ -350,7 +349,12 @@ export default function SocialNetworkPage() {
         </div>
 
         {/* Side panel */}
-        <div className="card w-72 shrink-0 overflow-y-auto">
+        <div
+          className="card w-72 shrink-0 overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          tabIndex={0}
+          role="region"
+          aria-label="Resource details"
+        >
           <div className="border-b border-line px-4 py-2.5">
             <h2 className="text-[13px] font-semibold text-fg-secondary">
               {selected ? selected.node.label : 'Resources'}

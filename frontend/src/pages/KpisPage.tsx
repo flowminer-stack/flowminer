@@ -536,6 +536,7 @@ function KpiForm({ form, onChange, mode }: KpiFormProps) {
             Metric <span className="text-danger">*</span>
           </label>
           <select
+            aria-label="Metric"
             value={form.metric}
             onChange={(e) => set('metric', e.target.value as KpiMetric)}
             className="select mt-1.5"
@@ -957,6 +958,7 @@ export default function KpisPage() {
           <div className="flex items-center gap-2">
             <label className="text-[12px] font-medium text-fg-muted">Project</label>
             <select
+              aria-label="Project"
               value={activeProjectId}
               onChange={(e) => setActiveProjectId(e.target.value)}
               className="select"
@@ -977,6 +979,7 @@ export default function KpisPage() {
               Event log for compute
             </label>
             <select
+              aria-label="Event log for compute"
               value={selectedLogId}
               onChange={(e) => setSelectedLogId(e.target.value)}
               className="select"

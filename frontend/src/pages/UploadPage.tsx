@@ -7,6 +7,8 @@ import type { Project, EventLogPreview, ColumnMapping } from '@/types';
 import FileUpload from '@/components/common/FileUpload';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import PageHeader from '@/components/common/PageHeader';
+import { PageError } from '@/components/common/PageStates';
+import { describeApiError } from '@/utils/apiError';
 import { useUIStore, useEventLogsStore, useAuthStore, useCanWrite } from '@/store';
 import DataQualityCard from '@/components/DataQuality/DataQualityCard';
 import ColumnMapper from '@/components/ColumnMapper/ColumnMapper';
@@ -26,6 +28,7 @@ export default function UploadPage() {
   const canWrite = useCanWrite();
 
   const [, setProject] = useState<Project | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('upload');
   const [eventLogId, setEventLogId] = useState<string | null>(null);
   const [uploadedLogType, setUploadedLogType] = useState<string>('standard');
@@ -50,10 +53,11 @@ export default function UploadPage() {
 
   useEffect(() => {
     if (!projectId) return;
-    projectsApi.get(projectId).then(setProject).catch(() => {
-      navigate('/projects');
+    projectsApi.get(projectId).then(setProject).catch((e) => {
+      // Say what happened instead of sending the user to the list unexplained.
+      setProjectError(describeApiError(e, 'Could not load this project.').message);
     });
-  }, [projectId, navigate]);
+  }, [projectId]);
 
   const handleUpload = async (file: File) => {
     if (!projectId) return;
@@ -205,7 +209,7 @@ export default function UploadPage() {
       const acts = new Set(rows.map((r) => r[mapperResult.activity])).size;
       addNotification({
         type: 'success',
-        title: 'Event log ready 🎉',
+        title: 'Event log ready',
         message: rows.length
           ? `~${cases} cases · ${acts} activities (from sample) — opening your process map.`
           : 'Opening your process map…',
@@ -250,11 +254,15 @@ export default function UploadPage() {
 
   const currentStepIndex = steps.findIndex((s) => s.id === step);
 
+  if (projectError) {
+    return <PageError title="Upload event log" icon={Upload} backTo="/projects" backLabel="Projects" message={projectError} />;
+  }
+
   if (demoMode) {
     return (
       <div className="mx-auto max-w-2xl">
         <PageHeader
-          title="Upload Event Log"
+          title="Upload event log"
           icon={Upload}
           description="Uploads are disabled in the demo"
           backTo={`/projects/${projectId}`}
@@ -297,7 +305,7 @@ export default function UploadPage() {
     return (
       <div className="mx-auto max-w-2xl">
         <PageHeader
-          title="Upload Event Log"
+          title="Upload event log"
           icon={Upload}
           description="Your role can't upload logs"
           backTo={`/projects/${projectId}`}
@@ -319,7 +327,7 @@ export default function UploadPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        title="Upload Event Log"
+        title="Upload event log"
         icon={Upload}
         description="Upload and configure your event log file"
         backTo={`/projects/${projectId}`}
@@ -377,8 +385,8 @@ export default function UploadPage() {
               Select your event log file
             </h2>
             <p className="mt-1 text-[12px] text-fg-muted">
-              Drop a CSV, XES, Excel, Parquet, or OCEL file — we’ll auto-detect
-              your columns and let you adjust them before mining.
+              Drop a CSV, XES, Excel, Parquet, or OCEL file. FlowMiner detects
+              your columns and lets you adjust them before mining.
             </p>
             <div className="mt-4">
               <FileUpload

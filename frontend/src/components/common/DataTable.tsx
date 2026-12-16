@@ -62,6 +62,7 @@ export default function DataTable<T>({
       header: ({ table }) => (
         <input
           type="checkbox"
+          aria-label="Select all rows on this page"
           className="h-3.5 w-3.5 rounded border-line-strong bg-surface-1 accent-accent focus:ring-accent/30"
           checked={table.getIsAllPageRowsSelected()}
           onChange={table.getToggleAllPageRowsSelectedHandler()}
@@ -70,6 +71,7 @@ export default function DataTable<T>({
       cell: ({ row }) => (
         <input
           type="checkbox"
+          aria-label="Select row"
           className="h-3.5 w-3.5 rounded border-line-strong bg-surface-1 accent-accent focus:ring-accent/30"
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
@@ -251,6 +253,7 @@ export default function DataTable<T>({
               <select
                 value={table.getState().pagination.pageSize}
                 onChange={(e) => table.setPageSize(Number(e.target.value))}
+                aria-label="Rows per page"
                 className="ml-1 rounded border border-line-strong bg-surface-1 px-1.5 py-0.5 text-[10px] text-fg-muted outline-none focus:border-line-strong"
               >
                 {pageSizeOptions.map((size) => (
@@ -265,6 +268,7 @@ export default function DataTable<T>({
               <button
                 onClick={() => table.setPageIndex(0)}
                 disabled={!table.getCanPreviousPage()}
+                aria-label="First page"
                 className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary disabled:opacity-30"
               >
                 <ChevronsLeft size={14} />
@@ -272,6 +276,7 @@ export default function DataTable<T>({
               <button
                 onClick={() => table.previousPage()}
                 disabled={!table.getCanPreviousPage()}
+                aria-label="Previous page"
                 className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary disabled:opacity-30"
               >
                 <ChevronLeft size={14} />
@@ -286,6 +291,7 @@ export default function DataTable<T>({
               <button
                 onClick={() => table.nextPage()}
                 disabled={!table.getCanNextPage()}
+                aria-label="Next page"
                 className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary disabled:opacity-30"
               >
                 <ChevronRight size={14} />
@@ -293,6 +299,7 @@ export default function DataTable<T>({
               <button
                 onClick={() => table.setPageIndex(table.getPageCount() - 1)}
                 disabled={!table.getCanNextPage()}
+                aria-label="Last page"
                 className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary disabled:opacity-30"
               >
                 <ChevronsRight size={14} />

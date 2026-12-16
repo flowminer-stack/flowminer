@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { Eye, EyeOff, Percent, Hash, Flame, Search, X, GitBranch, Zap } from 'lucide-react';
 import clsx from 'clsx';
 import type { ProcessNode } from '@/types';
@@ -36,6 +37,7 @@ export default function MapToolbar({
   setRenderEngine,
 }: MapToolbarProps) {
   const [panelOpen, setPanelOpen] = useState(false);
+  useEscapeKey(() => setPanelOpen(false), panelOpen);
   const [query, setQuery] = useState('');
 
   const sortedNodes = useMemo(
@@ -168,6 +170,7 @@ export default function MapToolbar({
           <div
             className="fixed inset-0 z-20"
             onClick={() => setPanelOpen(false)}
+            aria-hidden="true"
           />
           <div className="absolute left-0 top-full z-30 mt-1 max-h-[60vh] w-[260px] overflow-hidden rounded-lg border border-line bg-surface-0 shadow-xl">
             <div className="flex items-center gap-2 border-b border-line px-3 py-2">
@@ -176,15 +179,17 @@ export default function MapToolbar({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search activities…"
+                aria-label="Search activities"
                 className="flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-ghost"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
+                  aria-label="Clear search"
                   className="text-fg-faint hover:text-fg"
                 >
-                  <X size={10} />
+                  <X size={10} aria-hidden />
                 </button>
               )}
             </div>

@@ -49,13 +49,14 @@ from app.api._mining_deps import _assert_event_log_access, _load_event_log_and_d
 from app.database import get_db
 from app.models import User
 from app.services.ai import llm
+from app.services.ai.prompt_safety import with_data_rule, wrap_log_data
 from app.services.mining_engine import mining_engine
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-_SYSTEM_PROMPT = (
+_SYSTEM_PROMPT = with_data_rule(
     "You are FlowMiner's analyst assistant. Answer process-mining "
     "questions clearly, cite specific numbers from the provided context, "
     "and offer one concrete next step. Be concise. If the user asks about "
@@ -74,7 +75,8 @@ _SYSTEM_PROMPT = (
     "supports inline backticks.\n"
     "  - Do NOT use tables or HTML.\n"
     "Keep answers under ~180 words unless the user explicitly asks "
-    "for a long write-up."
+    "for a long write-up.\n\n"
+    "The context for the event log arrives inside <log_data> tags."
 )
 
 
@@ -344,8 +346,11 @@ async def ai_chat(
     context = await _build_log_context(body.event_log_id, db, current_user)
     is_ocel = await _is_ocel_log(body.event_log_id, db)
 
+    # Log data goes in a delimited block the system prompt marks as
+    # untrusted, apart from the user's question (X-042).
     user_prompt = (
-        f"Context for the event log the user is asking about:\n\n{context}\n\n"
+        "Context for the event log the user is asking about:\n\n"
+        f"{wrap_log_data(context)}\n\n"
         f"User question: {body.question}"
     )
 
@@ -371,7 +376,7 @@ async def ai_chat(
     # For tool use the user prompt stays the same, but we beef up the
     # system prompt so the LLM knows it has tools and what the user
     # will see inline.
-    _TOOL_SYSTEM_PROMPT = (
+    _TOOL_SYSTEM_PROMPT = with_data_rule(
         "You are FlowMiner's analyst assistant. You have tools you can "
         "call to fetch charts and filter proposals that the user sees "
         "rendered inline in the chat. When the user asks about "
@@ -755,13 +760,16 @@ async def ai_narrate(
         visible_edges=visible_edges,
     )
 
-    system = (
+    system = with_data_rule(
         "You write concise process-mining reports in Markdown. Use "
         "## headings for Overview, Bottlenecks, Variants, Insights, "
         "Next steps. Cite specific numbers from the context. 500 "
         "words or fewer."
     )
-    user_prompt = f"Write a report on this process from the data below.\n\n{context}"
+    user_prompt = (
+        "Write a report on this process from the data below.\n\n"
+        f"{wrap_log_data(context)}"
+    )
     with llm.usage_context(
         user=current_user,
         resource_id=str(event_log_id),
@@ -820,7 +828,7 @@ async def ai_suggest_best_practice(
     practices_str = "\n".join(
         f"- {p['name']}: {p['description']}" for p in _BEST_PRACTICES
     )
-    system = (
+    system = with_data_rule(
         "You match best-practice process patterns to discovered process "
         "data. Given a set of candidate practices and the current "
         "process stats, rank the top 3 most applicable practices. "
@@ -829,7 +837,7 @@ async def ai_suggest_best_practice(
     )
     user_prompt = (
         f"Candidate practices:\n{practices_str}\n\n"
-        f"Current process data:\n{context}\n\n"
+        f"Current process data:\n{wrap_log_data(context)}\n\n"
         "Return the top 3 as JSON."
     )
     with llm.usage_context(

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertCircle, FilterX, Link2Off } from 'lucide-react';
 import type { WidgetDataEnvelope } from '@/types/dashboardData';
 import type { WidgetDataState } from './runtime';
@@ -120,4 +120,49 @@ export function DataGate<T>({
     return <WidgetMessage title={emptyTitle}>{emptyText}</WidgetMessage>;
   }
   return <>{children(env.data, env)}</>;
+}
+
+/**
+ * Catches a widget that throws while rendering, so one broken widget shows a
+ * message with a retry in its own frame and the rest of the board stays up
+ * (S-027). The boundary clears when the widget's settings change.
+ */
+export class WidgetBoundary extends Component<
+  { children: ReactNode; resetKey?: string },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Dashboard widget crashed:', error, info);
+  }
+
+  componentDidUpdate(prev: { resetKey?: string }) {
+    if (this.state.failed && prev.resetKey !== this.props.resetKey) this.setState({ failed: false });
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <WidgetMessage
+        icon={<AlertCircle className="h-4 w-4 text-danger" />}
+        title="This widget could not be shown"
+        action={
+          <button
+            type="button"
+            onClick={() => this.setState({ failed: false })}
+            className="mt-1 text-[11px] font-semibold text-accent hover:text-accent-hover"
+          >
+            Try again
+          </button>
+        }
+      >
+        The rest of the dashboard is not affected. Check the widget's settings, or delete it if this keeps happening.
+      </WidgetMessage>
+    );
+  }
 }

@@ -1,8 +1,9 @@
-import { Suspense } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Suspense, useCallback, useEffect, useRef } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import { useUIStore } from '@/store';
+import { DESKTOP_QUERY } from '@/store/uiStore';
 import { X, CheckCircle, AlertTriangle, AlertCircle, Info } from 'lucide-react';
 import clsx from 'clsx';
 import ErrorBoundary from '@/components/common/ErrorBoundary';
@@ -42,11 +43,49 @@ export default function Layout() {
   const notifications = useUIStore((s) => s.notifications);
   const removeNotification = useUIStore((s) => s.removeNotification);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
 
   useKeyboardShortcuts();
 
+  // Below the lg breakpoint the sidebar is a drawer. Close it when the route
+  // changes (however the user got there: sidebar, palette, a link in the
+  // page), and follow the breakpoint when the window is resized or rotated.
+  useEffect(() => {
+    if (!window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
+  }, [location.pathname, setSidebarOpen]);
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setSidebarOpen(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [setSidebarOpen]);
+
+  // Escape closes the drawer on small screens.
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !window.matchMedia(DESKTOP_QUERY).matches) setSidebarOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sidebarOpen, setSidebarOpen]);
+
+  const skipToContent = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    mainRef.current?.focus({ preventScroll: false });
+  }, []);
+
   return (
-    <div className="min-h-screen bg-surface-0">
+    <div className="min-h-app bg-surface-0">
+      <a
+        href="#main"
+        onClick={skipToContent}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[300] focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-white"
+      >
+        Skip to content
+      </a>
       <Sidebar />
 
       <div
@@ -56,7 +95,7 @@ export default function Layout() {
         )}
       >
         <Header />
-        <main className="p-6">
+        <main id="main" ref={mainRef} tabIndex={-1} className="p-4 outline-none sm:p-6">
           <ErrorBoundary>
             {/* Suspense lives here — inside the layout — so first-time
                 lazy page chunks only swap the <main> content for the
@@ -88,7 +127,12 @@ export default function Layout() {
       <ConfirmDialogHost />
 
       {/* Toast notifications */}
-      <div className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2">
+      <div
+        className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"
+        role="region"
+        aria-label="Notifications"
+        aria-live="polite"
+      >
         {notifications.map((notification) => {
           const Icon = notificationIcons[notification.type];
           return (
@@ -117,9 +161,10 @@ export default function Layout() {
               </div>
               <button
                 onClick={() => removeNotification(notification.id)}
+                aria-label="Dismiss notification"
                 className="shrink-0 rounded p-0.5 opacity-40 transition-opacity hover:opacity-80"
               >
-                <X size={12} />
+                <X size={12} aria-hidden />
               </button>
             </div>
           );

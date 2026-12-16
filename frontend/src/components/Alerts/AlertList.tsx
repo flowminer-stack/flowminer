@@ -215,21 +215,21 @@ const AlertList: React.FC<AlertListProps> = ({
                     <button
                       onClick={() => onTest(alert.id)}
                       className="p-1.5 rounded-lg hover:bg-accent/10 text-fg-faint hover:text-accent transition-colors"
-                      title="Test Alert"
+                      title="Test alert"
                     >
                       <Zap className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => onEdit(alert)}
                       className="p-1.5 rounded-lg hover:bg-tint text-fg-faint hover:text-fg-muted transition-colors"
-                      title="Edit Alert"
+                      title="Edit alert"
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => onDelete(alert.id)}
                       className="p-1.5 rounded-lg hover:bg-danger/10 text-fg-faint hover:text-danger transition-colors"
-                      title="Delete Alert"
+                      title="Delete alert"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

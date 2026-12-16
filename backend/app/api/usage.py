@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_active_user, require_admin
 from app.database import get_db
 from app.models import UsageEvent, User
+from app.services.infra.spreadsheet import neutralise_cell
 
 router = APIRouter()
 
@@ -67,7 +68,7 @@ async def export_usage_csv(
     writer = csv.writer(buf)
     writer.writerow(["created_at", "team_id", "user_id", "kind", "quantity", "resource_type", "resource_id"])
     for r in rows:
-        writer.writerow([
+        writer.writerow([neutralise_cell(v) for v in (
             r.created_at.isoformat() if r.created_at else "",
             str(r.team_id) if r.team_id else "",
             str(r.user_id) if r.user_id else "",
@@ -75,7 +76,7 @@ async def export_usage_csv(
             r.quantity,
             r.resource_type or "",
             r.resource_id or "",
-        ])
+        )])
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),

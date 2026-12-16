@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import {
   Database,
@@ -204,6 +204,12 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
   ] as const;
   const [step, setStep] = useState(connector ? 1 : 0);
   const [editingSchedule, setEditingSchedule] = useState(false);
+  // A new step starts at the top of the dialog. Without this a step opens at
+  // the scroll position of the one before it (the Next button sits low).
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    formRef.current?.closest('[data-modal-body]')?.scrollTo({ top: 0 });
+  }, [step]);
 
   const typeLabel = (t: ConnectorType) =>
     connectorTypes.find((x) => x.value === t)?.label ?? t;
@@ -418,7 +424,7 @@ const ConnectorForm: React.FC<ConnectorFormProps> = ({
   const togglePassword = () => setShowPassword(!showPassword);
 
   return (
-    <div className="bg-surface-2 rounded-xl border border-line overflow-hidden">
+    <div ref={formRef} className="bg-surface-2 rounded-xl border border-line overflow-hidden">
       {/* Header */}
       <div className="px-6 py-4 border-b border-line bg-surface-1/50">
         <div className="flex items-center gap-3">

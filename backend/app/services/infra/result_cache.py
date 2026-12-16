@@ -25,12 +25,16 @@ logger = logging.getLogger(__name__)
 # without manual invalidation.
 _DEFAULT_TTL_SECONDS = 60 * 60 * 12  # 12 hours
 
+# How long a log's generation number is kept after its last change.
+_GENERATION_TTL_SECONDS = 60 * 60 * 24 * 90
+
 
 class LocalBoundedCache:
     """In-process fallback cache used when Redis is unavailable."""
 
     def __init__(self, maxsize: int = 500) -> None:
         self._data: dict[str, Any] = {}
+        self._counters: dict[str, int] = {}
         self._maxsize = maxsize
 
     def get(self, key: str) -> Any:
@@ -50,6 +54,12 @@ class LocalBoundedCache:
         victims = [k for k in self._data if k.startswith(prefix)]
         for k in victims:
             self._data.pop(k, None)
+
+    def counter(self, key: str) -> int:
+        return int(self._counters.get(key, 0))
+
+    def bump(self, key: str) -> None:
+        self._counters[key] = self.counter(key) + 1
 
 
 class RedisResultCache:
@@ -81,6 +91,22 @@ class RedisResultCache:
             self._client.set(key, payload, ex=ttl or _DEFAULT_TTL_SECONDS)
         except Exception as e:
             logger.warning("redis.set failed (%s)", e)
+
+    def counter(self, key: str) -> int:
+        try:
+            return int(self._client.get(key) or 0)
+        except Exception as e:
+            logger.warning("redis.get failed (%s), counter reads as 0", e)
+            return 0
+
+    def bump(self, key: str) -> None:
+        try:
+            pipe = self._client.pipeline()
+            pipe.incr(key)
+            pipe.expire(key, _GENERATION_TTL_SECONDS)
+            pipe.execute()
+        except Exception as e:
+            logger.warning("redis.incr failed (%s)", e)
 
     def clear_prefix(self, prefix: str) -> None:
         try:
@@ -128,7 +154,26 @@ def cache_set(event_log_id: str, kind: str, value: Any, params_hash: str = "none
     _cache.set(make_key(event_log_id, kind, params_hash), value, ttl=ttl)
 
 
+def _generation_key(event_log_id: str) -> str:
+    # Outside the "flowminer:cache:<id>:" prefix, so clearing the cache keeps it.
+    return f"flowminer:gen:{event_log_id}"
+
+
+def event_log_generation(event_log_id: str) -> int:
+    """A number that goes up each time the log's cached state is cleared.
+
+    A process that keeps something derived from the log in memory (the parsed
+    OCEL) stores this number with it. A different number later means another
+    process replaced or re-mapped the log, so the copy is stale.
+    """
+    return _cache.counter(_generation_key(event_log_id))
+
+
 def cache_clear_event_log(event_log_id: str) -> None:
     """Remove every cached entry tied to an event log. Used when column
-    mappings change or the underlying file is replaced."""
+    mappings change or the underlying file is replaced.
+
+    Also moves the log's generation number, so in-memory copies in the other
+    API processes notice (see ``event_log_generation``)."""
+    _cache.bump(_generation_key(event_log_id))
     _cache.clear_prefix(f"flowminer:cache:{event_log_id}:")

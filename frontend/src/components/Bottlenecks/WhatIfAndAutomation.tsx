@@ -134,6 +134,7 @@ export function WhatIfSlider({
         <span className="shrink-0 text-[10px] text-fg-faint w-6">0%</span>
         <input
           type="range"
+          aria-label="Speed-up percentage"
           min={0}
           max={100}
           step={5}
@@ -304,7 +305,7 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
           Enter the hands-on minutes one run takes to price the candidates.
         </p>
       )}
-      <div className="mt-3 flex items-center gap-4">
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <label className="flex items-center gap-2 text-[11px] text-fg-muted">
           Hourly cost
           <input

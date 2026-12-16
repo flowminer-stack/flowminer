@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
+import EmailNotSetUpNotice from '@/components/common/EmailNotSetUpNotice';
+import { useEmailConfigured } from '@/hooks/useEmailConfigured';
 import { Link, useParams } from 'react-router-dom';
 import {
   Calendar,
@@ -373,6 +375,7 @@ export default function ScheduledReportsPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Modal state
+  const emailConfigured = useEmailConfigured();
   const [showCreate, setShowCreate] = useState(false);
   const [editTarget, setEditTarget] = useState<ScheduledReport | null>(null);
   const [saving, setSaving] = useState(false);
@@ -538,7 +541,7 @@ export default function ScheduledReportsPage() {
     return (
       <div>
         <PageHeader
-          title="Scheduled Reports"
+          title="Scheduled reports"
           icon={Calendar}
           description="Automatically email process reports to your team"
         />
@@ -555,7 +558,7 @@ export default function ScheduledReportsPage() {
   return (
     <div>
       <PageHeader
-        title="Scheduled Reports"
+        title="Scheduled reports"
         icon={Calendar}
         description="Automatically email process-health reports to your team on a recurring schedule"
         actions={
@@ -566,6 +569,8 @@ export default function ScheduledReportsPage() {
         }
       />
       {projectId && <ProjectSubnav projectId={projectId} active="reports" />}
+
+      {emailConfigured === false && <EmailNotSetUpNotice className="mt-4" />}
 
       {/* Stats row */}
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -651,10 +656,10 @@ export default function ScheduledReportsPage() {
                     <span
                       className={clsx(
                         'badge',
-                        report.is_active ? 'badge-emerald' : 'badge-slate',
+                        !report.is_active ? 'badge-slate' : emailConfigured === false ? 'badge-amber' : 'badge-emerald',
                       )}
                     >
-                      {report.is_active ? 'Active' : 'Paused'}
+                      {!report.is_active ? 'Paused' : emailConfigured === false ? 'Active, not sending' : 'Active'}
                     </span>
                     <span className="badge badge-slate">
                       {FREQUENCY_LABELS[report.frequency as ReportFrequency] ?? report.frequency}
@@ -781,7 +786,7 @@ export default function ScheduledReportsPage() {
       <Modal
         isOpen={showCreate}
         onClose={() => setShowCreate(false)}
-        title="New Scheduled Report"
+        title="New scheduled report"
         size="lg"
       >
         {showCreate && (
@@ -798,7 +803,7 @@ export default function ScheduledReportsPage() {
       <Modal
         isOpen={editTarget !== null}
         onClose={() => setEditTarget(null)}
-        title="Edit Scheduled Report"
+        title="Edit scheduled report"
         size="lg"
       >
         {editTarget && (

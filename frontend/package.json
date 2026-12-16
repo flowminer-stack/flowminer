@@ -3,21 +3,25 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "tsc --noEmit && node scripts/check-chart-html.mjs",
+    "test": "tsc --noEmit && node scripts/check-chart-html.mjs && node scripts/check-nav-coverage.mjs",
     "typecheck": "tsc --noEmit",
     "check:chart-html": "node scripts/check-chart-html.mjs",
-    "check:design-tokens": "node scripts/check-design-tokens.mjs"
+    "check:design-tokens": "node scripts/check-design-tokens.mjs",
+    "check:nav-coverage": "node scripts/check-nav-coverage.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
     "@tanstack/react-table": "^8.10.0",
     "@types/dagre": "^0.7.54",
     "@types/three": "^0.184.1",
-    "axios": "^1.8.2",
+    "axios": "^1.22.0",
     "bpmn-js": "^18.14.0",
     "clsx": "^2.0.0",
     "cytoscape": "^3.27.0",
@@ -34,11 +38,11 @@
     "react-dropzone": "^14.2.0",
     "react-grid-layout": "^2.4.0",
     "react-hook-form": "^7.72.1",
-    "react-router-dom": "^6.20.0",
+    "react-router-dom": "^7.18.7",
     "recharts": "^2.10.0",
     "sigma": "^3.0.3",
     "three": "^0.184.0",
-    "zod": "^4.3.6",
+    "zod": "^4.6.7",
     "zustand": "^4.4.0"
   },
   "devDependencies": {

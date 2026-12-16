@@ -5,16 +5,27 @@
 #     (ghcr.io/flowminer-stack/flowminer-{backend,frontend}). The tag
 #     is ${FLOWMINER_VERSION:-v0.1.1}: a git checkout of a release names
 #     its own images, or pin FLOWMINER_VERSION in .env. The kept
-#     `build:` stanzas only matter for contributors building from
-#     source (see docker-compose.dev.yml); they pass FLOWMINER_VERSION
-#     to the image, so a local build reports it on /health.
+#     `build:` stanzas only matter for building from source (Dokploy,
+#     contributors). Building with this file alone tags the result as
+#     the release image and overwrites the pulled one on that host. To
+#     build without that, add docker-compose.build.yml, which tags
+#     local builds ${FLOWMINER_VERSION:-local} (`make prod` and
+#     `make dev` already do). The build passes FLOWMINER_VERSION to
+#     the image, so a local build reports it on /health.
 #   * Healthchecks on every service so `depends_on` actually waits.
 #   * Restart policies so a crashed service doesn't stay dead.
 #   * Bounded logging (10 MB × 3 files per service).
 #   * A private Docker network. Services talk to each other by name,
 #     and this file publishes no host port at all, which is what a
 #     reverse proxy (Dokploy, Traefik) wants: it reaches `frontend`
-#     on port 80 over the Docker network.
+#     on port 8080 over the Docker network. (Before v0.1.2 that port
+#     was 80. The frontend now runs as a non-root user, which can't
+#     bind a port below 1024 on every container runtime. Point the
+#     proxy's upstream at 8080.)
+#   * Locked-down containers: no Linux capabilities (cap_drop ALL, plus
+#     the few db and redis need to start), a read-only root filesystem
+#     with writable scratch space where a service needs it,
+#     no-new-privileges and a process limit on every service.
 #   * No source bind mounts. For local development with
 #     hot-reload mount the source tree via the override file:
 #
@@ -77,6 +88,18 @@ x-app-env: &app_env
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
   SMTP_FROM: ${SMTP_FROM:-alerts@flowminer.io}
+  # Accounts. See .env.example: who may self-register, sign-in lockout,
+  # how long invitation links last, and OIDC single sign-on.
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-}
+  LOGIN_LOCKOUT_THRESHOLD: ${LOGIN_LOCKOUT_THRESHOLD:-5}
+  LOGIN_LOCKOUT_MAX_SECONDS: ${LOGIN_LOCKOUT_MAX_SECONDS:-900}
+  INVITE_EXPIRE_HOURS: ${INVITE_EXPIRE_HOURS:-168}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+  OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-viewer}
   # Demo mode — flip to 1 (env var, .env file, or Dokploy UI) to
   # turn this stack into a locked-down public demo at boot:
   # seeds a demo user + preloaded logs, unlocks /auth/demo, and
@@ -114,7 +137,31 @@ x-logging: &logging
 # reboots, but NOT if the operator explicitly stopped it.
 x-restart: &restart_policy unless-stopped
 
-# Source build of the backend image, shared by backend, worker and beat.
+# Container hardening (X-037) shared by every service. No capabilities,
+# no privilege gain through setuid binaries, a root filesystem nobody can
+# write to, and a cap on processes and threads so a runaway service
+# can't fork its way through the host. Services that need to write
+# somewhere get a volume or a tmpfs below; db and redis add back the
+# few capabilities their entrypoints use to drop to their own user.
+x-hardening: &hardening
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  pids_limit: 512
+
+# Scratch space for the Python services. /tmp and the home directory
+# (matplotlib, fontconfig and numba keep caches there) are the only
+# places they write besides the data volumes. They live in memory, so
+# they count against the service's mem_limit. The backend keeps /tmp
+# on a volume instead: a 500 MB upload is spooled there on its way to
+# /data/uploads.
+x-python-tmpfs: &python_tmpfs
+  - /tmp:size=1g,mode=1777
+  - /home/flowminer:size=256m,uid=1000,gid=1000,mode=0700
+
+# Source build of the backend image. The workers and beat run it too.
 # VERSION is baked into the image as FLOWMINER_VERSION, which /health
 # and the UI report. Without FLOWMINER_VERSION a source build says "dev".
 x-backend-build: &backend_build
@@ -131,12 +178,67 @@ x-backend-build: &backend_build
     VERSION: ${FLOWMINER_VERSION:-dev}
 
 
+# The Celery worker image, command and limits are shared by the three
+# worker services below. Each one reads its own queues, so a long job in
+# one queue can't hold up the others (S-020).
+#
+# Only `backend` has a `build:` stanza. The workers and beat run the same image
+# and share its name, so `docker compose build` builds it once. (With a
+# `build:` on each, compose started five identical builds at the same time.)
+x-worker: &worker
+  image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
+  restart: *restart_policy
+  logging: *logging
+  <<: *hardening
+  environment: *app_env
+  volumes:
+    - upload_data:/data/uploads
+    # The nightly backup_database task runs in a worker and writes
+    # pg_dump custom-format files here (BACKUP_DIR=/data/backups).
+    - backup_data:/data/backups
+  tmpfs: *python_tmpfs
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    backend:
+      # Wait for the backend to be healthy. This avoids the cold-
+      # start race where worker + backend race to run Alembic
+      # migrations simultaneously.
+      condition: service_healthy
+  # Worker is a long-running process, not an HTTP server, so it
+  # overrides the HTTP healthcheck baked into the backend image with a
+  # process-based one.
+  healthcheck:
+    test: ["CMD-SHELL", "pgrep -f 'celery.*worker' > /dev/null || exit 1"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 30s
+  networks:
+    - flowminer
+
+
 services:
   # ─── PostgreSQL ────────────────────────────────────────────────────
   db:
-    image: postgres:16.6-alpine
+    image: postgres:16.16-alpine@sha256:74da1b01945a2d0fa0970e7fdcb172e5b8efc45f87d0ead19be6f95f0c0e663d
     restart: *restart_policy
     logging: *logging
+    <<: *hardening
+    # The entrypoint starts as root, fixes the data directory's owner and
+    # then switches to the postgres user. These five capabilities are what
+    # that takes; nothing else is added back.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    tmpfs:
+      - /tmp
+      - /run/postgresql
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-flowminer}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — set it in .env}
@@ -153,14 +255,18 @@ services:
     mem_limit: 2g
     networks:
       - flowminer
-    security_opt:
-      - no-new-privileges:true
 
   # ─── Redis ─────────────────────────────────────────────────────────
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: *restart_policy
     logging: *logging
+    <<: *hardening
+    # Same as db: the entrypoint chowns /data, then drops to the redis user.
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
     command:
       - redis-server
       - --requirepass
@@ -180,8 +286,6 @@ services:
     mem_limit: 1g
     networks:
       - flowminer
-    security_opt:
-      - no-new-privileges:true
 
   # ─── FastAPI backend ───────────────────────────────────────────────
   backend:
@@ -189,15 +293,21 @@ services:
     image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
+    <<: *hardening
     environment:
       <<: *app_env
-      # API processes (uvicorn reads WEB_CONCURRENCY). One by default:
-      # object-centric conversions and dashboard co-editing still keep
-      # state in a single process. See .env.example before raising it.
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+      # API processes (uvicorn reads WEB_CONCURRENCY). Two by default: one
+      # long analysis then can't slow every other request (S-011). See
+      # .env.example for what each process costs in memory.
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
     volumes:
       - upload_data:/data/uploads
       - backup_data:/data/backups
+      # Scratch space on disk, not in memory: uploads up to 500 MB are
+      # spooled to /tmp before they are copied to /data/uploads.
+      - backend_tmp:/tmp
+    tmpfs:
+      - /home/flowminer:size=256m,uid=1000,gid=1000,mode=0700
     expose:
       - "8000"
     depends_on:
@@ -212,56 +322,51 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
-    mem_limit: 3g
+    # The kernel kills the container when it goes past this (S-024). The
+    # backend logs a warning at 85 percent of it; docs/ops/memory.md shows
+    # how to tell an OOM kill from a crash. One process peaked at 1.6 GiB in
+    # the load tests, and each process keeps its own cache of loaded logs
+    # (300 to 600 MB), so two processes get 4 GiB. Raise it together with
+    # WEB_CONCURRENCY.
+    mem_limit: 4g
+    pids_limit: 1024
     networks:
       - flowminer
-    security_opt:
-      - no-new-privileges:true
 
-  # ─── Celery worker ─────────────────────────────────────────────────
+  # ─── Celery workers ────────────────────────────────────────────────
+  # Three workers, one queue each, so a slow job in one can't hold the
+  # others (S-020).
+  #
+  #   worker            interactive: upload processing and event log stats.
+  #                     What a person is waiting for.
+  #   worker-scheduled  celery: everything beat starts (reports, alerts,
+  #                     drift, backups, connector syncs).
+  #   worker-heavy      heavy: long analyses such as conformance alignments.
+  #                     One at a time, with the most memory.
   worker:
-    build: *backend_build
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
-    restart: *restart_policy
-    logging: *logging
-    environment: *app_env
-    volumes:
-      - upload_data:/data/uploads
-      # The nightly backup_database task runs in the worker and writes
-      # pg_dump custom-format files here (BACKUP_DIR=/data/backups).
-      - backup_data:/data/backups
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      backend:
-        # Wait for the backend to be healthy — this avoids the cold-
-        # start race where worker + backend race to run Alembic
-        # migrations simultaneously.
-        condition: service_healthy
-    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
-    # Worker is a long-running process, not an HTTP server — override
-    # the HTTP healthcheck baked into the backend image with a
-    # process-based one.
-    healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'celery.*worker' > /dev/null || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
+    <<: *worker
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2 --queues=interactive --hostname=interactive@%h
     mem_limit: 2g
-    networks:
-      - flowminer
-    security_opt:
-      - no-new-privileges:true
+    pids_limit: 512
+
+  worker-scheduled:
+    <<: *worker
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2 --queues=celery --hostname=scheduled@%h
+    mem_limit: 2g
+    pids_limit: 512
+
+  worker-heavy:
+    <<: *worker
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=1 --queues=heavy --hostname=heavy@%h
+    mem_limit: 3g
+    pids_limit: 512
 
   # ─── Celery beat (scheduler) ───────────────────────────────────────
   beat:
-    build: *backend_build
     image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
+    <<: *hardening
     environment:
       <<: *app_env
       # Prepend /app so celery can find the app.workers module
@@ -269,10 +374,12 @@ services:
       PYTHONPATH: /app
     volumes:
       - upload_data:/data/uploads
-      # Keep the beat schedule under /data/uploads so it reuses the
-      # existing chown from the Dockerfile (the ``flowminer`` uid
-      # already owns /data/uploads). Using a separate named volume
-      # would require an extra init step to chown it on first boot.
+    # The root filesystem is read-only, so beat keeps its schedule file
+    # in the home directory's tmpfs. It is empty after a restart, which
+    # is fine: beat then works out the next run of each job from the clock.
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /home/flowminer:size=64m,uid=1000,gid=1000,mode=0700
     depends_on:
       db:
         condition: service_healthy
@@ -280,10 +387,6 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
-    # Ensure the schedule directory exists (idempotent) before
-    # launching beat. /home/flowminer is owned by the flowminer
-    # user so the write always succeeds; pre-existing volumes
-    # with stricter ownership don't break the startup path.
     command:
       - sh
       - -c
@@ -298,10 +401,9 @@ services:
       retries: 3
       start_period: 20s
     mem_limit: 512m
+    pids_limit: 128
     networks:
       - flowminer
-    security_opt:
-      - no-new-privileges:true
 
   # ─── Frontend (nginx serving built SPA) ────────────────────────────
   frontend:
@@ -313,22 +415,27 @@ services:
     image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.1.1}
     restart: *restart_policy
     logging: *logging
+    <<: *hardening
+    # nginx-unprivileged runs as uid 101 and listens on 8080. It writes
+    # only to /tmp (pid file, and request bodies it buffers before passing
+    # an upload to the backend, up to 500 MB), so /tmp is a volume on disk.
+    volumes:
+      - frontend_tmp:/tmp
     expose:
-      - "80"
+      - "8080"
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1/ || exit 1"]
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1:8080/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 5s
     mem_limit: 512m
+    pids_limit: 128
     networks:
       - flowminer
-    security_opt:
-      - no-new-privileges:true
 
 # ── Named volumes ─────────────────────────────────────────────────────
 #
@@ -346,6 +453,13 @@ volumes:
   # Database dumps from the nightly backup task — kept separate from
   # upload_data so restoring one volume never clobbers the other.
   backup_data:
+    driver: local
+  # Disk scratch space for services with a read-only root filesystem
+  # (see the backend and frontend services). Nothing in them is worth
+  # keeping, and `docker compose down -v` removes them.
+  backend_tmp:
+    driver: local
+  frontend_tmp:
     driver: local
 
 

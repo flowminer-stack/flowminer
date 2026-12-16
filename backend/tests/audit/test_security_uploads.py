@@ -142,7 +142,6 @@ async def test_x020_html_report_is_not_escaped():
 # ─── X-021: formula injection in exports ─────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-021: CSV export keeps cells that start with = + - @")
 async def test_x021_csv_export_formula_injection():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -154,7 +153,6 @@ async def test_x021_csv_export_formula_injection():
     assert not any(cell.startswith(("=", "+", "-", "@")) for cell in cells), r.text[:300]
 
 
-@pytest.mark.xfail(strict=True, reason="X-021: Excel export writes attacker text as live formulas")
 async def test_x021_excel_export_formula_injection():
     import openpyxl
 
@@ -222,7 +220,6 @@ async def test_sql_sandbox_cannot_name_another_tenants_staging_file():
 # ─── X-023: expression evaluator resource limits ─────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-023: safe_eval allows huge string and integer results")
 def test_x023_safe_eval_allows_memory_blowup():
     import pandas as pd
 
@@ -249,7 +246,6 @@ def test_safe_eval_blocks_classic_escapes():
 # ─── X-024: a crafted SQLite OCEL never finishes parsing ─────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-024: OCEL parsing has no time limit; a recursive view hangs the worker")
 def test_x024_sqlite_ocel_parse_has_no_time_limit(tmp_path):
     import sqlite3
 
@@ -272,7 +268,6 @@ def test_x024_sqlite_ocel_parse_has_no_time_limit(tmp_path):
 # ─── X-025: raw data despite the project's privacy settings ──────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-025: download and XES export ignore the project privacy settings")
 async def test_x025_viewer_downloads_raw_data_despite_privacy_config():
     world = await get_world()
     log_id = world.ids["event_log_id"]
@@ -290,7 +285,6 @@ async def test_x025_viewer_downloads_raw_data_despite_privacy_config():
 # ─── X-026: upload size limits ───────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-026: OCEL and log-builder uploads skip MAX_UPLOAD_SIZE")
 async def test_x026_ocel_and_staging_uploads_ignore_size_limit(monkeypatch):
     from app.config import settings
 
@@ -310,7 +304,6 @@ async def test_x026_ocel_and_staging_uploads_ignore_size_limit(monkeypatch):
 # ─── X-027: upload-raw keeps the client's filename ───────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-027: upload-raw uses the raw filename; '../' gives a 500 with server paths")
 async def test_x027_upload_raw_filename_traversal_errors():
     world = await get_world()
     async with fresh_client(world) as c:

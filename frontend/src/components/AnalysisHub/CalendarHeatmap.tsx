@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { analytics as analyticsApi } from '@/api/client';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 
@@ -25,7 +26,7 @@ const BROWSER_TZ = (() => {
 export default function CalendarHeatmap({ eventLogId }: Props) {
   // 'source' = the wall-clock time each event was recorded at in the file.
   const [tz, setTz] = useState('source');
-  const { data, loading, error } = useAnalysisData<any>(
+  const { data, loading, error, retry } = useAnalysisData<any>(
     eventLogId,
     `calendar_heatmap::${tz}`,
     (id) => analyticsApi.calendarHeatmap(id, tz),
@@ -49,7 +50,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
         <LoadingSpinner size="md" />
       </div>
     );
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return <p className="py-10 text-center text-[12px] text-fg-muted">No data</p>;
 
   const clockLabel = data.time_zone_label ?? 'UTC';

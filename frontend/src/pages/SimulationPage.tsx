@@ -12,7 +12,7 @@ import clsx from 'clsx';
 import { mining } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { useUIStore } from '@/store';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { PageLoading } from '@/components/common/PageStates';
 import DESPanel from '@/components/Simulation/DESPanel';
 import ModificationCard from '@/components/Simulation/ModificationCard';
 import MonteCarloResults from '@/components/Simulation/MonteCarloResults';
@@ -101,7 +101,7 @@ export default function SimulationPage() {
   }, [eventLogId, numTraces, modifications, addNotification]);
 
   if (eventLogLoading) {
-    return <LoadingSpinner size="lg" text="Loading event log…" fullPage />;
+    return <PageLoading title="Simulation" icon={FlaskConical} what="the event log" />;
   }
 
   if (!eventLog) {
@@ -117,7 +117,7 @@ export default function SimulationPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
+    <div className="flex h-canvas-page-lg flex-col">
       <PageHeader
         title="What-If Simulation"
         icon={FlaskConical}
@@ -177,6 +177,7 @@ export default function SimulationPage() {
               </label>
               <input
                 type="number"
+                aria-label="Cases to replay"
                 min={1}
                 max={MAX_TRACES}
                 value={numTraces}

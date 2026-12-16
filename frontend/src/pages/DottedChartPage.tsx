@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams } from 'react-router-dom';
 import { ScatterChart as ScatterIcon, Calendar, Hash } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
@@ -17,8 +18,7 @@ import {
 } from 'recharts';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { mining } from '@/api/client';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import type { DottedChartResponse, DottedChartEvent } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
 
@@ -186,11 +186,11 @@ export default function DottedChartPage() {
   }, [data, yMode]);
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Building dotted chart..." fullPage />;
+    return <PageLoading title="Dotted chart" icon={ScatterIcon} what="the dotted chart" />;
   }
 
   if (error) {
-    return <ErrorState message={error} onRetry={retry} />;
+    return <PageError title="Dotted chart" icon={ScatterIcon} message={error} onRetry={retry} />;
   }
 
   const timeRange = data?.time_range;
@@ -199,7 +199,7 @@ export default function DottedChartPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Dotted Chart"
+        title="Dotted chart"
         icon={ScatterIcon}
         backTo={-1}
         description="Each dot represents one event. Columns are time; rows are cases, resources, or activities depending on the selected Y-axis mode."
@@ -268,7 +268,10 @@ export default function DottedChartPage() {
       {/* Chart */}
       {data && scatterData.length > 0 ? (
         <div className="card mt-5 p-5">
-          <div className="h-[600px]">
+          <ChartA11y
+            className="h-[600px]"
+            label={`Dotted chart. ${scatterData.length.toLocaleString()} events plotted over time, grouped by ${yModeLabels[yMode].toLowerCase()}.`}
+          >
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 60 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
@@ -310,7 +313,7 @@ export default function DottedChartPage() {
                 </Scatter>
               </ScatterChart>
             </ResponsiveContainer>
-          </div>
+          </ChartA11y>
 
           {/* Legend */}
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-4">

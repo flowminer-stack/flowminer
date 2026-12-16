@@ -161,6 +161,8 @@ export default function ProjectsPage() {
     localStorage.getItem('flowminer-onboarding-minimized') ? false : null,
   );
   const onboardingHandled = useRef(false);
+  // Where to go after the create dialog saves. null means the project page.
+  const afterCreateRef = useRef<'upload' | null>(null);
 
   useEffect(() => {
     fetchProjects();
@@ -176,6 +178,9 @@ export default function ProjectsPage() {
     } else if (searchParams.get('new') === '1') {
       onboardingHandled.current = true;
       searchParams.delete('new');
+      // "New project + upload" goes on to the upload page once the project exists.
+      afterCreateRef.current = searchParams.get('next') === 'upload' ? 'upload' : null;
+      searchParams.delete('next');
       setSearchParams(searchParams, { replace: true });
       setCreateModalOpen(true);
     }
@@ -198,7 +203,9 @@ export default function ProjectsPage() {
         title: 'Project created',
         message: `"${project.name}" is ready.`,
       });
-      navigate(`/projects/${project.id}`);
+      const goUpload = afterCreateRef.current === 'upload';
+      afterCreateRef.current = null;
+      navigate(goUpload ? `/upload/${project.id}` : `/projects/${project.id}`);
     } catch {
       addNotification({ type: 'error', title: 'Failed to create project' });
     } finally {
@@ -678,14 +685,21 @@ export default function ProjectsPage() {
       <Modal
         isOpen={createModalOpen}
         onClose={() => {
+          afterCreateRef.current = null;
           setCreateModalOpen(false);
           setNewProjectName('');
           setNewProjectDescription('');
         }}
-        title="Create New Project"
+        title="Create new project"
         footer={
           <>
-            <button onClick={() => setCreateModalOpen(false)} className="btn-secondary">
+            <button
+              onClick={() => {
+                afterCreateRef.current = null;
+                setCreateModalOpen(false);
+              }}
+              className="btn-secondary"
+            >
               Cancel
             </button>
             <button

@@ -71,6 +71,7 @@ export default function FilterChipBar({
         </span>
         {hasAttributeCols && (
           <select
+            aria-label="Filter by attribute"
             onChange={(e) => {
               if (e.target.value) setPopoverAttr(e.target.value);
               e.target.value = '';
@@ -85,7 +86,7 @@ export default function FilterChipBar({
             ))}
           </select>
         )}
-        <span className="text-[10px] text-fg-ghost">
+        <span className="hidden truncate text-[10px] text-fg-ghost xl:inline">
           Click a node, type an expression, or pick an attribute to scope every view.
         </span>
         {popoverAttr && (
@@ -166,8 +167,9 @@ export default function FilterChipBar({
               onClick={() => removeChip(c.id)}
               className="rounded-full p-0.5 transition-colors hover:bg-accent/20"
               title="Remove filter"
+              aria-label={`Remove filter ${c.label}`}
             >
-              <X size={10} />
+              <X size={10} aria-hidden />
             </button>
           </span>
         );
@@ -175,6 +177,7 @@ export default function FilterChipBar({
       <div className="ml-auto flex items-center gap-1">
         {eventLogId && attributeColumns && attributeColumns.length > 0 && (
           <select
+            aria-label="Filter by attribute"
             onChange={(e) => {
               if (e.target.value) setPopoverAttr(e.target.value);
               e.target.value = '';

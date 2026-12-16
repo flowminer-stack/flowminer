@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { X, Activity, ChevronsLeft, ChevronsRight, ChevronDown, LogOut } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore, useUIStore } from '@/store';
+import { DESKTOP_QUERY } from '@/store/uiStore';
 import ProjectSwitcher from './ProjectSwitcher';
 import ActiveLogNav from './ActiveLogNav';
 import { NAV_SECTIONS, isNavItemActive } from './navConfig';
@@ -72,6 +73,7 @@ export default function Sidebar() {
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
 
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const { ref: navRef, edges } = useScrollEdges<HTMLElement>();
 
@@ -99,6 +101,28 @@ export default function Sidebar() {
         .slice(0, 2)
     : '??';
 
+  // When the drawer opens on a small screen, focus moves into it. When it
+  // closes, focus goes back to the menu button that opened it.
+  useEffect(() => {
+    if (!sidebarOpen || window.matchMedia(DESKTOP_QUERY).matches) return;
+    const opener = document.activeElement as HTMLElement | null;
+    // The drawer leaves visibility:hidden as it starts to slide in, and a
+    // hidden element can't take focus, so the first try can miss. Try again
+    // once the transition has begun.
+    const focusClose = () => closeRef.current?.focus({ preventScroll: true });
+    const raf = requestAnimationFrame(focusClose);
+    const retry = setTimeout(() => {
+      if (document.activeElement !== closeRef.current) focusClose();
+    }, 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(retry);
+      if (opener && document.body.contains(opener) && opener !== document.body) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [sidebarOpen]);
+
   const labelVisibility = sidebarOpen ? 'opacity-100' : 'opacity-0 lg:opacity-0 max-lg:opacity-100';
 
   return (
@@ -108,16 +132,19 @@ export default function Sidebar() {
         <div
           className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
           onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
         />
       )}
 
       {/* Sidebar */}
       <aside
+        aria-label="Sidebar"
         className={clsx(
           'fixed inset-y-0 left-0 z-50 flex flex-col border-r border-line bg-surface-1 transition-all duration-200 ease-out',
           sidebarOpen ? 'w-56' : 'w-[52px]',
           'max-lg:w-56',
-          sidebarOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full lg:translate-x-0',
+          // A closed drawer is off screen, so it also leaves the tab order.
+          sidebarOpen ? 'max-lg:translate-x-0' : 'max-lg:invisible max-lg:-translate-x-full lg:translate-x-0',
         )}
       >
         {/* Logo */}
@@ -139,11 +166,12 @@ export default function Sidebar() {
             </span>
           </NavLink>
           <button
+            ref={closeRef}
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation"
-            className="rounded-md p-1 text-fg-faint hover:bg-tint hover:text-fg-muted lg:hidden transition-colors"
+            className="rounded-md p-2 text-fg-faint hover:bg-tint hover:text-fg-muted lg:hidden transition-colors"
           >
-            <X size={15} />
+            <X size={15} aria-hidden />
           </button>
         </div>
 
@@ -312,7 +340,7 @@ export default function Sidebar() {
               aria-label="Sign out"
               className="rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
             >
-              <LogOut size={14} />
+              <LogOut size={14} aria-hidden />
             </button>
             <button
               type="button"
@@ -321,7 +349,7 @@ export default function Sidebar() {
               aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
               className="hidden rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted lg:flex"
             >
-              {sidebarOpen ? <ChevronsLeft size={14} /> : <ChevronsRight size={14} />}
+              {sidebarOpen ? <ChevronsLeft size={14} aria-hidden /> : <ChevronsRight size={14} aria-hidden />}
             </button>
           </div>
         </div>

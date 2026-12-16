@@ -56,6 +56,8 @@ from typing import AsyncIterator, Iterable
 
 import httpx
 
+from app.services.ai.prompt_safety import wrap_log_data
+
 logger = logging.getLogger(__name__)
 
 
@@ -980,7 +982,7 @@ def _anthropic_call_with_tools(
             tool_results.append({
                 "type": "tool_result",
                 "tool_use_id": tu.id,
-                "content": json.dumps(result, default=str)[:4000],
+                "content": wrap_log_data(json.dumps(result, default=str)[:4000]),
             })
         messages.append({"role": "user", "content": tool_results})
 
@@ -1094,7 +1096,7 @@ def _openai_call_with_tools(
                 {
                     "role": "tool",
                     "tool_call_id": tc.id,
-                    "content": json.dumps(result, default=str)[:4000],
+                    "content": wrap_log_data(json.dumps(result, default=str)[:4000]),
                 }
             )
 
@@ -1323,8 +1325,12 @@ async def stream_with_tools(
                 {
                     "role": "tool",
                     "tool_call_id": tc_id,
-                    "content": result.get("summary")
-                    or json.dumps(result.get("data"), default=str)[:1500],
+                    # Tool output holds log data: same untrusted block as
+                    # the context in the user prompt (X-042).
+                    "content": wrap_log_data(
+                        result.get("summary")
+                        or json.dumps(result.get("data"), default=str)[:1500]
+                    ),
                 }
             )
 

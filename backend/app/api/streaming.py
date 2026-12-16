@@ -16,7 +16,7 @@ Authentication:
   A ``?token=`` query parameter still works for old clients but is
   deprecated, since query strings end up in proxy access logs. The token is
   validated with the SAME logic the rest of the app uses
-  (``get_current_user`` → jose decode + token revocation / API-key lookup).
+  (``get_current_user`` → JWT decode + token revocation / API-key lookup).
   An invalid or missing token closes the socket with code 1008 (policy
   violation) before any subscription is created.
 
@@ -28,6 +28,12 @@ Persistence:
   keep working without a broker. The public KPI shape is identical in both
   paths.
 
+Several API processes:
+  A socket lives in the process that accepted it. Messages that must reach
+  every viewer (KPI updates, dashboard edits, who is viewing) also go over
+  Redis pub/sub through ``app.services.infra.fanout``, so they reach sockets
+  held by the other processes. That is what allows ``WEB_CONCURRENCY`` above 1.
+
 Protocol:
   Client → Server: {"type": "event", "case_id": str, "activity": str, "timestamp": str, "resource"?: str}
   Client → Server: {"type": "subscribe", "event_log_id": str}
@@ -37,6 +43,7 @@ Protocol:
 
 import logging
 import json
+import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
@@ -52,6 +59,7 @@ from app.api.deps import (
     get_current_user,
 )
 from app.database import async_session, get_db
+from app.services.infra.fanout import Fanout, fanout as _default_fanout
 from app.models import User, UserRole
 
 router = APIRouter()
@@ -88,7 +96,9 @@ class LiveMetrics:
         }
     """
 
-    def __init__(self):
+    def __init__(self, fan: Fanout | None = None):
+        self._fanout = fan or _default_fanout
+        self._fanout.register("live", self._deliver_remote)
         # In-process fallback state (used only when Redis is unavailable).
         self._buffers: dict[str, list[dict]] = defaultdict(list)
         self._subscribers: dict[str, list[WebSocket]] = defaultdict(list)
@@ -270,15 +280,24 @@ class LiveMetrics:
             subs.remove(ws)
 
     async def broadcast(self, event_log_id: str, message: dict):
+        """Send to this process's subscribers, then to the other processes'."""
+        await self._deliver_local(event_log_id, message)
+        await self._fanout.publish("live", event_log_id, message)
+
+    async def _deliver_remote(self, event_log_id: str, message: dict, _sender: str | None) -> None:
+        await self._deliver_local(event_log_id, message)
+
+    async def _deliver_local(self, event_log_id: str, message: dict) -> None:
         subs = self._subscribers.get(event_log_id, [])
         dead = []
-        for ws in subs:
+        for ws in list(subs):
             try:
                 await ws.send_json(message)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            subs.remove(ws)
+            if ws in subs:
+                subs.remove(ws)
 
 
 live_metrics = LiveMetrics()
@@ -291,7 +310,7 @@ live_metrics = LiveMetrics()
 # The server reads the token from that header and answers with the
 # ``flowminer.jwt`` subprotocol. ``?token=`` is the deprecated fallback. We
 # validate the token with the SAME ``get_current_user`` used by every REST
-# route, so jose decode, the revocation blocklist and the ``fmk_`` API-key path
+# route, so JWT decode, the revocation blocklist and the ``fmk_`` API-key path
 # all apply identically.
 
 WS_SUBPROTOCOL = "flowminer.jwt"
@@ -377,39 +396,58 @@ async def _ws_can_access_dashboard(user: User, dashboard_id: str) -> bool:
 
 # ─── Dashboard collaboration channel ──────────────────────────────────────
 #
-# Separate in-memory presence + broadcast registry for dashboard editing.
-# When two users have the same dashboard open, every "I just edited widget X"
-# message is re-broadcast to every subscriber on that dashboard.
+# Presence and broadcast for dashboard editing. When two users have the same
+# dashboard open, every "I just edited widget X" message is re-broadcast to
+# every subscriber on that dashboard, in this process and in the others
+# (through ``fanout``). The list of who is viewing is kept in Redis, so it
+# covers every process; without Redis it is this process's sockets.
 
 class DashboardHub:
-    def __init__(self):
+    def __init__(self, fan: Fanout | None = None):
+        self._fanout = fan or _default_fanout
+        self._fanout.register("dash", self._deliver_remote)
         self._subs: dict[str, list[dict]] = defaultdict(list)
 
     async def connect(self, dashboard_id: str, websocket: WebSocket, user_label: str):
-        entry = {"ws": websocket, "user": user_label}
+        entry = {"ws": websocket, "user": user_label, "id": uuid.uuid4().hex}
         self._subs[dashboard_id].append(entry)
+        await self._fanout.presence_add(dashboard_id, entry["id"], user_label)
         await self._broadcast_presence(dashboard_id)
 
     async def disconnect(self, dashboard_id: str, websocket: WebSocket):
+        gone = [s for s in self._subs[dashboard_id] if s["ws"] is websocket]
         self._subs[dashboard_id] = [s for s in self._subs[dashboard_id] if s["ws"] is not websocket]
+        for entry in gone:
+            await self._fanout.presence_remove(dashboard_id, entry["id"])
         await self._broadcast_presence(dashboard_id)
+        if not self._subs[dashboard_id]:
+            self._subs.pop(dashboard_id, None)
+
+    async def _viewers(self, dashboard_id: str) -> list[str]:
+        shared = await self._fanout.presence_list(dashboard_id)
+        if shared is not None:
+            return shared
+        return [s["user"] for s in self._subs.get(dashboard_id, [])]
 
     async def _broadcast_presence(self, dashboard_id: str):
-        subs = list(self._subs.get(dashboard_id, []))
-        payload = {
-            "type": "presence",
-            "viewers": [s["user"] for s in subs],
-            "count": len(subs),
-        }
-        for s in subs:
-            try:
-                await s["ws"].send_json(payload)
-            except Exception:
-                pass
+        viewers = await self._viewers(dashboard_id)
+        payload = {"type": "presence", "viewers": viewers, "count": len(viewers)}
+        await self._deliver_local(dashboard_id, payload)
+        await self._fanout.publish("dash", dashboard_id, payload)
 
     async def broadcast(self, dashboard_id: str, message: dict, sender: WebSocket | None = None):
+        """Send to every other viewer, in this process and in the others.
+        ``sender`` is a socket of this process, so only the local delivery
+        needs to skip it."""
+        await self._deliver_local(dashboard_id, message, skip=sender)
+        await self._fanout.publish("dash", dashboard_id, message)
+
+    async def _deliver_remote(self, dashboard_id: str, message: dict, _sender: str | None) -> None:
+        await self._deliver_local(dashboard_id, message)
+
+    async def _deliver_local(self, dashboard_id: str, message: dict, skip: WebSocket | None = None):
         for s in list(self._subs.get(dashboard_id, [])):
-            if sender is not None and s["ws"] is sender:
+            if skip is not None and s["ws"] is skip:
                 continue
             try:
                 await s["ws"].send_json(message)

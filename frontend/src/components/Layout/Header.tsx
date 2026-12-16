@@ -14,6 +14,7 @@ import {
 import { useAuthStore, useUIStore } from '@/store';
 import { getEventLogName } from '@/store/analysisCache';
 import { PALETTE_SHORTCUT_LABEL } from './paletteShortcut';
+import { routeSegmentLabel } from '@/utils/routeLabels';
 
 interface BreadcrumbItem {
   label: string;
@@ -43,9 +44,7 @@ function useBreadcrumbs(): BreadcrumbItem[] {
       if (i === segments.length - 1) continue;
       crumbs.push({ label, path: currentPath });
     } else {
-      const label = segment
-        .replace(/-/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
+      const label = routeSegmentLabel(segment);
 
       if (i < segments.length - 1) {
         crumbs.push({ label, path: currentPath });
@@ -61,6 +60,7 @@ function useBreadcrumbs(): BreadcrumbItem[] {
 export default function Header() {
   const navigate = useNavigate();
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const user = useAuthStore((s) => s.user);
@@ -155,9 +155,10 @@ export default function Header() {
       <button
         onClick={toggleSidebar}
         aria-label="Toggle navigation"
-        className="rounded-lg p-1.5 text-fg-muted hover:bg-tint hover:text-fg transition-colors lg:hidden"
+        aria-expanded={sidebarOpen}
+        className="rounded-lg p-2 text-fg-muted hover:bg-tint hover:text-fg transition-colors lg:hidden"
       >
-        <Menu size={17} />
+        <Menu size={17} aria-hidden />
       </button>
 
       {/* Breadcrumbs */}
@@ -197,13 +198,14 @@ export default function Header() {
         style={{ boxShadow: 'var(--shadow-xs)' }}
       >
         <Search size={13} className="shrink-0" aria-hidden />
-        <span className="hidden flex-1 truncate text-left sm:inline">Search…</span>
+        <span className="hidden flex-1 truncate text-left sm:inline">Search</span>
+        {/* Drawn from an attribute so it isn't part of the button's text. The
+            shortcut is announced through aria-keyshortcuts. */}
         <kbd
-          className="hidden rounded border border-line bg-surface-2 px-1 py-px text-[10px] font-medium text-fg-faint sm:inline-block"
+          data-key={PALETTE_SHORTCUT_LABEL}
+          className="hidden rounded border border-line bg-surface-2 px-1 py-px text-[11px] font-medium text-fg-muted before:content-[attr(data-key)] sm:inline-block"
           aria-hidden
-        >
-          {PALETTE_SHORTCUT_LABEL}
-        </kbd>
+        />
       </button>
 
       {/* Ask AI toggle. The single global entry point for the AI chat (the
@@ -240,9 +242,14 @@ export default function Header() {
           title={user?.full_name}
           aria-label={`User menu for ${user?.full_name ?? 'user'}`}
         >
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-[11px] font-bold text-accent" aria-hidden>
-            {initials}
-          </div>
+          {/* The initials are drawn from an attribute, not text, so the button's
+              name ("User menu for ...") is the only text a screen reader or a
+              voice control user has to match. */}
+          <div
+            data-initials={initials}
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-[11px] font-bold text-accent before:content-[attr(data-initials)]"
+            aria-hidden
+          />
         </button>
 
         {userMenuOpen && (

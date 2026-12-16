@@ -12,8 +12,7 @@ import clsx from 'clsx';
 import PageHeader from '@/components/common/PageHeader';
 import { useActiveProcessFilter } from '@/store/filterStore';
 import FeatureGuide from '@/components/common/FeatureGuide';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import {
   LineChart,
   Line,
@@ -417,12 +416,14 @@ export default function DriftPage() {
   }
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Detecting concept drift..." fullPage />;
+    return <PageLoading title="Concept drift" icon={TrendingUp} what="concept drift" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Concept drift"
+        icon={TrendingUp}
         message={error}
         onRetry={() => {
           refetch();
@@ -439,7 +440,7 @@ export default function DriftPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Concept Drift"
+        title="Concept drift"
         icon={TrendingUp}
         backTo={-1}
         description="Detect when the process behaviour shifts over time using Jensen-Shannon divergence on transition-frequency distributions."
@@ -502,6 +503,7 @@ export default function DriftPage() {
           </label>
           <input
             type="range"
+            aria-label="Sensitivity (JSD threshold)"
             min={0.01}
             max={0.5}
             step={0.01}

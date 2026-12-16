@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import axios from 'axios';
-import { User, Mail, Save } from 'lucide-react';
-import api from '@/api/client';
-import type { User as UserType } from '@/types';
+import { User, Mail, Save, Key } from 'lucide-react';
+import { auth as authApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
+import { apiErrorMessage } from '@/utils/apiError';
 
 export default function ProfileTab() {
   const user = useAuthStore((s) => s.user);
@@ -12,7 +11,10 @@ export default function ProfileTab() {
 
   const [fullName, setFullName] = useState(user?.full_name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const emailChanged = email.trim().toLowerCase() !== (user?.email ?? '').toLowerCase();
 
   const initials = user?.full_name
     ? user.full_name
@@ -41,11 +43,23 @@ export default function ProfileTab() {
       return;
     }
 
+    if (emailChanged && !currentPassword) {
+      addNotification({
+        type: 'error',
+        title: 'Enter your current password',
+        message: 'Changing your email needs your current password.',
+      });
+      return;
+    }
+
     setSaving(true);
     try {
-      const body: { full_name?: string; email?: string } = {};
+      const body: { full_name?: string; email?: string; current_password?: string } = {};
       if (fullName !== user?.full_name) body.full_name = fullName;
-      if (email !== user?.email) body.email = email;
+      if (emailChanged) {
+        body.email = email.trim();
+        body.current_password = currentPassword;
+      }
 
       if (Object.keys(body).length === 0) {
         addNotification({
@@ -56,23 +70,22 @@ export default function ProfileTab() {
         return;
       }
 
-      const response = await api.patch<UserType>('/users/me', body);
-      setUser(response.data);
+      const updated = await authApi.updateMe(body);
+      setUser(updated);
+      setEmail(updated.email);
+      setCurrentPassword('');
       addNotification({
         type: 'success',
         title: 'Profile updated',
-        message: 'Your profile has been saved.',
+        message: emailChanged
+          ? `We sent a confirmation link to ${updated.email}.`
+          : 'Your profile has been saved.',
       });
     } catch (error) {
-      let message = 'Failed to update profile.';
-      if (axios.isAxiosError(error)) {
-        const detail = error.response?.data?.detail;
-        if (typeof detail === 'string') message = detail;
-      }
       addNotification({
         type: 'error',
         title: 'Update failed',
-        message,
+        message: apiErrorMessage(error, 'Failed to update profile.'),
       });
     } finally {
       setSaving(false);
@@ -102,7 +115,7 @@ export default function ProfileTab() {
 
         <div className="mt-8 space-y-5">
           <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
+            <label htmlFor="profile-full-name" className="block text-[12px] font-medium text-fg-muted">
               Full name
             </label>
             <div className="relative mt-1.5">
@@ -111,6 +124,7 @@ export default function ProfileTab() {
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
               />
               <input
+                id="profile-full-name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
@@ -120,7 +134,7 @@ export default function ProfileTab() {
           </div>
 
           <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
+            <label htmlFor="profile-email" className="block text-[12px] font-medium text-fg-muted">
               Email address
             </label>
             <div className="relative mt-1.5">
@@ -129,6 +143,7 @@ export default function ProfileTab() {
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
               />
               <input
+                id="profile-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -136,6 +151,31 @@ export default function ProfileTab() {
               />
             </div>
           </div>
+
+          {emailChanged && (
+            <div>
+              <label htmlFor="profile-current-password" className="block text-[12px] font-medium text-fg-muted">
+                Current password
+              </label>
+              <div className="relative mt-1.5">
+                <Key
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
+                />
+                <input
+                  id="profile-current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                  className="input pl-9"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-fg-faint">
+                Needed to change your email. We send a confirmation link to the new address.
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-end pt-2">
             <button
@@ -151,7 +191,7 @@ export default function ProfileTab() {
               ) : (
                 <>
                   <Save size={16} />
-                  Save Changes
+                  Save changes
                 </>
               )}
             </button>

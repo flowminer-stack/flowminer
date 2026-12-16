@@ -16,7 +16,6 @@ import os
 import uuid as uuid_mod
 from uuid import UUID
 
-import aiofiles
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +80,7 @@ def _ocel_cache_set(ocel_id: str, kind: str, value: dict, params: dict | None = 
 # be shared process-wide as a single singleton. Imported here (never
 # re-instantiated) and used by the endpoints below.
 # ---------------------------------------------------------------------------
+from app.services.infra.upload_files import is_disk_full, remove_partial_upload
 from app.services.ocel_store import (
     _OCEL_EXTENSIONS,
     _BoundedOcelStore,  # noqa: F401  (kept importable for backward references)
@@ -161,12 +161,21 @@ async def upload_ocel(
     unique_filename = f"{uuid_mod.uuid4().hex}_{safe_filename}"
     file_path = os.path.join(ocel_dir, unique_filename)
 
-    async with aiofiles.open(file_path, "wb") as out_file:
-        while True:
-            chunk = await file.read(1024 * 1024)  # 1 MB chunks
-            if not chunk:
-                break
-            await out_file.write(chunk)
+    # Same MAX_UPLOAD_SIZE cap as /event-logs/upload (X-026).
+    from app.services.infra.uploads import save_upload
+
+    try:
+        await save_upload(file, file_path)
+    except BaseException as exc:
+        # A write that stops half way leaves a file nothing points to (S-022).
+        remove_partial_upload(file_path)
+        if is_disk_full(exc):
+            raise HTTPException(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                detail="The server is out of disk space, so the file was not saved. "
+                       "Ask an administrator to free space on the upload volume.",
+            )
+        raise
 
     # Parse in a worker thread: a large OCEL takes seconds (A-416).
     try:
@@ -394,9 +403,11 @@ async def _save_generated_ocel(db: AsyncSession, *, project_id, name: str, ocel_
     await db.refresh(event_log)
 
     ocel_id = str(event_log.id)
-    _ocel_store[ocel_id] = ocel_obj
+    # Clear first: it moves the log's generation number, which makes the other
+    # API processes drop the parse they hold. The store entry set after it
+    # carries the new number.
     cache_clear_event_log(ocel_id)
-    _cc_cache.pop(ocel_id, None)
+    _ocel_store[ocel_id] = ocel_obj
     if old_path and old_path != file_path and old_path.endswith(_GENERATED_SUFFIX):
         try:
             os.remove(old_path)
@@ -1537,11 +1548,6 @@ def _compute_temporal_summary(ocel) -> dict:
 # ---------------------------------------------------------------------------
 
 
-# Process-local hint cache (cleared on restart). The authoritative cache is
-# the Redis layer below — this dict just shaves a few ms off in-process hits.
-_cc_cache: dict[str, dict] = {}
-
-
 def _build_ocel_graph(ocel):
     """Build the undirected bipartite event-object graph from ``ocel.relations``.
 
@@ -1635,7 +1641,7 @@ def get_connected_components(
     # Sync handler (dispatched to FastAPI threadpool) — use sync auth helper.
     _assert_ocel_access_sync(ocel_id, current_user)
 
-    cached = _cc_cache.get(ocel_id) or _ocel_cache_get(ocel_id, "connected_components")
+    cached = _ocel_cache_get(ocel_id, "connected_components")
     if cached is not None:
         return ConnectedComponentsResponse(
             total_components=cached["total_components"],
@@ -1655,7 +1661,6 @@ def get_connected_components(
             detail=f"Connected components computation failed: {e}",
         )
 
-    _cc_cache[ocel_id] = result
     _ocel_cache_set(ocel_id, "connected_components", result)
     return ConnectedComponentsResponse(
         total_components=result["total_components"],

@@ -97,21 +97,28 @@ def _staging_dir() -> str:
 
 
 def _validate_staging_path(raw_path: str) -> str:
-    """Ensure ``raw_path`` exists and resolves inside the staging dir.
+    """Resolve a staging reference to a file inside the staging dir.
 
+    ``/upload-raw`` hands out the file's name inside the staging dir; a full
+    path inside it is accepted too, for clients that kept an older answer.
     Uses ``os.path.commonpath`` on realpaths (not a text ``startswith``) so
     ``/data/uploads2`` is not accepted as "inside" ``/data/uploads`` and
-    symlinks are resolved. Raises HTTPException on any violation.
+    symlinks are resolved. Containment is checked before existence, so the
+    answer says nothing about files elsewhere. Raises HTTPException on any
+    violation.
     """
-    if not os.path.exists(raw_path):
-        raise HTTPException(status_code=404, detail="Staging file not found (please re-upload)")
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+        raise HTTPException(status_code=400, detail="Invalid staging path")
     staging = os.path.realpath(_staging_dir())
-    resolved = os.path.realpath(raw_path)
+    candidate = raw_path if os.path.isabs(raw_path) else os.path.join(staging, raw_path)
+    resolved = os.path.realpath(candidate)
     try:
-        if os.path.commonpath([resolved, staging]) != staging:
+        if os.path.commonpath([resolved, staging]) != staging or resolved == staging:
             raise ValueError("outside staging dir")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid staging path")
+    if not os.path.isfile(resolved):
+        raise HTTPException(status_code=404, detail="Staging file not found (please re-upload)")
     return resolved
 
 
@@ -120,7 +127,15 @@ async def upload_raw(
     file: UploadFile = File(...),
     _current_user: User = Depends(get_current_active_user),
 ):
-    """Upload a raw table for the builder. Returns a staging path and preview."""
+    """Upload a raw table for the builder. Returns a staging reference and preview.
+
+    The stored name is a uuid plus a sanitised copy of the client's name, and
+    ``staging_path`` is that name, not a server path. The upload stops at
+    ``MAX_UPLOAD_SIZE`` and compressed formats are checked for how far they
+    expand before anything parses them.
+    """
+    from app.services.infra.uploads import check_decompressed_size, safe_filename, save_upload
+
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename required")
     ext = os.path.splitext(file.filename)[1].lower()
@@ -130,25 +145,26 @@ async def upload_raw(
             detail="Builder supports .csv, .parquet, .xlsx, .xls",
         )
 
-    unique = f"{uuid_mod.uuid4().hex}_{file.filename}"
+    stored_name = safe_filename(file.filename, default=f"upload{ext}")
+    if not stored_name.lower().endswith(ext):
+        stored_name += ext
+    unique = f"{uuid_mod.uuid4().hex}_{stored_name}"
+    # The UI shows the name the user picked; it never reaches the file system.
+    display_name = os.path.basename(file.filename.replace("\\", "/")).replace("\x00", "")
     path = os.path.join(_staging_dir(), unique)
-    async with aiofiles.open(path, "wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            await out.write(chunk)
+    await save_upload(file, path)
 
     try:
-        preview = preview_table(path)
+        check_decompressed_size(path)
+        preview = await asyncio.to_thread(preview_table, path)
     except Exception as e:
         if os.path.exists(path):
             os.remove(path)
         raise HTTPException(status_code=400, detail=f"Failed to preview file: {e}")
 
     return {
-        "staging_path": path,
-        "file_name": file.filename,
+        "staging_path": unique,
+        "file_name": display_name,
         **preview,
     }
 
@@ -175,12 +191,11 @@ async def build(
     # Verify the caller can write to the target project before doing disk I/O
     await assert_project_access(body.project_id, db, current_user)
 
-    # Validate the primary staging path is inside the staging directory.
-    _validate_staging_path(body.staging_path)
-
-    # Validate every additional source path the same way before any I/O.
-    for src in body.additional_sources:
-        _validate_staging_path(src)
+    # Resolve the primary staging reference to a file inside the staging
+    # directory, and every additional source the same way, before any I/O.
+    # The rest of the build works on the resolved paths only.
+    body.staging_path = _validate_staging_path(body.staging_path)
+    body.additional_sources = [_validate_staging_path(src) for src in body.additional_sources]
 
     # Validate every join's right_source that is given as an explicit path.
     # A numeric right_source references an already-validated additional source

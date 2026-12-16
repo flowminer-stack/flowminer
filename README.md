@@ -59,7 +59,7 @@ no six-figure contract and no open-core paywall. See the full comparison
 - Annotations, case tags, dashboards, scheduled PDF reports
 - Audit log of every mutation
 - JWT auth with token revocation
-- Optional SAML / SSO
+- Optional SSO (OpenID Connect)
 
 **Operational**
 - Postgres + Redis + Celery worker + beat scheduler
@@ -104,9 +104,13 @@ open http://localhost:3000
 
 **First run:**
 
-1. Register a user at `http://localhost:3000/register`. The first
-   registration on a fresh deployment is automatically promoted to
-   admin — no manual SQL needed.
+1. Open `http://localhost:3000`. A new install asks you to create the
+   first account, which becomes the admin. After that, registration is
+   closed: invite people from Settings > Security > Users, or open
+   registration there. `ALLOW_REGISTRATION` in `.env` decides instead
+   when set (see `.env.example`). On a server the internet can reach,
+   set it to `false` and use the bootstrap admin settings, or register
+   right after the first start.
 2. Log in, create a project, upload `docs/examples/running-example.csv`.
 3. Map columns (Case ID / Activity / Timestamp) — FlowMiner will
    auto-detect for standard formats.
@@ -116,7 +120,7 @@ open http://localhost:3000
 > `make init-env proxy=1` (it writes `COMPOSE_FILE=docker-compose.yml`)
 > and start with `docker compose up -d --wait`. The bare
 > `docker-compose.yml` keeps the SPA off any host port and lets your
-> proxy route traffic to the `frontend` container (port 80) over the
+> proxy route traffic to the `frontend` container (port 8080) over the
 > Docker network.
 
 **Want the AI features?** After logging in as an admin, go to
@@ -175,6 +179,26 @@ docker compose up -d
 
 They keep the UI on its host port only when `.env` has a `COMPOSE_FILE`
 line. `make init-env` writes one; older `.env` files don't have it.
+
+**Changes in v0.1.2 that need an action or a look.**
+
+- **Reverse proxy.** The frontend container runs as a non-root user and
+  now listens on port 8080 (it was 80). Point your proxy's upstream for
+  `frontend` at 8080. In Dokploy, change the container port of the
+  domain. `docker-compose.localhost.yml` and the demo override already
+  map the host port to 8080.
+- **Workers.** `docker compose up -d` starts three Celery workers
+  (`worker`, `worker-scheduled`, `worker-heavy`), one per queue, so a long
+  job can't hold up uploads. A custom compose file that still starts one
+  worker without `--queues` leaves uploads waiting. Copy the three worker
+  services from `docker-compose.yml`.
+- **API processes and memory.** The backend now runs two processes
+  (`WEB_CONCURRENCY=2`) and its memory limit is 4 GiB. Every service has a
+  memory limit, a read-only root filesystem and no extra capabilities.
+  `docs/ops/memory.md` shows how to tell an out-of-memory kill from a crash.
+- **Building from source.** `docker-compose.build.yml` tags your build
+  `:local` instead of the release tag. `make prod`, `make dev` and
+  `make upgrade build=1` add it for you.
 
 **Installs set up before `.env` had a `COMPOSE_FILE` line** (v0.1.1 and
 earlier). There, `docker compose up -d` recreates the frontend without

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Sparkles,
@@ -13,13 +13,16 @@ import {
   Check,
 } from 'lucide-react';
 import clsx from 'clsx';
-import { ai as aiApi } from '@/api/client';
+import { ai as aiApi, eventLogs as eventLogsApi } from '@/api/client';
+import { getEventLogName } from '@/store/analysisCache';
 import type {
   ChatToolStartEvent,
   ChatToolResultEvent,
 } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
 import { useUIStore } from '@/store';
+import { useEscapeKey } from '@/hooks/useEscapeKey';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { Markdown } from '@/components/common/Markdown';
 import type { LlmUnavailable } from '@/types';
 import AiUnavailableNotice from './AiUnavailableNotice';
@@ -93,6 +96,22 @@ export default function FloatingAIChat() {
   const setOpen = useUIStore((s) => s.setAiChatOpen);
   const prefill = useUIStore((s) => s.aiChatPrefill);
   const clearPrefill = useUIStore((s) => s.setAiChatPrefill);
+  // The log's name for the header chip. The cache has it on most pages; a page
+  // that never loaded the log makes one request (U-059).
+  const [fetchedName, setFetchedName] = useState<{ id: string; name: string } | null>(null);
+  const cachedName = eventLogId ? getEventLogName(eventLogId) : null;
+  useEffect(() => {
+    if (!open || !eventLogId || cachedName) return;
+    let ignore = false;
+    eventLogsApi
+      .get(eventLogId)
+      .then((l) => !ignore && setFetchedName({ id: eventLogId, name: l.name }))
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, [open, eventLogId, cachedName]);
+  const logName = cachedName ?? (fetchedName?.id === eventLogId ? fetchedName.name : null);
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
@@ -101,6 +120,13 @@ export default function FloatingAIChat() {
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // The panel is a modal dialog: Escape closes it, Tab stays inside it and
+  // focus returns to the Ask AI button afterwards.
+  const closePanel = useCallback(() => setOpen(false), [setOpen]);
+  useEscapeKey(closePanel, open);
+  useDialogFocus(panelRef, open);
 
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
@@ -174,7 +200,13 @@ export default function FloatingAIChat() {
           onClick={() => setOpen(false)}
           aria-hidden="true"
         />
-        <div className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl">
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ask AI"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+        >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <div className="flex items-center gap-2">
               <Sparkles size={14} className="text-accent" />
@@ -184,9 +216,9 @@ export default function FloatingAIChat() {
               type="button"
               onClick={() => setOpen(false)}
               className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-              aria-label="Close"
+              aria-label="Close Ask AI"
             >
-              <X size={14} />
+              <X size={14} aria-hidden />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto px-4 py-4">
@@ -355,23 +387,29 @@ export default function FloatingAIChat() {
         onClick={() => setOpen(false)}
         aria-hidden="true"
       />
-      <div className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl">
+      <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ask AI"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+        >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <div className="flex items-center gap-2">
                 <Sparkles size={14} className="text-accent" />
                 <span className="text-[12px] font-semibold text-fg">Ask AI</span>
-                <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint">
-                  {eventLogId.slice(0, 8)}…
+                <span className="max-w-[14rem] truncate rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint" title={logName ?? undefined}>
+                  {logName ?? 'this log'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-                aria-label="Close"
+                aria-label="Close Ask AI"
               >
-                <X size={14} />
+                <X size={14} aria-hidden />
               </button>
             </div>
 
@@ -539,7 +577,9 @@ export default function FloatingAIChat() {
                     }
                   }}
                   placeholder="Ask anything about this log…"
+                  aria-label="Question about this log"
                   disabled={loading}
+                  data-autofocus
                   autoFocus
                   className="flex-1 rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg outline-none placeholder:text-fg-ghost focus:border-accent disabled:opacity-50"
                 />

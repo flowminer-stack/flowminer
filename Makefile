@@ -11,7 +11,7 @@ init-env:
 # / vite / celery with `&` was removed — those processes were reaped
 # the moment make exited, so the target had been quietly broken.
 dev:
-	docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+	docker compose -f docker-compose.yml -f docker-compose.build.yml -f docker-compose.dev.yml up --build
 
 # Localhost — direct self-host without a reverse proxy. Publishes
 # the SPA on host port 3000 (or $$FLOWMINER_FRONTEND_PORT). Don't
@@ -38,8 +38,10 @@ upgrade:
 # Build from this checkout and start without a host port, for hosts
 # where a reverse proxy serves the UI. (docker-compose.yml has no
 # "production" profile; the base file alone is the proxied setup.)
+# docker-compose.build.yml tags the images :local (or $$FLOWMINER_VERSION),
+# so the build doesn't overwrite a release image pulled on this host.
 prod:
-	docker compose -f docker-compose.yml up --build -d
+	docker compose -f docker-compose.yml -f docker-compose.build.yml up --build -d
 
 # Local (non-Docker) setup. Installs the same pinned, hash-checked
 # packages as the backend image (requirements.lock targets Linux and
@@ -75,9 +77,12 @@ restore-test:
 
 # Preflight / health check — validate config, secrets, DB, Redis, storage,
 # and migration state. Runs inside the backend container so it sees the
-# real runtime env. Exits non-zero if anything is broken.
+# real runtime env. Then lists containers that restarted or were killed
+# for memory (scripts/container-health.sh). Exits non-zero if anything
+# is broken.
 doctor:
 	docker compose run --rm backend python -m app.cli doctor
+	./scripts/container-health.sh
 
 # Clean
 clean:
@@ -117,10 +122,10 @@ test-frontend:
 #   make lock-check                    fail if the lock is stale, or if arm64
 #                                      would resolve differently from amd64
 #
-# The lock targets Python 3.11.10 on manylinux, the same as the base image in
+# The lock targets Python 3.11.18 on manylinux, the same as the base image in
 # backend/Dockerfile. Bump LOCK_PYTHON together with that image. maturin (the
 # build tool for backend/rust_accel) is fed in on stdin so it is locked too.
-LOCK_PYTHON ?= 3.11.10
+LOCK_PYTHON ?= 3.11.18
 LOCK_FLAGS = --python-version $(LOCK_PYTHON) --generate-hashes --quiet \
 	--custom-compile-command "make lock-backend"
 

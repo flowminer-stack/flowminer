@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   Shield,
@@ -23,7 +23,12 @@ export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
   const demoMode = useAuthStore((s) => s.demoMode);
 
-  const [activeTab, setActiveTab] = useState<Tab>('profile');
+  const [searchParams] = useSearchParams();
+  // A link such as /settings?tab=health opens that tab (admin tabs only for admins).
+  const requested = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<Tab>(
+    requested === 'health' && user?.role === 'admin' ? 'health' : 'profile',
+  );
 
   const canEditLLM = user?.role === 'admin';
 
@@ -87,13 +92,13 @@ export default function SettingsPage() {
       />
 
       {/* Tabs */}
-      <div className="mt-6 flex gap-1 border-b border-line">
+      <div className="mt-6 flex gap-1 overflow-x-auto border-b border-line">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={clsx(
-              'flex items-center gap-2 border-b-2 px-4 py-2.5 text-[12px] font-medium transition-colors',
+              'flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-[12px] font-medium transition-colors',
               activeTab === tab.id
                 ? 'border-accent text-accent'
                 : 'border-transparent text-fg-muted hover:border-line-strong hover:text-fg-secondary',

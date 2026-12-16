@@ -9,6 +9,9 @@ image:
   tag: v0.1.1
   pullPolicy: IfNotPresent
 
+# The frontend image runs nginx as a non-root user and listens on port 8080
+# (it listened on 80 before v0.1.2). A Service in front of it maps port 80 to
+# targetPort 8080.
 frontendImage:
   repository: ghcr.io/flowminer-stack/flowminer-frontend
   tag: v0.1.1
@@ -16,23 +19,66 @@ frontendImage:
 
 # How many copies of each workload to run.
 #
-# More than one backend replica (or webConcurrency above 1) has two known
-# gaps, because some state still lives in one process: an OCEL converted
-# or uploaded on the OCPM page without a project answers "OCEL not found"
-# when a follow-up request reaches another replica, and dashboard
-# co-editing messages only reach viewers on the same replica. Analysis
-# results, rate limits and logouts are shared through Redis.
+# Several backend replicas, or webConcurrency above 1, are safe: dashboard
+# co-editing and live KPI messages travel between processes over Redis, the
+# parsed OCEL is dropped when another process replaces a log, and analysis
+# results, rate limits and logouts are shared through Redis too. One small
+# lag remains: an admin's change in Settings (LLM provider, for example) can
+# take up to 30 seconds to reach a process that cached the old value.
 replicas:
   backend: 2
-  worker: 2
   beat: 1
   frontend: 1
 
+# One Celery worker Deployment per queue (S-020), so a long job in one queue
+# can't hold up the others. `queues` is what the worker reads, `concurrency`
+# how many jobs it runs at once, `resources` the key under `resources` below.
+#   interactive  upload processing and event log stats (<release>-worker)
+#   scheduled    the default queue: everything beat starts
+#   heavy        long analyses such as the conformance alignment job
+workers:
+  interactive:
+    queues: interactive
+    concurrency: 2
+    replicas: 2
+    resources: worker
+  scheduled:
+    queues: celery
+    concurrency: 2
+    replicas: 1
+    resources: worker
+  heavy:
+    queues: heavy
+    concurrency: 1
+    replicas: 1
+    resources: workerHeavy
+
+# The pods run as uid 1000 with a read-only root filesystem and no Linux
+# capabilities (X-037). /tmp and the home directory are emptyDir volumes.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# Memory limits are hard: the kernel kills a container that goes past its
+# limit (S-024), and every request in flight fails. Keep them well above the
+# peak you see. See docs/ops/memory.md for how to find an OOM kill.
 resources:
   backend:
     requests: { cpu: 500m, memory: 1Gi }
     limits:   { cpu: 2000m, memory: 4Gi }
   worker:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits:   { cpu: 2000m, memory: 3Gi }
+  workerHeavy:
     requests: { cpu: 500m, memory: 1Gi }
     limits:   { cpu: 2000m, memory: 4Gi }
   beat:
@@ -90,9 +136,10 @@ connectors:
 
 environment: production
 
-# uvicorn processes per backend pod (WEB_CONCURRENCY). See the note on
-# replicas above before raising it.
-webConcurrency: 1
+# uvicorn processes per backend pod (WEB_CONCURRENCY). Each process keeps its
+# own cache of loaded event logs (300 to 600 MB), so raise
+# resources.backend.limits.memory with it.
+webConcurrency: 2
 
 # Addresses whose X-Forwarded-For the backend believes (uvicorn's
 # FORWARDED_ALLOW_IPS). Must cover the ingress controller's pods, so login

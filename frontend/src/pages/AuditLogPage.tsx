@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import api from '@/api/client';
 import { useAuthStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { csvCell } from '@/utils/csv';
 
 interface AuditEntry {
   id: string;
@@ -95,7 +96,7 @@ export default function AuditLogPage() {
     const rows = filtered.map((e) => [
       e.created_at, e.user_email, e.ip_address, e.method, e.path, e.status_code,
       e.resource_type, e.resource_id, e.action,
-    ].map((v) => (v == null ? '' : `"${String(v).replace(/"/g, '""')}"`)).join(','));
+    ].map(csvCell).join(','));
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -114,7 +115,7 @@ export default function AuditLogPage() {
           <div className="flex items-center gap-2">
             <Shield size={18} className="text-accent" />
             <div>
-              <h1 className="text-lg font-semibold text-fg">Audit Log</h1>
+              <h1 className="text-lg font-semibold text-fg">Audit log</h1>
               <p className="text-[11px] text-fg-faint">Every mutating API call, with who / what / when</p>
             </div>
           </div>
@@ -145,6 +146,7 @@ export default function AuditLogPage() {
           <div>
             <label className="mb-1 block text-[11px] font-medium text-fg-muted">Resource type</label>
             <select
+              aria-label="Resource type"
               className="input w-full text-[11px]"
               value={filters.resource_type}
               onChange={(e) => setFilters({ ...filters, resource_type: e.target.value })}
@@ -157,6 +159,7 @@ export default function AuditLogPage() {
           <div>
             <label className="mb-1 block text-[11px] font-medium text-fg-muted">Action</label>
             <select
+              aria-label="Action"
               className="input w-full text-[11px]"
               value={filters.action}
               onChange={(e) => setFilters({ ...filters, action: e.target.value })}

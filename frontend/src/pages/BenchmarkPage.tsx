@@ -137,7 +137,7 @@ export default function BenchmarkPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Cross-Process Benchmark"
+        title="Cross-process benchmark"
         icon={BarChart3}
         description="Compare KPIs across event logs (federated: no raw data shared). OCEL logs expose each object type as a selectable flattened view."
         backTo={-1}

@@ -105,6 +105,8 @@ export default function InsightsPanel({ eventLogId }: InsightsPanelProps) {
         </div>
         <button
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Collapse process insights' : 'Expand process insights'}
           className="rounded p-0.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
         >
           <ChevronDown
