@@ -22,6 +22,7 @@ import {
   rankedRowClass,
 } from '@/components/patterns';
 import type { RootCauseResponse } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 type Factor = RootCauseResponse['factors'][number];
 
@@ -44,6 +45,7 @@ function factorKey(f: Factor): string {
 }
 
 export default function RootCausePage() {
+  const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
   const { eventLog } = useEventLogData(eventLogId);
@@ -236,7 +238,7 @@ export default function RootCausePage() {
                     <Link key="map" to={`/process/${eventLogId}?tab=map`} className={buttonClasses({ variant: 'secondary' })}>
                       Show on map
                     </Link>,
-                    <Button key="track" variant="secondary" disabled={!eventLog?.project_id} onClick={() => trackFix(current)}>
+                    <Button key="track" variant="secondary" disabled={!eventLog?.project_id || !!writeLock} title={writeLock ?? undefined} onClick={() => trackFix(current)}>
                       Track fix
                     </Button>,
                   ]}

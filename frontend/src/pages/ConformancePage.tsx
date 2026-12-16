@@ -22,6 +22,7 @@ import { mining as miningApi } from '@/api/client';
 import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceModelChoice, ConformanceResponse, Deviation, ReferenceModelInfo } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 // ─── What to check against ──────────────────────────────────────────────────
 
@@ -381,6 +382,7 @@ function RuleChecks({ eventLogId, hasResource }: { eventLogId: string; hasResour
 // ─── Page ───────────────────────────────────────────────────────────────────
 
 export default function ConformancePage() {
+  const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
@@ -588,7 +590,7 @@ export default function ConformancePage() {
               <div className="flex flex-wrap items-center gap-2">
                 {methodControl}
                 {conformance && eventLog?.project_id && (
-                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} title="Create an initiative to track conformance">
+                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} disabled={!!writeLock} title={writeLock ?? 'Create an initiative to track conformance'}>
                     Track as initiative
                   </Button>
                 )}
