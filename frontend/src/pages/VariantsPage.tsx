@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Search, TrendingUp, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, Search, TrendingUp, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useMiningStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -14,7 +14,7 @@ import VariantDNA from '@/components/Variants/VariantDNA';
 import LogScopeBar from '@/components/Filters/LogScopeBar';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
-import { Button, Card, CardHeader, EmptyState, SegmentedControl } from '@/components/ui';
+import { Button, EmptyState, SegmentedControl } from '@/components/ui';
 import { useFilterStore, useActiveProcessFilter } from '@/store/filterStore';
 import { formatDuration } from '@/utils/format';
 import type { Variant } from '@/types';
@@ -60,6 +60,7 @@ export default function VariantsPage() {
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(PAGE);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [explainTarget, setExplainTarget] = useState<{ activities: string[]; label: string } | null>(null);
   const addChip = useFilterStore((s) => s.addChip);
   const setFilterLog = useFilterStore((s) => s.setEventLog);
@@ -419,44 +420,58 @@ export default function VariantsPage() {
               </aside>
             )}
           </div>
-
-          {/* Variant evolution over time (Minit parity). */}
-          {eventLogId && (
-            <Card aria-labelledby="ve-h" data-tour="variant-evolution">
-              <CardHeader id="ve-h" title="How the path mix changes" subtitle="How the most common variants change over time." />
-              <div className="px-5 py-4">
-                {/* Evolution reads the full log; say so under a filter. */}
-                <FilterScopeNotice eventLogId={eventLogId} subject="Variant evolution" className="mb-3 mt-0" />
-                <VariantEvolution eventLogId={eventLogId} />
-              </div>
-            </Card>
-          )}
         </>
       )}
 
+      {/* Not in the redesign's main view: the path mix over time and the
+          related analyses sit in a closed disclosure at the bottom. */}
       {eventLogId && (
-        <RelatedAnalyses
-          items={[
-            {
-              label: 'Conformance',
-              hint: 'See which of these paths break your reference model',
-              icon: CheckCircle2,
-              to: `/conformance/${eventLogId}`,
-            },
-            {
-              label: 'Concept drift',
-              hint: 'Check whether the path mix is shifting over time',
-              icon: TrendingUp,
-              to: `/drift/${eventLogId}`,
-            },
-            {
-              label: 'Bottlenecks',
-              hint: 'Find the slowest steps inside these variants',
-              icon: AlertTriangle,
-              to: `/bottlenecks/${eventLogId}`,
-            },
-          ]}
-        />
+        <details
+          data-tour="variant-evolution"
+          className="group rounded-xl border border-line bg-surface-2"
+          onToggle={(e) => setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-5 py-3.5 text-[14px] font-medium text-fg hover:bg-surface-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} aria-hidden className="text-fg-muted transition-transform group-open:rotate-90" />
+            More
+            <span className="text-[13px] font-normal text-fg-muted">Path mix over time, where to look next</span>
+          </summary>
+          <div className="flex flex-col gap-5 border-t border-line-divider p-5">
+            {moreOpen && !error && (
+              <section aria-labelledby="ve-h">
+                <h2 id="ve-h" className="text-[15px] font-semibold text-fg">How the path mix changes</h2>
+                <p className="mt-0.5 text-[12px] text-fg-muted">How the most common variants change over time.</p>
+                {/* Evolution reads the full log; say so under a filter. */}
+                <FilterScopeNotice eventLogId={eventLogId} subject="Variant evolution" className="mb-3 mt-3" />
+                <div className="mt-3">
+                  <VariantEvolution eventLogId={eventLogId} />
+                </div>
+              </section>
+            )}
+            <RelatedAnalyses
+              items={[
+                {
+                  label: 'Conformance',
+                  hint: 'See which of these paths break your reference model',
+                  icon: CheckCircle2,
+                  to: `/conformance/${eventLogId}`,
+                },
+                {
+                  label: 'Concept drift',
+                  hint: 'Check whether the path mix is shifting over time',
+                  icon: TrendingUp,
+                  to: `/drift/${eventLogId}`,
+                },
+                {
+                  label: 'Bottlenecks',
+                  hint: 'Find the slowest steps inside these variants',
+                  icon: AlertTriangle,
+                  to: `/bottlenecks/${eventLogId}`,
+                },
+              ]}
+            />
+          </div>
+        </details>
       )}
 
       {explainTarget && eventLogId && (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Check, ChevronDown, ChevronUp, FolderKanban, Info, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, FolderKanban, Info, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import { formatDistanceToNow } from 'date-fns';
 import { mining } from '@/api/client';
@@ -160,16 +160,6 @@ export default function OverviewPage() {
                 label: `${d}d`,
                 title: `Count a case as breached when it takes longer than ${d} days`,
               }))}
-            />
-            <Button
-              variant="ghost"
-              size="lg"
-              iconOnly
-              aria-label="Refresh process metrics"
-              title="Refresh process metrics"
-              disabled={metricsLoading}
-              onClick={reload}
-              icon={<RefreshCw size={15} className={clsx(metricsLoading && 'animate-spin')} />}
             />
             <Button variant="primary" size="lg" icon={<Sparkles size={15} />} onClick={toggleAiChat}>
               Ask about your processes
@@ -522,7 +512,7 @@ function LogHealthTable({
                       >
                         {log.name}
                       </Link>
-                      <span className="truncate text-[12px] text-fg-muted">
+                      <span className="text-[12px] leading-snug text-fg-muted">
                         {log.project_name ?? 'Unknown project'}
                         {created && <> · {formatDistanceToNow(new Date(created), { addSuffix: true })}</>}
                       </span>
@@ -791,11 +781,11 @@ function UnlockMore({
         {steps.map((s) => (
           <li key={s.key} className="flex items-center gap-3 border-b border-line-divider py-3 last:border-b-0">
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-fg">
+              <span className="inline-flex items-center gap-1.5 text-[14px] font-medium leading-[normal] text-fg">
                 {s.done && <Check size={14} className="text-success" aria-label="Done" />}
                 {s.title}
               </span>
-              <span className="text-[12px] text-fg-muted">{s.detail}</span>
+              <span className="text-[12px] leading-[normal] text-fg-muted">{s.detail}</span>
             </span>
             <ButtonLink to={s.to} variant={s.done ? 'ghost' : 'secondary'} size="sm">
               {s.action}
