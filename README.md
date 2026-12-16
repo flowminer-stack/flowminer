@@ -1,8 +1,7 @@
 # FlowMiner
 
-**The depth of Celonis, the self-host freedom of open source — without
-the AGPL trap, the open-core paywall, or the six-figure non-cancelable
-contract.**
+**The depth of Celonis, the self-host freedom of open source, without
+the open-core paywall or the six-figure non-cancelable contract.**
 
 FlowMiner is a complete, self-hostable process mining platform —
 process discovery, conformance, simulation, object-centric mining, and
@@ -301,4 +300,10 @@ the cache → React SPA renders results.
 
 ## License
 
-MIT. See [`LICENSE`](./LICENSE).
+FlowMiner's own code is MIT. See [`LICENSE`](./LICENSE).
+
+FlowMiner depends on [pm4py](https://github.com/process-intelligence-solutions/pm4py),
+which is AGPL-3.0, and the Docker images include it. Running FlowMiner for
+your own team is fine. If you change it and offer it to others over a
+network, or ship it inside your own product, the AGPL applies to that
+combined work.

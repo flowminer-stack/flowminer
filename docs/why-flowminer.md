@@ -1,16 +1,14 @@
 # Why FlowMiner
 
-**The depth of Celonis, the self-host freedom of open source — without
-the AGPL trap, the open-core paywall, or the six-figure non-cancelable
-contract.**
+**The depth of Celonis, the self-host freedom of open source, without
+the open-core paywall or the six-figure non-cancelable contract.**
 
 Process mining splits into two camps that each ask you to give something
 up. The commercial platforms — Celonis, Signavio — give you depth, but
 they are cloud-only, priced in six figures, sold on multi-year contracts,
 and they put your process data on someone else's infrastructure. The
 open-source tools — pm4py, ProM, Apromore's community edition — give you
-freedom, but either under a copyleft licence that infects whatever you
-build on top of them, behind an open-core wall that reserves conformance
+freedom, but either behind an open-core wall that reserves conformance
 and simulation and connectors for the paid tier, or as a research
 toolkit with no product around it.
 
@@ -28,14 +26,14 @@ capability is on the roadmap rather than shipped, it says so.
 
 | | **FlowMiner** | Celonis | Apromore CE (archived Aug 2025) | Disco | pm4py |
 |---|---|---|---|---|---|
-| **License** | MIT (permissive) | Proprietary | Open-core (LGPL core; enterprise features closed) | Proprietary | AGPL-3.0 (copyleft) |
+| **License** | MIT for its own code; uses pm4py (AGPL-3.0) | Proprietary | Open-core (LGPL core; enterprise features closed) | Proprietary | AGPL-3.0 (copyleft) |
 | **Self-host** | Yes — full stack | Not yet. A self-hosted "Sovereign" option was announced on 2 Dec 2026, with no date | The CE was self-hosted until it was archived | Desktop only | Yes (library) |
 | **Conformance** | Yes (fitness / precision / deviations) | Yes | Enterprise tier | No | Yes (library) |
 | **Simulation** | Yes (discrete-event, parameters mined from the log) | Yes | Enterprise tier | No | Partial (library) |
 | **OCEL / object-centric** | Yes — OCEL 2.0 + state-aware OCPM | Yes (flagship) | Limited | No | Yes (library) |
 | **AI assistant** | Yes — data-grounded chat + tool use + MCP | Yes (Process Copilot, cloud) | No | No | No |
 | **Connectors** | CSV, XES, OCEL 2.0, REST, SQL, Jira, GitHub, Zendesk, Odoo | 60 to 100+ (enterprise) | Enterprise tier | File import only | File import (library) |
-| **Pricing** | Free (MIT) | Six-figure, multi-year | Paid enterprise (the free CE is archived) | Per-seat licence | Free (AGPL) |
+| **Pricing** | Free | Six-figure, multi-year | Paid enterprise (the free CE is archived) | Per-seat licence | Free (AGPL) |
 
 Self-hosting alone doesn't set FlowMiner apart. IBM Process Mining (on
 OpenShift), UiPath (Automation Suite), QPR ProcessAnalyzer and mpmX also
@@ -46,23 +44,18 @@ The table is the short version. The rest of this page is the argument.
 
 ---
 
-## 1. Permissive MIT — no AGPL trap, no open-core paywall
+## 1. MIT licence, no open-core paywall
 
-FlowMiner is MIT. You can run it, fork it, embed it in a commercial
-product, and ship it to a customer without telling anyone and without
-inheriting any licence obligations on your own code. That is a
-deliberate choice, and it separates FlowMiner from both open-source
-alternatives.
+FlowMiner's own code is MIT. You can run it, fork it and change it.
+Its dependencies keep their own licences, and one of them matters (see
+pm4py below).
 
-- **pm4py is AGPL-3.0.** It is an excellent library, and FlowMiner
-  builds on it for the mining primitives. But AGPL is the strongest
-  copyleft licence in common use: if you offer pm4py-derived
-  functionality over a network, the AGPL's network clause obliges you
-  to release the complete corresponding source of your service under
-  the AGPL too. For a lot of teams that is a non-starter, and it is the
-  reason a thin product layer around pm4py is not something you can
-  casually commercialise. FlowMiner's own application code is MIT;
-  pm4py remains a dependency under its own terms.
+- **pm4py is AGPL-3.0, and FlowMiner depends on it.** FlowMiner uses
+  pm4py for many of its mining algorithms, and the Docker images include
+  it. Running FlowMiner for your own team is fine. If you change
+  FlowMiner and offer it to others over a network, or ship it inside
+  your own product, the AGPL applies to that combined work. Check with
+  your lawyer before you do either.
 
 - **Apromore is open-core.** Its community edition was archived on 29
   August 2025, and even before that conformance checking, simulation,
@@ -273,7 +266,7 @@ To keep this credible, the cases where you should *not* pick FlowMiner:
   FlowMiner doesn't compute them today (see above).
 
 For everyone else — teams who want real depth, want to keep their data,
-and do not want a six-figure contract or a copyleft obligation — that is
+and do not want a six-figure contract, that is
 exactly the gap FlowMiner is built for.
 
 ---
