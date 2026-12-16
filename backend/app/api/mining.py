@@ -1702,7 +1702,7 @@ async def get_features(
     case count.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "features")
+    cached = _get_cached(event_log_id, "features_v2")
     if cached is not None:
         return FeatureExportResponse(**cached)
 
@@ -1717,7 +1717,7 @@ async def get_features(
             detail=f"Feature extraction failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "features", result)
+    _set_cached(event_log_id, "features_v2", result)
     return FeatureExportResponse(**result)
 
 
@@ -2374,12 +2374,12 @@ async def decision_rules(
 ):
     """Decision mining: tree-based rules for each branching point."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "decision_rules")
+    cached = _get_cached(event_log_id, "decision_rules_v2")
     if cached is not None:
         return cached
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
     result = await _run_in_thread(mining_engine.discover_decision_rules, df)
-    _set_cached(event_log_id, "decision_rules", result)
+    _set_cached(event_log_id, "decision_rules_v2", result)
     return result
 
 
@@ -2401,7 +2401,7 @@ async def decision_rules_dmn(
     await _assert_event_log_access(event_log_id, db, current_user)
 
     # Reuse cached decision-rules result if available
-    cached = _get_cached(event_log_id, "decision_rules")
+    cached = _get_cached(event_log_id, "decision_rules_v2")
     if cached is not None:
         rules = cached
         # Fetch log name separately (cheap)
@@ -2412,7 +2412,7 @@ async def decision_rules_dmn(
         event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
         log_name = event_log.name
         rules = await _run_in_thread(mining_engine.discover_decision_rules, df)
-        _set_cached(event_log_id, "decision_rules", rules)
+        _set_cached(event_log_id, "decision_rules_v2", rules)
 
     xml_content = decision_rules_to_dmn(rules, log_name)
 
