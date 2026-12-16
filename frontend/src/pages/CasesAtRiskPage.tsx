@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { RefreshCw, ShieldAlert, X } from 'lucide-react';
+import clsx from 'clsx';
 import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import RiskExplanationCard from '@/components/Predictive/RiskExplanationCard';
@@ -347,15 +348,37 @@ export default function CasesAtRiskPage() {
           className="accent-accent"
         />
       </label>
-      <label className="flex flex-col gap-1 text-[12px] text-fg-muted">
-        Cutoff (empty picks one)
-        <input
-          type="datetime-local"
-          value={asOf}
-          onChange={(e) => setAsOf(e.target.value)}
-          className="input h-8 text-[13px]"
-        />
-      </label>
+      <div className="flex flex-col gap-1 text-[12px] text-fg-muted">
+        <span id="cutoff-l">Score cases open at</span>
+        {/* A field in the design's style: a bordered box with the value in
+            mono and a clear button, not the browser's bare date input. */}
+        <span className="flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-surface-2 pl-3 pr-1 focus-within:border-fg-faint focus-within:ring-2 focus-within:ring-accent/25">
+          <input
+            type="datetime-local"
+            aria-labelledby="cutoff-l"
+            value={asOf}
+            onChange={(e) => setAsOf(e.target.value)}
+            className={clsx(
+              'h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 font-mono text-[13px] text-fg outline-none [color-scheme:light] dark:[color-scheme:dark]',
+              '[&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-50 [&::-webkit-calendar-picker-indicator]:hover:opacity-90',
+              !asOf && 'text-fg-muted',
+            )}
+          />
+          {asOf ? (
+            <button
+              type="button"
+              onClick={() => setAsOf('')}
+              aria-label="Clear the cutoff"
+              title="Clear: pick a cutoff automatically"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted hover:bg-surface-3 hover:text-fg"
+            >
+              <X size={13} aria-hidden />
+            </button>
+          ) : (
+            <span className="whitespace-nowrap pr-2 text-[12px] text-fg-muted">auto</span>
+          )}
+        </span>
+      </div>
       <Button
         size="sm"
         variant="secondary"
