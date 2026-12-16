@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
 import type { Connector, Project } from '@/types';
-import { ButtonLink, Page, PageHeader, SectionTabs } from '@/components/ui';
+import { ButtonLink, Page, PageHeader } from '@/components/ui';
+import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageError } from '@/components/common/PageStates';
 import { useCanWrite, useUIStore } from '@/store';
@@ -14,16 +15,6 @@ import { serverTime } from '@/components/Connectors/catalog';
 
 // A project's data (ConnEmpty and ConnSources): the ways to get data in when
 // there is none, and the list of connected sources once there are some.
-
-export function projectTabs(projectId: string) {
-  return [
-    { id: 'logs', label: 'Event logs', to: `/projects/${projectId}` },
-    { id: 'data', label: 'Data', to: `/projects/${projectId}/data` },
-    { id: 'kpis', label: 'KPIs', to: `/kpis/${projectId}` },
-    { id: 'journeys', label: 'Journeys', to: `/journeys/${projectId}` },
-    { id: 'reports', label: 'Reports', to: `/scheduled-reports/${projectId}` },
-  ];
-}
 
 const CHIPS = ['Jira', 'GitHub', 'Zendesk', 'SAP', 'PostgreSQL'];
 
@@ -255,7 +246,7 @@ export default function ProjectDataPage() {
           )
         }
       />
-      <SectionTabs label="Project sections" active="data" tabs={projectTabs(projectId)} />
+      <ProjectSubnav projectId={projectId} active="data" />
 
       {empty ? (
         <GetDataIn project={project} total={registry?.length ?? 20} />
