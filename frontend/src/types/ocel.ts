@@ -243,3 +243,13 @@ export interface OCPMImprovementReport {
   per_object_type: OCPMObjectTypeSection[];
   cross_object_findings: OCPMImprovementFinding[];
 }
+
+/** State of the background job that builds the improvement report. */
+export interface OCPMImprovementReportJob {
+  status: 'not_started' | 'queued' | 'running' | 'done' | 'failed';
+  queued_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  result: OCPMImprovementReport | null;
+}

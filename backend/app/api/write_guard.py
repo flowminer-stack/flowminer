@@ -104,6 +104,8 @@ READ_ONLY_COMPUTE: dict[str, str] = {
     "POST /api/v1/mining/simulate/monte-carlo": "analysis",
     "POST /api/v1/ocel/{ocel_id}/improvement-report/explain": "LLM over a readable OCEL",
     "POST /api/v1/ocel/{ocel_id}/improvement-report/narrate": "LLM over a readable OCEL",
+    "POST /api/v1/ocel/{ocel_id}/improvement-report/job":
+        "queues the report GET /improvement-report shows viewers; one job per log",
     "POST /api/v1/ocel/{ocel_id}/state-aware": "analysis",
     "POST /api/v1/scorecards/cost-of-quality/{event_log_id}": "analysis",
     "POST /api/v1/scorecards/dp-benchmark": "analysis",

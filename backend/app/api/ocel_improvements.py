@@ -2,10 +2,12 @@
 OCPM improvement-report + LLM-narration router.
 
 Split out of ``app.api.ocel`` (which kept the structural / analytical
-OCEL query routes). This module owns the three improvement-report
-endpoints and their helper symbols:
+OCEL query routes). This module owns the improvement-report endpoints and
+their helper symbols:
 
   * GET  /ocel/{ocel_id}/improvement-report
+  * GET  /ocel/{ocel_id}/improvement-report/job (background job state)
+  * POST /ocel/{ocel_id}/improvement-report/job (start the background job)
   * POST /ocel/{ocel_id}/improvement-report/narrate
   * POST /ocel/{ocel_id}/improvement-report/explain
 
@@ -28,6 +30,7 @@ compatibility.
 
 import json
 import logging
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -247,6 +250,301 @@ def _rewrite_legitimate_wait_finding(
     )
 
 
+def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
+    """Compute the improvement report for one OCEL. Blocking and slow on a
+    large log (seconds to minutes), so the API runs it in a thread and the
+    background job (``app.workers.ocel_improvement_tasks``) in the worker.
+    It reads the OCEL only; the caller caches the result."""
+    import pandas as pd
+    import pm4py
+
+    from app.api.ocel import _compute_ocel_structural_insights, _get_ocel_or_404
+    from app.services.mining_engine import mining_engine
+
+    ocel_obj = _get_ocel_or_404(ocel_id)
+
+    # ── 1. OCEL-level findings ───────────────────────────────────────
+    ocel_raw, meta = _compute_ocel_structural_insights(ocel_obj)
+    ocel_findings = [
+        ImprovementFinding(
+            severity=i.get("severity", "info"),
+            category=i.get("category", "ocel"),
+            title=i.get("title", ""),
+            description=i.get("description", ""),
+            recommendation=i.get("recommendation"),
+            metric_value=i.get("metric_value"),
+            related_activities=i.get("related_activities"),
+            object_type=None,
+        )
+        for i in ocel_raw
+    ]
+
+    # ── 2. Per-object-type flattened findings ───────────────────────
+    # Pick the N largest object types by object count. If counts are
+    # unavailable (older OCEL), fall back to pm4py's reported list.
+    object_types: list[str] = meta.get("object_types") or []
+    type_counts: dict[str, int] = meta.get("type_counts") or {}
+    if type_counts:
+        ranked = sorted(object_types, key=lambda t: type_counts.get(t, 0), reverse=True)
+    else:
+        ranked = list(object_types)
+    selected_types = ranked[:_OCPM_MAX_OBJECT_TYPES]
+
+    per_type_sections: list[ObjectTypeSection] = []
+    for ot in selected_types:
+        section = ObjectTypeSection(
+            object_type=ot,
+            total_cases=0,
+            total_events=0,
+            total_activities=0,
+            critical_count=0,
+            warning_count=0,
+            findings=[],
+        )
+        try:
+            flat_df = pm4py.ocel_flattening(ocel_obj, ot)
+        except Exception as e:
+            section.error = f"Flattening failed: {e}"
+            per_type_sections.append(section)
+            continue
+
+        if flat_df is None or flat_df.empty:
+            section.error = "Flattened log is empty."
+            per_type_sections.append(section)
+            continue
+
+        # Normalise to pm4py-standard column names so mining_engine
+        # can run without per-type hints.
+        rename_map: dict[str, str] = {}
+        for col in flat_df.columns:
+            low = str(col).lower()
+            if col == "case:concept:name":
+                continue
+            if col == "concept:name":
+                continue
+            if col == "time:timestamp":
+                continue
+            if "case" in low and "case:concept:name" not in flat_df.columns:
+                rename_map[col] = "case:concept:name"
+            elif low == "concept:name":
+                rename_map[col] = "concept:name"
+        if rename_map:
+            flat_df = flat_df.rename(columns=rename_map)
+
+        try:
+            flat_df["time:timestamp"] = pd.to_datetime(
+                flat_df["time:timestamp"], errors="coerce", utc=True
+            )
+        except Exception:
+            pass
+
+        if len(flat_df) < _OCPM_MIN_FLATTEN_EVENTS:
+            section.error = (
+                f"Only {len(flat_df)} events after flattening — too small "
+                "for reliable analysis."
+            )
+            per_type_sections.append(section)
+            continue
+
+        section.total_cases = int(flat_df["case:concept:name"].nunique())
+        section.total_events = int(len(flat_df))
+        section.total_activities = int(flat_df["concept:name"].nunique())
+
+        # ── Resource guard ────────────────────────────────────────────
+        # Forklifts, trucks, and other reusable assets show thousands
+        # of events per case because each unit handles many shipments.
+        # Running the generic case-based insight engine against them
+        # emits nonsense findings ("100% of cases involve rework"
+        # because of course the same forklift does "Bring to Loading
+        # Bay" hundreds of times). Short-circuit here and emit one
+        # honest marker instead.
+        if _is_resource_object_type(section.total_events, section.total_cases):
+            ratio = section.total_events / max(section.total_cases, 1)
+            section.findings.append(
+                ImprovementFinding(
+                    severity="info",
+                    category="resource_marker",
+                    title=f"{ot} is a reusable resource — case-based analysis skipped",
+                    description=(
+                        f"{ot} has {section.total_cases} units handling "
+                        f"{section.total_events:,} events "
+                        f"({ratio:.0f} events per unit). Reusable resources "
+                        f"repeat the same activities hundreds of times by "
+                        f"design — running rework or bottleneck detection "
+                        f"on them would mis-label normal utilization as a "
+                        f"problem. Focus resource analysis on utilization, "
+                        f"queue depth, and throughput rather than case "
+                        f"duration or repetition."
+                    ),
+                    recommendation=None,
+                    metric_value=ratio,
+                    impact_estimate=None,
+                    related_activities=None,
+                    object_type=ot,
+                )
+            )
+            section.critical_count = 0
+            section.warning_count = 0
+            per_type_sections.append(section)
+            continue
+
+        try:
+            result = mining_engine.generate_insights(flat_df)
+            raw_findings = result.get("insights", []) if isinstance(result, dict) else []
+        except Exception as e:
+            section.error = f"Insight generation failed: {type(e).__name__}: {str(e)[:120]}"
+            per_type_sections.append(section)
+            continue
+
+        for i in raw_findings:
+            finding = ImprovementFinding(
+                severity=i.get("severity", "info"),
+                category=i.get("category", "other"),
+                title=i.get("title", ""),
+                description=i.get("description", ""),
+                recommendation=i.get("recommendation"),
+                metric_value=i.get("metric_value"),
+                impact_estimate=i.get("impact_estimate"),
+                related_activities=i.get("related_activities"),
+                object_type=ot,
+            )
+            # ── Legitimate-wait reclassification ──────────────────────
+            # Waiting_time and bottleneck findings rooted on legitimate
+            # wait patterns (inventory dwell, curing, approval queue,
+            # recovery, batch windows) get reshaped so the narrator
+            # can't quote the misleading "cut the wait in half" impact
+            # estimate. See _DWELL_ACTIVITY_KEYWORDS for the full list
+            # of cross-domain patterns we detect here.
+            if finding.category in {"waiting_time", "bottleneck"}:
+                related = finding.related_activities or []
+                if any(_looks_like_legitimate_wait(a) for a in related):
+                    finding = _rewrite_legitimate_wait_finding(finding)
+            section.findings.append(finding)
+        section.critical_count = sum(1 for f in section.findings if f.severity == "critical")
+        section.warning_count = sum(1 for f in section.findings if f.severity == "warning")
+        per_type_sections.append(section)
+
+    # ── 3. Cross-object patterns ────────────────────────────────────
+    # An activity that's a bottleneck in several object types is almost
+    # always a coordination point that deserves priority attention. Same
+    # for rework hotspots. We compute these by bucketing findings from
+    # step 2 by activity name.
+    activity_hits: dict[tuple[str, str], list[str]] = {}
+    # (activity_name, finding_category) -> [object_types it appeared in]
+    for section in per_type_sections:
+        seen_in_section: set[tuple[str, str]] = set()
+        for f in section.findings:
+            if f.category not in {"bottleneck", "waiting_time", "rework", "automation"}:
+                continue
+            for act in f.related_activities or []:
+                key = (str(act), f.category)
+                if key in seen_in_section:
+                    continue
+                seen_in_section.add(key)
+                activity_hits.setdefault(key, []).append(section.object_type)
+
+    cross_object: list[ImprovementFinding] = []
+    for (activity, cat), types in activity_hits.items():
+        if len(types) < 2:
+            continue
+        sev = "critical" if len(types) >= 3 else "warning"
+        if cat == "bottleneck":
+            title = f'"{activity}" is a bottleneck across {len(types)} object types'
+            desc = (
+                f'"{activity}" appears as a bottleneck in the flattened '
+                f'perspectives of {", ".join(types)}. A single fix here '
+                'will compound across every object view.'
+            )
+            rec = (
+                f'Prioritise "{activity}" over per-type bottlenecks — '
+                'work done on it pays off across the whole OCPM.'
+            )
+        elif cat == "waiting_time":
+            title = f'Handoffs near "{activity}" wait across {len(types)} object types'
+            desc = (
+                f'Waiting time around "{activity}" is flagged in '
+                f'{", ".join(types)}. The transition is idle, not working.'
+            )
+            rec = 'Check whether this handoff is a shared queue, an email ping, or a capacity cap.'
+        elif cat == "rework":
+            title = f'"{activity}" is reworked across {len(types)} object types'
+            desc = (
+                f'"{activity}" is flagged as a rework hotspot in '
+                f'{", ".join(types)}. A correctness issue here touches every '
+                'downstream object stream.'
+            )
+            rec = 'Root-cause the rework on this activity once — the fix will land in multiple perspectives.'
+        else:  # automation
+            title = f'"{activity}" is an automation candidate across {len(types)} object types'
+            desc = (
+                f'"{activity}" scored as a high-frequency / low-complexity '
+                f'automation target in {", ".join(types)}.'
+            )
+            rec = 'Automating a shared activity compounds the savings across every affected object type.'
+        cross_object.append(
+            ImprovementFinding(
+                severity=sev,
+                category=f"cross_object_{cat}",
+                title=title,
+                description=desc,
+                recommendation=rec,
+                metric_value=float(len(types)),
+                related_activities=[activity],
+                object_type=None,
+            )
+        )
+
+    # ── Rollup & summary ────────────────────────────────────────────
+    all_findings: list[ImprovementFinding] = []
+    all_findings.extend(ocel_findings)
+    for section in per_type_sections:
+        all_findings.extend(section.findings)
+    all_findings.extend(cross_object)
+
+    critical = sum(1 for f in all_findings if f.severity == "critical")
+    warning = sum(1 for f in all_findings if f.severity == "warning")
+
+    pieces = [
+        f"{meta['event_count']:,} events across {len(object_types)} object types "
+        f"({meta['object_count']:,} objects)."
+    ]
+    if critical or warning:
+        pieces.append(
+            f"Found {critical} critical and {warning} warning findings across "
+            f"{len(selected_types)} analysed perspective{'s' if len(selected_types) != 1 else ''}."
+        )
+    else:
+        pieces.append("No critical issues detected across any perspective.")
+    if cross_object:
+        pieces.append(
+            f"{len(cross_object)} cross-object pattern"
+            f"{'s' if len(cross_object) != 1 else ''} span multiple perspectives."
+        )
+    summary_text = " ".join(pieces)
+
+    severity_order = {"critical": 0, "warning": 1, "info": 2}
+    cross_object.sort(key=lambda f: (severity_order.get(f.severity, 9), -(f.metric_value or 0)))
+    for section in per_type_sections:
+        section.findings.sort(key=lambda f: severity_order.get(f.severity, 9))
+
+    response = ImprovementReportResponse(
+        summary=summary_text,
+        ocel_event_count=int(meta["event_count"]),
+        ocel_object_count=int(meta["object_count"]),
+        object_type_count=len(object_types),
+        total_findings=len(all_findings),
+        critical_count=critical,
+        warning_count=warning,
+        ocel_findings=ocel_findings,
+        per_object_type=per_type_sections,
+        cross_object_findings=cross_object,
+    )
+    return response
+
+
+IMPROVEMENT_REPORT_CACHE_KEY = "improvement_report"
+
+
 @router.get("/{ocel_id}/improvement-report", response_model=ImprovementReportResponse)
 async def get_ocpm_improvement_report(
     ocel_id: str,
@@ -269,311 +567,133 @@ async def get_ocpm_improvement_report(
     Everything is cached under ``improvement_report`` in the event-log
     cache so the page can reload fast once it's been computed.
     """
-    import pandas as pd
-    import pm4py
-
     from app.api._mining_deps import _get_cached, _set_cached
-    from app.services.mining_engine import mining_engine
-    from app.api.ocel import (
-        _assert_ocel_access,
-        _get_ocel_or_404,
-        _compute_ocel_structural_insights,
-    )
+    from app.api.ocel import _assert_ocel_access
 
     await _assert_ocel_access(ocel_id, db, current_user)
 
-    cached = _get_cached(ocel_id, "improvement_report")
+    cached = _get_cached(ocel_id, IMPROVEMENT_REPORT_CACHE_KEY)
     if cached is not None:
         return ImprovementReportResponse(**cached)
 
     # Flattening every object type and running the insight engine on each
-    # takes seconds to minutes on a large OCEL; run it in a worker thread
-    # so other requests keep being served (A-416).
+    # takes seconds to minutes on a large OCEL. The page runs it as a
+    # background job (POST .../improvement-report/job); this route keeps
+    # answering API clients, in a thread so other requests are served (A-416).
     def _work() -> "ImprovementReportResponse":
-        ocel_obj = _get_ocel_or_404(ocel_id)
-
-        # ── 1. OCEL-level findings ───────────────────────────────────────
-        ocel_raw, meta = _compute_ocel_structural_insights(ocel_obj)
-        ocel_findings = [
-            ImprovementFinding(
-                severity=i.get("severity", "info"),
-                category=i.get("category", "ocel"),
-                title=i.get("title", ""),
-                description=i.get("description", ""),
-                recommendation=i.get("recommendation"),
-                metric_value=i.get("metric_value"),
-                related_activities=i.get("related_activities"),
-                object_type=None,
-            )
-            for i in ocel_raw
-        ]
-
-        # ── 2. Per-object-type flattened findings ───────────────────────
-        # Pick the N largest object types by object count. If counts are
-        # unavailable (older OCEL), fall back to pm4py's reported list.
-        object_types: list[str] = meta.get("object_types") or []
-        type_counts: dict[str, int] = meta.get("type_counts") or {}
-        if type_counts:
-            ranked = sorted(object_types, key=lambda t: type_counts.get(t, 0), reverse=True)
-        else:
-            ranked = list(object_types)
-        selected_types = ranked[:_OCPM_MAX_OBJECT_TYPES]
-
-        per_type_sections: list[ObjectTypeSection] = []
-        for ot in selected_types:
-            section = ObjectTypeSection(
-                object_type=ot,
-                total_cases=0,
-                total_events=0,
-                total_activities=0,
-                critical_count=0,
-                warning_count=0,
-                findings=[],
-            )
-            try:
-                flat_df = pm4py.ocel_flattening(ocel_obj, ot)
-            except Exception as e:
-                section.error = f"Flattening failed: {e}"
-                per_type_sections.append(section)
-                continue
-
-            if flat_df is None or flat_df.empty:
-                section.error = "Flattened log is empty."
-                per_type_sections.append(section)
-                continue
-
-            # Normalise to pm4py-standard column names so mining_engine
-            # can run without per-type hints.
-            rename_map: dict[str, str] = {}
-            for col in flat_df.columns:
-                low = str(col).lower()
-                if col == "case:concept:name":
-                    continue
-                if col == "concept:name":
-                    continue
-                if col == "time:timestamp":
-                    continue
-                if "case" in low and "case:concept:name" not in flat_df.columns:
-                    rename_map[col] = "case:concept:name"
-                elif low == "concept:name":
-                    rename_map[col] = "concept:name"
-            if rename_map:
-                flat_df = flat_df.rename(columns=rename_map)
-
-            try:
-                flat_df["time:timestamp"] = pd.to_datetime(
-                    flat_df["time:timestamp"], errors="coerce", utc=True
-                )
-            except Exception:
-                pass
-
-            if len(flat_df) < _OCPM_MIN_FLATTEN_EVENTS:
-                section.error = (
-                    f"Only {len(flat_df)} events after flattening — too small "
-                    "for reliable analysis."
-                )
-                per_type_sections.append(section)
-                continue
-
-            section.total_cases = int(flat_df["case:concept:name"].nunique())
-            section.total_events = int(len(flat_df))
-            section.total_activities = int(flat_df["concept:name"].nunique())
-
-            # ── Resource guard ────────────────────────────────────────────
-            # Forklifts, trucks, and other reusable assets show thousands
-            # of events per case because each unit handles many shipments.
-            # Running the generic case-based insight engine against them
-            # emits nonsense findings ("100% of cases involve rework"
-            # because of course the same forklift does "Bring to Loading
-            # Bay" hundreds of times). Short-circuit here and emit one
-            # honest marker instead.
-            if _is_resource_object_type(section.total_events, section.total_cases):
-                ratio = section.total_events / max(section.total_cases, 1)
-                section.findings.append(
-                    ImprovementFinding(
-                        severity="info",
-                        category="resource_marker",
-                        title=f"{ot} is a reusable resource — case-based analysis skipped",
-                        description=(
-                            f"{ot} has {section.total_cases} units handling "
-                            f"{section.total_events:,} events "
-                            f"({ratio:.0f} events per unit). Reusable resources "
-                            f"repeat the same activities hundreds of times by "
-                            f"design — running rework or bottleneck detection "
-                            f"on them would mis-label normal utilization as a "
-                            f"problem. Focus resource analysis on utilization, "
-                            f"queue depth, and throughput rather than case "
-                            f"duration or repetition."
-                        ),
-                        recommendation=None,
-                        metric_value=ratio,
-                        impact_estimate=None,
-                        related_activities=None,
-                        object_type=ot,
-                    )
-                )
-                section.critical_count = 0
-                section.warning_count = 0
-                per_type_sections.append(section)
-                continue
-
-            try:
-                result = mining_engine.generate_insights(flat_df)
-                raw_findings = result.get("insights", []) if isinstance(result, dict) else []
-            except Exception as e:
-                section.error = f"Insight generation failed: {type(e).__name__}: {str(e)[:120]}"
-                per_type_sections.append(section)
-                continue
-
-            for i in raw_findings:
-                finding = ImprovementFinding(
-                    severity=i.get("severity", "info"),
-                    category=i.get("category", "other"),
-                    title=i.get("title", ""),
-                    description=i.get("description", ""),
-                    recommendation=i.get("recommendation"),
-                    metric_value=i.get("metric_value"),
-                    impact_estimate=i.get("impact_estimate"),
-                    related_activities=i.get("related_activities"),
-                    object_type=ot,
-                )
-                # ── Legitimate-wait reclassification ──────────────────────
-                # Waiting_time and bottleneck findings rooted on legitimate
-                # wait patterns (inventory dwell, curing, approval queue,
-                # recovery, batch windows) get reshaped so the narrator
-                # can't quote the misleading "cut the wait in half" impact
-                # estimate. See _DWELL_ACTIVITY_KEYWORDS for the full list
-                # of cross-domain patterns we detect here.
-                if finding.category in {"waiting_time", "bottleneck"}:
-                    related = finding.related_activities or []
-                    if any(_looks_like_legitimate_wait(a) for a in related):
-                        finding = _rewrite_legitimate_wait_finding(finding)
-                section.findings.append(finding)
-            section.critical_count = sum(1 for f in section.findings if f.severity == "critical")
-            section.warning_count = sum(1 for f in section.findings if f.severity == "warning")
-            per_type_sections.append(section)
-
-        # ── 3. Cross-object patterns ────────────────────────────────────
-        # An activity that's a bottleneck in several object types is almost
-        # always a coordination point that deserves priority attention. Same
-        # for rework hotspots. We compute these by bucketing findings from
-        # step 2 by activity name.
-        activity_hits: dict[tuple[str, str], list[str]] = {}
-        # (activity_name, finding_category) -> [object_types it appeared in]
-        for section in per_type_sections:
-            seen_in_section: set[tuple[str, str]] = set()
-            for f in section.findings:
-                if f.category not in {"bottleneck", "waiting_time", "rework", "automation"}:
-                    continue
-                for act in f.related_activities or []:
-                    key = (str(act), f.category)
-                    if key in seen_in_section:
-                        continue
-                    seen_in_section.add(key)
-                    activity_hits.setdefault(key, []).append(section.object_type)
-
-        cross_object: list[ImprovementFinding] = []
-        for (activity, cat), types in activity_hits.items():
-            if len(types) < 2:
-                continue
-            sev = "critical" if len(types) >= 3 else "warning"
-            if cat == "bottleneck":
-                title = f'"{activity}" is a bottleneck across {len(types)} object types'
-                desc = (
-                    f'"{activity}" appears as a bottleneck in the flattened '
-                    f'perspectives of {", ".join(types)}. A single fix here '
-                    'will compound across every object view.'
-                )
-                rec = (
-                    f'Prioritise "{activity}" over per-type bottlenecks — '
-                    'work done on it pays off across the whole OCPM.'
-                )
-            elif cat == "waiting_time":
-                title = f'Handoffs near "{activity}" wait across {len(types)} object types'
-                desc = (
-                    f'Waiting time around "{activity}" is flagged in '
-                    f'{", ".join(types)}. The transition is idle, not working.'
-                )
-                rec = 'Check whether this handoff is a shared queue, an email ping, or a capacity cap.'
-            elif cat == "rework":
-                title = f'"{activity}" is reworked across {len(types)} object types'
-                desc = (
-                    f'"{activity}" is flagged as a rework hotspot in '
-                    f'{", ".join(types)}. A correctness issue here touches every '
-                    'downstream object stream.'
-                )
-                rec = 'Root-cause the rework on this activity once — the fix will land in multiple perspectives.'
-            else:  # automation
-                title = f'"{activity}" is an automation candidate across {len(types)} object types'
-                desc = (
-                    f'"{activity}" scored as a high-frequency / low-complexity '
-                    f'automation target in {", ".join(types)}.'
-                )
-                rec = 'Automating a shared activity compounds the savings across every affected object type.'
-            cross_object.append(
-                ImprovementFinding(
-                    severity=sev,
-                    category=f"cross_object_{cat}",
-                    title=title,
-                    description=desc,
-                    recommendation=rec,
-                    metric_value=float(len(types)),
-                    related_activities=[activity],
-                    object_type=None,
-                )
-            )
-
-        # ── Rollup & summary ────────────────────────────────────────────
-        all_findings: list[ImprovementFinding] = []
-        all_findings.extend(ocel_findings)
-        for section in per_type_sections:
-            all_findings.extend(section.findings)
-        all_findings.extend(cross_object)
-
-        critical = sum(1 for f in all_findings if f.severity == "critical")
-        warning = sum(1 for f in all_findings if f.severity == "warning")
-
-        pieces = [
-            f"{meta['event_count']:,} events across {len(object_types)} object types "
-            f"({meta['object_count']:,} objects)."
-        ]
-        if critical or warning:
-            pieces.append(
-                f"Found {critical} critical and {warning} warning findings across "
-                f"{len(selected_types)} analysed perspective{'s' if len(selected_types) != 1 else ''}."
-            )
-        else:
-            pieces.append("No critical issues detected across any perspective.")
-        if cross_object:
-            pieces.append(
-                f"{len(cross_object)} cross-object pattern"
-                f"{'s' if len(cross_object) != 1 else ''} span multiple perspectives."
-            )
-        summary_text = " ".join(pieces)
-
-        severity_order = {"critical": 0, "warning": 1, "info": 2}
-        cross_object.sort(key=lambda f: (severity_order.get(f.severity, 9), -(f.metric_value or 0)))
-        for section in per_type_sections:
-            section.findings.sort(key=lambda f: severity_order.get(f.severity, 9))
-
-        response = ImprovementReportResponse(
-            summary=summary_text,
-            ocel_event_count=int(meta["event_count"]),
-            ocel_object_count=int(meta["object_count"]),
-            object_type_count=len(object_types),
-            total_findings=len(all_findings),
-            critical_count=critical,
-            warning_count=warning,
-            ocel_findings=ocel_findings,
-            per_object_type=per_type_sections,
-            cross_object_findings=cross_object,
-        )
-        _set_cached(ocel_id, "improvement_report", response.model_dump())
+        response = build_improvement_report(ocel_id)
+        _set_cached(ocel_id, IMPROVEMENT_REPORT_CACHE_KEY, response.model_dump())
         return response
 
     from app.api._mining_deps import _run_in_thread
 
     return await _run_in_thread(_work)
+
+
+# ---------------------------------------------------------------------------
+# Endpoints — GET and POST /ocel/{ocel_id}/improvement-report/job
+# The same report, computed by the background worker. The OCPM page starts
+# the job and polls it, so a large OCEL never holds an API request (or the
+# API process's GIL) for the minute the report can take.
+# ---------------------------------------------------------------------------
+
+IMPROVEMENT_JOB_KIND = "ocel_improvement_job"
+
+
+class ImprovementReportJobResponse(BaseModel):
+    """State of the background improvement-report job for one OCEL."""
+
+    status: Literal["not_started", "queued", "running", "done", "failed"]
+    queued_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    result: ImprovementReportResponse | None = None
+
+
+async def _improvement_job_context(ocel_id: str, db: AsyncSession, user: User) -> str:
+    """Check access and that the log is an OCEL; return the result-cache
+    hash the GET route reads, so the job writes where the page looks."""
+    from app.api._mining_deps import _make_params_hash, _scope_params
+    from app.api.ocel import _assert_ocel_access
+    from fastapi import HTTPException
+
+    await _assert_ocel_access(ocel_id, db, user)
+    event_log = (await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))).scalar_one()
+    if getattr(event_log.log_type, "value", event_log.log_type) != "ocel":
+        raise HTTPException(
+            status_code=400,
+            detail="The improvement report needs an object-centric (OCEL) log.",
+        )
+    return _make_params_hash(_scope_params(None))
+
+
+def _improvement_job_response(ocel_id: str, params_hash: str) -> ImprovementReportJobResponse:
+    from app.services import conformance_jobs as jobs
+    from app.services.infra.result_cache import cache_get
+
+    record = jobs.get_job(ocel_id, params_hash, IMPROVEMENT_JOB_KIND)
+    view = jobs.public_view(record)
+    view.pop("method", None)
+    cached = cache_get(ocel_id, IMPROVEMENT_REPORT_CACHE_KEY, params_hash)
+    if cached is not None:
+        view["error"] = None
+        return ImprovementReportJobResponse(
+            status="done", result=ImprovementReportResponse(**cached), **view
+        )
+    if record is None or record.get("status") == jobs.DONE:
+        # Done without a cached result: it expired or the cache was cleared.
+        return ImprovementReportJobResponse(status="not_started")
+    return ImprovementReportJobResponse(status=record["status"], **view)
+
+
+@router.get("/{ocel_id}/improvement-report/job", response_model=ImprovementReportJobResponse)
+async def get_improvement_report_job(
+    ocel_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """State of the background improvement report, with the report once it
+    is done. Cheap to poll: it reads the job record and the result cache."""
+    params_hash = await _improvement_job_context(ocel_id, db, current_user)
+    return _improvement_job_response(ocel_id, params_hash)
+
+
+@router.post("/{ocel_id}/improvement-report/job", response_model=ImprovementReportJobResponse)
+async def start_improvement_report_job(
+    ocel_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compute the improvement report in the background worker.
+
+    At most one job runs per OCEL: a second call while one is queued or
+    running returns that job. A finished report is returned as is, from the
+    same cache ``GET /ocel/{id}/improvement-report`` reads, for 12 hours or
+    until the log changes. Viewers may start it: it computes the report the
+    GET route already shows them and stores nothing else.
+    """
+    from app.api._mining_deps import _run_in_thread
+    from app.services import conformance_jobs as jobs
+
+    params_hash = await _improvement_job_context(ocel_id, db, current_user)
+    current = _improvement_job_response(ocel_id, params_hash)
+    if current.status in ("done", "queued", "running"):
+        return current
+
+    def _dispatch(job_id: str) -> None:
+        from app.workers import ocel_improvement_tasks
+
+        ocel_improvement_tasks.dispatch_improvement_report(
+            ocel_id=ocel_id, params_hash=params_hash, job_id=job_id
+        )
+
+    # The broker call can block for a moment; keep it off the event loop.
+    await _run_in_thread(
+        jobs.start_job, ocel_id, params_hash, "improvement_report", _dispatch,
+        IMPROVEMENT_JOB_KIND, "the report",
+    )
+    return _improvement_job_response(ocel_id, params_hash)
 
 
 # ---------------------------------------------------------------------------
