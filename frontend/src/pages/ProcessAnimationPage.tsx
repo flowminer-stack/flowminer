@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import clsx from 'clsx';
 import { useParams } from 'react-router-dom';
 import { Pause, Play } from 'lucide-react';
 import { format } from 'date-fns';
@@ -25,18 +26,22 @@ import { formatNumber } from '@/utils/format';
 
 const DAY = 86_400_000;
 const SPEEDS = [
-  { value: 'hour', label: '1 hour/s', ms: DAY / 24 },
   { value: 'day', label: '1 day/s', ms: DAY },
   { value: 'week', label: '1 week/s', ms: 7 * DAY },
   { value: 'month', label: '1 month/s', ms: 30 * DAY },
 ] as const;
 type SpeedId = (typeof SPEEDS)[number]['value'];
 
-/** Activities drawn as stops on the line. The rest snap to the nearest stop. */
-const MAX_STOPS = 8;
-const STOP_GAP = 118;
-const STAGE_H = 300;
-const LINE_Y = 149;
+/** Stops on the main line, and branch stops under it. Other activities snap
+ *  to the main stop nearest in typical position. */
+const MAX_MAIN = 7;
+const MAX_BRANCHES = 3;
+const STOP_GAP = 140;
+const BOX_W = 104;
+const BOX_H = 58;
+const STAGE_H = 320;
+const LINE_Y = 118;
+const BRANCH_Y = 236;
 const BINS = 120;
 /** Draw at most this many dots; past it one dot stands for several cases. */
 const MAX_DOTS = 400;
@@ -47,6 +52,98 @@ interface CaseTrack {
   first: number;
   last: number;
   jitter: number;
+}
+
+interface Stop {
+  label: string;
+  runs: number;
+  rank: number;
+  x: number;
+  y: number;
+  branch: boolean;
+  end?: boolean;
+  /** For a branch: index of the main stop it hangs from. */
+  anchor?: number;
+}
+
+/**
+ * Lay the replay map out from the directly-follows graph: the main path
+ * (from the busiest start, always taking the busiest next step) runs left to
+ * right, and the busiest activities off that path hang below the main stop
+ * they connect to most, like Return ER under Release in the design.
+ */
+function replayStops(d: DiscoveryResponse): Stop[] {
+  const rank = typicalRanks(d.nodes, d.edges);
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  const out = new Map<string, typeof d.edges>();
+  for (const e of d.edges) {
+    if (e.source === e.target) continue;
+    if (!out.has(e.source)) out.set(e.source, []);
+    out.get(e.source)!.push(e);
+  }
+  out.forEach((l) => l.sort((a, b) => b.frequency - a.frequency));
+  // Cases that start at an activity: its events that no edge leads into.
+  const inFreq = new Map<string, number>();
+  for (const e of d.edges) inFreq.set(e.target, (inFreq.get(e.target) ?? 0) + e.frequency);
+  const starts = [...d.nodes].sort((a, b) => b.frequency - (inFreq.get(b.id) ?? 0) - (a.frequency - (inFreq.get(a.id) ?? 0)));
+  let cur: (typeof d.nodes)[number] | undefined = starts[0];
+  const path: typeof d.nodes = [];
+  const seen = new Set<string>();
+  while (cur && path.length < MAX_MAIN && !seen.has(cur.id)) {
+    path.push(cur);
+    seen.add(cur.id);
+    const next: (typeof d.edges)[number] | undefined = (out.get(cur.id) ?? []).find((e) => !seen.has(e.target));
+    cur = next ? byId.get(next.target) : undefined;
+  }
+  const stops: Stop[] = path.map((n, i) => ({
+    label: n.label,
+    runs: n.frequency,
+    rank: rank.get(n.label) ?? i,
+    x: 70 + i * STOP_GAP,
+    y: LINE_Y,
+    branch: false,
+  }));
+  const maxF = Math.max(1, ...d.nodes.map((n) => n.frequency));
+  const link = (a: string, b: string) =>
+    d.edges.filter((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a)).reduce((s, e) => s + e.frequency, 0);
+  const used = new Map<number, number>();
+  const branches = d.nodes
+    .filter((n) => !seen.has(n.id) && n.frequency >= maxF * 0.05)
+    .sort((a, b) => b.frequency - a.frequency)
+    .slice(0, MAX_BRANCHES);
+  for (const n of branches) {
+    let best = 0;
+    let bestW = -1;
+    path.forEach((p, i) => {
+      const w = link(p.id, n.id);
+      if (w > bestW) {
+        bestW = w;
+        best = i;
+      }
+    });
+    // Spread branches that hang off the same stop, or off neighbours.
+    let slot = best;
+    for (let k = 1; used.has(slot) && k < path.length * 2; k++) {
+      const c = best + (k % 2 ? (k + 1) / 2 : -k / 2);
+      if (c >= 0 && c < path.length) slot = c;
+    }
+    used.set(slot, 1);
+    stops.push({ label: n.label, runs: n.frequency, rank: rank.get(n.label) ?? 0, x: 70 + slot * STOP_GAP, y: BRANCH_Y, branch: true, anchor: best });
+  }
+  stops.push({ label: 'End', runs: 0, rank: Infinity, x: 70 + path.length * STOP_GAP, y: LINE_Y, branch: false, end: true });
+  return stops;
+}
+
+function stopLinks(stops: Stop[]): string[] {
+  const main = stops.filter((s) => !s.branch);
+  const links: string[] = [];
+  if (main.length > 1) links.push(`M ${main[0].x} ${LINE_Y} H ${main[main.length - 1].x}`);
+  for (const s of stops) {
+    if (!s.branch) continue;
+    const anchor = main[s.anchor ?? 0];
+    links.push(`M ${anchor.x} ${LINE_Y + BOX_H / 2} V ${s.y - BOX_H / 2 - 12} H ${s.x} V ${s.y - BOX_H / 2}`);
+  }
+  return links;
 }
 
 function hash(s: string): number {
@@ -103,20 +200,22 @@ export default function ProcessAnimationPage() {
   // ── Static model: stops, case tracks, open-case series ──────────────────
   const model = useMemo(() => {
     if (!discovery || !timeline || timeline.events.length === 0) return null;
+    const stops = replayStops(discovery);
     const rank = typicalRanks(discovery.nodes, discovery.edges);
-    const stopsByFreq = [...discovery.nodes].sort((a, b) => b.frequency - a.frequency).slice(0, MAX_STOPS);
-    const stops = stopsByFreq
-      .map((n) => ({ label: n.label, runs: n.frequency, rank: rank.get(n.label) ?? 0 }))
-      .sort((a, b) => a.rank - b.rank);
-    // Every activity maps to the stop nearest in typical position.
+    // Every activity maps to its own stop, or else to the main stop nearest
+    // in typical position.
+    const main = stops.filter((s) => !s.branch);
     const stopOf = new Map<string, number>();
     for (const n of discovery.nodes) {
+      const own = stops.findIndex((s) => s.label === n.label);
+      if (own >= 0) {
+        stopOf.set(n.label, own);
+        continue;
+      }
       const r = rank.get(n.label) ?? 0;
-      let best = 0;
-      stops.forEach((s, i) => {
-        if (Math.abs(s.rank - r) < Math.abs(stops[best].rank - r)) best = i;
-      });
-      stopOf.set(n.label, stops.findIndex((s) => s.label === n.label) >= 0 ? stops.findIndex((s) => s.label === n.label) : best);
+      let best = main[0];
+      for (const m of main) if (Math.abs(m.rank - r) < Math.abs(best.rank - r)) best = m;
+      stopOf.set(n.label, stops.indexOf(best));
     }
 
     const tracks = new Map<string, CaseTrack>();
@@ -152,7 +251,7 @@ export default function ProcessAnimationPage() {
     }
     const peak = Math.max(1, ...series);
     const perDot = Math.max(1, Math.ceil(peak / MAX_DOTS));
-    return { stops, tracks: list, start, end, span, series, peak, perDot, early };
+    return { stops, links: stopLinks(stops), tracks: list, start, end, span, series, peak, perDot, early };
   }, [discovery, timeline]);
 
   // ── Playback state ───────────────────────────────────────────────────────
@@ -180,8 +279,7 @@ export default function ProcessAnimationPage() {
     setPlaying(false);
   }, [model]);
 
-  const width = model ? Math.max(1060, 140 + model.stops.length * STOP_GAP) : 1060;
-  const stopX = useCallback((i: number) => 70 + i * STOP_GAP, []);
+  const width = model ? Math.max(1060, Math.max(...model.stops.map((s) => s.x)) + STOP_GAP + 70) : 1060;
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -208,19 +306,28 @@ export default function ProcessAnimationPage() {
       // Last event at or before now.
       let i = c.times.length - 1;
       while (i > 0 && c.times[i] > now) i--;
-      let x = stopX(c.stops[i]);
-      if (i < c.times.length - 1) {
-        const f = (now - c.times[i]) / Math.max(1, c.times[i + 1] - c.times[i]);
-        x += (stopX(c.stops[i + 1]) - x) * Math.min(1, f);
+      // A waiting case queues just right of its stop; a moving one travels
+      // from that queue to the next stop's left edge.
+      const from = model.stops[c.stops[i]];
+      const qx = from.x + BOX_W / 2 + 8 + c.jitter * 18;
+      const qy = from.y + (((c.jitter * 7.13) % 1) - 0.5) * 22;
+      let x = qx;
+      let y = qy;
+      if (i < c.times.length - 1 && c.stops[i + 1] !== c.stops[i]) {
+        const to = model.stops[c.stops[i + 1]];
+        const f = Math.min(1, (now - c.times[i]) / Math.max(1, c.times[i + 1] - c.times[i]));
+        // Travel only in the last part of the gap; before that the case waits.
+        const g = Math.max(0, (f - 0.6) / 0.4);
+        x = qx + (to.x - BOX_W / 2 - 6 - qx) * g;
+        y = qy + (to.y - qy) * g;
       }
-      const y = LINE_Y + 1 + (c.jitter - 0.5) * 34;
       ctx.beginPath();
       ctx.arc(x, y, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
     return open;
-  }, [model, width, stopX]);
+  }, [model, width]);
 
   const [openCases, setOpenCases] = useState(0);
 
@@ -316,26 +423,37 @@ export default function ProcessAnimationPage() {
       <div ref={stageRef} className="flex flex-col gap-4 bg-surface-0">
         <section aria-label="Animated map" className="overflow-x-auto rounded-xl border border-line bg-surface-2">
           <div className="relative mx-auto" style={{ width, height: STAGE_H, ...DOT_GRID_STYLE }}>
-            <div aria-hidden className="absolute h-0.5 bg-line-strong" style={{ left: 70, width: (model.stops.length - 1) * STOP_GAP + 60, top: LINE_Y }} />
+            <svg aria-hidden className="absolute inset-0" width={width} height={STAGE_H}>
+              {model.links.map((l, i) => (
+                <path key={i} d={l} fill="none" strokeWidth={2} style={{ stroke: 'rgb(var(--c-lines))' }} />
+              ))}
+            </svg>
             <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0 z-[2]" style={{ width, height: STAGE_H }} />
-            <ol aria-label="Activities in typical order">
-              {model.stops.map((s, i) => (
+            <ol aria-label="Main activities, in typical order">
+              {model.stops.map((s) => (
                 <li
                   key={s.label}
                   title={s.label}
-                  className="absolute z-[1] flex h-[50px] w-[100px] flex-col items-center justify-center rounded-[10px] border-[1.5px] border-line-strong bg-surface-2 px-1"
-                  style={{ left: stopX(i) - 50, top: LINE_Y - 25 }}
+                  className={clsx(
+                    'absolute z-[1] flex flex-col items-center justify-center gap-0.5 rounded-[10px] border-[1.5px] px-1.5 text-center',
+                    s.end
+                      ? 'rounded-full border-fg bg-surface-2'
+                      : s.branch
+                        ? 'border-dashed border-fg-faint bg-surface-2'
+                        : 'border-line-strong bg-surface-2',
+                  )}
+                  style={{ left: s.x - BOX_W / 2, top: s.y - BOX_H / 2, width: BOX_W, height: BOX_H }}
                 >
-                  <span className="max-w-full truncate text-[12.5px] font-semibold text-fg">{s.label}</span>
-                  <span className="font-mono text-[11px] text-fg-secondary">{formatNumber(s.runs)} runs</span>
+                  <span className="line-clamp-2 text-[12px] font-semibold leading-[1.2] text-fg">
+                    {s.label}
+                  </span>
+                  {!s.end && (
+                    <span className="font-mono text-[11px] text-fg-secondary">
+                      {formatNumber(s.runs)} runs
+                    </span>
+                  )}
                 </li>
               ))}
-              <li
-                className="absolute z-[1] flex h-[50px] w-[100px] items-center justify-center rounded-full border-[1.5px] border-fg bg-surface-2 text-[12.5px] font-semibold text-fg"
-                style={{ left: stopX(model.stops.length) - 50, top: LINE_Y - 25 }}
-              >
-                End
-              </li>
             </ol>
           </div>
         </section>

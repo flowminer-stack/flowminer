@@ -1,4 +1,20 @@
 import api from './http';
+/** A node of an inductive-miner process tree. A leaf with no label is a silent step. */
+export interface PTNode {
+  operator: 'sequence' | 'xor' | 'parallel' | 'loop' | 'or' | 'interleaving' | null;
+  label: string | null;
+  children: PTNode[];
+}
+
+export interface ProcessTreeResponse {
+  event_log_id: string;
+  algorithm: string;
+  noise_threshold: number;
+  tree: PTNode;
+  /** Set when a large log was mined on a random sample of this many cases. */
+  sampled_cases: number | null;
+  total_cases: number;
+}
 import type {
   CausalDagResponse,
   DiscoveryRequest,
@@ -281,6 +297,30 @@ export const mining = {
     filters?: ProcessFilter,
   ): Promise<{ event_log_id: string; bpmn_xml: string; algorithm: string }> => {
     const response = await api.get(`/mining/export-bpmn/${eventLogId}`, { params: filterParams(filters) });
+    return response.data;
+  },
+
+  /** Inductive-miner process tree, drawn by the BPMN model view. */
+  getProcessTree: async (
+    eventLogId: string,
+    noiseThreshold: number,
+    filters?: ProcessFilter,
+  ): Promise<ProcessTreeResponse> => {
+    const response = await api.get(`/mining/process-tree/${eventLogId}`, {
+      params: filterParams(filters, { noise_threshold: noiseThreshold }),
+    });
+    return response.data;
+  },
+
+  /** The same model as a PNML Petri net. */
+  exportPnml: async (
+    eventLogId: string,
+    noiseThreshold: number,
+    filters?: ProcessFilter,
+  ): Promise<{ pnml: string; noise_threshold: number; sampled_cases: number | null }> => {
+    const response = await api.get(`/mining/export-pnml/${eventLogId}`, {
+      params: filterParams(filters, { noise_threshold: noiseThreshold }),
+    });
     return response.data;
   },
 

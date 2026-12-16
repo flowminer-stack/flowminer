@@ -78,6 +78,7 @@ from app.schemas.mining import (
 from app.api.deps import _user_can_access_project, get_current_active_user
 from app.models import Project
 from app.schemas.conformance import AlignmentJobResponse, ReferenceModelInfo
+from app.schemas.discovery import PNMLExportResponse, ProcessTreeResponse
 from app.services.mining_engine import mining_engine
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
 
@@ -1023,6 +1024,78 @@ async def get_edge_stats(
 
     _set_cached(event_log_id, cache_key, result, _filter_cache_params(filters))
     return result
+
+
+@router.get("/process-tree/{event_log_id}", response_model=ProcessTreeResponse)
+async def get_process_tree(
+    event_log_id: UUID,
+    noise_threshold: float = Query(
+        0.2,
+        ge=0.0,
+        le=1.0,
+        description="Inductive miner noise filter. 0 keeps all behaviour; higher drops rare paths.",
+    ),
+    filters: ProcessFilter | None = Depends(process_filter_query),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Discover the inductive-miner process tree as JSON (operator, label,
+    children). The BPMN model view draws its diagram from it. Logs with more
+    than 20,000 cases are mined on a fixed random sample when the noise
+    filter is on; ``sampled_cases`` says so."""
+    from app.services.mining.process_tree import process_tree_result
+
+    await _assert_event_log_access(event_log_id, db, current_user)
+    params = _filter_cache_params(filters, {"noise_threshold": round(noise_threshold, 3)})
+    cached = _get_cached(event_log_id, "process_tree", params)
+    if cached is not None:
+        return ProcessTreeResponse(event_log_id=event_log_id, **cached)
+
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    if df.empty:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This log has no events to mine.")
+    try:
+        result = await _run_in_thread(process_tree_result, df, noise_threshold)
+    except Exception as e:
+        logger.error(f"Process tree failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Process tree discovery failed: {str(e)}",
+        )
+    _set_cached(event_log_id, "process_tree", result, params)
+    return ProcessTreeResponse(event_log_id=event_log_id, **result)
+
+
+@router.get("/export-pnml/{event_log_id}", response_model=PNMLExportResponse)
+async def export_pnml(
+    event_log_id: UUID,
+    noise_threshold: float = Query(0.2, ge=0.0, le=1.0),
+    filters: ProcessFilter | None = Depends(process_filter_query),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The inductive-miner model (same as /process-tree) as a PNML Petri net."""
+    from app.services.mining.process_tree import pnml_result
+
+    await _assert_event_log_access(event_log_id, db, current_user)
+    params = _filter_cache_params(filters, {"noise_threshold": round(noise_threshold, 3)})
+    cached = _get_cached(event_log_id, "export_pnml", params)
+    if cached is not None:
+        return PNMLExportResponse(event_log_id=event_log_id, **cached)
+
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    if df.empty:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This log has no events to mine.")
+    try:
+        result = await _run_in_thread(pnml_result, df, noise_threshold)
+    except Exception as e:
+        logger.error(f"PNML export failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"PNML export failed: {str(e)}",
+        )
+    _set_cached(event_log_id, "export_pnml", result, params)
+    return PNMLExportResponse(event_log_id=event_log_id, **result)
 
 
 @router.get("/export-bpmn/{event_log_id}", response_model=BPMNExportResponse)

@@ -304,6 +304,40 @@ class BPMNExportResponse(BaseModel):
     algorithm: str = "inductive"
 
 
+# --- Process tree (for the BPMN model view) ---
+
+
+class ProcessTreeNode(BaseModel):
+    """One node of an inductive-miner process tree.
+
+    An operator node has ``operator`` (sequence, xor, parallel, loop) and
+    children. An activity leaf has a ``label``. A silent step (tau) has
+    neither.
+    """
+
+    operator: str | None = None
+    label: str | None = None
+    children: list["ProcessTreeNode"] = []
+
+
+class ProcessTreeResponse(BaseModel):
+    event_log_id: UUID
+    algorithm: str = "inductive"
+    noise_threshold: float
+    tree: ProcessTreeNode
+    # Set when a large log was mined on a random sample of this many cases.
+    sampled_cases: int | None = None
+    total_cases: int
+
+
+class PNMLExportResponse(BaseModel):
+    event_log_id: UUID
+    algorithm: str = "inductive"
+    noise_threshold: float
+    pnml: str
+    sampled_cases: int | None = None
+
+
 # --- Events Timeline ---
 
 
