@@ -125,7 +125,11 @@ export function logTimeScale(lo: number, hi: number) {
   const ticks = LOG_TICKS.filter(([s]) => {
     const p = x(s);
     return p >= -0.5 && p <= 100.5;
-  }).map(([s, label]) => ({ x: x(s), label }));
+  })
+    .map(([s, label]) => ({ x: x(s), label }))
+    // Keep labels at least 8% apart so they don't run into each other.
+    .filter((t, i, all) => i === 0 || t.x - all[i - 1].x >= 8 || i === all.length - 1)
+    .filter((t, i, all) => i === all.length - 1 || i === 0 || all[i + 1].x - t.x >= 8);
   return { x, ticks };
 }
 
