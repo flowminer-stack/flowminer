@@ -212,6 +212,7 @@ _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.mining", "/api/v1/mining", ["mining"]),
     ("app.api.mining_reports", "/api/v1/mining", ["mining"]),
     ("app.api.log_comparison", "/api/v1/mining", ["mining"]),
+    ("app.api.blueprint", "/api/v1/mining", ["mining"]),
     ("app.api.compliance", "/api/v1/compliance", ["compliance"]),
     ("app.api.search", "/api/v1/search", ["search"]),
     ("app.api.dashboards", "/api/v1/dashboards", ["dashboards"]),
