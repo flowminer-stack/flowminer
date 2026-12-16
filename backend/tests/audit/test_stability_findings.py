@@ -60,7 +60,6 @@ def test_celery_requeues_tasks_lost_with_their_worker():
     assert conf.task_reject_on_worker_lost is True
 
 
-@pytest.mark.xfail(strict=True, reason="S-020: one queue for uploads and scheduled jobs; nothing routes interactive work apart")
 def test_interactive_tasks_have_their_own_queue():
     from app.workers.celery_app import celery_app
 

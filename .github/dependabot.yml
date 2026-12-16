@@ -1,0 +1,94 @@
+# Dependabot opens pull requests for new base image digests, npm packages,
+# Python packages and GitHub Actions. A person reviews and merges each one.
+#
+# The base images in the Dockerfiles and docker-compose.yml are pinned by
+# digest (S-003), so nothing moves until Dependabot proposes the new digest.
+#
+# Backend dependencies are locked in backend/requirements.lock. Dependabot
+# can't read that file, and .github/workflows/deps-upgrade.yml already
+# moves it every Monday. The pip entry below watches only the pyproject
+# files of the SDK and the capture agent, plus requirements.txt for
+# security alerts.
+version: 2
+
+updates:
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "build(backend)"
+
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "build(frontend)"
+    ignore:
+      # Node moves one major per year. Change it on purpose, in the same
+      # pull request that moves the CI node-version.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  # postgres and redis in docker-compose.yml. A new major version of either
+  # needs a migration plan, so only minor and patch releases come through.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "build(compose)"
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    labels: [dependencies, python]
+    commit-message:
+      prefix: "build(backend)"
+
+  - package-ecosystem: pip
+    directory: /sdk
+    schedule:
+      interval: weekly
+    labels: [dependencies, python]
+    commit-message:
+      prefix: "build(sdk)"
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    labels: [dependencies, javascript]
+    commit-message:
+      prefix: "build(frontend)"
+    groups:
+      # One pull request for all minor and patch updates. Major versions
+      # stay separate so each gets its own review.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: /scripts/stability/e2e
+    schedule:
+      interval: weekly
+    labels: [dependencies, javascript]
+    commit-message:
+      prefix: "build(e2e)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "ci"

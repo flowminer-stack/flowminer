@@ -1,38 +1,51 @@
+{{- /*
+  Three Celery workers, one queue each (S-020), so a long job in one queue
+  can't hold up the others:
+    interactive  upload processing and event log stats
+    scheduled    the default "celery" queue: everything beat starts
+    heavy        long analyses (conformance alignment)
+  The interactive worker keeps the name <release>-worker.
+*/}}
+{{- range $name, $w := .Values.workers }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Release.Name }}-worker
+  name: {{ $.Release.Name }}-worker{{ if ne $name "interactive" }}-{{ $name }}{{ end }}
   labels:
     app: flowminer
-    component: worker
+    component: worker-{{ $name }}
 spec:
-  replicas: {{ .Values.replicas.worker }}
+  replicas: {{ $w.replicas }}
   selector:
     matchLabels:
       app: flowminer
-      component: worker
+      component: worker-{{ $name }}
   template:
     metadata:
       labels:
         app: flowminer
-        component: worker
+        component: worker-{{ $name }}
     spec:
+      securityContext:
+{{ toYaml $.Values.podSecurityContext | indent 8 }}
       containers:
         - name: worker
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency=4"]
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency={{ $w.concurrency }}", "--queues={{ $w.queues }}", "--hostname={{ $name }}@%h"]
+          securityContext:
+{{ toYaml $.Values.containerSecurityContext | indent 12 }}
           env:
             - name: DATABASE_URL
-              value: {{ .Values.database.externalUrl | default (printf "postgresql+asyncpg://flowminer:flowminer@%s-postgres:5432/flowminer" .Release.Name) | quote }}
+              value: {{ $.Values.database.externalUrl | default (printf "postgresql+asyncpg://flowminer:flowminer@%s-postgres:5432/flowminer" $.Release.Name) | quote }}
             - name: SYNC_DATABASE_URL
-              value: {{ .Values.database.externalUrl | default (printf "postgresql://flowminer:flowminer@%s-postgres:5432/flowminer" .Release.Name) | quote }}
+              value: {{ $.Values.database.externalUrl | default (printf "postgresql://flowminer:flowminer@%s-postgres:5432/flowminer" $.Release.Name) | quote }}
             - name: REDIS_URL
-              value: {{ .Values.redis.externalUrl | default (printf "redis://%s-redis:6379/0" .Release.Name) | quote }}
+              value: {{ $.Values.redis.externalUrl | default (printf "redis://%s-redis:6379/0" $.Release.Name) | quote }}
             - name: SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $.Release.Name }}-secrets
                   key: secret-key
             # The worker decrypts connector credentials for scheduled syncs.
             # Without the same key as the backend it would derive one from
@@ -40,29 +53,38 @@ spec:
             - name: FLOWMINER_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $.Release.Name }}-secrets
                   key: encryption-key
                   optional: true
             - name: ENV
-              value: {{ .Values.environment }}
+              value: {{ $.Values.environment }}
             - name: UPLOAD_DIR
               value: /data/uploads
             - name: FLOWMINER_CONNECTOR_ALLOWED_NETWORKS
-              value: {{ .Values.connectors.allowedNetworks | default "" | quote }}
+              value: {{ $.Values.connectors.allowedNetworks | default "" | quote }}
           volumeMounts:
             - name: uploads
               mountPath: /data/uploads
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/flowminer
           resources:
-{{ toYaml .Values.resources.worker | indent 12 }}
+{{ toYaml (index $.Values.resources $w.resources) | indent 12 }}
       volumes:
         - name: uploads
-{{- if .Values.storage.persistence.enabled }}
+{{- if $.Values.storage.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ .Release.Name }}-uploads
+            claimName: {{ $.Release.Name }}-uploads
 {{- else }}
           emptyDir: {}
 {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
 ---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -82,10 +104,17 @@ spec:
         app: flowminer
         component: beat
     spec:
+      securityContext:
+{{ toYaml .Values.podSecurityContext | indent 8 }}
       containers:
         - name: beat
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info"]
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The schedule file goes to the home directory's emptyDir, because
+          # the root filesystem is read-only.
+          command: ["sh", "-c", "mkdir -p /home/flowminer/.beat && exec celery -A app.workers.celery_app beat --loglevel=info --schedule=/home/flowminer/.beat/celerybeat-schedule"]
+          securityContext:
+{{ toYaml .Values.containerSecurityContext | indent 12 }}
           env:
             - name: REDIS_URL
               value: {{ .Values.redis.externalUrl | default (printf "redis://%s-redis:6379/0" .Release.Name) | quote }}
@@ -93,5 +122,41 @@ spec:
               value: {{ .Values.database.externalUrl | default (printf "postgresql+asyncpg://flowminer:flowminer@%s-postgres:5432/flowminer" .Release.Name) | quote }}
             - name: SYNC_DATABASE_URL
               value: {{ .Values.database.externalUrl | default (printf "postgresql://flowminer:flowminer@%s-postgres:5432/flowminer" .Release.Name) | quote }}
+            # Beat imports the app config, which refuses to start in
+            # production without the same secrets as the other pods.
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: secret-key
+            - name: FLOWMINER_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: encryption-key
+                  optional: true
+            - name: ENV
+              value: {{ .Values.environment }}
+            - name: UPLOAD_DIR
+              value: /data/uploads
+          volumeMounts:
+            - name: uploads
+              mountPath: /data/uploads
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/flowminer
           resources:
 {{ toYaml .Values.resources.beat | indent 12 }}
+      volumes:
+        - name: uploads
+{{- if .Values.storage.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-uploads
+{{- else }}
+          emptyDir: {}
+{{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}

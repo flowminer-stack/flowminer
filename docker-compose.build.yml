@@ -1,0 +1,30 @@
+# Build override: tags images built from this checkout as
+# ghcr.io/flowminer-stack/...:${FLOWMINER_VERSION:-local}.
+#
+# docker-compose.yml names its images ghcr.io/flowminer-stack/flowminer-*:v0.1.1
+# and keeps a `build:` stanza for each. Built with that file alone, a local build
+# takes the release tag and overwrites the release image you pulled on this host.
+# With this file added, the build gets its own tag and the pulled image stays.
+#
+#     docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# `make prod`, `make dev` and `make upgrade build=1` add this file for you.
+# A plain `docker compose pull && docker compose up -d` (without this file)
+# still runs the release images.
+#
+# Set FLOWMINER_VERSION to give the build a name of your own, for example
+# when you run two checkouts on one host.
+
+services:
+  backend:
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-local}
+  worker:
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-local}
+  worker-scheduled:
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-local}
+  worker-heavy:
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-local}
+  beat:
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-local}
+  frontend:
+    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-local}
