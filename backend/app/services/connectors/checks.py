@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 
+from app.services.connectors.database_connector import AUTH_FAILED_HINT, AUTH_FAILED_MESSAGE
 from app.services.connectors.net_policy import ALLOWED_NETWORKS_ENV
 from app.services.infra.url_guard import UnsafeUrlError
 
@@ -49,6 +50,8 @@ def _is_private_refusal(err: Exception) -> bool:
 
 
 def _sign_in_hint(message: str) -> str:
+    if message == AUTH_FAILED_MESSAGE:
+        return AUTH_FAILED_HINT
     m = _HTTP_STATUS.search(message or "")
     code = int(m.group(1)) if m else None
     if code in (401, 403):

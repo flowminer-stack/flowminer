@@ -63,6 +63,44 @@ CONNECT_FAILED_MESSAGE = (
 )
 
 
+# Shown when the server answered and turned the account down. That is only
+# said after a real database of this kind replied, so it tells nothing about
+# other ports.
+AUTH_FAILED_MESSAGE = (
+    "The database rejected the user name or password."
+)
+AUTH_FAILED_HINT = (
+    "Check the user name and password, and that this user may sign in to "
+    "this database from FlowMiner."
+)
+
+# Driver messages and codes for a refused sign-in. PostgreSQL (psycopg2 and
+# asyncpg): "password authentication failed for user", 'role "x" does not
+# exist'. MySQL and MariaDB: error 1045 "Access denied for user". SQL Server:
+# error 18456 "Login failed for user".
+_AUTH_FAILED_RE = re.compile(
+    r"password authentication failed|authentication failed for user|"
+    r"role \S+ does not exist|access denied for user|login failed for user|\b18456\b",
+    re.I,
+)
+_AUTH_FAILED_CODES = {1045, 18456}
+
+
+def is_auth_failure(err: BaseException) -> bool:
+    """True when the error says the server refused the user or password."""
+    seen: set[int] = set()
+    cur: BaseException | None = err
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        args = getattr(cur, "args", ()) or ()
+        if args and isinstance(args[0], int) and args[0] in _AUTH_FAILED_CODES:
+            return True
+        if _AUTH_FAILED_RE.search(str(cur)):
+            return True
+        cur = getattr(cur, "orig", None) or cur.__cause__ or cur.__context__
+    return False
+
+
 DEFAULT_PORTS = {"postgresql": 5432, "postgres": 5432, "mysql": 3306, "mariadb": 3306,
                  "mssql": 1433, "sqlserver": 1433, "oracle": 1521}
 
@@ -206,6 +244,8 @@ def open_connection(engine, log_label: str):
     except Exception as e:
         logger.warning("%s: connection failed: %s", log_label, e)
         engine.dispose()
+        if is_auth_failure(e):
+            raise DatabaseConnectError(AUTH_FAILED_MESSAGE) from None
         raise DatabaseConnectError(CONNECT_FAILED_MESSAGE) from None
 
 
