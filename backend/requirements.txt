@@ -52,7 +52,7 @@ numpy
 # transitively, so without this the parquet-writing connectors ImportError at
 # runtime ("Unable to find a usable engine"). Pinned explicitly; a parquet
 # round-trip test in tests/connectors guards it.
-pyarrow>=15
+pyarrow>=26.0.1
 openpyxl
 aiofiles
 httpx
