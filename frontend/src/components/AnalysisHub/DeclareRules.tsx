@@ -1,8 +1,18 @@
 import { useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { DeclareResponse, DeclareRule } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { Button, EmptyState, Pill, Table, num } from '@/components/ui';
+import {
+  RankedListDetail,
+  RankedListCard,
+  RowSelectButton,
+  rankedRowClass,
+  SummaryStrip,
+  DetailHeader,
+  DetailFacts,
+  DetailInset,
+} from '@/components/patterns';
+import { RequestError, RequestProgress } from './analysisKit';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -41,10 +51,16 @@ function templateDesc(template: string): string {
   return TEMPLATE_DESCRIPTIONS[template] ?? templateLabel(template);
 }
 
-function supportColor(support: number): string {
-  if (support >= 0.9) return 'bg-success/10 text-success';
-  if (support >= 0.7) return 'bg-warning/10 text-warning';
-  return 'bg-danger/10 text-danger';
+const PAGE = 50;
+
+function shareTone(share: number): 'success' | 'warning' | 'accent' {
+  if (share >= 0.9) return 'success';
+  if (share >= 0.7) return 'warning';
+  return 'accent';
+}
+
+function ruleText(r: DeclareRule): string {
+  return r.narrative ?? templateDesc(r.template).replace(/\bA\b/g, `"${r.activity_a}"`).replace(/\bB\b/g, `"${r.activity_b ?? ''}"`);
 }
 
 export default function DeclareRules({ eventLogId }: Props) {
@@ -53,9 +69,11 @@ export default function DeclareRules({ eventLogId }: Props) {
     { applyFilters: true },
   );
   const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [shown, setShown] = useState(PAGE);
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <ErrorState compact message={error} onRetry={retry} />;
+  if (loading) return <RequestProgress label="Finding the rules your cases follow" elapsedSec={0} />;
+  if (error) return <RequestError message={error} onRetry={retry} />;
   if (!data) return null;
 
   const sorted = [...data.rules].sort((a: DeclareRule, b: DeclareRule) => b.support - a.support);
@@ -69,73 +87,125 @@ export default function DeclareRules({ eventLogId }: Props) {
   });
 
   if (sorted.length === 0) {
-    return <p className="py-10 text-center text-[12px] text-fg-muted">No DECLARE rules found.</p>;
+    return (
+      <EmptyState
+        title="No rules found"
+        description="No DECLARE rule holds in enough cases of this log to be worth showing."
+      />
+    );
   }
 
+  const sel = filtered[Math.min(selected, filtered.length - 1)];
+  const threshold =
+    data.support_threshold != null && data.support_threshold > 0
+      ? ` Rules below ${Math.round(data.support_threshold * 100)}% support are hidden.`
+      : '';
+
   return (
-    <div className="space-y-3">
-      <p className="mb-3 text-[11px] text-fg-muted">
-        Process rules mined from the log. Support is the share of all cases where the rule applies and holds.
-        Confidence is the share of cases where the rule applies (A occurs, or B for precedence rules) in which it holds.
-      </p>
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-fg-faint">
-          {sorted.length} rule{sorted.length !== 1 ? 's' : ''}
-          {data.total_cases != null ? ` from ${data.total_cases.toLocaleString()} cases` : ''}, sorted by support.
-          {data.support_threshold != null && data.support_threshold > 0
-            ? ` Rules below ${Math.round(data.support_threshold * 100)}% support are hidden.`
-            : ''}
-        </p>
-        <input
-          type="text"
-          placeholder="Search rules…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="rounded border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg placeholder-fg-ghost outline-none focus:border-accent"
-        />
-      </div>
-      <div className="overflow-auto rounded-lg border border-line">
-        <table className="min-w-full text-[11px]">
-          <thead>
-            <tr className="border-b border-line bg-surface-1">
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Template</th>
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity A</th>
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity B</th>
-              <th className="px-3 py-2 text-left font-semibold text-fg-faint">Narrative</th>
-              <th className="px-3 py-2 text-right font-semibold text-fg-faint">Support</th>
-              <th className="px-3 py-2 text-right font-semibold text-fg-faint">Confidence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 ? (
-              <tr><td colSpan={6} className="py-6 text-center text-fg-muted">No rules match your search.</td></tr>
-            ) : filtered.map((r, i) => (
-              <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                <td className="px-3 py-1.5 font-medium text-fg">{templateLabel(r.template)}</td>
-                <td className="px-3 py-1.5 text-fg-secondary">{r.activity_a || '—'}</td>
-                <td className="px-3 py-1.5 text-fg-secondary">{r.activity_b || '—'}</td>
-                <td className="px-3 py-1.5 text-fg-faint italic max-w-xs truncate" title={r.narrative ?? templateDesc(r.template)}>
-                  {r.narrative ?? templateDesc(r.template)}
-                </td>
-                <td className="px-3 py-1.5 text-right">
-                  <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${supportColor(r.support)}`}>
-                    {(r.support * 100).toFixed(0)}%
-                  </span>
-                </td>
-                <td className="px-3 py-1.5 text-right">
-                  {r.confidence != null ? (
-                    <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${supportColor(r.confidence)}`}>
-                      {(r.confidence * 100).toFixed(0)}%
-                    </span>
-                  ) : (
-                    <span className="text-fg-ghost">—</span>
-                  )}
-                </td>
+    <RankedListDetail
+      summary={
+        <SummaryStrip
+          ariaLabel="Rules summary"
+          emphasis={false}
+          value={sorted.length.toLocaleString()}
+          label={sorted.length === 1 ? 'rule your cases follow' : 'rules your cases follow'}
+          sub={data.total_cases != null ? `from ${data.total_cases.toLocaleString()} cases` : undefined}
+        >
+          Support is the share of all cases where a rule applies and holds. Confidence is the share of cases
+          where it applies in which it holds.{threshold}
+        </SummaryStrip>
+      }
+      list={
+        <RankedListCard
+          id="declare-h"
+          title="Rules, most common first"
+          subtitle="Select a rule to read it in plain words."
+          toolbar={
+            <input
+              type="search"
+              aria-label="Search rules"
+              placeholder="Search rules…"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setSelected(0); setShown(PAGE); }}
+              className="input h-[34px] w-48 py-0 text-[13px]"
+            />
+          }
+          footer={filtered.length !== sorted.length ? `${filtered.length.toLocaleString()} of ${sorted.length.toLocaleString()} rules match.` : undefined}
+        >
+          <Table minWidth={620}>
+            <thead>
+              <tr>
+                <th scope="col">Rule</th>
+                <th scope="col">Activity A</th>
+                <th scope="col">Activity B</th>
+                <th scope="col" className="!text-right">Support</th>
+                <th scope="col" className="!text-right">Confidence</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr><td colSpan={5} className="py-6 text-center text-fg-muted">No rules match your search.</td></tr>
+              ) : filtered.slice(0, shown).map((r, i) => {
+                const on = r === sel;
+                return (
+                  <tr key={`${r.template}-${r.activity_a}-${r.activity_b}-${i}`} className={rankedRowClass(on)}>
+                    <td className="!py-1.5">
+                      <RowSelectButton selected={on} onSelect={() => setSelected(i)} className="!text-[13px]">
+                        {templateLabel(r.template)}
+                      </RowSelectButton>
+                    </td>
+                    <td className="text-fg-secondary">{r.activity_a || '-'}</td>
+                    <td className="text-fg-secondary">{r.activity_b || '-'}</td>
+                    <td className={num}>
+                      <Pill tone={shareTone(r.support)} shape="tag" className="font-mono">{(r.support * 100).toFixed(0)}%</Pill>
+                    </td>
+                    <td className={num}>
+                      {r.confidence != null ? (
+                        <Pill tone={shareTone(r.confidence)} shape="tag" className="font-mono">{(r.confidence * 100).toFixed(0)}%</Pill>
+                      ) : (
+                        <span className="text-fg-muted">-</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+          {filtered.length > shown && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-muted">
+              <span>
+                Showing <span className="font-mono">{shown.toLocaleString()}</span> of{' '}
+                <span className="font-mono">{filtered.length.toLocaleString()}</span> rules.
+              </span>
+              <Button size="sm" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, filtered.length - shown)} more</Button>
+            </div>
+          )}
+        </RankedListCard>
+      }
+      detailLabel="Selected rule"
+      detail={
+        sel && (
+          <>
+            <DetailHeader eyebrow={templateLabel(sel.template)} title={ruleText(sel)} />
+            <DetailFacts
+              facts={[
+                { label: 'Support', value: `${(sel.support * 100).toFixed(1)}%` },
+                { label: 'Confidence', value: sel.confidence != null ? `${(sel.confidence * 100).toFixed(1)}%` : '-' },
+              ]}
+            />
+            <DetailInset title="How often it holds">
+              <span className="text-[13px] leading-normal text-fg-secondary">
+                It applies and holds in {(sel.support * 100).toFixed(1)}% of all cases.
+                {sel.confidence != null &&
+                  (sel.confidence < 1
+                    ? ` It is broken in ${((1 - sel.confidence) * 100).toFixed(1)}% of the cases it applies to.`
+                    : ' It is never broken where it applies.')}
+              </span>
+              <span className="text-[12px] text-fg-muted">Rule type: {templateDesc(sel.template)}.</span>
+            </DetailInset>
+          </>
+        )
+      }
+    />
   );
 }
