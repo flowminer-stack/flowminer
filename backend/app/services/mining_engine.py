@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 _DF_CACHE: "OrderedDict[tuple, pd.DataFrame]" = OrderedDict()
 _DF_CACHE_MAX = 2  # bounded so steady memory stays small (≈2 logs)
 _DF_CACHE_LOCK = threading.Lock()
+# Per-key locks so concurrent cold loads of one log parse it once.
+_DF_LOAD_LOCKS: dict[tuple, threading.Lock] = {}
 
 
 # ── Normalized-DataFrame disk cache (parquet sidecar) ────────────────
@@ -126,13 +128,58 @@ class MiningEngine:
         key = (file_path, mtime, *mapping_key)
 
         # Layer 1: in-process LRU.
-        if mtime is not None:
-            with _DF_CACHE_LOCK:
-                cached = _DF_CACHE.get(key)
-                if cached is not None:
-                    _DF_CACHE.move_to_end(key)
-                    return cached.copy(deep=False)
+        if mtime is None:
+            return self._load_uncached(
+                file_path, None, key, mapping_key,
+                case_id_col, activity_col, timestamp_col, resource_col, cost_col,
+            )
+        cached = self._cached_df(key)
+        if cached is not None:
+            return cached
 
+        # One loader per log at a time. Opening a log page fires several
+        # analyses at once; without this each of them parsed the same file in
+        # its own thread, and three parallel parses of BPIC 2019 took about
+        # 1.9 GB on top of the worker, which got it killed. The others wait
+        # and then read the frame the first one put in the LRU.
+        with _DF_CACHE_LOCK:
+            load_lock = _DF_LOAD_LOCKS.setdefault(key, threading.Lock())
+        with load_lock:
+            try:
+                cached = self._cached_df(key)
+                if cached is not None:
+                    return cached
+                return self._load_uncached(
+                    file_path, mtime, key, mapping_key,
+                    case_id_col, activity_col, timestamp_col, resource_col, cost_col,
+                )
+            finally:
+                with _DF_CACHE_LOCK:
+                    if _DF_LOAD_LOCKS.get(key) is load_lock:
+                        del _DF_LOAD_LOCKS[key]
+
+    @staticmethod
+    def _cached_df(key: tuple) -> pd.DataFrame | None:
+        with _DF_CACHE_LOCK:
+            cached = _DF_CACHE.get(key)
+            if cached is None:
+                return None
+            _DF_CACHE.move_to_end(key)
+            return cached.copy(deep=False)
+
+    def _load_uncached(
+        self,
+        file_path: str,
+        mtime: float | None,
+        key: tuple,
+        mapping_key: tuple,
+        case_id_col: str,
+        activity_col: str,
+        timestamp_col: str,
+        resource_col: str | None,
+        cost_col: str | None,
+    ) -> pd.DataFrame:
+        """Read the parquet sidecar or parse the source, then cache the frame."""
         # Layer 2: parquet sidecar on disk. Valid only if it is at least as new
         # as the source (an older sidecar means the source was re-uploaded under
         # the same path, so the cache is stale and we re-parse).

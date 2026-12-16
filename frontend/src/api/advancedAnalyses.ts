@@ -233,7 +233,8 @@ async function blobError(err: unknown): Promise<never> {
   throw err;
 }
 
-function filenameFrom(disposition: unknown, fallback: string): string {
+/** The file name from a Content-Disposition header, or ``fallback``. */
+export function filenameFrom(disposition: unknown, fallback: string): string {
   if (typeof disposition !== 'string') return fallback;
   const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(disposition);
   if (star) {

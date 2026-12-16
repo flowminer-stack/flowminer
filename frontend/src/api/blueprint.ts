@@ -1,5 +1,6 @@
 import api from './http';
 import { filterParams } from './mining';
+import { filenameFrom } from './advancedAnalyses';
 import type { ProcessFilter } from '@/types';
 
 // GET /mining/blueprint/{id}: what to fix or automate first, ranked by what
@@ -126,7 +127,8 @@ export const blueprint = {
     const url = URL.createObjectURL(r.data);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `blueprint_${eventLogId}.pdf`;
+    // The server names the file after the log; the id is only a fallback.
+    a.download = filenameFrom(r.headers?.['content-disposition'], `blueprint_${eventLogId}.pdf`);
     a.click();
     URL.revokeObjectURL(url);
   },

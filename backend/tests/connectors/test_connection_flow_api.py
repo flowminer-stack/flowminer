@@ -444,3 +444,61 @@ async def test_deleting_a_project_deletes_its_connectors_and_runs(client, make_u
             ConnectorSyncRun.connector_id == cid))).scalar() == 0
     r = await client.get(f"/api/v1/connectors/{c['id']}", headers=auth_header(token))
     assert r.status_code == 404
+
+
+# ─── Refused sign-in (wrong password or user) ───────────────────────────────
+
+
+class _PgError(Exception):
+    pass
+
+
+def _sa_error(orig: Exception):
+    from sqlalchemy.exc import OperationalError
+
+    return OperationalError("connect", {}, orig)
+
+
+@pytest.mark.parametrize("orig", [
+    _PgError('connection to server at "db" failed: FATAL:  password authentication failed for user "flowminer_read"'),
+    _PgError('FATAL:  role "nobody" does not exist'),
+    _PgError(1045, "Access denied for user 'flowminer_read'@'10.0.0.4' (using password: YES)"),
+    _PgError("28000", "[28000] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Login failed for user 'sa'. (18456) (SQLDriverConnect)"),
+])
+def test_refused_sign_ins_are_recognised(orig):
+    assert database_connector.is_auth_failure(_sa_error(orig))
+
+
+@pytest.mark.parametrize("orig", [
+    _PgError("could not connect to server: Connection refused"),
+    _PgError("received invalid response to SSL negotiation"),
+    _PgError(2003, "Can't connect to MySQL server on 'db' (timed out)"),
+    _PgError('FATAL:  database "orders" does not exist'),
+])
+def test_other_connection_errors_are_not_sign_in_refusals(orig):
+    assert not database_connector.is_auth_failure(_sa_error(orig))
+
+
+async def test_test_config_says_the_password_was_rejected(client, make_user, source_db, monkeypatch):
+    class RefusingEngine:
+        def connect(self):
+            raise _sa_error(_PgError('FATAL:  password authentication failed for user "flowminer_read"'))
+
+        def dispose(self):
+            pass
+
+    async def refusing_engine(config):
+        return RefusingEngine()
+
+    monkeypatch.setattr(database_connector, "checked_engine", refusing_engine)
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    r = await client.post("/api/v1/connectors/test-config", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "config": DB_CONFIG})
+    body = r.json()
+    sign_in = body["checks"][1]
+    assert [c["status"] for c in body["checks"]] == ["passed", "failed", "skipped", "skipped"]
+    assert sign_in["message"] == database_connector.AUTH_FAILED_MESSAGE
+    assert sign_in["hint"] == database_connector.AUTH_FAILED_HINT
+    # The driver's text stays in the server log.
+    assert "flowminer_read" not in r.text

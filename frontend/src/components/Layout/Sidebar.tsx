@@ -273,10 +273,59 @@ function AccountMenu({
   onSignOut: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Which item takes focus when the menu opens: the first, or the last
+  // when it was opened with the up arrow.
+  const [focusOnOpen, setFocusOnOpen] = useState<'first' | 'last'>('first');
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const location = useLocation();
+
+  const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+
+  const openMenu = (focus: 'first' | 'last') => {
+    setFocusOnOpen(focus);
+    setOpen(true);
+  };
+
+  // Menu button pattern: opening moves focus into the menu.
+  useEffect(() => {
+    if (!open) return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    (focusOnOpen === 'last' ? items[items.length - 1] : items[0])?.focus();
+  }, [open, focusOnOpen]);
+
+  const onTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      openMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+    }
+  };
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = menuItems();
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    let next: number | null = null;
+    if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % items.length;
+    else if (e.key === 'ArrowUp') next = at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    else if (e.key === ' ' && at >= 0 && items[at].tagName === 'A') {
+      // Space activates a menu item; links only answer to Enter by default.
+      e.preventDefault();
+      items[at].click();
+      return;
+    } else if (e.key === 'Tab') {
+      setOpen(false);
+      return;
+    }
+    if (next !== null) {
+      e.preventDefault();
+      items[next].focus();
+    }
+  };
 
   useEscapeKey(() => {
     setOpen(false);
@@ -302,20 +351,26 @@ function AccountMenu({
     <div ref={rootRef} className="relative mt-1">
       {open && (
         <div
+          ref={menuRef}
           id={menuId}
+          role="menu"
+          aria-label={`Account and more pages, signed in as ${name}`}
+          onKeyDown={onMenuKeyDown}
           className="absolute bottom-full left-0 right-0 z-50 mb-2 animate-fade-in rounded-lg border border-line bg-surface-2 p-1 shadow-popover"
         >
-          <div className="border-b border-line-divider px-2.5 pb-2 pt-1.5">
+          <div role="presentation" className="border-b border-line-divider px-2.5 pb-2 pt-1.5">
             <p className="truncate text-[13px] font-medium text-fg">{name}</p>
             {email && <p className="truncate text-[12px] text-fg-muted">{email}</p>}
           </div>
-          <nav aria-label="More pages" className="flex flex-col py-1">
+          <div role="group" aria-label="More pages" className="flex flex-col py-1">
             {more.map((item) => {
               const current = isNavItemCurrent(location.pathname, item);
               return (
                 <NavLink
                   key={item.path}
                   to={item.path}
+                  role="menuitem"
+                  tabIndex={-1}
                   onClick={onNavigate}
                   title={item.hint}
                   aria-current={current ? 'page' : undefined}
@@ -329,10 +384,12 @@ function AccountMenu({
                 </NavLink>
               );
             })}
-          </nav>
-          <div className="flex flex-col border-t border-line-divider pt-1">
+          </div>
+          <div role="group" className="flex flex-col border-t border-line-divider pt-1">
             <button
               type="button"
+              role="menuitem"
+              tabIndex={-1}
               onClick={onToggleTheme}
               className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
             >
@@ -341,6 +398,8 @@ function AccountMenu({
             </button>
             <button
               type="button"
+              role="menuitem"
+              tabIndex={-1}
               onClick={onSignOut}
               className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-danger transition-colors hover:bg-danger/10"
             >
@@ -353,9 +412,11 @@ function AccountMenu({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? setOpen(false) : openMenu('first'))}
+        onKeyDown={onTriggerKeyDown}
+        aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={open ? menuId : undefined}
         aria-label={`Account and more pages, signed in as ${name}`}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-3"
       >

@@ -68,6 +68,7 @@ from app.schemas.discovery import (
     TimelineEvent,
     TimelineResponse,
     Variant,
+    VariantCountResponse,
     VariantResponse,
 )
 from app.schemas.formal_methods import (
@@ -158,6 +159,7 @@ __all__ = [
     "TimelineEvent",
     "TimelineResponse",
     "Variant",
+    "VariantCountResponse",
     "VariantResponse",
     # Conformance / root cause / four-eyes / stochastic conformance
     "ConformanceRequest",

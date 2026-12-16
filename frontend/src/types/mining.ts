@@ -201,6 +201,12 @@ export interface VariantResponse {
   total_variants: number;
 }
 
+/** Counts only, from /mining/variant-count. */
+export interface VariantCountResponse {
+  total_cases: number;
+  total_variants: number;
+}
+
 export interface Bottleneck {
   activity: string;
   /** Seconds from the previous event in the same case to this activity (wait plus work). */

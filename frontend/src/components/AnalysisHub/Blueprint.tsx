@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import clsx from 'clsx';
 import { Link, useNavigate } from 'react-router-dom';
 import { Download, FileText, SlidersHorizontal } from 'lucide-react';
 import { blueprint as blueprintApi, tasks as tasksApi } from '@/api/client';
@@ -96,11 +97,34 @@ function toNumber(s: string | undefined): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/** Why a typed value can't be used, or null when it can (empty is fine). */
+function fieldError(s: string | undefined, max?: number): string | null {
+  if (s == null || s.trim() === '') return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return max != null ? `Enter a number from 0 to ${max}.` : 'Enter a number of 0 or more.';
+  if (max != null && n > max) return `Enter a number from 0 to ${max}.`;
+  return null;
+}
+
+function draftErrors(s: Stored): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of ['hourly_cost', 'delay_cost_per_day', 'minutes_per_run'] as const) {
+    const e = fieldError(s[k]);
+    if (e) out[k] = e;
+  }
+  for (const k of FACTOR_KEYS) {
+    const e = fieldError(s.factors[k], 100);
+    if (e) out[k] = e;
+  }
+  return out;
+}
+
 function toInputs(s: Stored): BlueprintInputs {
   const factors: BlueprintInputs['factors'] = {};
   for (const k of FACTOR_KEYS) {
     const pct = toNumber(s.factors[k]);
-    if (pct != null) factors[k] = Math.min(pct, 100) / 100;
+    // The panel refuses values over 100; one saved before that is ignored.
+    if (pct != null && pct <= 100) factors[k] = pct / 100;
   }
   return {
     hourly_cost: toNumber(s.hourly_cost),
@@ -133,6 +157,13 @@ function evidenceHref(item: { evidence: BlueprintItem['evidence'] }): string {
   return q ? `${item.evidence.route}?${q}` : item.evidence.route;
 }
 
+/** The log name without its file extension ("sepsis.csv.gz" gives "sepsis"),
+ * made safe for a file name. */
+function fileStem(logName: string): string {
+  const stem = logName.replace(/(\.(csv|tsv|txt|xes|xlsx?|json|jsonocel|xmlocel|sqlite|parquet))+(\.(gz|zip))?$/i, '');
+  return (stem || logName).replace(/[^A-Za-z0-9._-]+/g, '_');
+}
+
 function downloadCsv(data: BlueprintResponse, logName: string) {
   const cur = data.rates.currency ?? '';
   const header = [
@@ -162,7 +193,7 @@ function downloadCsv(data: BlueprintResponse, logName: string) {
     `# Log span ${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} days. ${data.span.note}`,
     `# Factors: ${data.factors.map((f) => `${f.label} ${Math.round(f.value * 100)}% (${f.source})`).join('; ')}`,
   ].map((l) => csvCell(l));
-  triggerDownload([...meta, header.join(','), ...rows].join('\n'), `blueprint_${logName.replace(/[^A-Za-z0-9._-]+/g, '_')}.csv`, 'text/csv;charset=utf-8');
+  triggerDownload([...meta, header.join(','), ...rows].join('\n'), `blueprint_${fileStem(logName)}.csv`, 'text/csv;charset=utf-8');
 }
 
 export default function Blueprint({ eventLogId }: Props) {
@@ -232,7 +263,10 @@ export default function Blueprint({ eventLogId }: Props) {
     requestAnimationFrame(() => document.getElementById('bp-inputs')?.scrollIntoView({ block: 'nearest' }));
   };
 
+  const errors = useMemo(() => draftErrors(draft), [draft]);
+  const hasErrors = Object.keys(errors).length > 0;
   const applyInputs = () => {
+    if (hasErrors) return;
     save(draft);
     setShowInputs(false);
   };
@@ -320,12 +354,14 @@ export default function Blueprint({ eventLogId }: Props) {
           label="Staff cost per hour"
           hint="Prices hands-on work, so automation items."
           value={draft.hourly_cost}
+          error={errors.hourly_cost}
           onChange={(v) => setDraft({ ...draft, hourly_cost: v })}
         />
         <NumberField
           label="Cost of delay per case per day"
           hint="Prices time cases spend waiting, so wait, repeat and policy items."
           value={draft.delay_cost_per_day}
+          error={errors.delay_cost_per_day}
           onChange={(v) => setDraft({ ...draft, delay_cost_per_day: v })}
         />
         <label className="flex flex-col gap-1 text-[13px] text-fg">
@@ -343,6 +379,7 @@ export default function Blueprint({ eventLogId }: Props) {
           label="Hands-on minutes per run"
           hint="Only for steps whose work time the log doesn't record."
           value={draft.minutes_per_run}
+          error={errors.minutes_per_run}
           onChange={(v) => setDraft({ ...draft, minutes_per_run: v })}
         />
       </div>
@@ -355,12 +392,18 @@ export default function Blueprint({ eventLogId }: Props) {
             value={draft.factors[f.key] ?? ''}
             placeholder={String(Math.round(f.default * 100))}
             max={100}
+            error={errors[f.key]}
             onChange={(v) => setDraft({ ...draft, factors: { ...draft.factors, [f.key]: v } })}
           />
         ))}
       </div>
+      {hasErrors && (
+        <p role="alert" className="m-0 text-[13px] text-danger">
+          Fix the values marked above. Nothing changes until they are valid.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" onClick={applyInputs}>
+        <Button variant="primary" onClick={applyInputs} disabled={hasErrors}>
           Apply
         </Button>
         <Button variant="ghost" onClick={() => setDraft({ ...EMPTY, currency: draft.currency })}>
@@ -670,6 +713,7 @@ function NumberField({
   onChange,
   placeholder,
   max,
+  error,
 }: {
   label: string;
   hint: string;
@@ -677,12 +721,15 @@ function NumberField({
   onChange: (v: string) => void;
   placeholder?: string;
   max?: number;
+  /** Shown under the field in place of the hint. */
+  error?: string | null;
 }) {
+  const noteId = useId();
   return (
     <label className="flex flex-col gap-1 text-[13px] text-fg">
       {label}
       <input
-        className="input h-9 font-mono"
+        className={clsx('input h-9 font-mono', error && 'border-danger')}
         type="number"
         inputMode="decimal"
         min={0}
@@ -690,9 +737,13 @@ function NumberField({
         step="any"
         value={value}
         placeholder={placeholder ?? 'Not set'}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={noteId}
         onChange={(e) => onChange(e.target.value)}
       />
-      <span className="text-[12px] text-fg-muted">{hint}</span>
+      <span id={noteId} className={clsx('text-[12px]', error ? 'text-danger' : 'text-fg-muted')}>
+        {error ?? hint}
+      </span>
     </label>
   );
 }

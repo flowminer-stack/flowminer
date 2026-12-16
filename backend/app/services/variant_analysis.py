@@ -37,6 +37,42 @@ def _rank(variants: list[dict]) -> list[dict]:
     return variants
 
 
+def count_variants(df: pd.DataFrame) -> dict:
+    """Count cases and distinct variants without building the variant list.
+
+    Cases are ordered the way the variant analysis orders them (by case, then
+    timestamp, ties in row order), so the count matches ``total_variants``
+    from ``analyze_variants``. Each case's activity codes become one bytes
+    key; no per-case list of activity names is built. On BPIC 2019 (1.6M
+    events) this takes a fraction of the memory of the full analysis.
+
+    Returns:
+        dict with total_cases and total_variants.
+    """
+    if df.empty:
+        return {"total_cases": 0, "total_variants": 0}
+
+    case_codes, _ = pd.factorize(df[CASE_COL], sort=False)
+    act_codes, act_labels = pd.factorize(df[ACTIVITY_COL], sort=False)
+    ts = df[TIMESTAMP_COL]
+    if getattr(ts.dt, "tz", None) is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    ts_ns = ts.to_numpy(dtype="datetime64[ns]").view(np.int64)
+
+    # lexsort is stable, so equal timestamps keep their row order.
+    order = np.lexsort((ts_ns, case_codes))
+    dtype = np.int16 if len(act_labels) < 32_000 else np.int32
+    acts = act_codes[order].astype(dtype)
+    cases = case_codes[order]
+    bounds = np.flatnonzero(cases[1:] != cases[:-1]) + 1
+    starts = np.concatenate(([0], bounds))
+    ends = np.concatenate((bounds, [len(acts)]))
+    buf = acts.tobytes()
+    width = acts.itemsize
+    keys = {buf[s * width:e * width] for s, e in zip(starts.tolist(), ends.tolist())}
+    return {"total_cases": int(len(starts)), "total_variants": len(keys)}
+
+
 class VariantAnalysisService:
     """Service for process variant analysis."""
 

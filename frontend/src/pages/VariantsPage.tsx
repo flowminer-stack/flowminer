@@ -131,6 +131,8 @@ export default function VariantsPage() {
           totalCases={eventLog?.total_cases}
           attributeColumns={eventLog?.additional_columns ?? []}
           variantCount={variants ? variants.total_variants : null}
+          variantError={error && !variantsLoading ? error : null}
+          onRetryVariants={() => eventLogId && fetchVariants(eventLogId, filters)}
         />
       )}
 

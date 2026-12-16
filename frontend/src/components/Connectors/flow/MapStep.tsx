@@ -21,6 +21,7 @@ import ColumnMapper, {
 import { FOOT_BTN, StepList, WizardFooter, WizardShell } from '../WizardShell';
 import { dataPath, nextStep, prevStep, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
+import { ReplaceLogNotice, type SourceChange } from './ReplaceLogNotice';
 
 // Step 4, ConnMap: the shared column mapper, fed by the backend's preview
 // and role guesses. The mapping is saved as the connector's column_mapping.
@@ -40,7 +41,8 @@ export default function MapStep() {
   const { project, connector, steps } = flow;
   const ctype = type as ConnectorTypeId;
 
-  const passed = (location.state as { preview?: PreviewResult } | null)?.preview ?? null;
+  const navState = location.state as { preview?: PreviewResult; change?: SourceChange | null } | null;
+  const passed = navState?.preview ?? null;
   const [preview, setPreview] = useState<PreviewResult | null>(passed);
   const [value, setValue] = useState<MapperValue>(EMPTY_MAPPING);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +81,19 @@ export default function MapStep() {
   const problem = mappingProblem(value);
   const resync = !!connector?.last_sync;
 
+  // Changing the table, query or mapping of a source that already filled a
+  // log makes the next sync start over (the backend clears last_sync), so
+  // the log's rows are replaced. Say so, and say it on the button.
+  const hasLog = (connector?.event_log?.total_cases ?? 0) > 0;
+  const savedMapping = fromMappingKeys(connector?.column_mapping);
+  const mappingChanged = ready && (Object.keys(savedMapping) as (keyof MapperValue)[]).some((k) => savedMapping[k] !== value[k]);
+  let change: SourceChange | null = null;
+  if (hasLog) {
+    if (navState?.change) change = navState.change;
+    else if (mappingChanged) change = 'mapping';
+    else if (!resync) change = 'settings';
+  }
+
   const save = async () => {
     if (!connector || problem) return;
     setSaving(true);
@@ -109,7 +124,7 @@ export default function MapStep() {
           note={problem ? MAPPING_NOTE_BAD : MAPPING_NOTE_OK}
         >
           <Button variant="primary" className={FOOT_BTN} disabled={!canWrite || !ready || !!problem || saving} onClick={save}>
-            {saving ? 'Saving…' : resync ? 'Save and sync again' : 'Start first sync'}
+            {saving ? 'Saving…' : change ? 'Replace the log and sync' : resync ? 'Save and sync again' : 'Start first sync'}
           </Button>
         </WizardFooter>
       }
@@ -121,6 +136,7 @@ export default function MapStep() {
             We've guessed from the data. Check anything marked <ReviewWord />; the preview updates as you change it.
           </span>
         </div>
+        {connector && change && <ReplaceLogNotice connector={connector} change={change} />}
         {(flow.error || error) && <FlowError message={(flow.error || error)!} />}
         {!ready && !error ? (
           <LoadingSpinner text="Reading the first rows…" />

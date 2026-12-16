@@ -9,6 +9,7 @@ import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useUIStore } from '@/store';
 import { promptDialog } from '@/components/common/ConfirmDialog';
 import { formatDuration } from '@/utils/format';
+import { describeApiError } from '@/utils/apiError';
 import FilterPanel from '@/components/ProcessMap/FilterPanel';
 import FilterExpressionBar from './FilterExpressionBar';
 import AttributeHistogramPopover from './AttributeHistogramPopover';
@@ -20,13 +21,33 @@ export interface LogScopeBarProps {
   totalCases?: number;
   /** Event-log columns the attribute filter can use. */
   attributeColumns?: string[];
-  /** Number of variants in scope, when the page already knows it. */
+  /** Number of variants in scope, when the page already knows it. Null
+   *  while it loads. */
   variantCount?: number | null;
+  /** Set when the variant count failed to load. Shows "Retry" in its place. */
+  variantError?: string | null;
+  /** Ask for the variant count again. */
+  onRetryVariants?: () => void;
   /** Called after a view is saved, so a page can refresh its count. */
   onSaved?: () => void;
   className?: string;
   /** Extra controls before "Save view". */
   actions?: ReactNode;
+}
+
+/** In place of a number that failed to load: "Retry", with the reason on hover. */
+function StatRetry({ what, error, onRetry }: { what: string; error: string; onRetry: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onRetry}
+      title={`Could not load ${what}. ${error}`}
+      aria-label={`Could not load ${what}. Retry`}
+      className="rounded font-sans text-accent-strong underline underline-offset-2 hover:text-fg"
+    >
+      Retry
+    </button>
+  );
 }
 
 /**
@@ -41,6 +62,8 @@ export default function LogScopeBar({
   totalCases,
   attributeColumns,
   variantCount,
+  variantError,
+  onRetryVariants,
   onSaved,
   className,
   actions,
@@ -61,6 +84,8 @@ export default function LogScopeBar({
   const [open, setOpen] = useState(false);
   const [attr, setAttr] = useState<string | null>(null);
   const [stats, setStats] = useState<ProcessStatistics | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [statsTry, setStatsTry] = useState(0);
   const [toZero, setToZero] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -76,15 +101,20 @@ export default function LogScopeBar({
   useEffect(() => {
     let cancelled = false;
     setStats(null);
+    setStatsError(null);
     setToZero(false);
     miningApi
       .getStatistics(eventLogId, stableFilters)
       .then((s) => !cancelled && setStats(s))
-      .catch((err) => !cancelled && isFilteredToZero(err) && setToZero(true));
+      .catch((err) => {
+        if (cancelled) return;
+        if (isFilteredToZero(err)) setToZero(true);
+        else setStatsError(describeApiError(err, 'Could not load the case times').message);
+      });
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, stableFilters]);
+  }, [eventLogId, stableFilters, statsTry]);
 
   // The log's own case count, computed like the scope numbers. The count
   // stored at ingest can be off by one from what the analyses count, so the
@@ -107,12 +137,28 @@ export default function LogScopeBar({
   const activeCount = ownChips.filter((c) => !disabled[c.id]).length;
   const scopeCases = toZero ? 0 : stats?.total_cases;
 
+  const retryStats = () => setStatsTry((n) => n + 1);
+  const timeValue = (seconds: number | undefined, what: string): ReactNode => {
+    if (toZero) return '–';
+    if (stats && seconds !== undefined) return formatDuration(seconds);
+    if (statsError) return <StatRetry what={what} error={statsError} onRetry={retryStats} />;
+    return '…';
+  };
   const statItems: FilterBarStat[] = [
-    { label: 'Median', value: toZero ? '–' : stats ? formatDuration(stats.median_case_duration) : '…' },
-    { label: 'Average', value: toZero ? '–' : stats ? formatDuration(stats.avg_case_duration) : '…' },
+    { label: 'Median', value: timeValue(stats?.median_case_duration, 'the median case time') },
+    { label: 'Average', value: timeValue(stats?.avg_case_duration, 'the average case time') },
   ];
   if (variantCount !== undefined) {
-    statItems.push({ label: 'Variants', value: variantCount == null ? '…' : variantCount.toLocaleString() });
+    let value: ReactNode = '…';
+    if (variantCount != null) value = variantCount.toLocaleString();
+    else if (variantError) {
+      value = onRetryVariants ? (
+        <StatRetry what="the variant count" error={variantError} onRetry={onRetryVariants} />
+      ) : (
+        <span title={variantError}>–</span>
+      );
+    }
+    statItems.push({ label: 'Variants', value });
   }
 
   const saveView = async () => {
