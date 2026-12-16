@@ -30,7 +30,7 @@ const REL_TICKS: [number, string][] = [
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Calendar ticks between two times, about six of them. */
-function calendarTicks(lo: number, hi: number): { t: number; label: string }[] {
+export function calendarTicks(lo: number, hi: number): { t: number; label: string }[] {
   const span = hi - lo;
   if (span <= 0) return [];
   const dayMs = DAY * 1000;

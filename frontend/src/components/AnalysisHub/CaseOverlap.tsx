@@ -1,86 +1,215 @@
+import { useMemo, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import type { CaseOverlapResponse } from '@/types';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { ButtonLink } from '@/components/ui';
+import { RequestProgress } from './analysisKit';
+import { calendarTicks } from '@/components/viz/CaseTimelineRows';
+import { VizCard, VizStat, fmtInt, infoTint, vizColor } from '@/components/viz/vizKit';
 
-interface Props { eventLogId: string; }
+// Workload (Overlap.dc.html): how many cases are open at once over the log.
+
+interface Props {
+  eventLogId: string;
+}
+
+const H = 220;
+
+function niceMax(v: number): number {
+  if (v <= 4) return 4;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  const step = [1, 2, 2.5, 5, 10].find((s) => (s * mag * 4) >= v) ?? 10;
+  return step * mag * 4;
+}
+
+const fmtDate = (t: number) =>
+  new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 export default function CaseOverlap({ eventLogId }: Props) {
-  const { data, loading, error, retry } = useAnalysisData<CaseOverlapResponse>(
-    eventLogId, 'case_overlap', miningApi.getCaseOverlap, 'Failed to load case overlap',
+  const { data, loading, error, retry, elapsedSec } = useAnalysisData<CaseOverlapResponse>(
+    eventLogId,
+    'case_overlap',
+    miningApi.getCaseOverlap,
+    'Failed to load the workload',
     { applyFilters: true },
   );
+  const [whole, setWhole] = useState(false);
+  const [pos, setPos] = useState<number | null>(null);
 
-  if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
+  const series = useMemo(
+    () =>
+      (data?.concurrency ?? [])
+        .map((p) => ({ t: Date.parse(p.timestamp), v: p.open_cases }))
+        .filter((p) => !Number.isNaN(p.t)),
+    [data],
+  );
+
+  // Most logs hold a few stray events years before or after the bulk. By
+  // default the chart shows the span where the load is at least 1% of the
+  // peak, and says so.
+  const span = useMemo(() => {
+    if (series.length === 0) return { from: 0, to: -1, cropped: false };
+    const peak = Math.max(...series.map((p) => p.v));
+    const floor = peak * 0.01;
+    let from = series.findIndex((p) => p.v >= floor);
+    let to = series.length - 1 - [...series].reverse().findIndex((p) => p.v >= floor);
+    from = Math.max(0, from - 1);
+    to = Math.min(series.length - 1, to + 1);
+    const cropped = to - from + 1 < series.length * 0.8;
+    return whole || !cropped ? { from: 0, to: series.length - 1, cropped } : { from, to, cropped };
+  }, [series, whole]);
+
+  if (loading) return <RequestProgress label="Counting open cases over time" elapsedSec={elapsedSec} />;
   if (error) return <ErrorState compact message={error} onRetry={retry} />;
-  const series = data?.concurrency ?? [];
-  if (!data || series.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No overlap data available.</p>;
+  if (!data || series.length === 0)
+    return <p className="py-10 text-center text-[13px] text-fg-muted">No workload data for this log.</p>;
 
-  const chartData = series.map((p) => ({
-    label: new Date(p.timestamp).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }),
-    open: p.open_cases,
-  }));
+  const pts = series.slice(span.from, span.to + 1);
+  const t0 = pts[0].t;
+  const t1 = Math.max(t0 + 1, pts[pts.length - 1].t);
+  const yMax = niceMax(Math.max(...pts.map((p) => p.v)));
+  const X = (t: number) => ((t - t0) / (t1 - t0)) * 1000;
+  const Y = (v: number) => H - (v / yMax) * H;
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(' ');
+  const area = `${line} L1000 ${H} L0 ${H} Z`;
+  const cur = Math.min(pts.length - 1, pos ?? pts.reduce((best, p, i) => (p.v > pts[best].v ? i : best), 0));
+  const cp = pts[cur];
+  const xTicks = calendarTicks(t0, t1);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax);
+  const peakAt = pts.reduce((b, p) => (p.v > b.v ? p : b), pts[0]);
+
+  const onPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const f = (e.clientX - r.left) / r.width;
+    const t = t0 + f * (t1 - t0);
+    let best = 0;
+    pts.forEach((p, i) => {
+      if (Math.abs(p.t - t) < Math.abs(pts[best].t - t)) best = i;
+    });
+    setPos(best);
+  };
 
   return (
-    <div className="space-y-4">
-      <p className="mb-3 text-[11px] text-fg-muted">
-        Cases open at the same time (from their first to their last event) across the log. Peaks indicate high
-        workload periods.
-      </p>
-      {/* Stats */}
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          { label: 'Peak open cases', value: data.max_overlap.toLocaleString(), hint: 'Most cases open at one moment' },
-          { label: 'Avg open cases', value: data.avg_overlap.toFixed(1), hint: 'Averaged over the time the log covers' },
-          {
-            label: 'Max cases one case overlaps',
-            value: (data.max_case_overlap ?? 0).toLocaleString(),
-            hint: 'For the busiest case: how many cases, itself included, were open at some point during its lifetime',
-          },
-        ].map((s) => (
-          <div key={s.label} className="rounded-lg border border-line bg-surface-1 p-3" title={s.hint}>
-            <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{s.label}</p>
-            <p className="mt-1 text-[18px] font-bold tabular-nums text-fg">{s.value}</p>
-          </div>
-        ))}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <ButtonLink to={`/animation/${eventLogId}`} variant="secondary" size="md">
+          Replay this period
+        </ButtonLink>
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+        <VizStat size="lg" label="Peak" value={fmtInt(data.max_overlap)} unit="open cases" />
+        <VizStat size="lg" label="Average" value={fmtInt(data.avg_overlap)} unit="open cases" />
+        <VizStat
+          size="lg"
+          label="Most-overlapped case"
+          value={fmtInt(data.max_case_overlap ?? 0)}
+          unit="cases overlap it"
+        />
       </div>
 
-      {/* Chart */}
-      <div>
-        <p className="mb-2 text-[11px] text-fg-faint">Open cases over time, sampled at {chartData.length} evenly spaced moments.</p>
-        <div className="h-48 rounded-lg border border-line bg-surface-1 p-3">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-              <defs>
-                <linearGradient id="overlapGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--color-accent)" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="var(--color-accent)" stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" strokeOpacity={0.5} />
-              <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} tickLine={false} axisLine={false} minTickGap={24} />
-              <YAxis tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} tickLine={false} axisLine={false} width={28} />
-              <Tooltip
-                contentStyle={{ background: 'var(--color-surface-2)', border: '1px solid var(--color-line)', borderRadius: 6, fontSize: 11 }}
-                labelStyle={{ color: 'var(--color-fg-muted)' }}
-                itemStyle={{ color: 'var(--color-fg)' }}
-                formatter={(v: number) => [v, 'Open cases']}
-              />
-              <Area
-                type="stepAfter"
-                dataKey="open"
-                stroke="var(--color-accent)"
-                strokeWidth={1.5}
-                fill="url(#overlapGrad)"
-                dot={false}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+      <VizCard labelledBy="overlap-h" className="px-5 pb-3.5 pt-[18px]">
+        <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="overlap-h" className="m-0 text-[15px] font-semibold text-fg">
+            Open cases over time
+          </h2>
+          <span className="text-[13px]" aria-live="polite">
+            <span className="text-fg-muted">{fmtDate(cp.t)}</span> ·{' '}
+            <span className="font-mono font-medium text-fg">{fmtInt(cp.v)}</span> open
+          </span>
         </div>
-      </div>
+        <div className="grid grid-cols-[40px_1fr] gap-2">
+          <div className="relative font-mono text-[10.5px] text-fg-muted" style={{ height: H + 20 }} aria-hidden>
+            {yTicks.map((v) => (
+              <span key={v} className="absolute right-0" style={{ top: Y(v) - 6 }}>
+                {v >= 10000 ? `${Math.round(v / 1000)}k` : fmtInt(v)}
+              </span>
+            ))}
+          </div>
+          <div
+            className="relative touch-none"
+            style={{ height: H + 20 }}
+            onPointerMove={onPointer}
+            onPointerDown={onPointer}
+            role="img"
+            aria-label={`Open cases from ${fmtDate(t0)} to ${fmtDate(t1)}. Peak ${fmtInt(peakAt.v)} on ${fmtDate(peakAt.t)}.`}
+          >
+            <svg
+              viewBox={`0 0 1000 ${H}`}
+              preserveAspectRatio="none"
+              aria-hidden
+              className="absolute left-0 top-0 w-full"
+              style={{ height: H }}
+            >
+              <path
+                d={yTicks
+                  .slice(1, -1)
+                  .map((v) => `M0 ${Y(v)}H1000`)
+                  .join('')}
+                stroke={vizColor.divider}
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+              <path d={area} fill={infoTint(18)} />
+              <path d={line} fill="none" stroke={vizColor.info} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+              <path d={`M0 ${H - 0.5}H1000`} stroke={vizColor.lineStrong} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            </svg>
+            <span
+              aria-hidden
+              className="absolute top-0 w-px bg-fg opacity-40"
+              style={{ left: `${X(cp.t) / 10}%`, height: H }}
+            />
+            <span
+              aria-hidden
+              className="absolute -ml-[5px] -mt-[5px] h-2.5 w-2.5 rounded-full bg-info"
+              style={{ left: `${X(cp.t) / 10}%`, top: Y(cp.v), boxShadow: '0 0 0 2px rgb(var(--c-s2))' }}
+            />
+            <div className="absolute inset-x-0 text-[11px] text-fg-muted" style={{ top: H + 4 }} aria-hidden>
+              {xTicks.map((k) => (
+                <span
+                  key={k.t}
+                  className="absolute -translate-x-1/2 whitespace-nowrap"
+                  style={{ left: `${X(k.t) / 10}%` }}
+                >
+                  {k.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={pts.length - 1}
+          value={cur}
+          onChange={(e) => setPos(Number(e.target.value))}
+          aria-label="Move the cursor along the chart"
+          aria-valuetext={`${fmtDate(cp.t)}, ${fmtInt(cp.v)} open cases`}
+          className="ml-12 mt-4 w-[calc(100%-48px)] accent-info"
+        />
+        <p className="m-0 mt-2.5 text-[13px] leading-normal text-fg-secondary">
+          Load is highest around {fmtDate(peakAt.t)}. The curve samples {fmtInt(series.length)} moments, so its top can
+          sit a little under the exact peak above. Near the start and end of the log, cases are cut off, so the load there looks lower than it
+          was.
+        </p>
+        {span.cropped && (
+          <p className="m-0 mt-2 text-[12px] text-fg-muted">
+            {whole
+              ? 'Showing the whole log.'
+              : `Showing ${fmtDate(t0)} to ${fmtDate(t1)}, where the load is at least 1% of the peak. A few events lie outside it.`}{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setWhole((w) => !w);
+                setPos(null);
+              }}
+              className="font-medium text-fg underline-offset-2 hover:text-accent-strong hover:underline"
+            >
+              {whole ? 'Show the busy period' : 'Show the whole log'}
+            </button>
+          </p>
+        )}
+      </VizCard>
     </div>
   );
 }
