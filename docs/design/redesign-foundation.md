@@ -52,7 +52,8 @@ still work, so pages that were never touched follow the new palette.
 | `#FFF4EE` | soft accent background | `bg-accent-soft` |
 | `#1F6B45` on `#E8F4EC` | good | `text-success bg-success/10` |
 | `#2F6FB0` / `#1E3F6E` on `#EAF1FA` | info, object-centric | `text-info bg-info/10` |
-| `#5C3D00` on `#FFF8E8` | warning | `text-warning bg-warning/10` |
+| `#7A4F00` | warning text, small warning pill | `text-warning`, `<Pill tone="warning">` |
+| `#5C3D00` on `#FFF8E8`, `#F0D9A8` rule | warning surface: callout, "worth checking" tile | `text-warning-strong bg-warning-soft border-warning-line` |
 | `#A9AEAA`, `#C9CCC7` | target ticks, dashed borders | `bg-fg-faint`, `border-line-strong` |
 
 Notes:
@@ -67,6 +68,9 @@ Notes:
   `#242522`, text `#EDEDEA`, accent `#E0561C` (text `#F2884F`). Ink inverts to
   a light fill with dark text. Every text tier is 4.5:1 or better on the
   ground, cards, hover and tint in both themes.
+- Don't build a warning surface from `bg-warning/10`. A tint of the amber text
+  colour comes out tan. `Callout tone="warning"` and `VizNotice tone="warning"`
+  already use the soft tokens.
 - Chart colours for ECharts and Recharts read `--chart-grid`, `--chart-tick`
   and the `--chart-tooltip-*` variables.
 - Shared CSS classes (`.btn-primary`, `.btn-secondary`, `.card`, `.badge-*`,

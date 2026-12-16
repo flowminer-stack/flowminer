@@ -259,7 +259,7 @@ function ExplainDrawer({
           ) : (
             <>
               {llmConfigured === false && (
-                <div className="mb-3 rounded-md bg-warning/10 px-3 py-2 text-[11px] text-warning">
+                <div className="mb-3 rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[11px] text-warning-strong">
                   No LLM provider is configured — showing the structured
                   context the model would have received. Set
                   <code className="mx-1 rounded bg-tint px-1 py-0.5 text-fg">

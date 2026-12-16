@@ -23,7 +23,7 @@ export default function EmailNotSetUpNotice({
     <div
       role="status"
       className={clsx(
-        'flex gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-[12px] text-fg-secondary',
+        'flex gap-2.5 rounded-lg border border-warning-line bg-warning-soft px-3 py-2.5 text-[12px] text-fg-secondary',
         className,
       )}
     >
