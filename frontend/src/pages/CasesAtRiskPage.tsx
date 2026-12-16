@@ -9,7 +9,6 @@ import type { CasesAtRiskResponse, ModelHealthResponse, ModelHealthEntry } from 
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
 import { Button, EmptyState, Pill, Table, buttonClasses, num } from '@/components/ui';
-import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import {
   Callout,
   DetailActions,
@@ -199,19 +198,6 @@ export default function CasesAtRiskPage() {
   );
   const current = cases.find((c) => c.case_id === selected) ?? cases[0] ?? null;
 
-  useLogHeaderActions(
-    data ? (
-      <Button
-        variant="secondary"
-        icon={<RefreshCw size={14} className={running ? 'animate-spin' : undefined} />}
-        disabled={running}
-        onClick={() => run(settings, asOf)}
-      >
-        Rescore
-      </Button>
-    ) : null,
-    [data, running, settings, asOf, run],
-  );
 
   if (!healthLoaded) {
     return (
@@ -370,8 +356,15 @@ export default function CasesAtRiskPage() {
           className="input h-8 text-[13px]"
         />
       </label>
-      <Button size="sm" variant="secondary" disabled={running} onClick={() => run(commitSla(), asOf)}>
-        {running ? 'Scoring…' : 'Apply'}
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<RefreshCw size={14} className={running ? 'animate-spin' : undefined} />}
+        disabled={running}
+        onClick={() => run(commitSla(), asOf)}
+        title="Score the open cases again with these settings"
+      >
+        {running ? 'Scoring…' : 'Rescore'}
       </Button>
     </section>
   );

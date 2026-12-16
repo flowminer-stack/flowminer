@@ -10,6 +10,7 @@ import ConformanceDeviationHeatmap from '@/components/Conformance/ConformanceDev
 import { useAlignmentJob, type ConformanceView } from '@/components/Conformance/AlignmentPanel';
 import ReferenceModelPanel, { ReferenceModelDropZone } from '@/components/Conformance/ReferenceModelPanel';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
+import LogExportShare from '@/components/Filters/LogExportShare';
 import { Button, ButtonLink, Card, CardHeader, Pill, SegmentedControl } from '@/components/ui';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useActiveProcessFilter } from '@/store/filterStore';
@@ -477,23 +478,20 @@ export default function ConformancePage() {
     });
   };
 
+  // Export and Share as on every log tab. The PDF report is one of the
+  // downloads; Track as initiative sits on the results card.
   useLogHeaderActions(
-    conformance ? (
-      <>
-        <Button icon={<Target size={14} />} onClick={trackAsInitiative} title="Create an initiative to track conformance">
-          Track as initiative
-        </Button>
-        <Button
-          icon={<Download size={14} />}
-          onClick={exportPdf}
-          disabled={exportingPdf}
-          title="Download a PDF conformance report"
-        >
-          {exportingPdf ? 'Generating' : 'PDF report'}
-        </Button>
-      </>
+    eventLogId ? (
+      <LogExportShare
+        eventLogId={eventLogId}
+        items={
+          conformance
+            ? [{ label: 'PDF report', icon: Download, onSelect: exportPdf, disabled: exportingPdf, busy: exportingPdf }]
+            : []
+        }
+      />
     ) : null,
-    [conformance, exportingPdf, eventLog?.project_id],
+    [eventLogId, conformance, exportingPdf, showingAlignment, scope],
   );
 
   if (!eventLogId) return null;
@@ -586,7 +584,16 @@ export default function ConformancePage() {
             loading={conformanceLoading}
             error={error}
             onRetry={() => fetchConformance(eventLogId, filters, modelChoice)}
-            method={methodControl}
+            method={
+              <div className="flex flex-wrap items-center gap-2">
+                {methodControl}
+                {conformance && eventLog?.project_id && (
+                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} title="Create an initiative to track conformance">
+                    Track as initiative
+                  </Button>
+                )}
+              </div>
+            }
           />
           {(alignment.status || conformance?.note) && !conformanceLoading && (
             <p className="-mt-1.5 px-1 text-[12px] leading-relaxed text-fg-muted">

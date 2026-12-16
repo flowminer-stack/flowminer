@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { SectionTabs, type SectionTab } from '@/components/ui/SectionTabs';
 import { usePageHeader } from '@/components/ui/usePageHeader';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import LogExportShare from '@/components/Filters/LogExportShare';
 import { useActiveContextStore } from './useActiveContext';
 
 /** The log tabs, in the redesign's order. */
@@ -217,7 +218,13 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
 
   return (
     <div className={clsx('mx-auto flex w-full max-w-[1320px] flex-col gap-3.5', fill && 'h-canvas-page')}>
-      <LogPageHeader logId={eventLogId} actions={slot.actions} badges={slot.badges} />
+      {/* Every log tab gets Export and Share. A page that sets no actions gets
+          the plain pair, whose Export menu offers the event log file. */}
+      <LogPageHeader
+        logId={eventLogId}
+        actions={slot.actions ?? <LogExportShare eventLogId={eventLogId} />}
+        badges={slot.badges}
+      />
       {pills && subview && (
         <SectionTabs
           label={tab === 'performance' ? 'Performance views' : 'Case views'}

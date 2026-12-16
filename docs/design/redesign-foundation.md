@@ -132,10 +132,16 @@ block. Use `<LogFrame fill />` for a page that needs a fixed-height canvas.
 The page itself then starts below the tabs, so drop its own title row, back
 link and log name. Start with the filter bar or the page's own sub-heading.
 
-A page inside the frame adds header buttons (Export, Share) or tab badges with
-`useLogHeaderActions(node, deps, badges)`, exported from `LogFrame.tsx`. The
-slot clears when the page unmounts.
-`useLogHeaderActions(<ExportButtons ... />, [filters], { performance: <Pill tone="critical" shape="count">3</Pill> })`
+Every log tab shows the same header actions: Export, Share, then Ask about
+this log. `components/Filters/LogExportShare.tsx` draws Export and Share.
+Share copies the page link (filters included); there is no share backend.
+A page that sets nothing gets the plain pair, whose Export menu offers the
+event log file. A page with its own downloads passes them to the Export menu
+through `useLogHeaderActions(node, deps, badges)`, exported from
+`LogFrame.tsx`; the slot clears when the page unmounts. Other page actions
+(Track as initiative, Rescore) go in the page body, next to what they act on,
+not in the log header.
+`useLogHeaderActions(<LogExportShare eventLogId={id} analysis="variants" filters={filters} items={[{ label: 'PDF report', icon: Download, onSelect: exportPdf }]} />, [filters])`
 
 `LogPageHeader` is exported too, for a page that needs the header outside the
 layout route. Props are `logId`, `active`, `meta`, `actions` (buttons before
@@ -265,5 +271,3 @@ box and `inline` sits inside a card.
 - The map's edge greys (`#8A8F8B`, `#B9BDB8`) and the time-mode oranges
   (`#E8936A`) belong to the process map renderer. Add chart tokens when that
   page is redesigned.
-- The artboards' "Export" and "Share" buttons in the log header are left to
-  each page, through `useLogHeaderActions`. Share has no backend yet.
