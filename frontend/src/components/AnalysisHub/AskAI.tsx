@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Send, Sparkles, Zap, User as UserIcon, Bot } from 'lucide-react';
 import Markdown from '@/components/common/Markdown';
 import clsx from 'clsx';
+import { Button, SegmentedControl } from '@/components/ui';
 import { ai as aiApi } from '@/api/client';
 import type { ChatToolStartEvent, ChatToolResultEvent } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
@@ -199,101 +200,86 @@ export default function AskAI({ eventLogId }: Props) {
   };
 
   return (
-    <div className="flex h-full flex-col space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-fg-muted">
-          Ask a natural-language question — the LLM has the log's summary, variants, bottlenecks, and insights as context.
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex-[1_1_360px] text-[13px] leading-normal text-fg-secondary">
+          Ask a question in plain English. The model sees this log&apos;s summary, variants, bottlenecks and insights.
+          In agent mode it can also run analyses as tools.
         </p>
-        <div className="flex overflow-hidden rounded-md border border-line">
-          <button
-            onClick={() => setMode('chat')}
-            className={clsx(
-              'flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium transition-colors',
-              mode === 'chat' ? 'bg-accent text-white' : 'text-fg-muted hover:bg-tint',
-            )}
-            title="Single-turn chat with pre-loaded log context"
-          >
-            <Sparkles size={12} />
-            Chat
-          </button>
-          <button
-            onClick={() => setMode('agent')}
-            className={clsx(
-              'flex items-center gap-1 border-l border-line px-2.5 py-1 text-[10px] font-medium transition-colors',
-              mode === 'agent' ? 'bg-accent text-white' : 'text-fg-muted hover:bg-tint',
-            )}
-            title="Agent mode: LLM calls analysis tools as needed"
-          >
-            <Zap size={12} />
-            Agent
-          </button>
-        </div>
-      </div>
-
-      {messages.length === 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {suggestions.map((s) => (
-            <button
-              key={s}
-              onClick={() => ask(s)}
-              className="rounded-full border border-line px-2.5 py-1 text-[10px] text-fg-muted hover:bg-tint hover:text-fg"
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div
-          ref={threadRef}
-          className="max-h-[480px] min-h-[240px] flex-1 space-y-3 overflow-y-auto rounded-lg border border-line bg-surface-1 p-3"
-        >
-          {messages.map((m) => (
-            <MessageBubble key={m.id} message={m} eventLogId={eventLogId} />
-          ))}
-        </div>
-      )}
-
-      <div className="flex gap-2">
-        {/* Native autocomplete seeded with questions built from the log's own
-            activity names — start typing and real, runnable questions appear. */}
-        <datalist id={`ask-autocomplete-${eventLogId}`}>
-          {autocomplete.map((s) => (
-            <option key={s} value={s} />
-          ))}
-        </datalist>
-        <input
-          type="text"
-          list={`ask-autocomplete-${eventLogId}`}
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && ask(question)}
-          placeholder={
-            mode === 'chat'
-              ? 'e.g. What are the top bottlenecks and why?'
-              : 'e.g. Call the tools needed to rank automation candidates.'
-          }
-          disabled={loading}
-          className="input flex-1"
+        <SegmentedControl
+          label="Mode"
+          variant="muted"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'chat', label: <><Sparkles size={13} aria-hidden /> Chat</>, title: 'Single-turn chat with the log context loaded' },
+            { value: 'agent', label: <><Zap size={13} aria-hidden /> Agent</>, title: 'Agent mode, the model calls analysis tools as needed' },
+          ]}
         />
-        <button
-          onClick={() => ask(question)}
-          disabled={loading || !question.trim()}
-          className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
-        >
-          <Send size={13} />
-          {loading ? '…' : 'Ask'}
-        </button>
-        {messages.length > 0 && (
-          <button
-            onClick={() => setMessages([])}
-            disabled={loading}
-            className="rounded-md border border-line px-3 text-[11px] text-fg-muted hover:bg-tint hover:text-fg disabled:opacity-50"
-            title="Clear conversation"
-          >
-            Clear
-          </button>
-        )}
       </div>
+
+      <section className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2">
+        {messages.length === 0 ? (
+          <div className="flex flex-col gap-2.5 px-[18px] py-4">
+            <span className="text-[12px] text-fg-muted">Try one of these</span>
+            <div className="flex flex-wrap gap-1.5">
+              {suggestions.map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  onClick={() => ask(s)}
+                  className="h-8 rounded-full border border-line-strong bg-surface-2 px-3 text-[13px] text-fg-secondary hover:bg-surface-3 hover:text-fg"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={threadRef}
+            aria-live="polite"
+            className="flex max-h-[520px] min-h-[240px] flex-col gap-3 overflow-y-auto px-[18px] py-4"
+          >
+            {messages.map((m) => (
+              <MessageBubble key={m.id} message={m} eventLogId={eventLogId} />
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 border-t border-line-divider bg-surface-1 px-[18px] py-3">
+          {/* Native autocomplete seeded with questions built from the log's own
+              activity names: start typing and real, runnable questions appear. */}
+          <datalist id={`ask-autocomplete-${eventLogId}`}>
+            {autocomplete.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
+          <input
+            type="text"
+            aria-label="Question"
+            list={`ask-autocomplete-${eventLogId}`}
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && ask(question)}
+            placeholder={
+              mode === 'chat'
+                ? 'e.g. What are the top bottlenecks and why?'
+                : 'e.g. Call the tools needed to rank automation candidates.'
+            }
+            disabled={loading}
+            className="input h-9 min-w-[200px] flex-1 py-0 text-[14px]"
+          />
+          <Button variant="primary" icon={<Send size={14} />} onClick={() => ask(question)} disabled={loading || !question.trim()}>
+            {loading ? 'Asking…' : 'Ask'}
+          </Button>
+          {messages.length > 0 && (
+            <Button onClick={() => setMessages([])} disabled={loading} title="Clear conversation">
+              Clear
+            </Button>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -304,11 +290,11 @@ function MessageBubble({ message, eventLogId }: { message: Message; eventLogId: 
     <div className={clsx('flex gap-2', isUser && 'flex-row-reverse')}>
       <div
         className={clsx(
-          'flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full',
-          isUser ? 'bg-accent text-white' : 'bg-tint text-fg-secondary',
+          'flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full',
+          isUser ? 'bg-ink text-ink-fg' : 'bg-tint text-fg-secondary',
         )}
       >
-        {isUser ? <UserIcon size={12} /> : <Bot size={12} />}
+        {isUser ? <UserIcon size={13} aria-hidden /> : <Bot size={13} aria-hidden />}
       </div>
       <div className={clsx('flex-1 space-y-1.5', isUser && 'text-right')}>
         {/* Inline chart / tool results */}
@@ -321,8 +307,8 @@ function MessageBubble({ message, eventLogId }: { message: Message; eventLogId: 
         )}
         <div
           className={clsx(
-            'inline-block max-w-full rounded-lg px-3 py-2 text-[12px] leading-relaxed',
-            isUser ? 'bg-accent/10 text-fg' : 'bg-surface-2 text-fg-secondary',
+            'inline-block max-w-full rounded-[10px] px-3.5 py-2.5 text-[13.5px] leading-relaxed',
+            isUser ? 'bg-tint text-fg' : 'bg-surface-0 text-fg-secondary',
           )}
         >
           {message.text ? (
