@@ -1,36 +1,33 @@
 /**
  * DpBenchmarkPanel
  *
- * Differential-privacy cross-team benchmark. Lets the user pick ≥1 event
- * logs and an epsilon budget, calls POST /scorecards/dp-benchmark, and
- * renders the noised per-log stats (avg case duration, case count) plus the
- * noise scale that was applied. No raw case data ever leaves a log — every
- * value carries calibrated Laplace noise.
- *
- * Self-contained: takes only `projectId`; it lists the project's event logs
- * itself so it can be dropped onto the benchmark page.
+ * Privacy-preserving benchmark. Takes the logs picked on the benchmark page
+ * and an epsilon budget, calls POST /scorecards/dp-benchmark and shows the
+ * noised per-log figures (average case duration, case count) with the noise
+ * scale applied. Every value carries calibrated Laplace noise, so no exact
+ * figure leaves a log.
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Play, ShieldCheck, Info } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Play, ShieldCheck } from 'lucide-react';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import EmptyState from '@/components/common/EmptyState';
-import { eventLogs as eventLogsApi } from '@/api/eventLogs';
+import { Button, Card, CardHeader, EmptyState, SegmentedControl, Table, num } from '@/components/ui';
 import { dpBenchmark } from '@/api/scorecards';
-import type { EventLog } from '@/types';
 import type { DpBenchmarkResult } from '@/types/scorecards';
-import { formatDuration } from '@/utils/format';
+import { formatInUnit, pickDurationUnit } from '@/components/Benchmark/units';
 
 interface Props {
-  projectId: string;
+  /** Case-based logs picked on the page. */
+  selected: string[];
+  nameFor: (id: string) => string;
 }
 
-// Epsilon presets: lower = more privacy / more noise.
-const EPSILON_PRESETS: { value: number; label: string }[] = [
-  { value: 0.5, label: '0.5 · high privacy' },
-  { value: 1.0, label: '1.0 · balanced' },
-  { value: 2.0, label: '2.0 · low privacy' },
+// Lower epsilon = more privacy, more noise.
+const EPSILON_PRESETS = [
+  { value: '0.5', label: '0.5 · more privacy' },
+  { value: '1', label: '1 · balanced' },
+  { value: '2', label: '2 · more accuracy' },
 ];
 
 function errMessage(e: unknown): string {
@@ -38,52 +35,18 @@ function errMessage(e: unknown): string {
   return ax?.response?.data?.detail || ax?.message || 'Benchmark failed.';
 }
 
-export default function DpBenchmarkPanel({ projectId }: Props) {
-  const [logs, setLogs] = useState<EventLog[]>([]);
-  const [loadingLogs, setLoadingLogs] = useState(true);
-  const [logsError, setLogsError] = useState<string | null>(null);
-
-  const [selected, setSelected] = useState<string[]>([]);
-  const [epsilon, setEpsilon] = useState<number>(1.0);
-
+export default function DpBenchmarkPanel({ selected, nameFor }: Props) {
+  const [epsilon, setEpsilon] = useState('1');
   const [result, setResult] = useState<DpBenchmarkResult | null>(null);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-
-  // Only standard logs (with a case id) can be benchmarked.
-  const benchmarkable = useMemo(
-    () => logs.filter((l) => l.case_id_column),
-    [logs],
-  );
-
-  useEffect(() => {
-    if (!projectId) return;
-    setLoadingLogs(true);
-    setLogsError(null);
-    eventLogsApi
-      .list(projectId)
-      .then((r) => {
-        setLogs(r);
-        const usable = r.filter((l) => l.case_id_column);
-        setSelected(usable.slice(0, Math.min(4, usable.length)).map((l) => l.id));
-      })
-      .catch((e) => setLogsError(errMessage(e)))
-      .finally(() => setLoadingLogs(false));
-  }, [projectId]);
-
-  const nameFor = (id: string) =>
-    logs.find((l) => l.id === id)?.name || id.slice(0, 8);
-
-  const toggle = (id: string) =>
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const run = async () => {
     if (selected.length === 0) return;
     setRunning(true);
     setRunError(null);
     try {
-      const r = await dpBenchmark({ event_log_ids: selected, epsilon });
-      setResult(r);
+      setResult(await dpBenchmark({ event_log_ids: selected, epsilon: Number(epsilon) }));
     } catch (e) {
       setRunError(errMessage(e));
       setResult(null);
@@ -92,167 +55,115 @@ export default function DpBenchmarkPanel({ projectId }: Props) {
     }
   };
 
-  if (loadingLogs) {
-    return <LoadingSpinner size="md" text="Loading event logs…" />;
-  }
+  // Run on open and whenever the logs or the budget change. It only computes.
+  const key = `${selected.join(',')}|${epsilon}`;
+  useEffect(() => {
+    setResult(null);
+    setRunError(null);
+    if (selected.length > 0) run();
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (logsError) {
-    return <ErrorState message={logsError} />;
-  }
+  const unit = pickDurationUnit(result?.results.map((r) => r.dp_avg_case_duration_seconds) ?? []);
+  const noiseUnit = pickDurationUnit(result?.results.map((r) => r.noise_scale_mean) ?? []);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex items-start gap-2">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-          <ShieldCheck size={17} />
-        </div>
-        <div>
-          <h2 className="text-[14px] font-semibold text-fg">
-            Differential-Privacy Benchmark
-          </h2>
-          <p className="text-[11px] text-fg-muted">
-            Compare case duration and volume across logs with calibrated
-            Laplace noise. No raw case data leaves any log.
-          </p>
-        </div>
-      </div>
+    <Card aria-labelledby="dp-h">
+      <CardHeader
+        id="dp-h"
+        title="Privacy-preserving benchmark"
+        subtitle="Average duration and case count with random noise added, so no log's exact figures are shared."
+        action={
+          <>
+            <SegmentedControl
+              label="Privacy budget"
+              showLabel
+              variant="muted"
+              size="sm"
+              value={epsilon}
+              onChange={setEpsilon}
+              options={EPSILON_PRESETS}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Play size={13} />}
+              onClick={run}
+              disabled={running || selected.length === 0}
+              title="Draw new noise"
+            >
+              {running ? 'Running…' : 'Run again'}
+            </Button>
+          </>
+        }
+      />
 
-      {benchmarkable.length === 0 ? (
+      {selected.length === 0 ? (
         <EmptyState
+          variant="inline"
           icon={ShieldCheck}
-          title="No benchmarkable logs"
-          description="This project has no event logs with a mapped case id. Map a case id column to include a log in the benchmark."
-          compact
+          title="Pick at least one log"
+          description="Only logs with a case id take part. Object types of an object-centric log don't."
+        />
+      ) : runError ? (
+        <div className="p-4">
+          <ErrorState message={runError} onRetry={run} compact />
+        </div>
+      ) : running ? (
+        <LoadingSpinner size="md" text="Adding noise…" />
+      ) : !result ? (
+        <EmptyState
+          variant="inline"
+          icon={ShieldCheck}
+          title={`Ready to run on ${selected.length} log${selected.length === 1 ? '' : 's'}`}
+          description="Press Run again. Each run draws new noise, so the figures move a little every time."
+        />
+      ) : result.results.length === 0 ? (
+        <EmptyState
+          variant="inline"
+          title="No results came back"
+          description="None of the picked logs could be read, or they are empty."
         />
       ) : (
         <>
-          {/* Log selector */}
-          <div className="rounded-lg border border-line bg-surface-1 p-4">
-            <h3 className="mb-3 text-[12px] font-semibold text-fg">
-              Select logs ({selected.length} selected)
-            </h3>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-              {benchmarkable.map((l) => {
-                const isSel = selected.includes(l.id);
-                return (
-                  <button
-                    key={l.id}
-                    onClick={() => toggle(l.id)}
-                    className={`truncate rounded border px-3 py-2 text-left text-[13px] transition-colors ${
-                      isSel
-                        ? 'border-accent bg-accent/10 text-accent'
-                        : 'border-line text-fg-muted hover:bg-tint/40'
-                    }`}
-                    title={l.name}
-                  >
-                    {l.name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Epsilon + run */}
-          <div className="flex flex-wrap items-end gap-4 rounded-lg border border-line bg-surface-1 p-4">
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-fg-faint">
-                Privacy budget (epsilon)
-              </span>
-              <select
-                value={epsilon}
-                onChange={(e) => setEpsilon(Number(e.target.value))}
-                className="select text-[12px]"
-              >
-                {EPSILON_PRESETS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              onClick={run}
-              disabled={running || selected.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-[12px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {running ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <Play size={13} />
-              )}
-              {running ? 'Running…' : 'Run benchmark'}
-            </button>
-          </div>
-
-          {runError && <ErrorState message={runError} onRetry={run} compact />}
-
-          {running && (
-            <LoadingSpinner size="md" text="Applying differential privacy…" />
-          )}
-
-          {/* Results */}
-          {result && !running && (
-            <div className="space-y-3">
-              {result.results.length === 0 ? (
-                <EmptyState
-                  title="No results returned"
-                  description="None of the selected logs could be benchmarked (inaccessible or empty)."
-                  compact
-                />
-              ) : (
-                <div className="overflow-hidden rounded-lg border border-line">
-                  <table className="w-full text-[12px]">
-                    <thead className="bg-tint/40 text-fg-faint">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Log</th>
-                        <th className="px-3 py-2 text-right">
-                          Avg duration (noised)
-                        </th>
-                        <th className="px-3 py-2 text-right">Cases (noised)</th>
-                        <th className="px-3 py-2 text-right">Noise (duration)</th>
-                        <th className="px-3 py-2 text-right">Noise (count)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.results.map((r) => (
-                        <tr
-                          key={r.event_log_id}
-                          className="border-t border-line text-fg"
-                        >
-                          <td className="px-3 py-2 text-fg-secondary">
-                            {nameFor(r.event_log_id)}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {formatDuration(r.dp_avg_case_duration_seconds)}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {r.dp_case_count.toLocaleString()}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-fg-faint">
-                            ±{r.noise_scale_mean.toLocaleString()}s
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-fg-faint">
-                            ±{r.noise_scale_count.toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <div className="flex items-start gap-1.5 rounded-lg border border-line bg-surface-1 px-3 py-2 text-[11px] text-fg-muted">
-                <Info size={13} className="mt-0.5 shrink-0 text-fg-faint" />
-                <span>
-                  Epsilon {result.epsilon} · {result.count} log
-                  {result.count === 1 ? '' : 's'}. {result.note}
-                </span>
-              </div>
-            </div>
-          )}
+          <Table minWidth={620}>
+            <thead>
+              <tr>
+                <th scope="col">Log</th>
+                <th scope="col" className="!text-right">
+                  Average duration
+                </th>
+                <th scope="col" className="!text-right">
+                  Cases
+                </th>
+                <th scope="col" className="!text-right" title="Scale of the noise added to the duration">
+                  Duration noise
+                </th>
+                <th scope="col" className="!text-right" title="Scale of the noise added to the case count">
+                  Count noise
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.results.map((r) => (
+                <tr key={r.event_log_id}>
+                  <th scope="row" className="max-w-[260px]">
+                    <span className="block truncate font-mono text-[13px] font-normal text-fg">{nameFor(r.event_log_id)}</span>
+                  </th>
+                  <td className={num}>{formatInUnit(r.dp_avg_case_duration_seconds, unit)}</td>
+                  <td className={num}>{Math.round(r.dp_case_count).toLocaleString('en-US')}</td>
+                  <td className={`${num} text-fg-muted`}>±{formatInUnit(r.noise_scale_mean, noiseUnit)}</td>
+                  <td className={`${num} text-fg-muted`}>±{Math.round(r.noise_scale_count).toLocaleString('en-US')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          <p className="m-0 border-t border-line-divider px-5 py-3 text-[12px] text-fg-muted">
+            Epsilon <span className="font-mono">{result.epsilon}</span> on{' '}
+            <span className="font-mono">{result.count}</span> log{result.count === 1 ? '' : 's'}. Each run draws new noise, so the figures move a little.{' '}
+            {result.note}
+          </p>
         </>
       )}
-    </div>
+    </Card>
   );
 }
