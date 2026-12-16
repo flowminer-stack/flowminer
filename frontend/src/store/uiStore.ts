@@ -12,9 +12,11 @@ function getInitialTheme(): Theme {
   return 'light';
 }
 
-// Below the lg breakpoint the sidebar is a drawer over the page, so it has to
+// Below the md breakpoint the sidebar is a drawer over the page, so it has to
 // start closed. On wide screens it starts open as the full sidebar.
-export const DESKTOP_QUERY = '(min-width: 1024px)';
+// The redesign stacks the sidebar under 760px; md (768px) is the nearest
+// Tailwind breakpoint, so the shell switches there.
+export const DESKTOP_QUERY = '(min-width: 768px)';
 
 function getInitialSidebarOpen(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return true;
@@ -64,6 +66,15 @@ interface UISlice {
   togglePalette: () => void;
   setLastEventLogId: (id: string | null) => void;
   setLastProjectId: (id: string | null) => void;
+  // How many page headers (ui/PageHeader, LogPageHeader, common/PageHeader)
+  // are mounted. The shell shows its own route breadcrumb only when the page
+  // draws no header of its own.
+  pageHeaders: number;
+  registerPageHeader: () => () => void;
+  // Event logs the user opened, newest first, for the sidebar's "Recent logs".
+  recentLogs: RecentLog[];
+  rememberLog: (log: RecentLog) => void;
+  forgetLog: (id: string) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setTheme: (theme: Theme) => void;
@@ -72,6 +83,35 @@ interface UISlice {
     notification: Omit<Notification, 'id'>,
   ) => void;
   removeNotification: (id: string) => void;
+}
+
+export interface RecentLog {
+  id: string;
+  name: string;
+}
+
+const RECENT_LOGS_KEY = 'flowminer-recent-logs';
+const RECENT_LOGS_MAX = 5;
+
+function getInitialRecentLogs(): RecentLog[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_LOGS_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is RecentLog => !!v && typeof v.id === 'string' && typeof v.name === 'string')
+      .slice(0, RECENT_LOGS_MAX);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentLogs(logs: RecentLog[]) {
+  try {
+    localStorage.setItem(RECENT_LOGS_KEY, JSON.stringify(logs));
+  } catch {
+    /* localStorage unavailable */
+  }
 }
 
 let notificationCounter = 0;
@@ -99,6 +139,25 @@ export const useUIStore = create<UISlice>()((set, get) => ({
   paletteOpen: false,
   lastEventLogId: getInitialLastLog(),
   lastProjectId: getInitialLastProject(),
+  pageHeaders: 0,
+  recentLogs: getInitialRecentLogs(),
+
+  registerPageHeader: () => {
+    set({ pageHeaders: get().pageHeaders + 1 });
+    return () => set({ pageHeaders: Math.max(0, get().pageHeaders - 1) });
+  },
+  rememberLog: (log: RecentLog) => {
+    const current = get().recentLogs;
+    if (current[0]?.id === log.id && current[0]?.name === log.name) return;
+    const next = [log, ...current.filter((l) => l.id !== log.id)].slice(0, RECENT_LOGS_MAX);
+    saveRecentLogs(next);
+    set({ recentLogs: next });
+  },
+  forgetLog: (id: string) => {
+    const next = get().recentLogs.filter((l) => l.id !== id);
+    saveRecentLogs(next);
+    set({ recentLogs: next });
+  },
 
   setAiChatOpen: (open: boolean) => set({ aiChatOpen: open }),
   toggleAiChat: () => set({ aiChatOpen: !get().aiChatOpen }),
