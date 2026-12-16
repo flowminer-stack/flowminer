@@ -182,7 +182,6 @@ export default function ReworkPage() {
         filterScope="applied"
         title="Rework analysis"
         icon={Repeat}
-        backTo={-1}
         description="Activities repeated within the same case. Rework often indicates errors, rejections, or quality issues."
         subtitle={eventLog?.name ?? 'Event Log'}
       />

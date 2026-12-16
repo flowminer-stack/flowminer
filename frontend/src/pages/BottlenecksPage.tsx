@@ -151,7 +151,6 @@ export default function BottlenecksPage() {
         filterScope="applied"
         title="Bottleneck analysis"
         icon={Activity}
-        backTo={-1}
         description="Activities that cases take longest to reach, measured from the previous event in the same case (the wait for the step plus the work on it). Focus on critical items first."
         subtitle={
           <>

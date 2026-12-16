@@ -89,7 +89,6 @@ export default function VariantsPage() {
         filterScope="applied"
         title="Process variants"
         icon={GitBranch}
-        backTo={-1}
         description="Different paths cases take through your process. High variance may indicate inconsistency or flexibility."
         subtitle={
           <>

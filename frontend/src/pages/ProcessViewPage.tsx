@@ -2,7 +2,6 @@ import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense } fro
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { type Core } from 'cytoscape';
 import {
-  ArrowLeft,
   Activity,
   Clock,
   BarChart3,
@@ -12,7 +11,6 @@ import {
   X,
   FileCode2,
   Map,
-  Table2,
   Filter,
   Wand2,
   Sparkles,
@@ -140,7 +138,7 @@ export default function ProcessViewPage() {
 
   const { eventLog, loading: eventLogLoading } = useEventLogData(eventLogId);
   const [algorithm, setAlgorithm] = useState<Algorithm>('dfg');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   // `?filters=<url-encoded ProcessFilter JSON>` opens the view pre-filtered,
   // e.g. from a dashboard drill-down. It becomes chips (below), so the chip
   // bar, the side panel and the toolbar show the same filter (U-017).
@@ -183,6 +181,23 @@ export default function ProcessViewPage() {
   useEffect(() => {
     if (tabParam) setTab(tabParam);
   }, [tabParam]);
+
+  // A view picked on the page also goes into the URL, so the log tabs in the
+  // header (LogFrame) mark the right tab and links to ?tab= keep working.
+  const selectTab = useCallback(
+    (next: Tab) => {
+      setTab(next);
+      setSearchParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          p.set('tab', next);
+          return p;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   // Default large logs to the 3D City instead of a 2D hairball, once per log,
   // when WebGL is available and the user didn't request a specific tab. Decided
@@ -502,23 +517,13 @@ export default function ProcessViewPage() {
   const labelOf = (id: string) => discovery?.nodes.find((n) => n.id === id)?.label ?? id;
 
   return (
-    <div className="flex h-canvas-page flex-col">
-      {/* ── Top bar: back + title + tabs + analysis ─────────────────────── */}
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* ── Toolbar: scope numbers, map views, quality, export, analyses ──
+          The log name, breadcrumb and log tabs are in LogFrame above. */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3">
-        <button
-          onClick={() => navigate(-1)}
-          aria-label="Go back"
-          className="btn-ghost p-1.5 shrink-0"
-        >
-          <ArrowLeft size={15} aria-hidden />
-        </button>
-
-        {/* Title + stats */}
+        {/* Scope numbers */}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[14px] font-bold tracking-tight text-fg">
-            {eventLog.name}
-          </h1>
-          <div className="flex items-center gap-1.5 text-[11px] text-fg-muted mt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-fg-muted">
             {hasFilters ? (
               // Filtered: the matching cases first, the log's totals after.
               <>
@@ -554,10 +559,11 @@ export default function ProcessViewPage() {
           </div>
         </div>
 
-        {/* View tabs */}
+        {/* Map views. Cases and All analyses are log tabs in the header. */}
+        {tab !== 'cases' && tab !== 'analysis' && (
         <div
           role="group"
-          aria-label="View"
+          aria-label="Map view"
           className="flex max-w-full overflow-x-auto rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5"
           style={{ boxShadow: 'var(--shadow-xs)' }}
         >
@@ -566,12 +572,10 @@ export default function ProcessViewPage() {
             { id: 'city' as Tab, label: 'City', icon: Building2 },
             { id: 'happy_path' as Tab, label: 'Happy Path', icon: GitBranch },
             { id: 'bpmn' as Tab, label: 'BPMN', icon: FileCode2 },
-            { id: 'cases' as Tab, label: 'Cases', icon: Table2 },
-            { id: 'analysis' as Tab, label: 'Analysis', icon: BarChart3 },
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => setTab(t.id)}
+              onClick={() => selectTab(t.id)}
               aria-pressed={tab === t.id}
               title={t.label}
               className={clsx(
@@ -589,6 +593,7 @@ export default function ProcessViewPage() {
             </button>
           ))}
         </div>
+        )}
 
         {/* Quality panel toggle */}
         <button
@@ -724,7 +729,7 @@ export default function ProcessViewPage() {
           <CaseExplorer
             eventLogId={eventLogId}
             isOpen={true}
-            onClose={() => setTab('map')}
+            onClose={() => selectTab('map')}
             embedded
             initialCaseId={initialCaseId}
             filters={stableFilters}
@@ -759,7 +764,7 @@ export default function ProcessViewPage() {
               />
               <p className="mt-2 text-[11px] text-fg-faint">
                 Skyline shows every activity; streets are simplified to the busiest paths. Prefer the classic flow diagram?{' '}
-                <button onClick={() => setTab('map')} className="font-medium text-accent hover:underline">
+                <button onClick={() => selectTab('map')} className="font-medium text-accent hover:underline">
                   Open the Map
                 </button>
                 .
@@ -770,7 +775,7 @@ export default function ProcessViewPage() {
               <Building2 size={28} className="text-fg-faint" />
               <p className="max-w-sm text-[13px] text-fg-muted">
                 Process City needs WebGL, which isn’t available in this browser or environment.{' '}
-                <button onClick={() => setTab('map')} className="font-medium text-accent hover:underline">
+                <button onClick={() => selectTab('map')} className="font-medium text-accent hover:underline">
                   Open the Map instead.
                 </button>
               </p>

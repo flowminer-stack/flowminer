@@ -66,7 +66,9 @@ export function SectionTabs({ tabs, active, label, variant = 'underline', classN
   return (
     <nav
       aria-label={label}
-      className={clsx('flex items-end gap-1 overflow-x-auto border-b border-line', className)}
+      // The baseline is an inset shadow, not a border, so the 2px underline of
+      // the current tab can sit on it without overflowing the scroll area.
+      className={clsx('no-scrollbar flex items-end gap-1 overflow-x-auto shadow-[inset_0_-1px_0_rgb(var(--c-line))]', className)}
     >
       {tabs.map((t) => {
         const current = t.id === active;
@@ -76,7 +78,7 @@ export function SectionTabs({ tabs, active, label, variant = 'underline', classN
             to={t.to}
             aria-current={current ? 'page' : undefined}
             className={clsx(
-              '-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 transition-colors',
+              'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 transition-colors',
               t.alignEnd ? 'ml-auto text-[13px]' : 'text-[14px]',
               current
                 ? 'border-ink font-medium text-fg'

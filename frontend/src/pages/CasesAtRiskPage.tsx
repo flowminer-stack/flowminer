@@ -217,7 +217,6 @@ export default function CasesAtRiskPage() {
       <PageHeader
         title="Cases at risk"
         icon={ShieldAlert}
-        backTo={-1}
         description="Cases open at a cutoff, ranked by their predicted chance of breaching the SLA. Click a row to see why the model flagged it, and what is likely to happen next."
         subtitle={`${eventLog?.name ?? 'Event Log'} — SLA-breach prediction`}
         actions={
