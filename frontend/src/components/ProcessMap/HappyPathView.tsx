@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, GitBranch, X } from 'lucide-react';
 import clsx from 'clsx';
 import { mining } from '@/api/client';
@@ -6,7 +6,9 @@ import { formatDuration, formatNumber } from '@/utils/format';
 import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import { EmptyState, SegmentedControl } from '@/components/ui';
+import { EmptyState, ScrollFade, useScrollEdges } from '@/components/ui';
+import { Callout, calloutButtonClass } from '@/components/patterns';
+import ChipSelect from '@/components/MapViz/ChipSelect';
 import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
 
 interface HappyPathViewProps {
@@ -57,6 +59,21 @@ function draftPath(variants: Variant[], totalCases: number): string[] {
     .filter(([, s]) => s.cases >= total * 0.5)
     .sort((a, b) => a[1].pos / a[1].cases - b[1].pos / b[1].cases)
     .map(([a]) => a);
+}
+
+/** A sideways scroller with fades on the cut-off sides, for the variant
+ *  rows, which are wider than a phone. */
+function FadeScroller({ className, children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(ref);
+  return (
+    <div className="relative">
+      <ScrollFade left={edges.left} right={edges.right} />
+      <div ref={ref} className={clsx('overflow-x-auto', className)}>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -163,33 +180,32 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   return (
     <>
       <InSlot slots={slots} name="toolbar">
-        <span className="text-[13px] text-fg-secondary">Compare top</span>
-        <SegmentedControl
-          label="Number of variants"
-          variant="muted"
-          value={compare}
-          onChange={setCompare}
-          options={COMPARE.map((c) => ({ value: c, label: c }))}
-        />
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
+          Compare top
+          <ChipSelect
+            label="Number of variants to compare"
+            value={compare}
+            onChange={setCompare}
+            options={COMPARE.map((c) => ({ value: c, label: c }))}
+          />
+        </label>
         <span className="text-[13px] text-fg-muted">The route cases should take, and where the common variants leave it.</span>
       </InSlot>
     <div className="flex flex-col gap-4 p-4">
       {shortTop && !useCustom && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border border-warning/30 bg-warning/10 px-4 py-3 text-warning">
-          <AlertTriangle size={16} aria-hidden className="shrink-0" />
-          <span className="flex-[1_1_460px] text-[13px] leading-normal">
-            The most common variant stops after {top.activities[top.activities.length - 1]}:{' '}
-            {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} cases.
-            A typical case has about {Math.round(avgLen)} steps, so set the path you expect instead.
-          </span>
-          <button
-            type="button"
-            onClick={chooseCustom}
-            className="h-[30px] rounded-[7px] border border-warning/40 bg-surface-2 px-3 text-[12px] font-medium text-warning hover:bg-surface-3"
-          >
-            Set your own path
-          </button>
-        </div>
+        <Callout
+          tone="warning"
+          icon={<AlertTriangle size={16} />}
+          action={
+            <button type="button" onClick={chooseCustom} className={calloutButtonClass('warning')}>
+              Set your own path
+            </button>
+          }
+        >
+          The most common variant stops after {top.activities[top.activities.length - 1]}:{' '}
+          {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} cases.
+          A typical case has about {Math.round(avgLen)} steps, so set the path you expect instead.
+        </Callout>
       )}
 
       <section aria-labelledby="dv-h" className="overflow-hidden rounded-xl border border-line-divider">
@@ -211,7 +227,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
             <span className="text-fg-muted">of {formatNumber(totalCases)} cases</span>
           </div>
         </div>
-        <div className="overflow-x-auto px-5 pb-4">
+        <FadeScroller className="px-5 pb-4">
           <div className="flex flex-col" style={{ minWidth: 200 + steps * 92 }}>
             {shown.map((v, idx) => {
               const extra = v.activities.length - steps;
@@ -257,7 +273,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
               );
             })}
           </div>
-        </div>
+        </FadeScroller>
       </section>
     </div>
       <InSlot slots={slots} name="aside">
