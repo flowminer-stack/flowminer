@@ -37,14 +37,14 @@ import ComplexityScoreBadge from '@/components/ProcessMap/ComplexityScoreBadge';
 import MapHeaderActions from '@/components/ProcessMap/MapHeaderActions';
 import { StepInspector, PathInspector } from '@/components/ProcessMap/MapInspector';
 import { stepSeverity, type MapMetric, type StepSeverity } from '@/components/ProcessMap/mapTheme';
-import { algorithmOptions, detailLevels, type Algorithm } from '@/components/ProcessMap/mapControlsConfig';
+import { algorithmOptions, detailLevels, DEFAULT_DETAIL, type Algorithm } from '@/components/ProcessMap/mapControlsConfig';
+import { graphAtDetail } from '@/components/ProcessMap/mapDetail';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import { Button, Card, EmptyState, Pill, SegmentedControl } from '@/components/ui';
 import { useProcessFilters } from '@/hooks/useProcessFilters';
 import { mining as miningApi, ai as aiApi, competitive as competitiveApi, governance } from '@/api/client';
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
 import { formatDuration } from '@/utils/format';
-import { simplifyGraph } from '@/utils/simplifyGraph';
 import { isWebGLAvailable } from '@/utils/webgl';
 import type { ProcessFilter } from '@/types';
 
@@ -113,24 +113,6 @@ function filtersFromParam(raw: string | null): ProcessFilter | null {
   } catch {
     return null;
   }
-}
-
-// Compute a detail level for Clean View from the edge count. A log with 200
-// edges is unreadable even at 50% detail; this keeps visible edges near 40.
-function computeCleanComplexity(edgeCount: number): number {
-  if (edgeCount <= 30) return 100;
-  if (edgeCount <= 60) return 70;
-  if (edgeCount <= 120) return 40;
-  if (edgeCount <= 250) return 25;
-  return Math.max(10, Math.round((40 / edgeCount) * 100));
-}
-
-function nearestDetailIndex(complexity: number): number {
-  let best = 0;
-  detailLevels.forEach((l, i) => {
-    if (Math.abs(l.value - complexity) < Math.abs(detailLevels[best].value - complexity)) best = i;
-  });
-  return best;
 }
 
 function listNames(names: string[], max = 4): string {
@@ -259,9 +241,7 @@ export default function ProcessViewPage() {
   const [selectedEdge, setSelectedEdge] = useState<{ source: string; target: string } | null>(null);
   const [edgeModalOpen, setEdgeModalOpen] = useState(false);
   const [metric, setMetric] = useState<MapMetric>('frequency');
-  const [complexity, setComplexity] = useState(60);
-  const [cleanView, setCleanView] = useState(false);
-  const [autoSimplifiedForLogId, setAutoSimplifiedForLogId] = useState<string | null>(null);
+  const [detail, setDetail] = useState(DEFAULT_DETAIL);
   const [mapLayout, setMapLayout] = useState<'dagre' | 'breadthfirst' | 'circle' | 'concentric' | 'grid'>('dagre');
   const [animationOpen, setAnimationOpen] = useState(false);
   const [activityDetailOpen, setActivityDetailOpen] = useState(false);
@@ -443,17 +423,6 @@ export default function ProcessViewPage() {
     }
   };
 
-  // Auto-enable Clean View on first load for large graphs, once per log.
-  useEffect(() => {
-    if (!discovery || !eventLogId) return;
-    if (autoSimplifiedForLogId === eventLogId) return;
-    if (discovery.edges.length > 80) {
-      setComplexity(computeCleanComplexity(discovery.edges.length));
-      setCleanView(true);
-    }
-    setAutoSimplifiedForLogId(eventLogId);
-  }, [discovery, eventLogId, autoSimplifiedForLogId]);
-
   // What the map shows: the same simplification ProcessMap runs, after the
   // user's hidden steps are dropped, so the counts and the "hidden at this
   // detail" line match the canvas.
@@ -462,14 +431,14 @@ export default function ProcessViewPage() {
     const keptNodes = discovery.nodes.filter((n) => !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label));
     const kept = new Set(keptNodes.map((n) => n.id));
     const keptEdges = discovery.edges.filter((e) => kept.has(e.source) && kept.has(e.target));
-    const { nodes, edges } = simplifyGraph(keptNodes, keptEdges, { complexity });
+    const { nodes, edges } = graphAtDetail(keptNodes, keptEdges, detail);
     const shown = new Set(nodes.map((n) => n.id));
     return {
       nodes: nodes.length,
       edges: edges.length,
       hiddenNames: keptNodes.filter((n) => !shown.has(n.id)).map((n) => n.label),
     };
-  }, [discovery, hiddenActivities, complexity]);
+  }, [discovery, hiddenActivities, detail]);
 
   // `?activity=<name>` (from "Show on map" elsewhere) selects that step once.
   const activityParam = searchParams.get('activity');
@@ -497,7 +466,7 @@ export default function ProcessViewPage() {
       const r = await aiApi.narrate(eventLogId, {
         algorithm,
         noise_threshold: supportsNoise ? noiseThreshold : 0,
-        complexity,
+        complexity: detailLevels[detail].value,
         visible_nodes: visible.nodes,
         visible_edges: visible.edges,
       });
@@ -657,7 +626,7 @@ export default function ProcessViewPage() {
   );
 
   /* ── Map toolbar ───────────────────────────────────────────────────── */
-  const detailIndex = nearestDetailIndex(complexity);
+  const detailIndex = detail;
   const toolbar = (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line-divider px-3 py-2.5">
       {tab === 'map' && (
@@ -681,8 +650,7 @@ export default function ProcessViewPage() {
               step={1}
               value={detailIndex + 1}
               onChange={(e) => {
-                setComplexity(detailLevels[Number(e.target.value) - 1].value);
-                setCleanView(false);
+                setDetail(Number(e.target.value) - 1);
               }}
               aria-label="Map detail"
               aria-valuetext={detailLevels[detailIndex].label}
@@ -807,35 +775,6 @@ export default function ProcessViewPage() {
                       setHiddenActivities={setHiddenActivities}
                     />
                   )}
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] text-fg-secondary">Clean view</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={cleanView}
-                      onClick={() => {
-                        if (cleanView) {
-                          setCleanView(false);
-                          setComplexity(100);
-                        } else if (discovery) {
-                          setComplexity(computeCleanComplexity(discovery.edges.length));
-                          setCleanView(true);
-                        }
-                      }}
-                      className={clsx(
-                        'relative h-5 w-9 rounded-full transition-colors',
-                        cleanView ? 'bg-ink' : 'bg-surface-4',
-                      )}
-                    >
-                      <span
-                        className={clsx(
-                          'absolute top-0.5 h-4 w-4 rounded-full bg-surface-2 shadow-sm transition-all',
-                          cleanView ? 'left-[18px]' : 'left-0.5',
-                        )}
-                      />
-                      <span className="sr-only">Simplify the map automatically</span>
-                    </button>
-                  </div>
                   {discovery && discovery.nodes.length > 0 && (
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-[13px] text-fg-secondary">Readability</span>
@@ -1080,7 +1019,8 @@ export default function ProcessViewPage() {
       <ProcessMap
         nodes={discovery.nodes}
         edges={discovery.edges}
-        complexity={complexity}
+        complexity={detailLevels[detail].value}
+        detail={detail}
         layoutName={mapLayout}
         labelMode={labelMode}
         metric={metric}
@@ -1145,9 +1085,10 @@ export default function ProcessViewPage() {
       <div
         className={clsx(
           'flex flex-col gap-3.5 xl:flex-row',
-          // On wide screens the map row takes the rest of the viewport;
+          // On wide screens the map row takes the rest of the viewport, and at
+          // least the artboard's height, so a medium-detail map fits readably;
           // below that the map gets a share of the screen and the page scrolls.
-          'xl:min-h-[30rem] xl:flex-1',
+          'xl:min-h-[52rem] xl:flex-1',
         )}
       >
         <section
