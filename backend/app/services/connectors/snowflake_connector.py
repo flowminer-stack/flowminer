@@ -9,6 +9,7 @@ Config keys:
     - database: str — Database name
     - schema: str — Schema name (default: "PUBLIC")
     - query: str — SQL query to extract event data
+    - table: str — or a table to read whole (the pick step saves it here)
 """
 
 import logging
@@ -35,6 +36,36 @@ def _account(config: dict) -> str:
     return account
 
 
+# A Snowflake identifier as SHOW TABLES returns it. Quoted as is, so the
+# case Snowflake stored it in is kept.
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+
+
+def _ident(value, kind: str) -> str:
+    if not isinstance(value, str) or not _IDENT_RE.match(value):
+        raise ValueError(f"Invalid Snowflake {kind}: {value!r}")
+    return f'"{value}"'
+
+
+def table_sql(config: dict, table: str) -> str:
+    """``SELECT *`` from a picked table. The connection already opens in
+    the config's database and schema, where discovery listed the table, so a
+    bare name is read from there. The name is quoted as SHOW TABLES gave it."""
+    if not isinstance(table, str) or not table or len(table.split(".")) > 3:
+        raise ValueError(f"Invalid Snowflake table name: {table!r}")
+    return "SELECT * FROM " + ".".join(_ident(p, "table name") for p in table.split("."))
+
+
+def source_sql(config: dict) -> str:
+    """The SQL a sync runs: the query, or the whole picked table."""
+    query = (config.get("query") or "").strip()
+    if query:
+        return query
+    if config.get("table"):
+        return table_sql(config, config["table"])
+    raise ValueError("Pick a table or write a query for this Snowflake source.")
+
+
 async def _check_account_host(config: dict) -> None:
     """The driver connects to ``<account>.snowflakecomputing.com``; check it."""
     from app.services.connectors.net_policy import acheck_host
@@ -45,6 +76,7 @@ async def _check_account_host(config: dict) -> None:
 class SnowflakeConnector(BaseConnector):
 
     meta = ConnectorMeta(id="snowflake", label="Snowflake", category="warehouse", mapping_mode="manual")
+    object_field = "table"
 
     def validate_config(
         self, config: dict, *, project_id=None, at_create: bool = False
@@ -88,9 +120,11 @@ class SnowflakeConnector(BaseConnector):
             database=config.get("database"),
             schema=config.get("schema", "PUBLIC"),
         )
-        query = config.get("query", "")
-        if not query:
-            raise ValueError("No query specified in Snowflake connector config")
+        try:
+            query = source_sql(config)
+        except ValueError:
+            conn.close()
+            raise
 
         df = pd.read_sql(query, conn)
         conn.close()

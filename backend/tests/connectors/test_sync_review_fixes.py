@@ -191,3 +191,35 @@ async def test_schema_from_config_qualifies_preview_and_fetch(client, make_user,
     assert run["status"] == "succeeded", run
     log = await _log(test_engine, run["event_log_id"])
     assert log.total_events == 2 and log.total_cases == 1
+
+
+# ─── 5. The pick is saved under the key each type reads ──────────────────────
+
+
+async def test_registry_names_the_config_key_a_pick_is_saved_under(client, make_user):
+    _, token = await make_user()
+    entries = {e["id"]: e for e in (await client.get("/api/v1/connectors/registry", headers=auth_header(token))).json()}
+    assert entries["postgresql"]["object_field"] == "table"
+    assert entries["snowflake"]["object_field"] == "table"
+    assert entries["bigquery"]["object_field"] == "table"
+    assert entries["servicenow"]["object_field"] == "table"
+    assert entries["salesforce"]["object_field"] == "object_type"
+    # The REST connector has no table: its pick step only previews.
+    assert entries["api_endpoint"]["object_field"] is None
+    # A warehouse asks for its query or table on the pick step, not at sign-in.
+    assert "query" not in entries["snowflake"]["auth_fields"]
+    assert "query" not in entries["bigquery"]["auth_fields"]
+
+
+def test_warehouses_read_a_picked_table():
+    from app.services.connectors.bigquery_connector import table_sql as bq_sql
+    from app.services.connectors.snowflake_connector import table_sql as sf_sql
+
+    assert sf_sql({"database": "SHOP", "schema": "PUBLIC"}, "ORDER_EVENTS") == 'SELECT * FROM "ORDER_EVENTS"'
+    assert sf_sql({}, "SALES.ORDER_EVENTS") == 'SELECT * FROM "SALES"."ORDER_EVENTS"'
+    assert bq_sql({"project_id": "acme-1", "dataset": "shop"}, "order_events") == "SELECT * FROM `acme-1.shop.order_events`"
+    for bad in ('x"; DROP TABLE y; --', "a`b"):
+        with pytest.raises(ValueError):
+            sf_sql({}, bad)
+        with pytest.raises(ValueError):
+            bq_sql({"project_id": "p", "dataset": "d"}, bad)

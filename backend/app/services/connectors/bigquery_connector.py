@@ -7,11 +7,14 @@ Config keys:
       path is refused: the backend must not open files a user names.
     - query: str — SQL query to extract event data
     - dataset: str — (optional) Default dataset
+    - table: str — or a table in that dataset to read whole (the pick step
+      saves it here)
 """
 
 import json
 import logging
 import os
+import re
 import uuid
 
 import pandas as pd
@@ -40,6 +43,43 @@ def _service_account_info(config: dict) -> dict:
     return info
 
 
+# Project ids are letters, digits and dashes (older ones carry a
+# "domain:" prefix); dataset and table names are letters, digits,
+# underscores and dashes.
+_PROJECT_RE = re.compile(r"^(?:[A-Za-z0-9.-]+:)?[A-Za-z0-9-]+$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+
+
+def table_sql(config: dict, table: str) -> str:
+    """``SELECT *`` from a picked table, as `project.dataset.table`."""
+    if not isinstance(table, str):
+        raise ValueError(f"Invalid BigQuery table name: {table!r}")
+    parts = table.split(".")
+    if len(parts) == 1:
+        parts = [config.get("dataset"), *parts]
+    if len(parts) == 2:
+        parts = [config.get("project_id"), *parts]
+    if len(parts) != 3:
+        raise ValueError(f"Invalid BigQuery table name: {table!r}")
+    project, dataset, name = parts
+    if not isinstance(project, str) or not _PROJECT_RE.match(project):
+        raise ValueError(f"Invalid BigQuery project id: {project!r}")
+    for value, kind in ((dataset, "dataset"), (name, "table name")):
+        if not isinstance(value, str) or not _NAME_RE.match(value):
+            raise ValueError(f"Invalid BigQuery {kind}: {value!r}")
+    return f"SELECT * FROM `{project}.{dataset}.{name}`"
+
+
+def source_sql(config: dict) -> str:
+    """The SQL a sync runs: the query, or the whole picked table."""
+    query = (config.get("query") or "").strip()
+    if query:
+        return query
+    if config.get("table"):
+        return table_sql(config, config["table"])
+    raise ValueError("Pick a table or write a query for this BigQuery source.")
+
+
 def _client(config: dict):
     """A BigQuery client built from the key in the config.
 
@@ -57,6 +97,7 @@ def _client(config: dict):
 class BigQueryConnector(BaseConnector):
 
     meta = ConnectorMeta(id="bigquery", label="BigQuery", category="warehouse", mapping_mode="manual")
+    object_field = "table"
 
     def validate_config(
         self, config: dict, *, project_id=None, at_create: bool = False
@@ -77,11 +118,8 @@ class BigQueryConnector(BaseConnector):
             return {"success": False, "message": str(e)}
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
+        query = source_sql(config)
         client = _client(config)
-        query = config.get("query", "")
-        if not query:
-            raise ValueError("No query specified in BigQuery connector config")
-
         df = client.query(query).to_dataframe()
 
         os.makedirs(UPLOAD_DIR, exist_ok=True)

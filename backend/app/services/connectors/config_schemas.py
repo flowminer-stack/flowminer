@@ -105,7 +105,8 @@ class SnowflakeConfig(_Base):
     warehouse: str = Field(title="Warehouse")
     database: str = Field(title="Database")
     db_schema: str = Field(default="PUBLIC", alias="schema", title="Schema")
-    query: str = Field(title="Query")
+    query: Optional[str] = Field(default=None, title="Query", description="Or pick a table")
+    table: Optional[str] = Field(default=None, title="Table", description="Table to read (or use Query)")
 
 
 class BigQueryConfig(_Base):
@@ -113,8 +114,9 @@ class BigQueryConfig(_Base):
     credentials_json: SecretStr = Field(
         title="Service-account key", description="Contents of the service-account JSON key"
     )
-    query: str = Field(title="Query")
+    query: Optional[str] = Field(default=None, title="Query", description="Or pick a table")
     dataset: Optional[str] = Field(default=None, title="Default dataset")
+    table: Optional[str] = Field(default=None, title="Table", description="Table in the dataset (or use Query)")
 
 
 # ─── ITSM / DevOps / CRM ──────────────────────────────────────────────────────

@@ -22,12 +22,22 @@ no backend type yet, so the frontend keeps that list.
    "preset_mapping": {"case_id_column": "Issue Key", "activity_column": "Activity",
                       "timestamp_column": "Timestamp", "resource_column": "Resource"}},
  "default_mapping": {"case_id_column": "Issue Key", "...": "..."},
- "mapping_mode": "auto", "supports_incremental": false, "config_schema": {"...": "..."}}
+ "mapping_mode": "auto", "supports_incremental": false, "object_field": null,
+ "config_schema": {"...": "..."}}
 ```
 
 `template` is set for jira, github, zendesk and shopify. `history` is `full`,
 `current` (one row per record) or null. `needs_pick` is true for databases,
 warehouses and the REST connector.
+
+`object_field` is the config key a picked table or object is saved under:
+`table` for the databases, Snowflake, BigQuery and ServiceNow,
+`object_type` for Salesforce, `entity_set` for SAP, `model` for Odoo and so
+on. It is null when the type has nothing to pick. The REST connector is one:
+its pick step shows the preview of what the URL returns and saves nothing.
+Snowflake and BigQuery read either `query` or a picked `table` (BigQuery
+qualifies a bare name with `project_id` and `dataset`), so neither asks for
+a query when signing in.
 
 ## Test before save: `POST /test-config`
 

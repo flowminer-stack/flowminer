@@ -441,6 +441,9 @@ async def list_connector_registry(
                     "history": "full" if group == "process_history" else (
                         "current" if group == "business_system" else None),
                     "needs_pick": vid in NEEDS_PICK,
+                    # The config key the pick step saves a picked table or
+                    # object under; null when the type has no table to pick.
+                    "object_field": getattr(service, "object_field", None),
                     "template": template_for(vid, service),
                     "auth_fields": auth_fields(get_config_model(vid)),
                     "mapping_mode": meta.mapping_mode,
