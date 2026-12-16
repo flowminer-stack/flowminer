@@ -23,7 +23,7 @@ jobs:
     # Redis. Without FLOWMINER_TEST_REDIS_URL they skip.
     services:
       redis:
-        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        image: public.ecr.aws/docker/library/redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -76,7 +76,7 @@ jobs:
     # Redis. Without FLOWMINER_TEST_REDIS_URL they skip.
     services:
       redis:
-        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        image: public.ecr.aws/docker/library/redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -168,7 +168,7 @@ jobs:
     services:
       postgres:
         # Same image as docker-compose.yml.
-        image: postgres:16.16-alpine@sha256:74da1b01945a2d0fa0970e7fdcb172e5b8efc45f87d0ead19be6f95f0c0e663d
+        image: public.ecr.aws/docker/library/postgres:16.16-alpine@sha256:74da1b01945a2d0fa0970e7fdcb172e5b8efc45f87d0ead19be6f95f0c0e663d
         env:
           POSTGRES_USER: flowminer
           POSTGRES_PASSWORD: flowminer
