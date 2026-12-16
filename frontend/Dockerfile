@@ -43,7 +43,7 @@ RUN npm run build
 # needs no root and no extra capabilities (X-037). nginx.conf uses
 # `server ... resolve` in an upstream block, which open-source nginx has
 # only since 1.27.3; this image is 1.28.
-FROM nginxinc/nginx-unprivileged:1.28.2-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8 AS runtime
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS runtime
 
 # Replaces the image's own default.conf with ours. nginx keeps its pid and
 # temp files under /tmp, which is the only place it writes, so the compose
