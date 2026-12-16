@@ -71,7 +71,7 @@ CORS_ORIGINS=https://demo.flowminer.io
 # ─ LLM for Ask AI (demo visitors don't bring their own key) ─
 FLOWMINER_LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=sk-or-v1-...replace-with-real-key...
-OPENROUTER_MODEL=anthropic/claude-haiku-4-5
+OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1214
 
 # ─ Production mode + demo behaviour ─────────────────────────
 ENV=production
@@ -85,7 +85,8 @@ arms the seeder, the write-guard middleware, and the anonymous
 The OpenRouter key owns all AI spend on the demo. Set a budget cap
 in the OpenRouter dashboard to bound the monthly bill — a few dollars
 is plenty for a demo that gets hundreds of chats a day, since every
-turn goes through Haiku 4.5.
+turn goes through DeepSeek V4.1 Flash ($0.15 per million input tokens,
+$0.60 per million output).
 
 ## 3 · First run
 
