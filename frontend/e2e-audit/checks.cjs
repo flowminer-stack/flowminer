@@ -198,7 +198,6 @@ const CHECKS = [
   },
   {
     id: 'U-014',
-    xfail: true,
     name: 'Drift with the default window finds windows on sepsis (1,050 cases, 19 months)',
     async run({ env, token }) {
       const r = await L.api(env, token, 'GET', `/mining/drift/${env.logs.sepsis}`);
