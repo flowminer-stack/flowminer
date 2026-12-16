@@ -55,6 +55,8 @@ NON_DB_WRITES = {
     "POST /api/v1/log-builder/upload-raw": "writes a staging file",
     "POST /api/v1/task-mining/recordings/{recording_id}/events": "appends recorded events",
     "POST /api/v1/annotations/{annotation_id}/unresolve": "reopens an annotation",
+    "PUT /api/v1/mining/reference-model/{event_log_id}": "writes the log's reference model file",
+    "DELETE /api/v1/mining/reference-model/{event_log_id}": "removes the log's reference model file",
 }
 
 _X004 = "X-004: viewers could write through the REST API (fixed by app/api/write_guard.py)"
