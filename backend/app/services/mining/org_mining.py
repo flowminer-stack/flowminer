@@ -111,63 +111,89 @@ def get_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     if rs_result is not None:
         return _drop_self_handovers(rs_result)
 
-    import pm4py
-    try:
-        if network_type == "handover":
+    if network_type == "working_together":
+        connections = _working_together_shares(df)
+    elif network_type == "subcontracting":
+        connections = _subcontracting_rates(df)
+    elif network_type == "handover":
+        import pm4py
+        try:
             sna = pm4py.discover_handover_of_work_network(
                 df,
                 resource_key=RESOURCE_COL,
                 timestamp_key=TIMESTAMP_COL,
                 case_id_key=CASE_COL,
             )
-        elif network_type == "working_together":
-            sna = pm4py.discover_working_together_network(
-                df,
-                resource_key=RESOURCE_COL,
-                timestamp_key=TIMESTAMP_COL,
-                case_id_key=CASE_COL,
-            )
-        elif network_type == "subcontracting":
-            sna = pm4py.discover_subcontracting_network(
-                df,
-                resource_key=RESOURCE_COL,
-                timestamp_key=TIMESTAMP_COL,
-                case_id_key=CASE_COL,
-            )
-        else:
-            raise ValueError(f"Unknown network_type: {network_type}")
-    except Exception:
-        return {"resources": [], "matrix": [], "network_type": network_type}
-
-    # pm4py ≥ 2.7 returns an SNA object with `connections: Dict[(src,dst), float]`
-    # and an `is_directed` flag. Older versions returned a DataFrame. Handle both.
-    if hasattr(sna, "connections"):
-        connections = sna.connections or {}
-        resource_set: set[str] = set()
-        for src, dst in connections.keys():
-            resource_set.add(str(src))
-            resource_set.add(str(dst))
-        resources = sorted(resource_set)
-        index = {r: i for i, r in enumerate(resources)}
-        n = len(resources)
-        matrix = [[0.0] * n for _ in range(n)]
-        for (src, dst), weight in connections.items():
-            i, j = index[str(src)], index[str(dst)]
-            try:
-                matrix[i][j] = float(weight)
-            except (TypeError, ValueError):
-                matrix[i][j] = 0.0
+        except Exception:
+            return {"resources": [], "matrix": [], "network_type": network_type}
+        connections = dict(getattr(sna, "connections", None) or {})
     else:
-        # Legacy DataFrame path
-        resources = [str(r) for r in sna.index.tolist()]
-        matrix = [
-            [float(v) if v is not None and not pd.isna(v) else 0.0 for v in row]
-            for row in sna.values.tolist()
-        ]
+        raise ValueError(f"Unknown network_type: {network_type}")
+
+    resource_set: set[str] = set()
+    for src, dst in connections.keys():
+        resource_set.add(str(src))
+        resource_set.add(str(dst))
+    resources = sorted(resource_set)
+    index = {r: i for i, r in enumerate(resources)}
+    n = len(resources)
+    matrix = [[0.0] * n for _ in range(n)]
+    for (src, dst), weight in connections.items():
+        try:
+            matrix[index[str(src)]][index[str(dst)]] = float(weight)
+        except (TypeError, ValueError):
+            matrix[index[str(src)]][index[str(dst)]] = 0.0
 
     return _drop_self_handovers(
         {"resources": resources, "matrix": matrix, "network_type": network_type}
     )
+
+
+def _resource_events(df: pd.DataFrame) -> pd.DataFrame:
+    """Case, resource and time, stable-sorted by case and time, without
+    events that have no resource."""
+    d = df[[CASE_COL, RESOURCE_COL, TIMESTAMP_COL]].dropna(subset=[RESOURCE_COL])
+    d = d.assign(**{RESOURCE_COL: d[RESOURCE_COL].astype(str)})
+    return d.sort_values([CASE_COL, TIMESTAMP_COL], kind="mergesort")
+
+
+def _working_together_shares(df: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """Share of cases in which both resources worked.
+
+    pm4py divides the shared-case count by the number of EVENTS, a unit
+    nobody reads correctly. This divides by the number of cases.
+    """
+    n_cases = int(df[CASE_COL].nunique())
+    pairs = _resource_events(df)[[CASE_COL, RESOURCE_COL]].drop_duplicates()
+    if n_cases == 0 or pairs.empty:
+        return {}
+    joined = pairs.merge(pairs, on=CASE_COL, suffixes=("_a", "_b"))
+    joined = joined[joined[f"{RESOURCE_COL}_a"] != joined[f"{RESOURCE_COL}_b"]]
+    counts = joined.groupby([f"{RESOURCE_COL}_a", f"{RESOURCE_COL}_b"]).size()
+    return {(a, b): c / n_cases for (a, b), c in counts.items()}
+
+
+def _subcontracting_rates(df: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """A -> B -> A runs per case: how often resource A handed work to B and
+    got it straight back, divided by the number of cases.
+
+    pm4py counts only the first such run of each resource in the whole log
+    (its ``sum_i_to_j`` entry is filled once), so a second Mike -> Sara ->
+    Mike went uncounted. Every run counts here, as on the Rust path.
+    """
+    n_cases = int(df[CASE_COL].nunique())
+    d = _resource_events(df)
+    if n_cases == 0 or len(d) < 3:
+        return {}
+    case = d[CASE_COL].to_numpy()
+    res = d[RESOURCE_COL].to_numpy()
+    same_case = (case[:-2] == case[1:-1]) & (case[1:-1] == case[2:])
+    a, b, back = res[:-2], res[1:-1], res[2:]
+    hit = same_case & (a == back) & (a != b)
+    if not hit.any():
+        return {}
+    counts = pd.Series(1, index=pd.MultiIndex.from_arrays([a[hit], b[hit]])).groupby(level=[0, 1]).sum()
+    return {(x, y): c / n_cases for (x, y), c in counts.items()}
 
 
 def _drop_self_handovers(result: dict) -> dict:

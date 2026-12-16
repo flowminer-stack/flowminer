@@ -385,3 +385,45 @@ def test_large_logs_train_on_a_sample_of_cases(monkeypatch):
     assert info["training_cases"] == 12 and info["log_cases"] == 60
     # Every case is still scored, not only the sampled ones.
     assert len(body["predictions"]) == 60
+
+
+# ─── SNA units (A-010, Python side) ──────────────────────────────────────────
+
+
+def test_subcontracting_counts_every_run():
+    """pm4py counts only a resource's first A -> B -> A run in the whole log."""
+    from app.services.mining.org_mining import get_sna
+
+    df = _events([
+        ("1", "a", 0, "Mike"), ("1", "b", 1, "Sara"), ("1", "c", 2, "Mike"),
+        ("1", "d", 3, "Sara"), ("1", "e", 4, "Mike"),
+        ("2", "a", 0, "Mike"), ("2", "b", 1, "Sara"), ("2", "c", 2, "Mike"),
+        ("3", "a", 0, "Ann"), ("3", "b", 1, "Ann"), ("3", "c", 2, "Ann"),
+        ("4", "a", 0, "Ann"),
+    ])
+    got = get_sna(df, "subcontracting")
+    idx = {r: i for i, r in enumerate(got["resources"])}
+    m = got["matrix"]
+    # Mike -> Sara -> Mike twice in case 1 and once in case 2; Sara -> Mike
+    # -> Sara once in case 1. Ann -> Ann -> Ann is not subcontracting.
+    assert m[idx["Mike"]][idx["Sara"]] == pytest.approx(3 / 4)
+    assert m[idx["Sara"]][idx["Mike"]] == pytest.approx(1 / 4)
+    assert "Ann" not in idx
+
+
+def test_working_together_is_a_share_of_cases():
+    from app.services.mining.org_mining import get_sna
+
+    df = _events([
+        ("1", "a", 0, "Mike"), ("1", "b", 1, "Sara"), ("1", "c", 2, "Mike"),
+        ("2", "a", 0, "Mike"), ("2", "b", 1, "Ann"),
+        ("3", "a", 0, "Sara"), ("4", "a", 0, "Ann"),
+    ])
+    got = get_sna(df, "working_together")
+    idx = {r: i for i, r in enumerate(got["resources"])}
+    m = got["matrix"]
+    assert m[idx["Mike"]][idx["Sara"]] == m[idx["Sara"]][idx["Mike"]] == pytest.approx(1 / 4)
+    assert m[idx["Mike"]][idx["Ann"]] == pytest.approx(1 / 4)
+    assert m[idx["Sara"]][idx["Ann"]] == 0.0
+    assert m[idx["Mike"]][idx["Mike"]] == 0.0
+

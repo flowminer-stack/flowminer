@@ -1443,8 +1443,15 @@ async def get_sna(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Compute a Social Network Analysis matrix between resources.
-    Supported network types: handover, working_together, subcontracting.
+    Compute a Social Network Analysis matrix between resources (row -> column).
+
+    - handover: share of all consecutive steps in a case where work passed
+      from the row resource to the column resource; steps that stay with one
+      person are not handovers.
+    - working_together: share of cases in which both resources worked.
+    - subcontracting: A -> B -> A runs per case, where the row resource
+      handed work to the column resource and got it straight back.
+
     Returns an empty matrix if no resource column is mapped.
     """
     if network_type not in ("handover", "working_together", "subcontracting"):

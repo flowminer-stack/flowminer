@@ -78,7 +78,13 @@ async def test_sna_matches_pm4py_on_planted_log(audit, network_type, fn):
     df, _ = syn.handover_log()
     lid = await audit.add_log(df, name="handover.csv")
     body = await audit.get(f"/mining/sna/{lid}", network_type=network_type)
-    ref = fn(_pm4py_frame(df)).connections
+    frame = _pm4py_frame(df)
+    ref = fn(frame).connections
+    if network_type == "working_together":
+        # pm4py divides shared cases by the number of events; FlowMiner
+        # reports the share of cases (A-010), so rescale the reference.
+        scale = len(frame) / frame["case:concept:name"].nunique()
+        ref = {k: v * scale for k, v in ref.items()}
     got = _matrix_to_dict(body)
     assert set(got) == {k for k, v in ref.items() if v}
     for k, v in ref.items():
@@ -89,9 +95,12 @@ async def test_sna_subcontracting_matches_pm4py_on_running_example(audit):
     lid = await audit.add_running_example()
     body = await audit.get(f"/mining/sna/{lid}", network_type="subcontracting")
     ref = pm4py.discover_subcontracting_network(_pm4py_frame(running_example_df())).connections
-    assert _matrix_to_dict(body) == pytest.approx({k: v for k, v in ref.items() if v})
-    # Hand check: Mike -> Ellen -> Mike happens once (case 2), out of 6 cases.
-    assert _matrix_to_dict(body) == pytest.approx({("Mike", "Ellen"): 1 / 6})
+    # Hand check: case 6 runs Mike, Ellen, Mike, Sara, Mike, so Mike hands
+    # work to Ellen and gets it back, then to Sara and gets it back: two
+    # runs, each 1 of 6 cases. pm4py counts only Mike's first run (A-010),
+    # so it agrees on Mike -> Ellen and misses Mike -> Sara.
+    assert _matrix_to_dict(body) == pytest.approx({("Mike", "Ellen"): 1 / 6, ("Mike", "Sara"): 1 / 6})
+    assert {k: v for k, v in ref.items() if v} == pytest.approx({("Mike", "Ellen"): 1 / 6})
 
 
 async def test_sna_rejects_unknown_network_type(audit):

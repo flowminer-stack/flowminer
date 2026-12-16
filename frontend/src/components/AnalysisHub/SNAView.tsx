@@ -20,8 +20,8 @@ const SNA_TYPES: { value: SNAType; label: string }[] = [
 // Social Network page on which pairs are handovers.
 const CELL_MEANING: Record<SNAType, string> = {
   handover: 'Cell = share of all consecutive steps in a case where work passed from the row resource to the column resource. A step that stays with one person is not a handover.',
-  working_together: 'Cell = how often the two resources worked on the same case.',
-  subcontracting: 'Cell = how often the row resource handed work to the column resource and got it back.',
+  working_together: 'Cell = share of cases in which both resources worked (0.25 = one case in four).',
+  subcontracting: 'Cell = A → B → A runs per case: how often the row resource handed work to the column resource and got it straight back.',
 };
 
 export default function SNAView({ eventLogId }: Props) {
