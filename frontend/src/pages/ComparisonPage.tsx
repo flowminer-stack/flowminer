@@ -195,6 +195,7 @@ export default function ComparisonPage() {
               <select
                 value={splitAttribute}
                 onChange={(e) => setSplitAttribute(e.target.value)}
+                aria-label="Split by"
                 className="input w-full appearance-none pr-8 text-[12px]"
               >
                 {availableColumns.length === 0 && (

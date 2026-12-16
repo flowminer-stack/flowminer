@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams } from 'react-router-dom';
 import { ScatterChart as ScatterIcon, Calendar, Hash } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
@@ -268,7 +269,10 @@ export default function DottedChartPage() {
       {/* Chart */}
       {data && scatterData.length > 0 ? (
         <div className="card mt-5 p-5">
-          <div className="h-[600px]">
+          <ChartA11y
+            className="h-[600px]"
+            label={`Dotted chart. ${scatterData.length.toLocaleString()} events plotted over time, grouped by ${yModeLabels[yMode].toLowerCase()}.`}
+          >
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 60 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
@@ -310,7 +314,7 @@ export default function DottedChartPage() {
                 </Scatter>
               </ScatterChart>
             </ResponsiveContainer>
-          </div>
+          </ChartA11y>
 
           {/* Legend */}
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-4">

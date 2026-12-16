@@ -189,6 +189,7 @@ export default function UserManagementPage() {
                   {/* Role */}
                   <td className="px-4 py-3">
                     <select
+                      aria-label={`Role for ${user.email}`}
                       value={user.role}
                       onChange={(e) => handleRoleChange(user.id, e.target.value)}
                       disabled={busy || isCurrentUser}

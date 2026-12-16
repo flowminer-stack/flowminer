@@ -502,6 +502,7 @@ export default function DriftPage() {
           </label>
           <input
             type="range"
+            aria-label="Sensitivity (JSD threshold)"
             min={0.01}
             max={0.5}
             step={0.01}

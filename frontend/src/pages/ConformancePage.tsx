@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import ChartA11y from '@/components/common/ChartA11y';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import {
@@ -392,7 +393,7 @@ export default function ConformancePage() {
               <h2 className="text-[14px] font-semibold text-fg">
                 Case Distribution
               </h2>
-              <div className="mt-4 h-48">
+              <ChartA11y className="mt-4 h-48">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -420,7 +421,7 @@ export default function ConformancePage() {
                     />
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartA11y>
               <div className="mt-2 flex justify-center gap-6">
                 <div className="flex items-center gap-2 text-[12px]">
                   <div className="h-3 w-3 rounded-full bg-success" />
