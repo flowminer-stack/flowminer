@@ -272,11 +272,11 @@ export default function VariantsPage() {
                           <tr>
                             <th scope="col">#</th>
                             <th scope="col">Path</th>
-                            <th scope="col" className="text-right">
+                            <th scope="col" className="!text-right">
                               Cases
                             </th>
                             <th scope="col">Share</th>
-                            <th scope="col" className="text-right">
+                            <th scope="col" className="!text-right">
                               Avg time
                             </th>
                           </tr>
@@ -288,7 +288,7 @@ export default function VariantsPage() {
                             return (
                               <tr key={v.id} className={clsx(on && 'bg-accent-soft hover:bg-accent-soft')}>
                                 <td className="font-mono text-fg-secondary">{rank}</td>
-                                <td className="py-1.5">
+                                <td className="!py-1.5">
                                   <button
                                     type="button"
                                     onClick={() => setSelectedId(v.id)}

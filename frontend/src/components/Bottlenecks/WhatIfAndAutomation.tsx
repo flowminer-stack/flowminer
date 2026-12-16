@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
-import { Gauge, Zap, TrendingDown, Target, ChevronDown } from 'lucide-react';
+import { Gauge, ChevronDown } from 'lucide-react';
+import { Card, CardHeader, Table, num } from '@/components/ui';
 import clsx from 'clsx';
 import { competitive } from '@/api/client';
 import type {
@@ -287,26 +288,21 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
   const needsMinutes = !!data && data.candidates.some((c) => c.work_time_basis !== 'measured');
 
   return (
-    <div className="card mt-8 p-5">
-      <div className="mb-2 flex items-center gap-2">
-        <Zap size={14} className="text-warning" />
-        <h3 className="text-[13px] font-semibold text-fg">
-          Automation candidates (ranked by ROI)
-        </h3>
-      </div>
-      <p className="text-[11px] text-fg-muted">
-        Activities ranked by the hands-on work automation could take over:
-        runs × work time per run × automation rate × hourly cost, over the
-        whole log. The wait between steps is not counted as work.
-      </p>
+    <Card aria-labelledby="auto-h">
+      <CardHeader
+        id="auto-h"
+        title="Automation candidates"
+        subtitle="Ranked by the hands-on work automation could take over: runs × work per run × automation rate × hourly cost. Waits between steps are not counted as work."
+      />
+      <div className="flex flex-col gap-3 px-5 py-4">
       {data && data.work_time_source === 'none' && (
-        <p className="mt-1 text-[11px] text-warning">
+        <p className="text-[13px] text-warning">
           This log records one timestamp per event, so it has no work time.
           Enter the hands-on minutes one run takes to price the candidates.
         </p>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="flex items-center gap-2 text-[11px] text-fg-muted">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           Hourly cost
           <input
             type="number"
@@ -314,10 +310,10 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
             step={5}
             value={hourlyCost}
             onChange={(e) => setHourlyCost(Number(e.target.value))}
-            className="input w-20 py-1 text-[11px]"
+            className="input h-8 w-20 py-0 font-mono text-[13px]"
           />
         </label>
-        <label className="flex items-center gap-2 text-[11px] text-fg-muted">
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           Automation rate
           <input
             type="range"
@@ -326,14 +322,13 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
             step={0.05}
             value={automationRate}
             onChange={(e) => setAutomationRate(Number(e.target.value))}
-            className="w-24"
+            className="w-24 cursor-pointer"
+            style={{ accentColor: 'rgb(var(--c-ink))' }}
           />
-          <span className="w-10 text-right tabular-nums">
-            {(automationRate * 100).toFixed(0)}%
-          </span>
+          <span className="w-10 text-right font-mono">{(automationRate * 100).toFixed(0)}%</span>
         </label>
         {needsMinutes && (
-          <label className="flex items-center gap-2 text-[11px] text-fg-muted">
+          <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
             Minutes per run
             <input
               type="number"
@@ -342,88 +337,54 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
               placeholder="e.g. 5"
               value={minutesInput}
               onChange={(e) => setMinutesInput(e.target.value)}
-              className="input w-20 py-1 text-[11px]"
+              className="input h-8 w-20 py-0 font-mono text-[13px]"
             />
           </label>
         )}
-        {loading && (
-          <div className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
-        )}
+        {loading && <span className="text-[12px] text-fg-muted">Updating…</span>}
+      </div>
       </div>
       {data && data.candidates.length > 0 ? (
-        <div className={clsx('mt-4 overflow-auto rounded-lg border border-line transition-opacity', loading && 'opacity-40')}>
-          <table className="min-w-full text-[11px]">
+        <div className={clsx('transition-opacity', loading && 'opacity-50')}>
+          <Table minWidth={560}>
             <thead>
-              <tr className="border-b border-line bg-surface-1">
-                <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Runs</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Work / run</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Hours saved</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Cost saved</th>
+              <tr>
+                <th scope="col">Activity</th>
+                <th scope="col" className="!text-right">Runs</th>
+                <th scope="col" className="!text-right">Work per run</th>
+                <th scope="col" className="!text-right">Hours saved</th>
+                <th scope="col" className="!text-right">Cost saved</th>
               </tr>
             </thead>
             <tbody>
-              {data.candidates.map((c, i) => (
-                <tr key={c.activity} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                  <td className="flex items-center gap-2 px-3 py-1.5 text-fg">
-                    <Target size={11} className="text-fg-muted" />
-                    {c.activity}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
-                    {c.frequency.toLocaleString()}
-                  </td>
+              {data.candidates.map((c) => (
+                <tr key={c.activity}>
+                  <th scope="row">{c.activity}</th>
+                  <td className={num}>{c.frequency.toLocaleString()}</td>
                   <td
-                    className="px-3 py-1.5 text-right tabular-nums text-fg-secondary"
+                    className={num}
                     title={c.work_time_basis === 'assumed' ? 'Your minutes per run' : c.work_time_basis === 'measured' ? 'Measured in the log' : 'Not recorded in the log'}
                   >
-                    {c.work_seconds_per_run != null ? fmtDur(c.work_seconds_per_run) : '—'}
+                    {c.work_seconds_per_run != null ? fmtDur(c.work_seconds_per_run) : '–'}
                   </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-success">
-                    {c.estimated_hours_saved != null ? c.estimated_hours_saved.toFixed(1) : '—'}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-accent">
-                    {c.estimated_cost_saved != null ? (
-                      <>
-                        <TrendingDown size={9} className="inline" /> {fmtMoney(c.estimated_cost_saved)}
-                      </>
-                    ) : (
-                      '—'
-                    )}
+                  <td className={num}>{c.estimated_hours_saved != null ? c.estimated_hours_saved.toFixed(1) : '–'}</td>
+                  <td className={clsx(num, c.estimated_cost_saved != null && 'text-accent-strong')}>
+                    {c.estimated_cost_saved != null ? fmtMoney(c.estimated_cost_saved) : '–'}
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       ) : !loading ? (
-        <p className="mt-4 text-[11px] text-fg-muted">No candidates found.</p>
+        <p className="px-5 pb-4 text-[13px] text-fg-muted">No candidates found.</p>
       ) : (
-        /* Skeleton table while first load hasn't returned yet */
-        <div className="mt-4 overflow-hidden rounded-lg border border-line">
-          <table className="min-w-full text-[11px]">
-            <thead>
-              <tr className="border-b border-line bg-surface-1">
-                <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Runs</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Work / run</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Hours saved</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Cost saved</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: 5 }).map((_, i) => (
-                <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                  {Array.from({ length: 5 }).map((_, j) => (
-                    <td key={j} className="px-3 py-2.5">
-                      <div className="h-3 animate-pulse rounded bg-surface-3" style={{ width: j === 0 ? '70%' : '40%' }} />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="flex flex-col gap-2 px-5 pb-4" aria-label="Loading candidates">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="skeleton h-8" />
+          ))}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

@@ -1235,9 +1235,9 @@ export default function ProcessViewPage() {
                     <thead>
                       <tr>
                         <th scope="col">Group</th>
-                        <th scope="col" className="text-right">Activities</th>
-                        <th scope="col" className="text-right">Events</th>
-                        <th scope="col" className="text-right">Avg time</th>
+                        <th scope="col" className="!text-right">Activities</th>
+                        <th scope="col" className="!text-right">Events</th>
+                        <th scope="col" className="!text-right">Avg time</th>
                       </tr>
                     </thead>
                     <tbody>
