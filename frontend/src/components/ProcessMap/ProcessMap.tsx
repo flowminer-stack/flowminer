@@ -17,6 +17,7 @@ import { useUIStore } from '../../store';
 import { useMediaQuery, XL_QUERY } from '../../hooks/useMediaQuery';
 import ExportMenu from './ExportMenu';
 import { mapPalette, timeTier, type MapMetric, type StepSeverity } from './mapTheme';
+import { graphAtDetail } from './mapDetail';
 
 // Register cytoscape extensions once. Guard against double-registration
 // (Vite HMR re-runs this module), which otherwise throws.
@@ -78,6 +79,9 @@ interface ProcessMapProps {
   // Bring this node (and its neighbours) into view. Change `n` to repeat a
   // request for the same node. For selections made outside the canvas.
   focusRequest?: { id: string; n: number } | null;
+  // Detail level (index into detailLevels). When set it replaces
+  // `complexity`: rare activities drop out and only the busiest paths stay.
+  detail?: number;
 }
 
 /* ── Theme-aware cytoscape styles ─────────────────────────────────────── */
@@ -99,6 +103,10 @@ export function getCyStyles(isDark: boolean): any[] {
   const p = mapPalette(isDark);
 
   return [
+    {
+      selector: 'core',
+      style: { 'active-bg-opacity': 0 } as any,
+    },
     {
       selector: 'node',
       style: {
@@ -175,7 +183,14 @@ export function getCyStyles(isDark: boolean): any[] {
     {
       selector: 'edge',
       style: {
-        'curve-style': 'bezier',
+        // Rounded elbows that flow top to bottom, like the design. Loops and
+        // parallel pairs fall back to bezier below.
+        'curve-style': 'taxi',
+        'taxi-direction': 'vertical',
+        'taxi-turn': '50%',
+        'taxi-turn-min-distance': 12,
+        'taxi-radius': 18,
+        'source-endpoint': 'outside-to-node',
         'target-arrow-shape': 'triangle',
         'arrow-scale': 0.75,
         'line-color': p.edgeLow,
@@ -201,7 +216,16 @@ export function getCyStyles(isDark: boolean): any[] {
     {
       // Self-loops (rework on the same step) sit above the node's corner.
       selector: 'edge:loop',
-      style: { 'control-point-step-size': 56, 'loop-direction': '-30deg', 'loop-sweep': '-50deg' } as any,
+      style: { 'curve-style': 'bezier', 'control-point-step-size': 56, 'loop-direction': '-30deg', 'loop-sweep': '-50deg' } as any,
+    },
+    {
+      selector: 'edge.flat',
+      style: { 'curve-style': 'bezier' } as any,
+    },
+    {
+      // Paths that run back up the map curve instead of folding into elbows.
+      selector: 'edge.back',
+      style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': 60, 'control-point-weights': 0.5 } as any,
     },
     {
       selector: 'edge[color]',
@@ -294,6 +318,7 @@ function getFilteredElements(
   hiddenActivities?: Set<string>,
   activityThreshold = 0,
   severities?: Record<string, StepSeverity>,
+  detail?: number,
 ) {
   if (nodes.length === 0) return { cyNodes: [], cyEdges: [], visibleNodeCount: 0, visibleEdgeCount: 0 };
 
@@ -319,7 +344,8 @@ function getFilteredElements(
 
   // Top-paths simplification: keep the strongest edges up to the detail
   // level, with a bounded start/end connectivity guarantee.
-  const { nodes: visibleNodes, edges: connectedEdges } = simplifyGraph(nodes, edges, { complexity });
+  const { nodes: visibleNodes, edges: connectedEdges } =
+    detail != null ? graphAtDetail(nodes, edges, detail) : simplifyGraph(nodes, edges, { complexity });
 
   const maxFreq = Math.max(1, ...visibleNodes.map((n) => n.frequency));
   const edgeFreqs = connectedEdges.map((e) => e.frequency);
@@ -361,7 +387,7 @@ function getFilteredElements(
         id: node.id,
         label: `${node.label}\n${metricLabel}`,
         width: NODE_WIDTH,
-        height: 18 + (lines + 1) * 15,
+        height: 12 + (lines + 1) * 15,
         barW,
         nodeData: node,
       },
@@ -457,12 +483,18 @@ function focusOnNode(cy: Core, node: NodeSingular) {
 // Fit the whole graph in the viewport. A wide or dense map fits at a zoom where
 // labels are unreadable, so below FLOOR the zoom stops there and the graph is
 // centred (pan to see the rest). Above it, every node is on screen.
-const FIT_FLOOR = 0.85;
+const FIT_FLOOR = 0.62;
 function frameGraph(cy: Core) {
-  cy.fit(undefined, 50);
+  cy.fit(undefined, 40);
   if (cy.zoom() < FIT_FLOOR) {
+    // Too big to fit at a readable size: keep the floor, centre it across,
+    // and show the top of the map, where the process starts.
     cy.zoom(FIT_FLOOR);
-    cy.center();
+    const bb = cy.elements().boundingBox();
+    cy.pan({
+      x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * FIT_FLOOR,
+      y: 32 - bb.y1 * FIT_FLOOR,
+    });
   }
 }
 
@@ -490,6 +522,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   severities,
   hideZoomControls = false,
   focusRequest,
+  detail,
 }) => {
   // The old "highlight slow" toggle is the time mode now.
   const effectiveMetric: MapMetric = highlightSlow ? 'time' : metric;
@@ -540,6 +573,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
 
   // A focus request waits here until the node exists and its layout is done.
   const pendingFocusRef = useRef<string | null>(null);
+  const layoutRunningRef = useRef(false);
   const centerPending = useCallback((cy: Core) => {
     const id = pendingFocusRef.current;
     if (!id) return;
@@ -578,10 +612,24 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           opts = { ...baseOpts, name: 'grid', rows: Math.ceil(Math.sqrt(cy.nodes().length)) };
           break;
         default: // dagre
-          opts = { ...baseOpts, name: 'dagre', rankDir: layoutDirection, nodeSep: 60, rankSep: 70, edgeSep: 25 };
+          opts = { ...baseOpts, name: 'dagre', rankDir: layoutDirection, nodeSep: 44, rankSep: 36, edgeSep: 20 };
           break;
       }
       cy.one('layoutstop', () => {
+        layoutRunningRef.current = false;
+        // Paths that run back up the map (rework, returns) curve out to the
+        // side instead of folding into elbows over the forward paths.
+        cy.batch(() => {
+          cy.edges().forEach((e: any) => {
+            const dy = e.target().position('y') - e.source().position('y');
+            // Too close vertically for an elbow (same row, or a tall
+            // neighbour): draw a plain curve instead.
+            const room = (e.source().height() + e.target().height()) / 2 + 24;
+            const flat = !e.isLoop() && Math.abs(dy) < room;
+            e.toggleClass('flat', flat);
+            e.toggleClass('back', !e.isLoop() && !flat && dy < 0);
+          });
+        });
         // Disconnected nodes pile up at a single point under the structure
         // layouts (dagre/breadthfirst) — the Alpha Miner in particular yields
         // a sparse model on noisy logs, leaving several activities with no
@@ -641,6 +689,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         }
         centerPending(cy);
       });
+      layoutRunningRef.current = true;
       cy.layout(opts).run();
     },
     [layoutDirection, layoutName, centerPending],
@@ -705,7 +754,8 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
             clearTimeout(reframeTimer);
             reframeTimer = setTimeout(() => {
               cy.resize();
-              if (!userMovedRef.current && cy.nodes().nonempty()) frameGraph(cy);
+              // Not mid-layout: the steps are still moving and would frame wrong.
+              if (!userMovedRef.current && !layoutRunningRef.current && cy.nodes().nonempty()) frameGraph(cy);
             }, 150);
           })
         : null;
@@ -792,8 +842,9 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         hiddenActivities,
         activityThreshold,
         severities,
+        detail,
       ),
-    [nodes, edges, complexity, annotations, effectiveMetric, labelMode, hiddenActivities, activityThreshold, severities],
+    [nodes, edges, complexity, annotations, effectiveMetric, labelMode, hiddenActivities, activityThreshold, severities, detail],
   );
 
   // Update elements
@@ -801,8 +852,22 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     const cy = cyRef.current;
     if (!cy || !isReady) return;
 
+    // Re-added steps start where they were, so a mode or detail change
+    // eases into the new layout instead of flying out from one point.
+    const prev = new Map<string, { x: number; y: number }>();
+    cy.nodes().forEach((n) => {
+      prev.set(n.id(), { ...n.position() });
+    });
     cy.elements().remove();
-    cy.add([...cyNodes, ...cyEdges] as any);
+    cy.add(
+      [
+        ...cyNodes.map((n: any) => {
+          const pos = prev.get(n.data.id);
+          return pos ? { ...n, position: pos } : n;
+        }),
+        ...cyEdges,
+      ] as any,
+    );
 
     // Decide whether to re-fit. Fit ONLY on (a) the first non-empty
     // layout, or (b) a change of layout type/direction (positions change
