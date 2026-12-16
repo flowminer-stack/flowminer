@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Timer,
   GitFork,
@@ -19,8 +19,8 @@ import {
   Database,
   MessageSquare,
   ShieldCheck,
-  Star,
   Lock,
+  Search,
   Sparkles,
   Wand2,
   Dices,
@@ -62,9 +62,12 @@ import CaseTags from './CaseTags';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
+import { ButtonLink, EmptyState, PageHeader } from '@/components/ui';
+import { Callout, calloutButtonClass } from '@/components/patterns';
 
 interface AnalysisHubProps {
   eventLogId: string;
+  /** The analysis to open, from ?analysis=. Without it the hub shows the catalogue. */
   initialAnalysisId?: string;
 }
 
@@ -101,9 +104,9 @@ interface AnalysisItem {
 export const ANALYSIS_ITEMS: AnalysisItem[] = [
   {
     id: 'performance-dfg',
-    label: 'Performance Map',
+    label: 'Performance map',
     icon: Timer,
-    description: 'See average wait + service time on every step and hand-off',
+    description: 'Wait and work time on every step and hand-off.',
     keywords: ['slow', 'wait', 'duration', 'cycle time', 'dfg'],
     group: 'Performance',
     recommended: true,
@@ -112,9 +115,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'temporal-profile',
-    label: 'Temporal Profile',
+    label: 'Temporal profile',
     icon: Clock,
-    description: 'Find hand-offs with unusually variable timing',
+    description: 'Hand-offs with unusually variable timing.',
     keywords: ['variance', 'deviation', 'outlier', 'timing'],
     group: 'Performance',
     appliesFilters: true,
@@ -122,9 +125,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'spectrum',
-    label: 'Perf Spectrum',
+    label: 'Perf spectrum',
     icon: Activity,
-    description: 'Per-case timeline (Gantt) to see where time goes',
+    description: 'Per-case timeline showing where time goes.',
     keywords: ['gantt', 'timeline', 'spectrum'],
     group: 'Performance',
     appliesFilters: true,
@@ -132,9 +135,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'case-overlap',
-    label: 'Case Overlap',
+    label: 'Case overlap',
     icon: BarChart3,
-    description: 'See how many cases run at once over time (load)',
+    description: 'How many cases run at once over time.',
     keywords: ['load', 'wip', 'concurrency', 'work in progress'],
     group: 'Performance',
     appliesFilters: true,
@@ -142,9 +145,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'batch-detection',
-    label: 'Batch Detection',
+    label: 'Batch detection',
     icon: Layers,
-    description: 'Spot work that piles up and is handled in batches',
+    description: 'Work that piles up and is handled in batches.',
     keywords: ['batching', 'queue', 'pile up'],
     group: 'Performance',
     appliesFilters: true,
@@ -154,25 +157,25 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     id: 'calendar-heatmap',
     label: 'Calendar',
     icon: CalendarDays,
-    description: 'See activity volume by weekday × hour',
+    description: 'Activity volume by weekday and hour.',
     keywords: ['heatmap', 'weekday', 'hour', 'busy', 'workload'],
     group: 'Performance',
     component: CalendarHeatmap,
   },
   {
     id: 'timed-compliance',
-    label: 'SLA / Timed Compliance',
+    label: 'SLA and timing rules',
     icon: ShieldCheck,
-    description: 'Check no-code SLA & timing rules — no model needed',
+    description: 'No-code time limits, no model needed.',
     keywords: ['sla', 'deadline', 'compliance', 'rules'],
     group: 'Conformance',
     component: ComplianceDashboard,
   },
   {
     id: 'declare',
-    label: 'DECLARE Rules',
+    label: 'DECLARE rules',
     icon: FileCheck,
-    description: 'Auto-discover the business rules the process follows',
+    description: 'Discover the rules your cases already follow.',
     keywords: ['constraints', 'rules', 'declarative'],
     group: 'Conformance',
     appliesFilters: true,
@@ -180,9 +183,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'log-skeleton',
-    label: 'Log Skeleton',
+    label: 'Log skeleton',
     icon: Bone,
-    description: 'Find the always / never ordering rules your process obeys',
+    description: 'Steps that always or never go together.',
     keywords: ['ordering', 'always', 'never', 'invariants'],
     group: 'Conformance',
     appliesFilters: true,
@@ -190,9 +193,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'four-eyes',
-    label: 'Four-Eyes',
+    label: 'Four-eyes',
     icon: Eye,
-    description: 'Flag cases where one person both did and approved a step',
+    description: 'Same person doing two steps that need two people.',
     keywords: ['segregation of duties', 'fraud', 'approval', 'audit'],
     group: 'Conformance',
     appliesFilters: true,
@@ -200,9 +203,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'efg',
-    label: 'Eventually-Follows',
+    label: 'Eventually-follows',
     icon: GitFork,
-    description: 'See which activities eventually follow which, even far apart',
+    description: 'Which steps follow which, even far apart.',
     keywords: ['order', 'precedence', 'follows'],
     group: 'Behavior & Variants',
     appliesFilters: true,
@@ -210,9 +213,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'clustering',
-    label: 'Case Clusters',
+    label: 'Case clusters',
     icon: PieChart,
-    description: 'Group similar cases to surface structural variants',
+    description: 'Group similar cases into process families.',
     keywords: ['segments', 'groups', 'similar', 'clusters'],
     group: 'Behavior & Variants',
     appliesFilters: true,
@@ -220,9 +223,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'org-roles',
-    label: 'Org Roles',
+    label: 'Org roles',
     icon: Users,
-    description: 'Discover the roles your resources actually play',
+    description: 'Roles found from who does what.',
     keywords: ['teams', 'staff', 'people', 'who'],
     group: 'Organization',
     appliesFilters: true,
@@ -230,9 +233,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'sna',
-    label: 'SNA Networks',
+    label: 'SNA networks',
     icon: Network,
-    description: 'See who hands work to whom, and where it stalls',
+    description: 'Network measures for each resource.',
     keywords: ['handover', 'handoff', 'social network', 'collaboration'],
     group: 'Organization',
     appliesFilters: true,
@@ -240,9 +243,9 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'agent-mining',
-    label: 'Agent Mining',
+    label: 'Agent mining',
     icon: Bot,
-    description: 'Tell automated (bot) work apart from human work',
+    description: 'How people and systems act on cases.',
     keywords: ['bots', 'rpa', 'robots', 'automation'],
     group: 'Organization',
     component: AgentMining,
@@ -251,7 +254,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     id: 'ask',
     label: 'Ask',
     icon: MessageSquare,
-    description: 'Ask a question in plain English → get a chart',
+    description: 'Plain-English questions, answered with a chart.',
     keywords: ['ai', 'question', 'natural language', 'chat'],
     group: 'Advanced & Data',
     recommended: true,
@@ -259,166 +262,483 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'sql-sandbox',
-    label: 'SQL Sandbox',
+    label: 'SQL sandbox',
     icon: Database,
-    description: 'Run ad-hoc SELECT queries against the log',
+    description: 'Run SELECT queries on the log.',
     keywords: ['query', 'duckdb', 'select'],
     group: 'Advanced & Data',
     component: SqlSandbox,
   },
   {
     id: 'features',
-    label: 'Feature Export',
+    label: 'Feature export',
     icon: Download,
-    description: 'Export a per-case feature matrix to CSV for ML / BI',
+    description: 'Per-case features as CSV for ML or BI.',
     keywords: ['csv', 'ml', 'machine learning', 'export', 'download'],
     group: 'Advanced & Data',
     appliesFilters: true,
     component: FeatureExport,
   },
   // R-006: analyses that had a backend and no page.
-  { id: 'ltl-check', label: 'Rule check', icon: ListChecks, description: 'Check every case against an order or must-happen rule', keywords: ['ltl', 'rule', 'before', 'after', 'compliance', 'property'], group: 'Conformance', appliesFilters: true, component: RuleCheck },
-  { id: 'density-clusters', label: 'Outlier cases', icon: ScatterChart, description: 'Group cases by their activity mix and spot the ones that fit no group', keywords: ['dbscan', 'outliers', 'density', 'clusters', 'anomaly'], group: 'Behavior & Variants', appliesFilters: true, component: DensityClusters },
-  { id: 'staff-assignment', label: 'Who does what', icon: UserCheck, description: 'See who does each activity, and what share of it', keywords: ['staff', 'assignment', 'people', 'resources', 'who'], group: 'Organization', appliesFilters: true, component: StaffAssignment },
-  { id: 'predictions', label: 'Predictions', icon: Sparkles, description: 'See what each case will likely do next and how long it has left', keywords: ['predict', 'next activity', 'remaining time', 'outcome', 'suffix', 'forecast'], group: 'Prediction & what-if', component: Predictions },
-  { id: 'counterfactual', label: 'Make a case fit', icon: Wand2, description: 'Find the smallest change that makes a case follow the usual process', keywords: ['counterfactual', 'what if', 'fix', 'deviation'], group: 'Prediction & what-if', appliesFilters: true, component: Counterfactual },
-  { id: 'monte-carlo', label: 'Simulation ranges', icon: Dices, description: 'Rerun a what-if many times to see how much the result moves', keywords: ['monte carlo', 'simulation', 'uncertainty', 'range', 'what if'], group: 'Prediction & what-if', component: SimulationRanges },
-  { id: 'export-log', label: 'Export log', icon: FileDown, description: 'Download the original file, an XES log or simulation inputs', keywords: ['xes', 'download', 'export', 'digital twin', 'simulation parameters'], group: 'Advanced & Data', component: ExportLog },
-  { id: 'case-tags', label: 'Case tags', icon: Tags, description: 'Label single cases and see the tags action rules added', keywords: ['tags', 'labels', 'annotate'], group: 'Advanced & Data', component: CaseTags },
+  { id: 'ltl-check', label: 'Rule check', icon: ListChecks, description: 'Order and must-happen rules for every case.', keywords: ['ltl', 'rule', 'before', 'after', 'compliance', 'property'], group: 'Conformance', appliesFilters: true, component: RuleCheck },
+  { id: 'density-clusters', label: 'Outlier cases', icon: ScatterChart, description: 'Cases that fit no group.', keywords: ['dbscan', 'outliers', 'density', 'clusters', 'anomaly'], group: 'Behavior & Variants', appliesFilters: true, component: DensityClusters },
+  { id: 'staff-assignment', label: 'Who does what', icon: UserCheck, description: 'People and teams by activity.', keywords: ['staff', 'assignment', 'people', 'resources', 'who'], group: 'Organization', appliesFilters: true, component: StaffAssignment },
+  { id: 'predictions', label: 'Predictions', icon: Sparkles, description: 'Next step and time left for each case.', keywords: ['predict', 'next activity', 'remaining time', 'outcome', 'suffix', 'forecast'], group: 'Prediction & what-if', component: Predictions },
+  { id: 'counterfactual', label: 'Make a case fit', icon: Wand2, description: 'The smallest change that brings a case in line.', keywords: ['counterfactual', 'what if', 'fix', 'deviation'], group: 'Prediction & what-if', appliesFilters: true, component: Counterfactual },
+  { id: 'monte-carlo', label: 'Simulation ranges', icon: Dices, description: 'Rerun a what-if to see how much it moves.', keywords: ['monte carlo', 'simulation', 'uncertainty', 'range', 'what if'], group: 'Prediction & what-if', component: SimulationRanges },
+  { id: 'export-log', label: 'Export log', icon: FileDown, description: 'Original file, XES or simulation inputs.', keywords: ['xes', 'download', 'export', 'digital twin', 'simulation parameters'], group: 'Advanced & Data', component: ExportLog },
+  { id: 'case-tags', label: 'Case tags', icon: Tags, description: 'Label cases and see tags added by rules.', keywords: ['tags', 'labels', 'annotate'], group: 'Advanced & Data', component: CaseTags },
 ];
 
+
+// ─── The All analyses catalogue ───────────────────────────────────────────
+// Every analysis the app has for one log, grouped by the question it answers
+// (Analyses.dc.html). Hub analyses open inside this tab; full-page analyses
+// open their own route. The dev guard below fails loudly when a hub item or
+// a palette page is missing, so the catalogue stays complete.
+
+export type CatalogueTarget =
+  | { kind: 'hub'; id: string }
+  | { kind: 'page'; path: string; search?: string };
+
+export interface CatalogueEntry {
+  key: string;
+  name: string;
+  description: string;
+  target: CatalogueTarget;
+  keywords?: string[];
+}
+
+export interface CatalogueGroup {
+  title: string;
+  entries: CatalogueEntry[];
+}
+
+const HUB_ITEM_BY_ID = Object.fromEntries(ANALYSIS_ITEMS.map((i) => [i.id, i]));
+
+function hubEntry(id: string): CatalogueEntry {
+  const item = HUB_ITEM_BY_ID[id];
+  return {
+    key: id,
+    name: item.label,
+    description: item.description,
+    target: { kind: 'hub', id },
+    keywords: item.keywords,
+  };
+}
+
+function pageEntry(
+  path: string,
+  name: string,
+  description: string,
+  keywords: string[] = [],
+  search?: string,
+): CatalogueEntry {
+  return { key: `${path}${search ?? ''}`, name, description, target: { kind: 'page', path, search }, keywords };
+}
+
+export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
+  {
+    title: 'Where is time lost?',
+    entries: [
+      pageEntry('bottlenecks', 'Bottlenecks', 'Slowest steps and where cases queue.', ['slow', 'queue', 'wait', 'delay', 'stuck']),
+      hubEntry('performance-dfg'),
+      pageEntry('rework', 'Rework', 'Steps that repeat within the same case.', ['loops', 'repeat', 'ping-pong', 'redo']),
+      pageEntry('root-cause', 'Root cause', 'Case attributes that predict slow cases.', ['why', 'drivers', 'correlation', 'factors']),
+      pageEntry('causal-map', 'Causal map', 'What actually drives the slowdowns.', ['causality', 'cause', 'why']),
+      hubEntry('temporal-profile'),
+      hubEntry('spectrum'),
+      hubEntry('case-overlap'),
+      hubEntry('batch-detection'),
+      hubEntry('calendar-heatmap'),
+    ],
+  },
+  {
+    title: 'Do cases follow the rules?',
+    entries: [
+      pageEntry('conformance', 'Conformance', 'Check cases against your designed process.', ['fitness', 'deviations', 'compliance', 'model', 'violations', 'bpmn']),
+      hubEntry('timed-compliance'),
+      hubEntry('ltl-check'),
+      hubEntry('declare'),
+      hubEntry('log-skeleton'),
+      hubEntry('counterfactual'),
+      hubEntry('four-eyes'),
+    ],
+  },
+  {
+    title: 'How do cases differ?',
+    entries: [
+      pageEntry('variants', 'Variants', 'Every distinct path cases take.', ['paths', 'flows', 'sequences', 'traces']),
+      hubEntry('clustering'),
+      hubEntry('density-clusters'),
+      pageEntry('drift', 'Concept drift', 'When the process changed its behaviour.', ['change', 'shift', 'over time']),
+      pageEntry('comparison', 'Compare periods', 'Diff two time windows of this log.', ['diff', 'before', 'after', 'periods', 'compare']),
+      pageEntry('compare-logs', 'Compare two logs', 'Map, variants and numbers side by side.', ['diff', 'versus', 'benchmark', 'compare']),
+      pageEntry('dotted-chart', 'Dotted chart', 'Every event plotted over time.', ['scatter', 'events', 'timeline']),
+      hubEntry('efg'),
+    ],
+  },
+  {
+    title: 'What happens next?',
+    entries: [
+      pageEntry('cases-at-risk', 'Cases at risk', 'Open cases likely to breach the SLA.', ['sla', 'breach', 'prediction', 'risk', 'late']),
+      hubEntry('predictions'),
+      pageEntry('simulate', 'Simulate', 'Try a change and see the effect.', ['what-if', 'scenario', 'forecast']),
+      hubEntry('monte-carlo'),
+      pageEntry('health', 'Process health', 'One composite score for this log.', ['score', 'grade']),
+      pageEntry('mission-control', 'Mission control', 'Priorities, risks and ROI in one place.', ['dashboard', 'overview', 'kpi']),
+    ],
+  },
+  {
+    title: 'See it move',
+    entries: [
+      pageEntry('process', 'Process map', 'The discovered flow of this process.', ['flow', 'dfg', 'diagram', 'graph', 'model'], '?tab=map'),
+      pageEntry('process', 'Happy path', 'The most common route, with the rest folded away.', ['main path', 'typical', 'mainline'], '?tab=happy_path'),
+      pageEntry('process', 'BPMN model', 'The discovered process as a BPMN diagram.', ['bpmn', 'petri', 'model', 'diagram'], '?tab=bpmn'),
+      pageEntry('process-city', 'Process city', 'The process as a 3D city.', ['3d', 'skyline', 'city']),
+      pageEntry('animation', 'Animation theater', 'Full-screen replay with a timeline.', ['replay', 'token', 'movie', 'playback']),
+      pageEntry('pulse', 'Live pulse', 'Watch cases flow through the map.', ['live', 'streaming', 'real-time']),
+    ],
+  },
+  {
+    title: 'Who does the work?',
+    entries: [
+      hubEntry('staff-assignment'),
+      pageEntry('social-network', 'Social network', 'Hand-offs between people.', ['handover', 'handoff', 'people', 'collaboration']),
+      hubEntry('org-roles'),
+      hubEntry('sna'),
+      hubEntry('agent-mining'),
+    ],
+  },
+  {
+    title: 'Money and impact',
+    entries: [
+      pageEntry('automation-roi', 'Automation ROI', 'Which steps are worth automating.', ['savings', 'cost', 'money', 'rpa']),
+      pageEntry('sustainability', 'Sustainability', 'Footprint of the process.', ['co2', 'carbon', 'esg', 'green']),
+    ],
+  },
+  {
+    title: 'Data and export',
+    entries: [
+      hubEntry('ask'),
+      hubEntry('sql-sandbox'),
+      hubEntry('features'),
+      hubEntry('export-log'),
+      pageEntry('lineage', 'Data lineage', 'What depends on this log.', ['dependencies', 'provenance']),
+      hubEntry('case-tags'),
+    ],
+  },
+];
+
+if (import.meta.env?.DEV) {
+  const hubIds = new Set(
+    ANALYSIS_CATALOGUE.flatMap((g) => g.entries)
+      .map((e) => e.target)
+      .filter((t): t is { kind: 'hub'; id: string } => t.kind === 'hub')
+      .map((t) => t.id),
+  );
+  const missing = ANALYSIS_ITEMS.filter((i) => !hubIds.has(i.id)).map((i) => i.id);
+  if (missing.length) {
+    // eslint-disable-next-line no-console
+    console.warn('[AnalysisHub] hub analyses missing from the All analyses catalogue:', missing);
+  }
+}
+
+/** Route that opens a catalogue entry for this log. */
+export function catalogueHref(entry: CatalogueEntry, eventLogId: string): string {
+  const t = entry.target;
+  if (t.kind === 'hub') return `/process/${eventLogId}?tab=analysis&analysis=${t.id}`;
+  return `/${t.path}/${eventLogId}${t.search ?? ''}`;
+}
+
+/** The id analysis hints use: the hub id, or the page's route segment. */
+function hintKey(entry: CatalogueEntry): string {
+  return entry.target.kind === 'hub' ? entry.target.id : entry.target.path;
+}
+
+/** "Needs a resource column", without the hint's longer explanation. */
+function shortLockReason(reason: string): string {
+  if (/resource/i.test(reason)) return 'Needs a resource column';
+  if (/cost/i.test(reason)) return 'Needs a cost column';
+  return reason;
+}
+
+function matches(entry: CatalogueEntry, q: string): boolean {
+  if (!q) return true;
+  const hay = `${entry.name} ${entry.description} ${(entry.keywords ?? []).join(' ')}`.toLowerCase();
+  return q.split(/\s+/).every((w) => hay.includes(w));
+}
+
+/** The three "Start here" tiles. The first is drawn in ink. */
+const START_HERE: { key: string; description: string }[] = [
+  { key: 'performance-dfg', description: 'Average wait and work time on every step and hand-off.' },
+  { key: 'clustering', description: 'Group similar cases to find the real process families.' },
+  { key: 'ask', description: 'Ask a question in plain English and get a chart back.' },
+];
+
+// ─── Component ─────────────────────────────────────────────────────────────
+
 export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisHubProps) {
-  const [selected, setSelected] = useState(() => {
-    if (initialAnalysisId && ANALYSIS_ITEMS.some((i) => i.id === initialAnalysisId)) {
-      return initialAnalysisId;
-    }
-    return ANALYSIS_ITEMS[0].id;
-  });
-
-  // Sync selection when the URL param changes after mount.
-  useEffect(() => {
-    if (initialAnalysisId && ANALYSIS_ITEMS.some((i) => i.id === initialAnalysisId)) {
-      setSelected(initialAnalysisId);
-    }
-  }, [initialAnalysisId]);
-
-  // Metadata-driven hints: which analyses are recommended for this log's shape,
-  // and which can't run yet (e.g. no resource column) — the "Show Me" pattern.
   const { eventLog } = useEventLogData(eventLogId);
   const hints = useMemo(() => getAnalysisHints(eventLog), [eventLog]);
+  const active = initialAnalysisId ? ANALYSIS_ITEMS.find((a) => a.id === initialAnalysisId) ?? null : null;
+  const scroller = useRef<HTMLDivElement>(null);
 
-  const active = ANALYSIS_ITEMS.find((a) => a.id === selected) ?? ANALYSIS_ITEMS[0];
-  const ActiveComponent = active.component;
-  const activeBlocked = hints.disabledReason(active.id);
-  const navigate = useNavigate();
+  // A new view starts at the top, not where the catalogue was scrolled to.
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [active?.id]);
 
   return (
-    <div className="mt-3 flex flex-1 flex-col md:flex-row gap-3 overflow-hidden">
-      {/* Sidebar — analyses grouped by intent (mirrors the ⌘K palette). */}
-      <div className="w-full md:w-48 shrink-0 max-h-56 md:max-h-none overflow-y-auto rounded-lg border border-line bg-surface-1">
-        <div className="border-b border-line px-3 py-2">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">Analyses</p>
-        </div>
-        <nav className="py-1.5">
-          {HUB_GROUP_ORDER.map((group) => {
-            const items = ANALYSIS_ITEMS.filter((i) => i.group === group);
-            if (items.length === 0) return null;
-            return (
-              <div key={group} className="mb-1.5 last:mb-0">
-                <p className="px-3 pb-0.5 pt-1.5 text-[9px] font-bold uppercase tracking-widest text-fg-faint">
-                  {group}
-                </p>
-                {items.map((item) => {
-                  const isActive = item.id === selected;
-                  const blockedReason = hints.disabledReason(item.id);
-                  const recommended = item.recommended || hints.isRecommended(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => setSelected(item.id)}
-                      className={clsx(
-                        'flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors',
-                        isActive
-                          ? 'bg-accent/10 text-accent'
-                          : 'text-fg-muted hover:bg-tint hover:text-fg-secondary',
-                        blockedReason && !isActive && 'opacity-45',
-                      )}
-                      title={blockedReason ?? item.description}
-                    >
-                      <item.icon
-                        size={13}
-                        className={clsx('shrink-0', isActive ? 'text-accent' : 'text-fg-faint')}
-                      />
-                      <span className="flex-1 text-[11px] font-medium leading-tight">{item.label}</span>
-                      {blockedReason ? (
-                        <Lock size={10} className="shrink-0 text-fg-faint" aria-label={blockedReason} />
-                      ) : (
-                        recommended && (
-                          <Star
-                            size={10}
-                            className="shrink-0 text-accent"
-                            aria-label="Recommended starting point"
-                          />
-                        )
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Main content */}
-      <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface-1">
-        {/* Header */}
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-          <active.icon size={14} className="text-accent" />
-          <div>
-            <h2 className="text-[13px] font-semibold text-fg">{active.label}</h2>
-            <p className="text-[10px] text-fg-faint">{active.description}</p>
-          </div>
-        </div>
-
-        {/* Scrollable content. A blocked analysis renders guidance instead of
-            an empty/broken result — the lock should explain how to unlock. */}
-        <div className="flex-1 overflow-y-auto p-4">
-          {activeBlocked ? (
-            <div className="flex h-full items-center justify-center">
-              <div className="max-w-sm text-center">
-                <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-surface-3 text-fg-faint">
-                  <Lock size={17} />
-                </div>
-                <p className="text-[13px] font-semibold text-fg">{activeBlocked}</p>
-                <p className="mx-auto mt-1.5 text-[11.5px] leading-relaxed text-fg-muted">
-                  Column mapping is set when a log is imported. Re-upload this log (or
-                  rebuild it in the Log Builder) and map the missing column to unlock{' '}
-                  {active.label}.
-                </p>
-                {eventLog && (
-                  <button
-                    onClick={() => navigate(`/upload/${eventLog.project_id}`)}
-                    className="btn-secondary mx-auto mt-3 text-[12px]"
-                  >
-                    Re-upload with mapping
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <>
-              <FilterScopeNotice
-                eventLogId={eventLogId}
-                applied={!!active.appliesFilters}
-                subject={active.label}
-                className="mb-3 mt-0"
-              />
-              <ActiveComponent key={`${active.id}-${eventLogId}`} eventLogId={eventLogId} />
-            </>
-          )}
-        </div>
-      </div>
+    <div ref={scroller} className="mt-3 min-h-0 flex-1 overflow-y-auto">
+      {active ? (
+        <AnalysisView eventLogId={eventLogId} item={active} logName={eventLog?.name} blockedReason={hints.disabledReason(active.id)} projectId={eventLog?.project_id} />
+      ) : (
+        <Catalogue eventLogId={eventLogId} hints={hints} projectId={eventLog?.project_id} />
+      )}
     </div>
   );
+}
+
+function Catalogue({
+  eventLogId,
+  hints,
+  projectId,
+}: {
+  eventLogId: string;
+  hints: ReturnType<typeof getAnalysisHints>;
+  projectId?: string;
+}) {
+  const [query, setQuery] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const q = query.trim().toLowerCase();
+
+  // "/" focuses this search while the catalogue is open. The listener runs
+  // in the capture phase so the global palette (which also opens on "/")
+  // doesn't take the key first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      if (typing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      input.current?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  const all = ANALYSIS_CATALOGUE.flatMap((g) => g.entries);
+  const lockOf = (e: CatalogueEntry) => hints.disabledReason(hintKey(e));
+  const lockedCount = all.filter((e) => lockOf(e)).length;
+  const needResource = all.filter((e) => /resource/i.test(lockOf(e) ?? '')).length;
+  const needCost = all.filter((e) => /cost/i.test(lockOf(e) ?? '')).length;
+
+  const groups = ANALYSIS_CATALOGUE.map((g) => ({ ...g, entries: g.entries.filter((e) => matches(e, q)) })).filter(
+    (g) => g.entries.length > 0,
+  );
+
+  const lockParts = [
+    needResource ? `${needResource} need${needResource === 1 ? 's' : ''} a resource column (who did each step)` : '',
+    needCost ? `${needCost} need${needCost === 1 ? 's' : ''} a cost column` : '',
+  ].filter(Boolean);
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-3.5 pb-6">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <div className="flex flex-[1_1_360px] flex-col gap-1">
+          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-fg">What do you want to know?</h2>
+          <span className="text-[14px] text-fg-secondary">
+            {all.length} analyses, grouped by the question they answer. {all.length - lockedCount} are ready for this log.
+          </span>
+        </div>
+        <label className="flex h-11 flex-[0_1_380px] items-center gap-2.5 rounded-[10px] border border-line-strong bg-surface-2 px-3.5 text-[14px] text-fg-muted focus-within:border-fg-faint">
+          <Search size={16} aria-hidden />
+          <input
+            ref={input}
+            type="search"
+            aria-label="Search analyses"
+            placeholder="Search, e.g. rework, SLA, compare…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('');
+            }}
+            className="min-w-0 flex-1 border-0 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-muted"
+          />
+          <kbd className="rounded-[5px] border border-line px-1.5 py-px font-mono text-[11px]">/</kbd>
+        </label>
+      </div>
+
+      {!q && (
+        <>
+          <section aria-label="Start here" className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-3">
+            {START_HERE.map((s, i) => {
+              const entry = all.find((e) => e.key === s.key);
+              if (!entry) return null;
+              const dark = i === 0;
+              return (
+                <Link
+                  key={s.key}
+                  to={catalogueHref(entry, eventLogId)}
+                  className={clsx(
+                    'flex flex-col gap-1.5 rounded-xl border px-[18px] py-4 no-underline transition-colors',
+                    dark
+                      ? 'border-ink bg-ink text-ink-fg hover:bg-ink/90'
+                      : 'border-line bg-surface-2 text-fg hover:border-fg-faint',
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      'text-[11px] font-medium uppercase tracking-[0.06em]',
+                      dark ? 'text-ink-fg/75' : 'text-fg-muted',
+                    )}
+                  >
+                    Start here
+                  </span>
+                  <span className="text-[16px] font-semibold">{entry.name}</span>
+                  <span className={clsx('text-[13px] leading-[1.45]', dark ? 'text-ink-fg/85' : 'text-fg-secondary')}>
+                    {s.description}
+                  </span>
+                </Link>
+              );
+            })}
+          </section>
+          {lockedCount > 0 && (
+            <Callout
+              tone="info"
+              action={
+                projectId ? (
+                  <Link to={`/upload/${projectId}`} className={calloutButtonClass('info')}>
+                    Map columns
+                  </Link>
+                ) : undefined
+              }
+            >
+              {lockedCount} {lockedCount === 1 ? 'analysis is' : 'analyses are'} locked. {capitalise(lockParts.join(' and '))}.
+            </Callout>
+          )}
+        </>
+      )}
+
+      {groups.map((g) => (
+        <section key={g.title} aria-labelledby={`grp-${slug(g.title)}`} className="flex flex-col gap-2.5 pt-2">
+          <div className="flex items-baseline gap-2.5">
+            <h3 id={`grp-${slug(g.title)}`} className="m-0 text-[15px] font-semibold text-fg">
+              {g.title}
+            </h3>
+            <span className="text-[12px] text-fg-muted">
+              {g.entries.length} {g.entries.length === 1 ? 'analysis' : 'analyses'}
+            </span>
+          </div>
+          <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2.5 p-0">
+            {g.entries.map((e) => {
+              const lock = lockOf(e);
+              return (
+                <li key={e.key} className="flex">
+                  {lock ? (
+                    <div
+                      aria-disabled="true"
+                      title={lock}
+                      className="flex w-full flex-col gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface-0 px-3.5 py-3 text-fg-muted"
+                    >
+                      <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                        {e.name}
+                        <Lock size={12} aria-hidden />
+                      </span>
+                      <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
+                      <span className="text-[12px] font-medium text-fg-muted">{shortLockReason(lock)}</span>
+                    </div>
+                  ) : (
+                    <Link
+                      to={catalogueHref(e, eventLogId)}
+                      className="flex w-full flex-col gap-1 rounded-[10px] border border-line bg-surface-2 px-3.5 py-3 text-fg no-underline transition-colors hover:border-fg-faint hover:text-fg"
+                    >
+                      <span className="text-[14px] font-medium">{e.name}</span>
+                      <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+
+      {groups.length === 0 && (
+        <div className="rounded-xl border border-dashed border-line-strong p-8 text-center text-[14px] text-fg-secondary">
+          Nothing matches "{query.trim()}". Try{' '}
+          <Link to={`/process/${eventLogId}?tab=analysis&analysis=ask`} className="font-medium text-fg underline">
+            Ask
+          </Link>
+          . It answers questions the list doesn't cover.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One hub analysis on its own: breadcrumb back to the catalogue, title, then the analysis. */
+function AnalysisView({
+  eventLogId,
+  item,
+  logName,
+  blockedReason,
+  projectId,
+}: {
+  eventLogId: string;
+  item: AnalysisItem;
+  logName?: string;
+  blockedReason: string | null;
+  projectId?: string;
+}) {
+  const Component = item.component;
+  let body: ReactNode;
+  if (blockedReason) {
+    body = (
+      <EmptyState
+        icon={Lock}
+        title={shortLockReason(blockedReason)}
+        description={`Column mapping is set when a log is imported. Upload this log again, or rebuild it in the log builder, and map the missing column to unlock ${item.label.toLowerCase()}.`}
+        action={
+          projectId ? (
+            <ButtonLink to={`/upload/${projectId}`} variant="primary">
+              Map columns
+            </ButtonLink>
+          ) : undefined
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <FilterScopeNotice eventLogId={eventLogId} applied={!!item.appliesFilters} subject={item.label} className="mt-0" />
+        <Component key={`${item.id}-${eventLogId}`} eventLogId={eventLogId} />
+      </>
+    );
+  }
+  return (
+    <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-4 pb-6">
+      <PageHeader
+        level="sub"
+        breadcrumb={[
+          { label: logName ?? 'This log', to: `/process/${eventLogId}?tab=map`, mono: true },
+          { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
+        ]}
+        title={item.label}
+        subtitle={item.description}
+      />
+      {body}
+    </div>
+  );
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function capitalise(s: string): string {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
