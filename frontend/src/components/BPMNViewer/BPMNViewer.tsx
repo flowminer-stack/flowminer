@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ZoomIn, ZoomOut, Maximize2, AlertCircle, ArrowRightLeft, Search } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, AlertCircle, ArrowRightLeft, FileDown, Search } from 'lucide-react';
 import clsx from 'clsx';
 import { mining, type ProcessTreeResponse } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useProcessMap } from '@/hooks/useProcessMining';
 import { describeApiError } from '@/utils/apiError';
-import { Button, SegmentedControl } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
 import { TOKEN } from '@/components/MapViz/vizColor';
-import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
+import { InSlot, useViewHeader, type ViewSlots } from '@/components/MapViz/ViewSlots';
+import ChipSelect from '@/components/MapViz/ChipSelect';
 import { buildStages, type Stage } from './bpmnStages';
 import { layoutDiagram, layoutFragment, projectTree, simplify, treeLabels, type PTNode } from './treeLayout';
 import { TreeDiagram } from './TreeDiagram';
@@ -211,17 +212,40 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
       navigate(`/conformance/${eventLogId}`);
     });
 
+  // Downloads and "Use as reference model" sit in the log header, as in the
+  // design, so the card toolbar keeps to one row.
+  useViewHeader(
+    slots,
+    {
+      exports: [
+        {
+          icon: FileDown,
+          label: 'BPMN file',
+          detail: 'Keeps all behaviour, no noise filter. Opens in any BPMN editor.',
+          run: exportBpmn,
+          disabled: !!busy,
+        },
+        { icon: FileDown, label: 'PNML file', detail: 'Petri net of the model on screen', run: exportPnml, disabled: !!busy },
+      ],
+      actions: (
+        <Button onClick={useAsReference} disabled={!!busy} title="Check every case against the model on screen">
+          {busy === 'store the model as the reference' ? 'Saving…' : 'Use as reference model'}
+        </Button>
+      ),
+    },
+    [busy, xml, noiseQuery, fKey, eventLogId],
+  );
+
   const toolbar = (
     <InSlot slots={slots} name="toolbar">
       <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
         Mined with
-        <select
-          aria-label="Mining algorithm"
-          className="h-[30px] rounded-[7px] border border-line-strong bg-surface-2 px-2 text-[13px] text-fg"
-          defaultValue="inductive"
-        >
-          <option value="inductive">Inductive miner</option>
-        </select>
+        <ChipSelect
+          label="Mining algorithm"
+          value="inductive"
+          onChange={() => undefined}
+          options={[{ value: 'inductive', label: 'Inductive miner' }]}
+        />
       </label>
       <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
         Noise filter
@@ -234,33 +258,23 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
           onChange={(e) => setNoise(Number(e.target.value) / 100)}
           aria-label="Noise filter"
           aria-valuetext={`${Math.round(noise * 100)}%`}
-          className="w-[90px] cursor-pointer"
+          className="w-16 cursor-pointer"
           style={{ accentColor: 'rgb(var(--c-ink))' }}
         />
         <span className="w-8 font-mono text-[12px] text-fg-muted">{Math.round(noise * 100)}%</span>
       </label>
-      <SegmentedControl
-        label="Drawing"
-        variant="muted"
+      {/* One toggle instead of a Clean/Standard pair keeps the toolbar to a
+          single row. Off is the clean drawing from the process tree. */}
+      <Button
         size="sm"
-        value={drawing}
-        onChange={setDrawing}
-        options={[
-          { value: 'clean', label: 'Clean', title: 'Readable layout drawn from the process tree' },
-          { value: 'standard', label: 'Standard', title: 'Strict BPMN drawing with every gateway (bpmn-js)' },
-        ]}
-      />
-      <div className="ml-auto flex items-center gap-1.5">
-        <Button size="sm" onClick={exportBpmn} disabled={!!busy} title="The BPMN file keeps all behaviour (no noise filter)">
-          Export BPMN
-        </Button>
-        <Button size="sm" onClick={exportPnml} disabled={!!busy} title="Petri net of the model on screen">
-          Export PNML
-        </Button>
-        <Button size="sm" variant="primary" onClick={useAsReference} disabled={!!busy}>
-          {busy === 'store the model as the reference' ? 'Saving…' : 'Use as reference model'}
-        </Button>
-      </div>
+        aria-pressed={drawing === 'standard'}
+        onClick={() => setDrawing(drawing === 'standard' ? 'clean' : 'standard')}
+        title="Strict BPMN drawing with every gateway (bpmn-js). Turn off for the clean layout."
+        aria-label="Strict BPMN drawing"
+        className={clsx('px-2.5', drawing === 'standard' && 'bg-tint')}
+      >
+        Strict
+      </Button>
     </InSlot>
   );
 

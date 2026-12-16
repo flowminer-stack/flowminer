@@ -6,13 +6,23 @@ import { useUIStore } from '@/store';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { downloadHtmlReport } from '@/utils/htmlReport';
 import ExportWorkflowModal from '@/components/Scorecards/ExportWorkflowModal';
+import type { ViewHeader } from '@/components/MapViz/ViewSlots';
 
 /**
  * Export and Share for the log header on the process view. Export holds the
  * occasional outputs (HTML report, workflow code, DMN); Share copies a link
  * to this view with its filters.
  */
-export default function MapHeaderActions({ eventLogId, hasFilters }: { eventLogId: string; hasFilters: boolean }) {
+export default function MapHeaderActions({
+  eventLogId,
+  hasFilters,
+  view,
+}: {
+  eventLogId: string;
+  hasFilters: boolean;
+  /** What the current map view adds (BPMN: its downloads and a button). */
+  view?: ViewHeader | null;
+}) {
   const addNotification = useUIStore((s) => s.addNotification);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<'report' | 'dmn' | null>(null);
@@ -57,6 +67,7 @@ export default function MapHeaderActions({ eventLogId, hasFilters }: { eventLogI
   };
 
   const items = [
+    ...(view?.exports ?? []),
     {
       icon: FileCode2,
       label: 'HTML report',
@@ -70,6 +81,7 @@ export default function MapHeaderActions({ eventLogId, hasFilters }: { eventLogI
 
   return (
     <>
+      {view?.actions}
       <div className="relative">
         <Button
           onClick={() => setOpen((o) => !o)}
