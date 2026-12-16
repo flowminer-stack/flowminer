@@ -37,6 +37,16 @@ def test_drift_monthly_windows_are_built():
     assert result["summary"]["total_windows"] >= 12
 
 
+def test_drift_quarter_windows_are_built():
+    from app.services.drift import DriftDetector
+
+    # 24 months of cases make 8 calendar quarters.
+    result = DriftDetector().detect_drifts(_two_regime_log(months=24), window="quarter")
+    assert result["window_used"] == "quarter"
+    assert result["summary"]["total_windows"] == 8
+    assert result["summary"]["total_drifts"] >= 1
+
+
 def test_drift_auto_window_finds_the_planted_change_on_a_long_log():
     from app.services.drift import DriftDetector
 

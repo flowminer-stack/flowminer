@@ -59,6 +59,15 @@ async def test_drift_reports_every_jsd_and_the_window_used(audit):
     assert body["note"] is None
 
 
+async def test_drift_accepts_quarter_windows(audit):
+    lid = await audit.add_log(_span_log(400), name="span400q.csv")
+    body = await audit.get(f"/mining/drift/{lid}", window="quarter")
+    assert body["window_used"] == "quarter"
+    # 400 days from the start of a quarter or later touch five quarters.
+    assert 4 <= body["summary"]["total_windows"] <= 6
+    assert len(body["jsd_series"]) == body["summary"]["total_windows"] - 1
+
+
 async def test_drift_says_why_there_is_nothing_to_compare(audit):
     df, _ = syn.single_case_log()
     lid = await audit.add_log(df, name="one.csv")

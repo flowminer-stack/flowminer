@@ -2115,8 +2115,8 @@ async def get_drift(
         default="auto",
         description=(
             "Window granularity for drift detection. "
-            "Accepted values: 'auto' (picks day/week/month to yield 8-30 windows), "
-            "'day', 'week', 'month', or '<N>cases' (e.g. '50cases')."
+            "Accepted values: 'auto' (picks day/week/month/quarter to yield 8-30 windows), "
+            "'day', 'week', 'month', 'quarter', or '<N>cases' (e.g. '50cases')."
         ),
     ),
     sensitivity: float = Query(

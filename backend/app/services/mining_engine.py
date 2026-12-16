@@ -610,7 +610,7 @@ class MiningEngine:
 
         Args:
             df:          Event log DataFrame (pm4py column names).
-            window:      "auto", "day", "week", "month", or "<N>cases".
+            window:      "auto", "day", "week", "month", "quarter", or "<N>cases".
             sensitivity: JSD threshold above which a transition is a drift.
 
         Returns:
