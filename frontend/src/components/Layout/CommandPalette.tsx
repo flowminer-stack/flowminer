@@ -24,7 +24,7 @@ import type { Dashboard, EventLog, SearchResult } from '@/types';
 import type { DataSourceLog } from '@/types/dashboardData';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import { getCached } from '@/store/analysisCache';
-import { getActiveLogId } from '@/utils/activeLog';
+import { getActiveLogId, getActiveProjectId } from '@/utils/activeLog';
 import { getAnalysisHints } from '@/utils/analysisHints';
 import { markOnboardingStep } from '@/utils/onboarding';
 import {
@@ -102,6 +102,7 @@ export default function CommandPalette() {
   const closePalette = useUIStore((s) => s.closePalette);
   const togglePalette = useUIStore((s) => s.togglePalette);
   const lastEventLogId = useUIStore((s) => s.lastEventLogId);
+  const lastProjectId = useUIStore((s) => s.lastProjectId);
   const setLastEventLogId = useUIStore((s) => s.setLastEventLogId);
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
 
@@ -318,8 +319,22 @@ export default function CommandPalette() {
     focusInput();
   };
 
+  // Project tools work on a project. Use the one in the route, then the one
+  // the target log belongs to, then the last project opened. With none of
+  // those, the project list is the place to pick one.
+  const openProjectTool = (item: AnalysisPaletteItem) => {
+    const projectId =
+      getActiveProjectId(location.pathname) ??
+      targetLog?.project_id ??
+      candidateLog?.project_id ??
+      lastProjectId;
+    markOnboardingStep('analysis');
+    go(projectId ? analysisPath(item, projectId) : '/projects');
+  };
+
   const openAnalysis = (item: AnalysisPaletteItem) => {
-    if (targetLogId) runAnalysis(item, targetLogId);
+    if (item.kind === 'project') openProjectTool(item);
+    else if (targetLogId) runAnalysis(item, targetLogId);
     else startPicker({ analysis: item, ask: null });
   };
 
@@ -509,7 +524,7 @@ export default function CommandPalette() {
     return out;
     // The row callbacks read the latest state through closures rebuilt here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, isAdmin]);
+  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin]);
 
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const foundIdx = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
