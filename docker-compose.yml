@@ -77,6 +77,18 @@ x-app-env: &app_env
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
   SMTP_FROM: ${SMTP_FROM:-alerts@flowminer.io}
+  # Accounts. See .env.example: who may self-register, sign-in lockout,
+  # how long invitation links last, and OIDC single sign-on.
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-}
+  LOGIN_LOCKOUT_THRESHOLD: ${LOGIN_LOCKOUT_THRESHOLD:-5}
+  LOGIN_LOCKOUT_MAX_SECONDS: ${LOGIN_LOCKOUT_MAX_SECONDS:-900}
+  INVITE_EXPIRE_HOURS: ${INVITE_EXPIRE_HOURS:-168}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+  OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-viewer}
   # Demo mode — flip to 1 (env var, .env file, or Dokploy UI) to
   # turn this stack into a locked-down public demo at boot:
   # seeds a demo user + preloaded logs, unlocks /auth/demo, and

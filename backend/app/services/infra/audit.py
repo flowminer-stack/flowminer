@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Request, Response
-from jose import jwt
+import jwt
 from sqlalchemy import select
 from starlette.middleware.base import BaseHTTPMiddleware
 

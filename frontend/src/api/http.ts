@@ -32,7 +32,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 // Sign-in and demo-token calls answer 401 for bad credentials, which is not
 // an expired session.
-const SESSIONLESS_PATHS = ['/auth/login', '/auth/demo', '/auth/activate'];
+const SESSIONLESS_PATHS = [
+  '/auth/login',
+  '/auth/login/json',
+  '/auth/demo',
+  '/auth/activate',
+  '/auth/reset-password',
+  '/auth/verify-email',
+];
 
 // Response interceptor: a 401 means the token is no longer valid.
 api.interceptors.response.use(

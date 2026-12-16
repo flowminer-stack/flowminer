@@ -193,16 +193,12 @@ async def get_shared_dashboard(
         select(Dashboard).where(Dashboard.share_token == share_token)
     )
     dashboard = result.scalar_one_or_none()
-    if dashboard is None:
+    # An unshared dashboard answers like an unknown token, so a link that
+    # was turned off doesn't confirm the dashboard still exists (X-046).
+    if dashboard is None or not dashboard.is_shared:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Shared dashboard not found",
-        )
-
-    if not dashboard.is_shared:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This dashboard is not currently shared",
         )
 
     return dashboard
@@ -240,10 +236,12 @@ async def update_dashboard(
     if body.widgets is not None:
         dashboard.widgets = body.widgets
     if body.is_shared is not None:
-        dashboard.is_shared = body.is_shared
-        # Generate a new share token if enabling sharing and no token exists
-        if body.is_shared and not dashboard.share_token:
+        # Turning sharing off issues a new token, so the link that was handed
+        # out dies for good and turning sharing on again gives a link nobody
+        # has seen. Before, re-sharing revived the old link (X-046).
+        if (dashboard.is_shared and not body.is_shared) or not dashboard.share_token:
             dashboard.share_token = uuid_mod.uuid4().hex
+        dashboard.is_shared = body.is_shared
 
     await db.commit()
     await db.refresh(dashboard)

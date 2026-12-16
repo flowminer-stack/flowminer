@@ -16,7 +16,7 @@ Authentication:
   A ``?token=`` query parameter still works for old clients but is
   deprecated, since query strings end up in proxy access logs. The token is
   validated with the SAME logic the rest of the app uses
-  (``get_current_user`` → jose decode + token revocation / API-key lookup).
+  (``get_current_user`` → JWT decode + token revocation / API-key lookup).
   An invalid or missing token closes the socket with code 1008 (policy
   violation) before any subscription is created.
 
@@ -291,7 +291,7 @@ live_metrics = LiveMetrics()
 # The server reads the token from that header and answers with the
 # ``flowminer.jwt`` subprotocol. ``?token=`` is the deprecated fallback. We
 # validate the token with the SAME ``get_current_user`` used by every REST
-# route, so jose decode, the revocation blocklist and the ``fmk_`` API-key path
+# route, so JWT decode, the revocation blocklist and the ``fmk_`` API-key path
 # all apply identically.
 
 WS_SUBPROTOCOL = "flowminer.jwt"

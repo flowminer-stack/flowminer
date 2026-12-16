@@ -3,8 +3,12 @@
 Design notes:
   - The raw key is shown to the user exactly once (on creation). We store
     only a SHA-256 hash of the key plus a short prefix (for display).
-  - Keys inherit the creator's role — the SDK acts as the user who issued
-    the key. This matches how `authz` decisions are made everywhere else.
+  - A key acts as the user who issued it, limited by its scope (X-013):
+    ``read`` keys can read and run analyses, like a viewer; ``read_write``
+    keys can also change data, up to the owner's role. No key can create,
+    list or revoke keys, or change the account's password or MFA.
+  - A key can carry an expiry. Keys created before scopes existed were
+    migrated to ``read_write`` with no expiry, which is what they could do.
   - Keys can be revoked by setting ``revoked_at``. We don't hard-delete so
     the audit log retains a handle to historical requests.
 """
@@ -32,3 +36,6 @@ class ApiKey(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     last_used_at = Column(DateTime(timezone=True), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
+    # "read" or "read_write". New keys default to read.
+    scope = Column(String(16), nullable=False, default="read")
+    expires_at = Column(DateTime(timezone=True), nullable=True)

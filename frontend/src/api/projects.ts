@@ -24,9 +24,10 @@ export const projects = {
     return response.data;
   },
 
+  // team_id moves the project into a team; null takes it out of its team.
   update: async (
     id: string,
-    data: Partial<ProjectCreate>,
+    data: Partial<Omit<ProjectCreate, 'team_id'>> & { team_id?: string | null },
   ): Promise<Project> => {
     const response = await api.put<Project>(`/projects/${id}`, data);
     return response.data;

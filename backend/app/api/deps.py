@@ -9,8 +9,8 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
-from sqlalchemy import select
+import jwt
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -19,6 +19,27 @@ from app.models import User, UserRole
 from app.services.infra.token_revocation import is_token_revoked
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+
+def encode_token(claims: dict) -> str:
+    """Sign ``claims`` with the app's key and algorithm (HS256)."""
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def decode_token(token: str) -> dict:
+    """Verify and decode a token this app signed.
+
+    The one place that decodes our JWTs. ``algorithms`` is pinned to the
+    configured HMAC algorithm, so a token that names another algorithm
+    (``none``, or RS256 with our key as the "public key") is refused, and
+    ``exp`` must be present. Raises ``jwt.PyJWTError`` on any problem.
+    """
+    return jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.ALGORITHM],
+        options={"require": ["exp"]},
+    )
 
 
 def create_access_token(data: dict) -> str:
@@ -39,13 +60,52 @@ def create_access_token(data: dict) -> str:
     expire = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({
         "exp": expire,
-        "iat": now,
+        # Sub-second precision, so a token issued just before a password
+        # change in the same second is still cut off (X-011).
+        "iat": now.timestamp(),
         "jti": uuid.uuid4().hex,
     })
-    encoded_jwt = jwt.encode(
-        to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM
-    )
-    return encoded_jwt
+    return encode_token(to_encode)
+
+
+def normalize_email(email: str | None) -> str:
+    """How an address is stored and compared: trimmed and lowercased (X-014)."""
+    return (email or "").strip().lower()
+
+
+async def find_user_by_email(db: AsyncSession, email: str | None) -> User | None:
+    """The account for ``email``, ignoring case.
+
+    New addresses are stored lowercased. A pre-migration row that differs
+    only in case from another one is still found; the exact match wins.
+    """
+    wanted = normalize_email(email)
+    if not wanted:
+        return None
+    rows = (
+        await db.execute(select(User).where(func.lower(User.email) == wanted))
+    ).scalars().all()
+    if not rows:
+        return None
+    exact = [u for u in rows if u.email == (email or "").strip()]
+    return (exact or rows)[0]
+
+
+# The API key a request authenticated with, kept on the User instance for
+# the rest of that request. The instance lives in the request's own session,
+# so nothing carries over between requests.
+_API_KEY_ATTR = "_fm_api_key"
+
+
+def api_key_of(user: User):
+    """The ApiKey this request authenticated with, or None for a session."""
+    return getattr(user, _API_KEY_ATTR, None)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 async def get_current_user(
@@ -56,12 +116,15 @@ async def get_current_user(
     Decode the bearer token and retrieve the corresponding user.
 
     Accepts two token shapes:
-      1. A JWT access token issued by ``/auth/login`` (sub = user id)
-      2. An API key prefixed with ``fmk_`` — looked up via SHA-256 hash
-         in the ``api_keys`` table. The matching key's owner is returned
-         and ``last_used_at`` is bumped.
+      1. A JWT access token issued by ``/auth/login`` (sub = user id).
+         It is refused when it was issued before the user's last password
+         change (X-011).
+      2. An API key prefixed with ``fmk_``, looked up via SHA-256 hash in
+         the ``api_keys`` table. Revoked and expired keys are refused. The
+         key's owner is returned, ``last_used_at`` is bumped, and the key is
+         remembered for ``api_key_of`` so scope checks can see it (X-013).
 
-    Raises HTTP 401 if neither path resolves to an active user.
+    Raises HTTP 401 if neither path resolves to a user.
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -72,7 +135,6 @@ async def get_current_user(
     # ── API key path ────────────────────────────────────────────────────
     if token.startswith("fmk_"):
         import hashlib
-        from datetime import datetime, timezone
 
         from app.models import ApiKey
 
@@ -81,23 +143,30 @@ async def get_current_user(
         api_key = result.scalar_one_or_none()
         if api_key is None or api_key.revoked_at is not None:
             raise credentials_exception
-        api_key.last_used_at = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        expires_at = _as_utc(api_key.expires_at)
+        if expires_at is not None and expires_at <= now:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="This API key has expired",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        api_key.last_used_at = now
         user_result = await db.execute(select(User).where(User.id == api_key.user_id))
         user = user_result.scalar_one_or_none()
         if user is None or not user.is_active:
             raise credentials_exception
         await db.commit()
+        setattr(user, _API_KEY_ATTR, api_key)
         return user
 
     # ── JWT path ────────────────────────────────────────────────────────
     try:
-        payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
-        )
-        user_id_str: str | None = payload.get("sub")
-        if user_id_str is None:
-            raise credentials_exception
-    except JWTError:
+        payload = decode_token(token)
+    except jwt.PyJWTError:
+        raise credentials_exception
+    user_id_str: str | None = payload.get("sub")
+    if user_id_str is None:
         raise credentials_exception
 
     # Reject any token that's on the revocation blocklist (logout /
@@ -122,6 +191,15 @@ async def get_current_user(
     if user is None:
         raise credentials_exception
 
+    # A password change or reset ends every session issued before it
+    # (X-011). The token the change itself hands out is issued after it.
+    changed_at = _as_utc(user.password_changed_at)
+    if changed_at is not None:
+        issued_at = payload.get("iat")
+        if not isinstance(issued_at, (int, float)) or float(issued_at) < changed_at.timestamp():
+            raise credentials_exception
+
+    setattr(user, _API_KEY_ATTR, None)
     return user
 
 
@@ -138,6 +216,33 @@ async def get_current_active_user(
             detail="Inactive user account",
         )
     return user
+
+
+async def get_session_user(
+    user: User = Depends(get_current_active_user),
+) -> User:
+    """The signed-in user, for routes an API key must never reach.
+
+    Creating, listing and revoking API keys, and changing the password, MFA
+    or email, need a real sign-in. Before, a leaked key could mint its own
+    replacement before it was revoked (X-013).
+    """
+    if api_key_of(user) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API keys can't manage keys or account security. Sign in to do this.",
+        )
+    return user
+
+
+def assert_key_can_write(user: User) -> None:
+    """Refuse a change made with a read-only API key (X-013)."""
+    key = api_key_of(user)
+    if key is not None and (key.scope or "read") != "read_write":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This API key is read-only. Create a read and write key to change data.",
+        )
 
 
 async def require_admin(

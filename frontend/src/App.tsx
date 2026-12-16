@@ -13,6 +13,9 @@ import { returnPathFrom } from '@/utils/returnPath';
 import LoginPage from '@/pages/LoginPage';
 import RegisterPage from '@/pages/RegisterPage';
 import ActivatePage from '@/pages/ActivatePage';
+import ForgotPasswordPage from '@/pages/ForgotPasswordPage';
+import ResetPasswordPage from '@/pages/ResetPasswordPage';
+import VerifyEmailPage from '@/pages/VerifyEmailPage';
 
 const ProjectsPage = lazy(() => import('@/pages/ProjectsPage'));
 const ProjectDetailPage = lazy(() => import('@/pages/ProjectDetailPage'));
@@ -40,6 +43,7 @@ const ComparisonPage = lazy(() => import('@/pages/ComparisonPage'));
 const OCPMPage = lazy(() => import('@/pages/OCPMPage'));
 const SimulationPage = lazy(() => import('@/pages/SimulationPage'));
 const UserManagementPage = lazy(() => import('@/pages/UserManagementPage'));
+const TeamsPage = lazy(() => import('@/pages/TeamsPage'));
 const InitiativesPage = lazy(() => import('@/pages/InitiativesPage'));
 const SustainabilityPage = lazy(() => import('@/pages/SustainabilityPage'));
 const BenchmarkPage = lazy(() => import('@/pages/BenchmarkPage'));
@@ -244,8 +248,20 @@ export default function App() {
             }
           />
 
-          {/* Account activation via emailed token (works signed in or out) */}
+          <Route
+            path="/forgot-password"
+            element={
+              <PublicRoute>
+                <ForgotPasswordPage />
+              </PublicRoute>
+            }
+          />
+
+          {/* Account activation, password reset and email confirmation via
+              emailed tokens (work signed in or out) */}
           <Route path="/activate" element={<ActivatePage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
 
           {/* Shared dashboard (public access) */}
           <Route path="/dashboards/shared/:shareToken" element={<SharedDashboardPage />} />
@@ -321,6 +337,7 @@ export default function App() {
             <Route path="/templates" element={<TemplatesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
+            <Route path="/admin/teams" element={<AdminRoute><TeamsPage /></AdminRoute>} />
             <Route path="/admin/audit" element={<AdminRoute><AuditLogPage /></AdminRoute>} />
             <Route path="/admin/usage" element={<AdminRoute><UsageAdminPage /></AdminRoute>} />
             <Route path="/lineage/:eventLogId" element={<LineagePage />} />

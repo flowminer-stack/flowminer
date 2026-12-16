@@ -33,6 +33,7 @@ import { PageError } from '@/components/common/PageStates';
 import { describeApiError } from '@/utils/apiError';
 import PageHeader from '@/components/common/PageHeader';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
+import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
 
 const statusConfig = {
   ready: { label: 'Ready', color: 'badge-emerald', icon: CheckCircle2 },
@@ -308,6 +309,7 @@ export default function ProjectDetailPage() {
           backLabel="Projects"
           actions={
             <div className="flex items-center gap-2">
+              <ProjectTeamControl project={project} onChange={setProject} />
               <button
                 onClick={() => navigate(`/initiatives/${projectId}`)}
                 className="btn-secondary"

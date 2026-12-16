@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models import EventLog, EventLogStatus, LogType, Project, SourceType, User, UserRole
+from app.models import EventLog, EventLogStatus, LogType, Project, SourceType, Team, User, UserRole
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from app.api.deps import get_current_active_user, get_deletable_project, get_owned_project
 
@@ -157,13 +157,29 @@ async def list_projects(
     return responses
 
 
+async def _assert_can_use_team(db: AsyncSession, user: User, team_id: UUID) -> None:
+    """A project may go into a team only if the caller is in that team, or
+    is an admin. Before, anyone could plant a project in another team's
+    list and read whatever the team uploaded to it (X-007)."""
+    if await db.get(Team, team_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
+    if user.role != UserRole.admin and user.team_id != team_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only share a project with your own team",
+        )
+
+
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a new project owned by the current user."""
+    """Create a new project owned by the current user, optionally in the
+    caller's own team (any team for an admin)."""
+    if body.team_id is not None:
+        await _assert_can_use_team(db, current_user, body.team_id)
     project = Project(
         name=body.name,
         description=body.description,
@@ -191,8 +207,24 @@ async def update_project(
     body: ProjectUpdate,
     project: Project = Depends(get_owned_project),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Update a project's name and/or description."""
+    """Update a project's name, description or team.
+
+    ``team_id`` moves the project into a team, and ``null`` takes it out.
+    Only the project's creator or an admin may do either, and only into a
+    team the caller belongs to (an admin, any team). Before, the field was
+    accepted and silently ignored.
+    """
+    if "team_id" in body.model_fields_set and body.team_id != project.team_id:
+        if current_user.role != UserRole.admin and project.created_by != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the project's creator or an admin can change its team",
+            )
+        if body.team_id is not None:
+            await _assert_can_use_team(db, current_user, body.team_id)
+        project.team_id = body.team_id
     if body.name is not None:
         project.name = body.name
     if body.description is not None:

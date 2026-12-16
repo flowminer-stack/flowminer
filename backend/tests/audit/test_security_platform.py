@@ -285,7 +285,6 @@ async def test_x047_saml_routes_are_gone(client):
 # ─── X-046: share links ──────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-046: turning sharing off and on again revives the old public link")
 async def test_x046_share_token_survives_unshare():
     world = await get_world()
     did, old = world.ids["dashboard_id"], world.ids["share_token"]

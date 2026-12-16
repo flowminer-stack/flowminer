@@ -104,9 +104,13 @@ open http://localhost:3000
 
 **First run:**
 
-1. Register a user at `http://localhost:3000/register`. The first
-   registration on a fresh deployment is automatically promoted to
-   admin — no manual SQL needed.
+1. Open `http://localhost:3000`. A new install asks you to create the
+   first account, which becomes the admin. After that, registration is
+   closed: invite people from Settings > Security > Users, or open
+   registration there. `ALLOW_REGISTRATION` in `.env` decides instead
+   when set (see `.env.example`). On a server the internet can reach,
+   set it to `false` and use the bootstrap admin settings, or register
+   right after the first start.
 2. Log in, create a project, upload `docs/examples/running-example.csv`.
 3. Map columns (Case ID / Activity / Timestamp) — FlowMiner will
    auto-detect for standard formats.
