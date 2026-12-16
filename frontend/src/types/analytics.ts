@@ -27,7 +27,10 @@ export interface DataQualityIssue {
 
 export interface DataQualityResponse {
   overall_score: number;
+  /** Events the analyses use, after the loader drops unusable rows. */
   total_events: number;
+  /** Rows in the source file before the loader dropped any. */
+  rows_read?: number | null;
   issues: DataQualityIssue[];
 }
 

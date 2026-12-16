@@ -9,6 +9,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
+import DataQualityBanner from '@/components/DataQuality/DataQualityBanner';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import {
@@ -148,6 +149,8 @@ export default function MissionControlPage() {
         description="Priority feed of the biggest process problems you can act on right now"
         backTo={-1}
       />
+
+      {eventLogId && <DataQualityBanner eventLogId={eventLogId} />}
 
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-4">
         <KPI label="Critical" value={critical.toString()} tone="danger" />

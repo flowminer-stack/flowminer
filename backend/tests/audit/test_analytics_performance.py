@@ -318,7 +318,6 @@ async def test_quality_running_example_is_clean(audit):
     assert body["total_events"] == 42 and body["overall_score"] == 100.0 and body["issues"] == []
 
 
-@pytest.mark.xfail(strict=True, reason="A-215: quality runs after cleaning, so dropped blank-case rows are never reported")
 async def test_quality_reports_rows_dropped_by_the_loader(audit):
     df, exp = perf.blank_case_id_log()
     lid = await audit.add_log(df, name="blank.csv")
@@ -327,7 +326,6 @@ async def test_quality_reports_rows_dropped_by_the_loader(audit):
         i["affected_count"] == exp["blank_case_rows"] for i in body["issues"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-215: the out-of-order check runs on a frame the loader already sorted, so it never fires")
 async def test_quality_reports_events_out_of_file_order(audit):
     df, _ = syn.single_case_log()
     df = df.iloc[[0, 2, 1]]  # file says A, C, B; timestamps say A, B, C

@@ -346,3 +346,47 @@ async def test_sampled_analyses_say_so(audit, monkeypatch):
         assert "first 3 of 6 cases" in body["sample_note"], path
     feats = await audit.get(f"/mining/features/{lid}")
     assert feats["total_cases"] == len(feats["rows"]) == 3
+
+
+# ─── data quality (A-215) ────────────────────────────────────────────────────
+
+
+async def test_quality_reports_dropped_rows_against_rows_read(audit):
+    from tests.audit.ground_truth import performance as perf
+
+    df, exp = perf.blank_case_id_log()
+    lid = await audit.add_log(df, name="blank.csv")
+    body = await audit.get(f"/mining/quality/{lid}")
+    assert body["rows_read"] == exp["rows"] and body["total_events"] == exp["rows"] - exp["blank_case_rows"]
+    dropped = [i for i in body["issues"] if i["affected_count"] == exp["blank_case_rows"]]
+    assert dropped and dropped[0]["affected_percentage"] == 30.0
+    assert body["overall_score"] < 100
+
+
+async def test_quality_counts_every_event_that_comes_after_a_later_one(audit):
+    """File order A(t5), B(t1), C(t2): both B and C come after A, which is later."""
+    rows = [
+        {"case": "c1", "activity": "A", "timestamp": "2024-01-01T05:00:00Z", "resource": "r"},
+        {"case": "c1", "activity": "B", "timestamp": "2024-01-01T01:00:00Z", "resource": "r"},
+        {"case": "c1", "activity": "C", "timestamp": "2024-01-01T02:00:00Z", "resource": "r"},
+        {"case": "c2", "activity": "A", "timestamp": "2024-01-01T01:00:00Z", "resource": "r"},
+        {"case": "c2", "activity": "B", "timestamp": "2024-01-01T02:00:00Z", "resource": "r"},
+    ]
+    lid = await audit.add_log(pd.DataFrame(rows), name="order.csv")
+    body = await audit.get(f"/mining/quality/{lid}")
+    order = [i for i in body["issues"] if i["category"] == "timestamps"]
+    assert order and order[0]["affected_count"] == 2
+
+
+def test_quality_without_a_file_report_still_runs():
+    from app.services.data_quality import compute_data_quality
+    from app.services.ingestion import ACTIVITY_COL, CASE_COL, TIMESTAMP_COL
+
+    df = pd.DataFrame({
+        CASE_COL: ["a", "a", "b"],
+        ACTIVITY_COL: ["X", "Y", "X"],
+        TIMESTAMP_COL: pd.to_datetime(["2024-01-02", "2024-01-01", "2024-01-01"], utc=True),
+    })
+    out = compute_data_quality(df)
+    assert out["rows_read"] == 3
+    assert any(i["category"] == "timestamps" and i["affected_count"] == 1 for i in out["issues"])

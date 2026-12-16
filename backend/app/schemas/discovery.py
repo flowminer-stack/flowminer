@@ -372,7 +372,10 @@ class DataQualityResponse(BaseModel):
     overall_score: float = Field(
         ..., description="Overall data quality score (0-100)"
     )
-    total_events: int = Field(..., description="Total number of events in the log")
+    total_events: int = Field(..., description="Events the analyses use (after the loader drops unusable rows)")
+    rows_read: int | None = Field(
+        default=None, description="Rows in the source file before the loader dropped any"
+    )
     issues: list[DataQualityIssue] = Field(
         default=[], description="List of identified data quality issues"
     )

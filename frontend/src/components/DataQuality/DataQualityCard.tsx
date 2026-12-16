@@ -109,7 +109,10 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
         <div>
           <h2 className="text-[14px] font-semibold text-fg">Data Quality Report</h2>
           <p className="mt-0.5 text-[12px] text-fg-muted">
-            {data.total_events.toLocaleString()} events analysed &mdash; {data.issues.length} issue
+            {data.total_events.toLocaleString()} events analysed
+            {data.rows_read != null && data.rows_read !== data.total_events &&
+              ` (of ${data.rows_read.toLocaleString()} rows in the file)`}{' '}
+            &mdash; {data.issues.length} issue
             {data.issues.length !== 1 ? 's' : ''} found
           </p>
         </div>

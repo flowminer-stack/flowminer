@@ -786,8 +786,10 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             _sorted = _slim.sort_values([CASE_COL, '_ts'])
             ties = int((_sorted.groupby(CASE_COL)['_ts'].diff() == pd.Timedelta(0)).sum())
 
-            # Inversions: detect on the ORIGINAL row order (the user may have
-            # uploaded an unsorted log). Again, vectorised groupby().diff().
+            # Inversions: only visible if the frame kept the file's row order.
+            # The loader sorts each case by timestamp, so on a loaded log this
+            # is 0 and the file order is checked by the data quality report
+            # instead (A-215). Don't claim "0 out of order" from it.
             inversions = int((_slim.groupby(CASE_COL)['_ts'].diff() < pd.Timedelta(0)).sum())
             if ties + inversions > 0 and (ties + inversions) / max(len(ts), 1) > 0.01:
                 pct = (ties + inversions) / max(len(ts), 1) * 100
@@ -796,8 +798,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     'severity': 'warning' if pct > 5 else 'info',
                     'title': f'Timestamp issues affect {pct:.1f}% of events',
                     'description': (
-                        f'{ties:,} events share a timestamp with the previous event in the same case, '
-                        f'and {inversions:,} events appear out of chronological order.'
+                        f'{ties:,} events share a timestamp with the previous event in the same case'
+                        + (f', and {inversions:,} events appear out of chronological order.' if inversions else '.')
+                        + ' The data quality report lists events that are out of order in the source file.'
                     ),
                     'metric_value': pct,
                     'recommendation': 'Run the timestamp-repair tool from the event log settings before trusting ordering-sensitive analyses (EFG, bottlenecks, temporal profile).',
