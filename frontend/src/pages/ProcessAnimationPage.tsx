@@ -98,7 +98,7 @@ function replayStops(d: DiscoveryResponse): Stop[] {
   const stops: Stop[] = path.map((n, i) => ({
     label: n.label,
     runs: n.frequency,
-    rank: rank.get(n.label) ?? i,
+    rank: rank.get(n.id) ?? rank.get(n.label) ?? i,
     x: 70 + i * STOP_GAP,
     y: LINE_Y,
     branch: false,
@@ -128,7 +128,7 @@ function replayStops(d: DiscoveryResponse): Stop[] {
       if (c >= 0 && c < path.length) slot = c;
     }
     used.set(slot, 1);
-    stops.push({ label: n.label, runs: n.frequency, rank: rank.get(n.label) ?? 0, x: 70 + slot * STOP_GAP, y: BRANCH_Y, branch: true, anchor: best });
+    stops.push({ label: n.label, runs: n.frequency, rank: rank.get(n.id) ?? rank.get(n.label) ?? 0, x: 70 + slot * STOP_GAP, y: BRANCH_Y, branch: true, anchor: best });
   }
   stops.push({ label: 'End', runs: 0, rank: Infinity, x: 70 + path.length * STOP_GAP, y: LINE_Y, branch: false, end: true });
   return stops;
@@ -212,7 +212,7 @@ export default function ProcessAnimationPage() {
         stopOf.set(n.label, own);
         continue;
       }
-      const r = rank.get(n.label) ?? 0;
+      const r = rank.get(n.id) ?? rank.get(n.label) ?? 0;
       let best = main[0];
       for (const m of main) if (Math.abs(m.rank - r) < Math.abs(best.rank - r)) best = m;
       stopOf.set(n.label, stops.indexOf(best));

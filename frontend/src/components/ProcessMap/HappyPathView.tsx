@@ -6,9 +6,8 @@ import { formatDuration, formatNumber } from '@/utils/format';
 import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import { EmptyState, ScrollFade, useScrollEdges } from '@/components/ui';
+import { EmptyState, ScrollFade, SegmentedControl, useScrollEdges } from '@/components/ui';
 import { Callout, calloutButtonClass } from '@/components/patterns';
-import ChipSelect from '@/components/MapViz/ChipSelect';
 import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
 
 interface HappyPathViewProps {
@@ -180,15 +179,15 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   return (
     <>
       <InSlot slots={slots} name="toolbar">
-        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-          Compare top
-          <ChipSelect
-            label="Number of variants to compare"
-            value={compare}
-            onChange={setCompare}
-            options={COMPARE.map((c) => ({ value: c, label: c }))}
-          />
-        </label>
+        <SegmentedControl
+          label="Compare top"
+          showLabel
+          variant="muted"
+          size="sm"
+          value={compare}
+          onChange={setCompare}
+          options={COMPARE.map((c) => ({ value: c, label: c }))}
+        />
         <span className="text-[13px] text-fg-muted">The route cases should take, and where the common variants leave it.</span>
       </InSlot>
     <div className="flex flex-col gap-4 p-4">
