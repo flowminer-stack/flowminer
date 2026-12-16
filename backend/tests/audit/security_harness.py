@@ -268,7 +268,19 @@ def patched_side_effects():
         Task.delay, Task.apply_async = real_delay, real_apply
 
 
+def _forget_revocations() -> None:
+    """Undo logouts. The roles sweep calls POST /auth/logout as every actor,
+    and since S-019/X-012 a logout is kept in process memory when Redis is
+    missing (as here), so the shared actor tokens would stay revoked for
+    every later test."""
+    from app.services.infra import token_revocation
+
+    token_revocation._local_revoked.clear()
+    token_revocation._pending.clear()
+
+
 def _clear_caches() -> None:
+    _forget_revocations()
     try:
         from app.services.infra import result_cache
 
@@ -499,6 +511,7 @@ def _no_redis():
 
     real = token_revocation._get_redis
     token_revocation._get_redis = lambda: None
+    _forget_revocations()
     try:
         yield
     finally:
