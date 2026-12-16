@@ -4,6 +4,7 @@ import advancedAnalyses, { type DensityClusterResponse } from '@/api/advancedAna
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
 import { Button, SegmentedControl } from '@/components/ui';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { VizCard, VizStat, fmtInt, vizColor } from '@/components/viz/vizKit';
 
 interface Props { eventLogId: string; }
@@ -45,22 +46,19 @@ export default function DensityClusters({ eventLogId }: Props) {
       <Note>
         Groups cases that contain the same activities in similar proportions, and sets apart the cases that are
         like too few others: the outliers. Order and timing are ignored, so two cases with the same steps in a
-        different order land in the same group. Unlike Case Clusters you don&apos;t choose the number of groups;
-        it follows from how close cases must be.
+        different order land in the same group. Unlike Case clusters you don&apos;t choose the number of groups;
+        it follows from how close cases must be. Pick how similar cases must be, then Group cases.
       </Note>
 
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="flex flex-col gap-1.5">
-          <span aria-hidden className="text-[13px] text-fg-secondary">Cases group when they are</span>
-          <SegmentedControl
-            label="Cases group when they are"
-            variant="muted"
-            value={String(eps)}
-            onChange={(v) => setEps(parseFloat(v))}
-            options={REACH.map((r) => ({ value: String(r.value), label: r.label }))}
-          />
-        </div>
-        <label className="flex flex-col gap-1.5 text-[13px] text-fg-secondary">
+      <AnalysisHeaderActions>
+        <SegmentedControl
+          label="Cases group when they are"
+          variant="muted"
+          value={String(eps)}
+          onChange={(v) => setEps(parseFloat(v))}
+          options={REACH.map((r) => ({ value: String(r.value), label: r.label }))}
+        />
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           Smallest group
           <input
             type="number"
@@ -68,13 +66,13 @@ export default function DensityClusters({ eventLogId }: Props) {
             max={500}
             value={minSamples}
             onChange={(e) => setMinSamples(Math.max(2, Math.min(500, parseInt(e.target.value, 10) || 2)))}
-            className="input h-[30px] w-20 text-[13px]"
+            className="input h-[30px] w-16 text-[13px]"
           />
         </label>
-        <Button variant="primary" onClick={() => setAsked({ eps, minSamples })} disabled={req.loading} icon={<ScatterChart size={14} />}>
+        <Button variant="primary" size="sm" onClick={() => setAsked({ eps, minSamples })} disabled={req.loading} icon={<ScatterChart size={14} />}>
           Group cases
         </Button>
-      </div>
+      </AnalysisHeaderActions>
 
       {req.loading && <RequestProgress label="Comparing case profiles" elapsedSec={req.elapsedSec} />}
       {req.error && <RequestError message={req.error} onRetry={call} />}

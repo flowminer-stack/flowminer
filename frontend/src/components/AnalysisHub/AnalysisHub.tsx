@@ -116,7 +116,6 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     icon: Timer,
     description: 'Wait and work time on every step and hand-off.',
     subtitle: 'Average time between every pair of steps. Rows are where a case is, columns where it goes next.',
-    subtitleInModule: true,
     keywords: ['slow', 'wait', 'duration', 'cycle time', 'dfg'],
     group: 'Performance',
     recommended: true,
@@ -713,6 +712,7 @@ function AnalysisView({
   projectId?: string;
 }) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [subtitleOverride, setSubtitleOverride] = useState<string | null>(null);
   const Component = item.component;
   let body: ReactNode;
   if (blockedReason) {
@@ -738,7 +738,7 @@ function AnalysisView({
       </>
     );
   }
-  const subtitle = item.subtitleInModule ? null : item.subtitle ?? item.description;
+  const subtitle = subtitleOverride ?? (item.subtitleInModule ? null : item.subtitle ?? item.description);
   return (
     <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-4 pb-6">
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
@@ -748,7 +748,9 @@ function AnalysisView({
         </div>
         <div ref={setSlot} className="flex flex-wrap items-center gap-2.5 empty:hidden" />
       </header>
-      <AnalysisHeaderSlotProvider target={slot}>{body}</AnalysisHeaderSlotProvider>
+      <AnalysisHeaderSlotProvider target={slot} onSubtitle={setSubtitleOverride}>
+        {body}
+      </AnalysisHeaderSlotProvider>
     </div>
   );
 }

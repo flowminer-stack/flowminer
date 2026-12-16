@@ -5,6 +5,7 @@ import { predictive } from '@/api/predictive';
 import type { ExplainResponse } from '@/types/predictive';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ShapWaterfall from '@/components/Predictive/ShapWaterfall';
+import { featureLabel, featureValue } from '@/components/Predictive/featureLabels';
 
 interface RiskExplanationCardProps {
   eventLogId: string;
@@ -16,15 +17,6 @@ interface RiskExplanationCardProps {
   /** Number of feature contributions to request. */
   topN?: number;
   onClose: () => void;
-}
-
-function formatValue(value: number | string | boolean | null): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'boolean') return value ? 'yes' : 'no';
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? value.toString() : value.toFixed(2);
-  }
-  return value;
 }
 
 /**
@@ -181,20 +173,20 @@ export default function RiskExplanationCard({
                         ) : (
                           <TrendingDown
                             size={12}
-                            className="shrink-0 text-success"
+                            className="shrink-0 text-info"
                           />
                         )}
                         <span className="truncate font-medium" title={c.feature}>
-                          {c.feature}
+                          {featureLabel(c.feature)}
                         </span>
                         <span className="shrink-0 text-fg-muted">
-                          = {formatValue(c.value)}
+                          {featureValue(c.feature, c.value)}
                         </span>
                       </span>
                       <span
                         className={clsx(
                           'shrink-0 font-mono tabular-nums',
-                          positive ? 'text-accent-strong' : 'text-success',
+                          positive ? 'text-accent-strong' : 'text-info',
                         )}
                       >
                         {positive ? '+' : ''}
@@ -206,7 +198,7 @@ export default function RiskExplanationCard({
                       <div className="flex w-1/2 justify-end">
                         {!positive && (
                           <div
-                            className="rounded-l-full bg-success/70"
+                            className="rounded-l-full bg-info/70"
                             style={{ width: `${widthPct * 2}%` }}
                           />
                         )}
@@ -229,11 +221,11 @@ export default function RiskExplanationCard({
 
           <div className="mt-4 flex flex-wrap items-center gap-4 text-[12px] text-fg-muted">
             <span className="flex items-center gap-1">
-              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-accent/70" />
+              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-accent" />
               Increases breach risk
             </span>
             <span className="flex items-center gap-1">
-              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-success/70" />
+              <span aria-hidden className="inline-block h-2 w-2 rounded-sm bg-info" />
               Decreases breach risk
             </span>
           </div>

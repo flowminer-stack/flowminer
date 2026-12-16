@@ -35,6 +35,7 @@ import AnalysisHub from '@/components/AnalysisHub/AnalysisHub';
 import InsightsPanel from '@/components/InsightsPanel/InsightsPanel';
 import ComplexityScoreBadge from '@/components/ProcessMap/ComplexityScoreBadge';
 import MapHeaderActions from '@/components/ProcessMap/MapHeaderActions';
+import type { ViewHeader } from '@/components/MapViz/ViewSlots';
 import { StepInspector, PathInspector } from '@/components/ProcessMap/MapInspector';
 import { stepSeverity, type MapMetric, type StepSeverity } from '@/components/ProcessMap/mapTheme';
 import { algorithmOptions, detailLevels, DEFAULT_DETAIL, type Algorithm } from '@/components/ProcessMap/mapControlsConfig';
@@ -247,6 +248,8 @@ export default function ProcessViewPage() {
   // DOM nodes the City, BPMN and Happy path views portal their controls into.
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const [asideSlot, setAsideSlot] = useState<HTMLElement | null>(null);
+  // What the current map view adds to the log header (BPMN's downloads).
+  const [viewHeader, setViewHeader] = useState<ViewHeader | null>(null);
   const [activityDetailOpen, setActivityDetailOpen] = useState(false);
   const [qualityOpen, setQualityOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -352,8 +355,8 @@ export default function ProcessViewPage() {
   useEffect(loadSavedViews, [loadSavedViews]);
 
   useLogHeaderActions(
-    eventLogId ? <MapHeaderActions eventLogId={eventLogId} hasFilters={hasFilters} /> : null,
-    [eventLogId, hasFilters, flaggedCount],
+    eventLogId ? <MapHeaderActions eventLogId={eventLogId} hasFilters={hasFilters} view={viewHeader} /> : null,
+    [eventLogId, hasFilters, flaggedCount, viewHeader],
     flaggedCount > 0
       ? {
           performance: (
@@ -641,8 +644,10 @@ export default function ProcessViewPage() {
   // own fixed slot on the right (aligned to the top, so a wrapping row never
   // moves it); each view's controls fill the left part. City, BPMN and Happy
   // path portal theirs into toolbarSlot (see components/MapViz/ViewSlots).
+  // On a phone the switcher takes the top row and the view's controls go
+  // under it, so neither is squeezed.
   const toolbar = (
-    <div className="flex items-start gap-3 border-b border-line-divider px-3 py-2.5">
+    <div className="flex flex-col-reverse gap-2.5 border-b border-line-divider px-3 py-2.5 sm:flex-row sm:items-start sm:gap-3">
     <div className="flex min-h-[34px] min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2.5">
       {tab !== 'map' && <div ref={setToolbarSlot} className="contents" />}
       {tab === 'map' && (
@@ -849,7 +854,7 @@ export default function ProcessViewPage() {
       </div>
       )}
     </div>
-    <div className="shrink-0">{viewSwitch}</div>
+    <div className="shrink-0 self-start">{viewSwitch}</div>
     </div>
   );
 
@@ -1076,7 +1081,7 @@ export default function ProcessViewPage() {
       ? 'Line weight and labels: how many cases take each path. Bar under a step: how often it runs.'
       : 'Colour: average wait before a step. Orange paths take more than a day; the darkest, more than a week.';
 
-  const slots = { toolbar: toolbarSlot, aside: asideSlot };
+  const slots = { toolbar: toolbarSlot, aside: asideSlot, setHeader: setViewHeader };
   const otherView =
     tab === 'happy_path' && eventLogId ? (
       <HappyPathView eventLogId={eventLogId} filters={stableFilters} slots={slots} />

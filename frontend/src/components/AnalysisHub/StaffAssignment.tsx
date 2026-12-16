@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import advancedAnalyses, { type StaffAssignment as Assignment, type StaffAssignmentResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { EmptyState, SegmentedControl, Table, num } from '@/components/ui';
+import { AnalysisHeaderActions } from './analysisHeader';
 import {
   DetailHeader,
   DetailInset,
@@ -85,7 +86,7 @@ export default function StaffAssignment({ eventLogId }: Props) {
         about who is allowed or best suited to do the work.
         {req.data.assignments.length >= PAIR_CAP && ` Only the first ${PAIR_CAP} activity and person pairs, in activity name order, are shown.`}
       </Note>
-      <div>
+      <AnalysisHeaderActions>
         <SegmentedControl
           label="Group by"
           variant="muted"
@@ -93,7 +94,7 @@ export default function StaffAssignment({ eventLogId }: Props) {
           onChange={setView}
           options={[{ value: 'activity', label: 'By activity' }, { value: 'person', label: 'By person' }]}
         />
-      </div>
+      </AnalysisHeaderActions>
 
       {view === 'activity' ? (
         <RankedListDetail

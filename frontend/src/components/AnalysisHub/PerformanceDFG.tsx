@@ -9,6 +9,7 @@ import { ButtonLink, EmptyState } from '@/components/ui';
 import { heatColor, HEAT_GRADIENT } from '@/components/MapViz/vizColor';
 import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 import { shortLabels } from '@/components/MapViz/shortLabels';
+import { AnalysisHeaderActions } from './analysisHeader';
 
 interface Props {
   eventLogId: string;
@@ -51,7 +52,9 @@ export default function PerformanceDFG({ eventLogId }: Props) {
     }
     let order = [...data.activities];
     if (discovery) {
-      const rank = typicalRanks(discovery.nodes, discovery.edges);
+      // Node ids are escaped; the matrix uses the activity names (labels).
+      const name = new Map(discovery.nodes.map((n) => [n.id, n.label]));
+      const rank = new Map([...typicalRanks(discovery.nodes, discovery.edges)].map(([id, r]) => [name.get(id) ?? id, r]));
       order = order.sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
     }
     const slowest = [...data.edges].sort((a, b) => b.avg_duration - a.avg_duration);
@@ -76,16 +79,15 @@ export default function PerformanceDFG({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start gap-3.5">
-      <section aria-label="Hand-off matrix" className="min-w-0 flex-[1_1_560px] rounded-xl border border-line bg-surface-2">
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-line-divider px-3 py-2 text-[12px] text-fg-secondary">
-          <span>Rows are where a case is, columns where it goes next.</span>
-          <span className="ml-auto flex items-center gap-2">
-            Faster
-            <span aria-hidden className="h-2.5 w-28 rounded-[3px]" style={{ background: HEAT_GRADIENT }} />
-            Slower <span className="text-fg-muted">· log scale</span>
-          </span>
-        </div>
+      <AnalysisHeaderActions>
+        <span className="flex items-center gap-2 text-[12px] text-fg-secondary">
+          Faster
+          <span aria-hidden className="h-2.5 w-28 rounded-[3px]" style={{ background: HEAT_GRADIENT }} />
+          Slower <span className="text-fg-muted">· log scale</span>
+        </span>
+      </AnalysisHeaderActions>
+      <div className="flex flex-col gap-3.5">
+      <section aria-label="Hand-off matrix" className="min-w-0 rounded-xl border border-line bg-surface-2">
         <div className="overflow-x-auto py-2.5 pl-3 pr-2">
         <table className="border-separate text-[11.5px]" style={{ borderSpacing: 3 }}>
           <thead>
@@ -141,7 +143,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
         </div>
       </section>
 
-      <div className="flex min-w-[280px] flex-[1_1_280px] flex-col gap-3.5">
+      <div className="grid items-start gap-3.5 md:grid-cols-2">
         <section aria-label="Selected hand-off" className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
           <span className="text-[12px] text-fg-muted">Selected hand-off</span>
           {selKey ? (

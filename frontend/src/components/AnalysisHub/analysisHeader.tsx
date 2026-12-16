@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 // The header row of one hub analysis has a slot on the right of the title.
@@ -11,8 +11,38 @@ import { createPortal } from 'react-dom';
 // but its slot element is not attached yet.
 const SlotContext = createContext<HTMLElement | null | undefined>(undefined);
 
-export function AnalysisHeaderSlotProvider({ target, children }: { target: HTMLElement | null; children: ReactNode }) {
-  return <SlotContext.Provider value={target}>{children}</SlotContext.Provider>;
+// Lets a module replace the header subtitle with a line worked out from its
+// data ("846 variants is too many to read..."). `null` means no override.
+const SubtitleContext = createContext<((text: string | null) => void) | undefined>(undefined);
+
+export function AnalysisHeaderSlotProvider({
+  target,
+  onSubtitle,
+  children,
+}: {
+  target: HTMLElement | null;
+  onSubtitle?: (text: string | null) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SlotContext.Provider value={target}>
+      <SubtitleContext.Provider value={onSubtitle}>{children}</SubtitleContext.Provider>
+    </SlotContext.Provider>
+  );
+}
+
+/**
+ * Replace the analysis header's subtitle while the module is mounted. Pass
+ * null (for example while the data loads) to keep the catalogue subtitle.
+ * Does nothing outside the hub.
+ */
+export function useAnalysisSubtitle(text: string | null) {
+  const set = useContext(SubtitleContext);
+  useEffect(() => {
+    if (!set) return;
+    set(text);
+    return () => set(null);
+  }, [set, text]);
 }
 
 /**

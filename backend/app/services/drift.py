@@ -29,15 +29,15 @@ CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
-WindowSize = Literal["auto", "day", "week", "month"] | str  # also "<N>cases"
+WindowSize = Literal["auto", "day", "week", "month", "quarter"] | str  # also "<N>cases"
 
 # Pandas Period frequencies for the calendar windows. Periods take "M" for
 # months: "ME" is the month-end *offset* alias and `to_period("ME")` raises on
 # pandas 2.x, which used to leave every month window empty.
-_PERIOD_FREQ = {"day": "D", "week": "W", "month": "M"}
+_PERIOD_FREQ = {"day": "D", "week": "W", "month": "M", "quarter": "Q"}
 
 # Rough number of days per window, used only to pick the `auto` granularity.
-_WINDOW_DAYS = {"day": 1.0, "week": 7.0, "month": 30.0}
+_WINDOW_DAYS = {"day": 1.0, "week": 7.0, "month": 30.0, "quarter": 91.0}
 
 # `auto` aims for this many windows.
 _AUTO_MIN_WINDOWS = 8
@@ -45,7 +45,7 @@ _AUTO_MAX_WINDOWS = 30
 
 
 class InvalidWindowError(ValueError):
-    """The window spec is not 'auto', 'day', 'week', 'month' or '<N>cases'."""
+    """The window spec is not 'auto', 'day', 'week', 'month', 'quarter' or '<N>cases'."""
 
 
 def _empty_result(note: str | None = None, window_used: str | None = None) -> dict:
@@ -93,12 +93,13 @@ class DriftDetector:
         Args:
             df:          Event log DataFrame with standard pm4py column names.
             window:      Window granularity.  Accepted values:
-                           "auto"   — pick day/week/month so the log yields
+                           "auto"   — pick day/week/month/quarter so the log yields
                                       8-30 windows, or as close to that as
                                       possible.
                            "day"    — one window per calendar day.
                            "week"   — one window per ISO week.
                            "month"  — one window per calendar month.
+                           "quarter" — one window per calendar quarter.
                            "<N>cases" — e.g. "50cases" — fixed case count.
             sensitivity: JSD threshold above which a window transition is
                          flagged as a drift point.  Default 0.15.
@@ -245,7 +246,7 @@ class DriftDetector:
             return 1.0
 
         best = min(
-            ("day", "week", "month"),
+            ("day", "week", "month", "quarter"),
             key=lambda g: distance(span_days / _WINDOW_DAYS[g]),
         )
         logger.debug("DriftDetector: auto window resolved to '%s' (span %.1f days)", best, span_days)
@@ -264,7 +265,7 @@ class DriftDetector:
         if window == "auto":
             return self._resolve_auto_window(df)
         if window not in _PERIOD_FREQ:
-            raise InvalidWindowError(f"Unknown window: '{window}'. Use 'auto', 'day', 'week', 'month', or '<N>cases'.")
+            raise InvalidWindowError(f"Unknown window: '{window}'. Use 'auto', 'day', 'week', 'month', 'quarter', or '<N>cases'.")
         return window
 
     def _build_windows(self, df: pd.DataFrame, window: str) -> list[pd.DataFrame]:

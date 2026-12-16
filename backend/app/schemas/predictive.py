@@ -53,7 +53,7 @@ class DriftResponse(BaseModel):
         description="JSD between window i-1 and window i for i = 1..n-1 (every comparison, not only drifts)",
     )
     window_used: str | None = Field(
-        default=None, description="The window actually used: 'day', 'week', 'month' or '<N>cases' (resolves 'auto')"
+        default=None, description="The window actually used: 'day', 'week', 'month', 'quarter' or '<N>cases' (resolves 'auto')"
     )
     note: str | None = Field(
         default=None, description="Why there is nothing to compare, when fewer than two windows were built"

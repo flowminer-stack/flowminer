@@ -14,12 +14,13 @@ import { VizCard, VizControl, VizNotice, VizPageHeader, fmtInt, vizColor } from 
 // the window before (Jensen-Shannon divergence of the transition mix). The
 // threshold is applied here, so moving it needs no new request.
 
-type WindowSize = 'auto' | 'day' | 'week' | 'month';
+type WindowSize = 'auto' | 'day' | 'week' | 'month' | 'quarter';
 
 const UNIT: Record<string, [string, string]> = {
   day: ['day', 'days'],
   week: ['week', 'weeks'],
   month: ['month', 'months'],
+  quarter: ['quarter', 'quarters'],
 };
 
 function unitOf(used: string | null | undefined): [string, string] {
@@ -31,6 +32,7 @@ function label(w: DriftWindow | undefined, used: string | null | undefined): str
   if (!w) return '';
   const d = new Date(w.start);
   if (used === 'month') return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  if (used === 'quarter') return `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`;
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
@@ -87,10 +89,11 @@ export default function DriftPage() {
             value={win}
             onChange={setWin}
             options={[
-              { value: 'auto', label: 'Auto', title: 'Pick day, week or month so the log gives 8 to 30 windows' },
+              { value: 'auto', label: 'Auto', title: 'Pick day, week, month or quarter so the log gives 8 to 30 windows' },
               { value: 'day', label: 'Day' },
               { value: 'week', label: 'Week' },
               { value: 'month', label: 'Month' },
+              { value: 'quarter', label: 'Quarter' },
             ]}
           />
         </VizControl>
@@ -188,7 +191,9 @@ export default function DriftPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <div style={{ minWidth: Math.max(560, n * 12) }}>
+            {/* Top padding keeps the top tick label and the dots on it inside
+                the scroller, which clips both ways. */}
+            <div className="pr-4 pt-2" style={{ minWidth: Math.max(560, n * 12) }}>
               <div className="grid grid-cols-[36px_1fr] gap-2">
                 <div className="relative font-mono text-[10.5px] text-fg-muted" style={{ height: CHART_H }} aria-hidden>
                   {yTicks.map((v) => (
@@ -300,22 +305,28 @@ export default function DriftPage() {
         )}
 
         {flagged.length > 0 && (
-          <section aria-labelledby="flagged-h" className="flex flex-col gap-2.5">
-            <h2 id="flagged-h" className="m-0 text-[15px] font-semibold text-fg">
-              Flagged {many}, biggest change first
-            </h2>
-            {[...flagged]
-              .sort((a, b) => b.jsd - a.jsd)
-              .map((s) => (
-                <ChangeDetail
-                  key={s.index}
-                  title={label(s.window, data?.window_used)}
-                  point={detail.get(s.index)}
-                  jsd={s.jsd}
-                  window={s.window}
-                />
-              ))}
-          </section>
+          <details className="group flex flex-col rounded-xl border border-line bg-surface-2">
+            <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-xl px-5 py-3.5 hover:bg-surface-3 [&::-webkit-details-marker]:hidden">
+              <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-muted transition-transform group-open:rotate-90" />
+              <span className="text-[14px] font-semibold text-fg">
+                Flagged {many}, biggest change first
+              </span>
+              <span className="font-mono text-[12px] text-fg-muted">{fmtInt(flagged.length)}</span>
+            </summary>
+            <div className="flex flex-col gap-2.5 border-t border-line-divider p-3">
+              {[...flagged]
+                .sort((a, b) => b.jsd - a.jsd)
+                .map((s) => (
+                  <ChangeDetail
+                    key={s.index}
+                    title={label(s.window, data?.window_used)}
+                    point={detail.get(s.index)}
+                    jsd={s.jsd}
+                    window={s.window}
+                  />
+                ))}
+            </div>
+          </details>
         )}
         <p className="m-0 text-[12px] text-fg-muted">
           {fmtInt(windows.length)} {many}

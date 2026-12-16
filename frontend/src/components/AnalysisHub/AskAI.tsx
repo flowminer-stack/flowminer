@@ -4,6 +4,7 @@ import { Send, Sparkles, Zap, User as UserIcon, Bot } from 'lucide-react';
 import Markdown from '@/components/common/Markdown';
 import clsx from 'clsx';
 import { Button, SegmentedControl } from '@/components/ui';
+import { AnalysisHeaderActions } from './analysisHeader';
 import { ai as aiApi } from '@/api/client';
 import type { ChatToolStartEvent, ChatToolResultEvent } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
@@ -201,11 +202,7 @@ export default function AskAI({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="flex-[1_1_360px] text-[13px] leading-normal text-fg-secondary">
-          Ask a question in plain English. The model sees this log&apos;s summary, variants, bottlenecks and insights.
-          In agent mode it can also run analyses as tools.
-        </p>
+      <AnalysisHeaderActions>
         <SegmentedControl
           label="Mode"
           variant="muted"
@@ -216,7 +213,11 @@ export default function AskAI({ eventLogId }: Props) {
             { value: 'agent', label: <><Zap size={13} aria-hidden /> Agent</>, title: 'Agent mode, the model calls analysis tools as needed' },
           ]}
         />
-      </div>
+      </AnalysisHeaderActions>
+      <p className="text-[13px] leading-normal text-fg-secondary">
+        Ask a question in plain English. The model sees this log&apos;s summary, variants, bottlenecks and insights.
+        In agent mode it can also run analyses as tools.
+      </p>
 
       <section className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2">
         {messages.length === 0 ? (
