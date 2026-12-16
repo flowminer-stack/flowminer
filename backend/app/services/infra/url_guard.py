@@ -325,7 +325,8 @@ _DEFAULT_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20
 
 def _pool_kwargs(verify, limits: httpx.Limits, http1: bool, http2: bool, retries: int) -> dict:
     return {
-        "ssl_context": httpx.create_ssl_context(verify=verify, trust_env=False),
+        # trust_env keeps SSL_CERT_FILE / SSL_CERT_DIR working for private CAs.
+        "ssl_context": httpx.create_ssl_context(verify=verify, trust_env=True),
         "max_connections": limits.max_connections,
         "max_keepalive_connections": limits.max_keepalive_connections,
         "keepalive_expiry": limits.keepalive_expiry,
@@ -340,7 +341,8 @@ class PinnedHTTPTransport(httpx.HTTPTransport):
 
     Every new TCP connection resolves the host once, checks each address
     (``check_host`` with ``allow_networks``) and connects to an approved one.
-    Environment proxies are ignored: a proxy would resolve the name itself.
+    It never goes through a proxy; see ``pinning_enabled`` for installs that
+    need one.
     """
 
     def __init__(
@@ -382,6 +384,20 @@ class PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
         )
 
 
+def pinning_enabled() -> bool:
+    """False when the environment routes outbound HTTP through a proxy.
+
+    Behind an egress proxy (HTTP_PROXY, HTTPS_PROXY or ALL_PROXY) the proxy
+    resolves names and opens the connections, so FlowMiner can't pin the
+    address. Clients then keep using the proxy as before, the URL guard
+    still checks every request, and the proxy's own rules decide the rest.
+    """
+    import urllib.request
+
+    proxies = urllib.request.getproxies_environment()
+    return not any(proxies.get(k) for k in ("http", "https", "all"))
+
+
 def public_client(**kwargs: Any) -> httpx.Client:
     """A sync ``httpx.Client`` for user-supplied URLs (webhooks).
 
@@ -389,12 +405,20 @@ def public_client(**kwargs: Any) -> httpx.Client:
     off unless the caller turns them on.
     """
     kwargs.setdefault("follow_redirects", False)
-    kwargs["transport"] = PinnedHTTPTransport(verify=kwargs.pop("verify", True))
+    verify = kwargs.pop("verify", True)
+    if pinning_enabled():
+        kwargs["transport"] = PinnedHTTPTransport(verify=verify)
+    else:
+        kwargs["verify"] = verify
     return httpx.Client(**kwargs)
 
 
 def public_async_client(**kwargs: Any) -> httpx.AsyncClient:
     """``public_client`` for async code."""
     kwargs.setdefault("follow_redirects", False)
-    kwargs["transport"] = PinnedAsyncHTTPTransport(verify=kwargs.pop("verify", True))
+    verify = kwargs.pop("verify", True)
+    if pinning_enabled():
+        kwargs["transport"] = PinnedAsyncHTTPTransport(verify=verify)
+    else:
+        kwargs["verify"] = verify
     return httpx.AsyncClient(**kwargs)

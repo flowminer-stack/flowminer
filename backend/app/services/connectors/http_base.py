@@ -53,13 +53,14 @@ def guarded_client(**kwargs: Any) -> httpx.AsyncClient:
     connects to the address it approved (``PinnedAsyncHTTPTransport``), so a
     DNS answer that changes between the check and the connection can't move
     the request to a private address. Both checks use the connector network
-    policy, including ``FLOWMINER_CONNECTOR_ALLOWED_NETWORKS``.
+    policy, including ``FLOWMINER_CONNECTOR_ALLOWED_NETWORKS``. Behind an
+    egress proxy the proxy connects instead (``pinning_enabled``).
     """
     from app.services.connectors.net_policy import allowed_networks
-    from app.services.infra.url_guard import PinnedAsyncHTTPTransport
+    from app.services.infra.url_guard import PinnedAsyncHTTPTransport, pinning_enabled
 
     kwargs.setdefault("follow_redirects", False)
-    if "transport" not in kwargs:
+    if "transport" not in kwargs and pinning_enabled():
         kwargs["transport"] = PinnedAsyncHTTPTransport(
             allow_networks=allowed_networks, verify=kwargs.pop("verify", True)
         )

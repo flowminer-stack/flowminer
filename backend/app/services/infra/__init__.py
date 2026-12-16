@@ -26,6 +26,7 @@ __all__ = [
     "secret_box",
     "spreadsheet",
     "token_revocation",
+    "uploads",
     "url_guard",
     "usage",
 ]

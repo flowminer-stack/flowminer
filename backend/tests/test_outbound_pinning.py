@@ -18,6 +18,12 @@ import pytest
 from app.services.infra.url_guard import UnsafeUrlError
 
 
+@pytest.fixture(autouse=True)
+def _no_proxy_env(monkeypatch):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def local_server():
     hits: list[str] = []
@@ -103,3 +109,13 @@ def test_url_guard_refuses_cgnat_and_nat64_loopback():
         with pytest.raises(UnsafeUrlError):
             validate_public_url(url)
     assert validate_public_url("http://93.184.216.34/") == "http://93.184.216.34/"
+
+
+def test_egress_proxy_turns_pinning_off(monkeypatch):
+    """Behind a proxy the proxy resolves and connects, so clients keep using
+    it (as before) and only the URL guard's request check applies."""
+    from app.services.infra.url_guard import pinning_enabled
+
+    assert pinning_enabled()
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    assert not pinning_enabled()
