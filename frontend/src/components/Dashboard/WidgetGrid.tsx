@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { WidgetBoundary } from './WidgetStates';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import clsx from 'clsx';
 import { Copy, GripVertical, Settings, Trash2 } from 'lucide-react';
@@ -244,7 +245,9 @@ const WidgetFrame = memo(function WidgetFrame({
         )}
       </header>
       <div className="min-h-0 flex-1">
-        <WidgetBody widget={widget} />
+        <WidgetBoundary resetKey={JSON.stringify(widget)}>
+          <WidgetBody widget={widget} />
+        </WidgetBoundary>
       </div>
     </section>
   );

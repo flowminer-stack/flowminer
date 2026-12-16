@@ -14,6 +14,7 @@ import {
 import { useAuthStore, useUIStore } from '@/store';
 import { getEventLogName } from '@/store/analysisCache';
 import { PALETTE_SHORTCUT_LABEL } from './paletteShortcut';
+import { routeSegmentLabel } from '@/utils/routeLabels';
 
 interface BreadcrumbItem {
   label: string;
@@ -43,9 +44,7 @@ function useBreadcrumbs(): BreadcrumbItem[] {
       if (i === segments.length - 1) continue;
       crumbs.push({ label, path: currentPath });
     } else {
-      const label = segment
-        .replace(/-/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
+      const label = routeSegmentLabel(segment);
 
       if (i < segments.length - 1) {
         crumbs.push({ label, path: currentPath });

@@ -14,8 +14,7 @@ import {
   Cell,
 } from 'recharts';
 import PageHeader from '@/components/common/PageHeader';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import EmptyState from '@/components/common/EmptyState';
 import { competitive } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -86,6 +85,7 @@ export default function AutomationRoiPage() {
   const [data, setData] = useState<AutomationCandidatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   // Hourly cost and automatable share re-price client-side, no refetch.
   const [hourlyCost, setHourlyCost] = useState(50);
@@ -107,6 +107,7 @@ export default function AutomationRoiPage() {
     if (!eventLogId) return;
     let cancelled = false;
     setError(null);
+    setLoading(true);
     // Neutral price inputs: total_work_seconds doesn't depend on them.
     competitive
       .automationCandidates(eventLogId, 1, 1, minutesPerRun)
@@ -122,7 +123,7 @@ export default function AutomationRoiPage() {
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, minutesPerRun]);
+  }, [eventLogId, minutesPerRun, retryTick]);
 
   const rows: Row[] = useMemo(
     () =>
@@ -182,10 +183,10 @@ export default function AutomationRoiPage() {
   };
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Scoring automation candidates…" fullPage />;
+    return <PageLoading title="Automation ROI" icon={Bot} what="automation candidates" />;
   }
   if (error) {
-    return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+    return <PageError title="Automation ROI" icon={Bot} message={error} onRetry={() => setRetryTick((t) => t + 1)} />;
   }
 
   const span =

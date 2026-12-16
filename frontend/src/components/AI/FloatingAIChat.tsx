@@ -13,7 +13,8 @@ import {
   Check,
 } from 'lucide-react';
 import clsx from 'clsx';
-import { ai as aiApi } from '@/api/client';
+import { ai as aiApi, eventLogs as eventLogsApi } from '@/api/client';
+import { getEventLogName } from '@/store/analysisCache';
 import type {
   ChatToolStartEvent,
   ChatToolResultEvent,
@@ -93,6 +94,22 @@ export default function FloatingAIChat() {
   const setOpen = useUIStore((s) => s.setAiChatOpen);
   const prefill = useUIStore((s) => s.aiChatPrefill);
   const clearPrefill = useUIStore((s) => s.setAiChatPrefill);
+  // The log's name for the header chip. The cache has it on most pages; a page
+  // that never loaded the log makes one request (U-059).
+  const [fetchedName, setFetchedName] = useState<{ id: string; name: string } | null>(null);
+  const cachedName = eventLogId ? getEventLogName(eventLogId) : null;
+  useEffect(() => {
+    if (!open || !eventLogId || cachedName) return;
+    let ignore = false;
+    eventLogsApi
+      .get(eventLogId)
+      .then((l) => !ignore && setFetchedName({ id: eventLogId, name: l.name }))
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, [open, eventLogId, cachedName]);
+  const logName = cachedName ?? (fetchedName?.id === eventLogId ? fetchedName.name : null);
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
@@ -361,8 +378,8 @@ export default function FloatingAIChat() {
               <div className="flex items-center gap-2">
                 <Sparkles size={14} className="text-accent" />
                 <span className="text-[12px] font-semibold text-fg">Ask AI</span>
-                <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint">
-                  {eventLogId.slice(0, 8)}…
+                <span className="max-w-[14rem] truncate rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint" title={logName ?? undefined}>
+                  {logName ?? 'this log'}
                 </span>
               </div>
               <button

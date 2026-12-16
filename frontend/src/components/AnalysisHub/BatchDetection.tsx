@@ -2,6 +2,7 @@ import { mining as miningApi } from '@/api/client';
 import type { BatchResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Layers } from 'lucide-react';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -23,13 +24,13 @@ const batchTypeBadge: Record<string, string> = {
 };
 
 export default function BatchDetection({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<BatchResponse>(
+  const { data, loading, error, retry } = useAnalysisData<BatchResponse>(
     eventLogId, 'batches', miningApi.getBatches, 'Failed to load batch detection',
     { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return null;
 
   if (data.batches.length === 0) {

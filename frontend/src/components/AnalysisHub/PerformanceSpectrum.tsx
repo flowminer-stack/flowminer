@@ -1,6 +1,7 @@
 import { mining as miningApi } from '@/api/client';
 import type { PerformanceSpectrumResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -12,13 +13,13 @@ const PALETTE = [
 ];
 
 export default function PerformanceSpectrum({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<PerformanceSpectrumResponse>(
+  const { data, loading, error, retry } = useAnalysisData<PerformanceSpectrumResponse>(
     eventLogId, 'performance_spectrum', miningApi.getPerformanceSpectrum, 'Failed to load performance spectrum',
     { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data || data.cases.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No spectrum data available.</p>;
 
   // At most 50 rows, still spread over the whole period (the cases arrive in

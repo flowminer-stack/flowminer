@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Mail, Pause, Play, Trash2 } from 'lucide-react';
+import { CheckCircle2, Mail, MailWarning, Pause, Play, Trash2 } from 'lucide-react';
 import Modal from '@/components/common/Modal';
 import { scheduledReports } from '@/api/scheduledReports';
 import type { ReportFrequency, ScheduledReport } from '@/types/scheduledReport';
 import type { Dashboard } from '@/types';
 import { Field, Segmented } from './WidgetConfigFields';
 import { errorMessage } from './runtime';
+import EmailNotSetUpNotice from '@/components/common/EmailNotSetUpNotice';
+import { useEmailConfigured } from '@/hooks/useEmailConfigured';
 
 const FREQUENCIES: Array<{ value: ReportFrequency; label: string }> = [
   { value: 'daily', label: 'Daily' },
@@ -38,6 +40,7 @@ export default function ScheduleEmailDialog({
   isOpen: boolean;
   onClose: () => void;
 }) {
+  const emailConfigured = useEmailConfigured();
   const [name, setName] = useState('');
   const [frequency, setFrequency] = useState<ReportFrequency>('weekly');
   const [recipients, setRecipients] = useState('');
@@ -162,13 +165,20 @@ export default function ScheduleEmailDialog({
     >
       {created ? (
         <div className="flex gap-3">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+          {emailConfigured === false ? (
+            <MailWarning className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+          )}
           <div className="text-[13px] text-fg-secondary">
-            <p className="font-semibold text-fg">Report scheduled</p>
-            <p className="mt-1">
-              {created.name} goes out {created.frequency} to {created.email_recipients.join(', ')}. It lists each
-              KPI with its change against the previous period and the top rows of each table widget, with this
-              dashboard's filters applied.
+            <p className="font-semibold text-fg">
+              {emailConfigured === false ? 'Report saved, but email is not set up' : 'Report scheduled'}
+            </p>
+            {emailConfigured === false && <EmailNotSetUpNotice after className="mt-2" onNavigate={onClose} />}
+            <p className="mt-2">
+              {emailConfigured === false ? 'Once mail works, it' : 'It'} goes out {created.frequency} to{' '}
+              {created.email_recipients.join(', ')}. It lists each KPI with its change against the previous period
+              and the top rows of each table widget, with this dashboard's filters applied.
             </p>
             {manageLink ? (
               <Link to={manageLink} onClick={onClose} className="mt-2 inline-block font-medium text-accent hover:text-accent-hover">
@@ -183,6 +193,7 @@ export default function ScheduleEmailDialog({
         </div>
       ) : (
         <div className="space-y-4">
+          {emailConfigured === false && <EmailNotSetUpNotice />}
           <p className="text-[12px] text-fg-muted">
             The email lists each KPI with its change against the previous period and the top rows of the table
             widgets, using this dashboard's filters, plus a link back here.

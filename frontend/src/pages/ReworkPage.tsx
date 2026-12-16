@@ -17,8 +17,8 @@ import {
 import { type ColumnDef } from '@tanstack/react-table';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { mining } from '@/api/client';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
+import { PageLoading } from '@/components/common/PageStates';
 import DataTable from '@/components/common/DataTable';
 import type { ReworkResponse, ActivityRework } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
@@ -173,14 +173,14 @@ export default function ReworkPage() {
   }, [data]);
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Analyzing rework patterns..." fullPage />;
+    return <PageLoading title="Rework analysis" icon={Repeat} what="rework patterns" />;
   }
 
   return (
     <div>
       <PageHeader
         filterScope="applied"
-        title="Rework Analysis"
+        title="Rework analysis"
         icon={Repeat}
         backTo={-1}
         description="Activities repeated within the same case. Rework often indicates errors, rejections, or quality issues."
@@ -276,7 +276,7 @@ export default function ReworkPage() {
 
           {/* Activity rework table */}
           <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Activity Rework Details</h2>
+            <h2 className="mb-4 text-[14px] font-semibold text-fg">Activity rework details</h2>
             <DataTable
               data={tableData}
               columns={tableColumns}

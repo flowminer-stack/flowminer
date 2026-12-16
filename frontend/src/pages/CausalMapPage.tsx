@@ -6,8 +6,7 @@ import dagre from 'cytoscape-dagre';
 import { Workflow, Maximize2, Info } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
 import FeatureGuide from '@/components/common/FeatureGuide';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import EmptyState from '@/components/common/EmptyState';
 import { mining } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -116,16 +115,7 @@ export default function CausalMapPage() {
   const [error, setError] = useState<string | null>(null);
   const [topK, setTopK] = useState(20);
   const [threshold, setThreshold] = useState(0.1);
-  // Seconds since the current request started, so a long fit shows it is
-  // still working instead of a bare spinner (U-033).
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    if (!loading) return;
-    setElapsed(0);
-    const started = Date.now();
-    const id = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
-    return () => clearInterval(id);
-  }, [loading]);
+  const [retryTick, setRetryTick] = useState(0);
 
   // Debounced fetch — DirectLiNGAM is expensive; don't refire mid-drag.
   useEffect(() => {
@@ -150,7 +140,7 @@ export default function CausalMapPage() {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [eventLogId, topK, threshold]);
+  }, [eventLogId, topK, threshold, retryTick]);
 
   // Build / rebuild the cytoscape graph when data or theme changes.
   useEffect(() => {
@@ -243,15 +233,24 @@ export default function CausalMapPage() {
 
   if (loading && !data) {
     return (
-      <LoadingSpinner
-        size="lg"
-        text={`Fitting DirectLiNGAM on up to 5,000 cases… ${elapsed}s. This usually takes under a minute.`}
-        fullPage
+      <PageLoading
+        title="Causal influence map"
+        icon={Workflow}
+        backTo={eventLogId ? `/process/${eventLogId}` : -1}
+        what="causal links (fitting on up to 5,000 cases)"
       />
     );
   }
   if (error) {
-    return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+    return (
+      <PageError
+        title="Causal influence map"
+        icon={Workflow}
+        backTo={eventLogId ? `/process/${eventLogId}` : -1}
+        message={error}
+        onRetry={() => setRetryTick((t) => t + 1)}
+      />
+    );
   }
 
   const validEdgeCount = data
@@ -262,7 +261,7 @@ export default function CausalMapPage() {
   return (
     <div>
       <PageHeader
-        title="Causal Influence Map"
+        title="Causal influence map"
         icon={Workflow}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
         description="Which activities' time tends to drive the time of others, not just what follows what. A red arrow means more time at the source goes with more time at the target; a green ⊣ means less. Thicker = stronger. Click an activity to see what may be dragging it."

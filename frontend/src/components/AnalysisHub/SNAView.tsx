@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { describeApiError } from '@/utils/apiError';
+import ErrorState from '@/components/common/ErrorState';
 import { mining as miningApi } from '@/api/client';
 import type { SNAResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
@@ -54,7 +56,7 @@ export default function SNAView({ eventLogId }: Props) {
         setCached(eventLogId, key, d);
         setData(d);
       })
-      .catch(() => setError('Failed to load SNA data'))
+      .catch((e) => setError(describeApiError(e, 'Failed to load SNA data').message))
       .finally(() => setLoading(false));
     // fKey stands in for filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -86,7 +88,7 @@ export default function SNAView({ eventLogId }: Props) {
       {loading ? (
         <div className="flex items-center justify-center py-12"><LoadingSpinner size="md" /></div>
       ) : error ? (
-        <p className="py-8 text-center text-[12px] text-fg-muted">{error}</p>
+        <ErrorState compact message={error} />
       ) : !data || data.resources.length === 0 ? (
         <p className="py-8 text-center text-[12px] text-fg-muted">No SNA data available. Resource column required.</p>
       ) : (

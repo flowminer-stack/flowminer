@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { describeApiError } from '@/utils/apiError';
+import ErrorState from '@/components/common/ErrorState';
 import { mining as miningApi } from '@/api/client';
 import type { OrgRolesResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
@@ -36,7 +38,7 @@ export default function OrgRoles({ eventLogId }: Props) {
         if (typeof msg === 'string' && msg.toLowerCase().includes('resource')) {
           setError('resource');
         } else {
-          setError('Failed to load org roles');
+          setError(describeApiError(e, 'Failed to load org roles').message);
         }
       })
       .finally(() => setLoading(false));
@@ -56,7 +58,7 @@ export default function OrgRoles({ eventLogId }: Props) {
     );
   }
 
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} />;
   if (!data || data.roles.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-14 text-center">

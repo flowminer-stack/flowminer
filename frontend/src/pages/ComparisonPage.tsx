@@ -175,7 +175,7 @@ export default function ComparisonPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Process Comparison"
+        title="Process comparison"
         icon={GitCompare}
         backTo={-1}
         description="Split the event log by an attribute value and compare two process variants side by side. Highlights added, removed, and frequency-changed flows."
@@ -184,7 +184,7 @@ export default function ComparisonPage() {
 
       {/* Configuration panel */}
       <div className="card mt-5 p-5">
-        <h2 className="text-[13px] font-semibold text-fg mb-4">Comparison Configuration</h2>
+        <h2 className="text-[13px] font-semibold text-fg mb-4">Comparison configuration</h2>
         <div className="flex flex-wrap items-end gap-4">
           {/* Split by */}
           <div className="min-w-[160px]">
@@ -279,7 +279,7 @@ export default function ComparisonPage() {
         <>
           {/* Side-by-side stats */}
           <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Statistics Comparison</h2>
+            <h2 className="mb-4 text-[14px] font-semibold text-fg">Statistics comparison</h2>
             <div className="flex gap-4">
               <StatCard
                 title={`Group A: ${valueA}`}
@@ -317,7 +317,7 @@ export default function ComparisonPage() {
 
           {/* Edge diff table */}
           <div className="mt-6">
-            <h2 className="mb-4 text-[14px] font-semibold text-fg">Edge Differences</h2>
+            <h2 className="mb-4 text-[14px] font-semibold text-fg">Edge differences</h2>
             <DataTable
               data={result.edges}
               columns={edgeColumns}

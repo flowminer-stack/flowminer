@@ -1,6 +1,7 @@
 import { mining as miningApi } from '@/api/client';
 import type { PerformanceDFGResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -22,13 +23,13 @@ function heatColor(val: number, min: number, max: number): string {
 }
 
 export default function PerformanceDFG({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<PerformanceDFGResponse>(
+  const { data, loading, error, retry } = useAnalysisData<PerformanceDFGResponse>(
     eventLogId, 'performance_dfg', miningApi.getPerformanceDFG, 'Failed to load performance DFG',
     { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data || data.activities.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No performance data available.</p>;
 
   const { activities, edges } = data;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { DeclareResponse, DeclareRule } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
@@ -47,14 +48,14 @@ function supportColor(support: number): string {
 }
 
 export default function DeclareRules({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<DeclareResponse>(
+  const { data, loading, error, retry } = useAnalysisData<DeclareResponse>(
     eventLogId, 'declare', miningApi.getDeclare, 'Failed to load DECLARE rules',
     { applyFilters: true },
   );
   const [search, setSearch] = useState('');
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return null;
 
   const sorted = [...data.rules].sort((a: DeclareRule, b: DeclareRule) => b.support - a.support);

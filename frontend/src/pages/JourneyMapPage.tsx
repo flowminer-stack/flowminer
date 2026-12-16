@@ -566,7 +566,7 @@ export default function JourneyMapPage() {
   if (error) {
     return (
       <div>
-        <PageHeader title="Journey Maps" icon={Map} description="Customer and employee journey stage maps" />
+        <PageHeader title="Journey maps" icon={Map} description="Customer and employee journey stage maps" />
         <div className="mt-8 rounded-xl border border-line bg-surface-1 py-14 text-center">
           <p className="text-[13px] text-danger">{error}</p>
           <button onClick={load} className="btn-secondary mt-3 text-[11px]">
@@ -580,7 +580,7 @@ export default function JourneyMapPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
-        title="Journey Maps"
+        title="Journey maps"
         icon={Map}
         description="Design customer and employee journeys — map stages, touchpoints, and sentiment scores in one visual canvas."
         actions={

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AlertOctagon, AlertTriangle, Info, Lightbulb } from 'lucide-react';
 import { ocel } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
@@ -26,7 +27,14 @@ export default function OCELInsightsPanel({ ocelId }: { ocelId: string }) {
   if (loading) return <div className="flex items-center gap-2 text-[11px] text-fg-muted py-2"><LoadingSpinner size="sm" /> Generating insights...</div>;
   if (!data || data.insights.length === 0) return null;
 
-  const sevIcon = (s: string) => s === 'critical' ? '🔴' : s === 'warning' ? '🟡' : '🔵';
+  const sevIcon = (s: string) =>
+    s === 'critical' ? (
+      <AlertOctagon size={14} className="text-danger" aria-label="Critical" />
+    ) : s === 'warning' ? (
+      <AlertTriangle size={14} className="text-warning" aria-label="Warning" />
+    ) : (
+      <Info size={14} className="text-accent" aria-label="Info" />
+    );
   const shown = expanded ? data.insights : data.insights.slice(0, 3);
 
   return (
@@ -47,8 +55,9 @@ export default function OCELInsightsPanel({ ocelId }: { ocelId: string }) {
               <p className="text-[12px] font-semibold text-fg">{insight.title}</p>
               <p className="text-[11px] text-fg-muted mt-0.5">{insight.description}</p>
               {insight.recommendation && (
-                <p className="mt-1 rounded bg-tint/60 px-2 py-1 text-[10px] text-fg-secondary">
-                  💡 {insight.recommendation}
+                <p className="mt-1 flex items-start gap-1.5 rounded bg-tint/60 px-2 py-1 text-[10px] text-fg-secondary">
+                  <Lightbulb size={11} className="mt-px shrink-0 text-fg-faint" aria-hidden="true" />
+                  {insight.recommendation}
                 </p>
               )}
             </div>

@@ -17,8 +17,7 @@ import {
 } from 'recharts';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { mining } from '@/api/client';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import type { DottedChartResponse, DottedChartEvent } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
 
@@ -186,11 +185,11 @@ export default function DottedChartPage() {
   }, [data, yMode]);
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Building dotted chart..." fullPage />;
+    return <PageLoading title="Dotted chart" icon={ScatterIcon} what="the dotted chart" />;
   }
 
   if (error) {
-    return <ErrorState message={error} onRetry={retry} />;
+    return <PageError title="Dotted chart" icon={ScatterIcon} message={error} onRetry={retry} />;
   }
 
   const timeRange = data?.time_range;
@@ -199,7 +198,7 @@ export default function DottedChartPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Dotted Chart"
+        title="Dotted chart"
         icon={ScatterIcon}
         backTo={-1}
         description="Each dot represents one event. Columns are time; rows are cases, resources, or activities depending on the selected Y-axis mode."

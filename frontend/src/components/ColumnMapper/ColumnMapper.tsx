@@ -426,7 +426,7 @@ const ColumnMapper: React.FC<ColumnMapperProps> = ({
           </div>
           <div>
             <h2 className="text-xl font-bold text-fg">
-              Map Your Event Log Columns
+              Map your event log columns
             </h2>
             <p className="text-[12px] text-fg-muted">
               Select which columns represent the case ID, activity, and

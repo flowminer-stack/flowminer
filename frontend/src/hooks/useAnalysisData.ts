@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getCached, setCached } from '@/store/analysisCache';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
+import { describeApiError } from '@/utils/apiError';
 import type { ProcessFilter } from '@/types';
 
 interface AnalysisDataResult<T> {
@@ -84,12 +85,9 @@ export function useAnalysisData<T>(
       })
       .catch((err) => {
         if (ignore) return;
-        // Prefer the backend's detail message (e.g. timeout diagnostics)
-        // over the generic fallback so users see *why* an analysis failed.
-        const detail =
-          err?.response?.data?.detail ||
-          (err instanceof Error ? err.message : null);
-        setError(detail || errorMessage);
+        // A plain sentence, using the backend's own explanation when it gave
+        // one (e.g. timeout diagnostics), so users see why an analysis failed.
+        setError(describeApiError(err, errorMessage).message || errorMessage);
       })
       .finally(() => {
         if (!ignore) setLoading(false);

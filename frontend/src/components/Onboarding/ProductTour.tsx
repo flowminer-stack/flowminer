@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { userScopedKey } from '@/utils/onboarding';
 import { useLocation } from 'react-router-dom';
 import { X, ChevronRight, Sparkles } from 'lucide-react';
 import { TOURS, type TourStep } from './tours.config';
@@ -47,7 +48,7 @@ export function ProductTour() {
     ).sort((a, b) => b.routePrefix.length - a.routePrefix.length);
     const tour = candidates[0];
     if (!tour) return;
-    const key = `flowminer-tour-done::${tour.id}`;
+    const key = userScopedKey(`flowminer-tour-done::${tour.id}`);
     if (localStorage.getItem(key) === '1') return;
     // Delay so the page has a chance to mount its target elements.
     const t = setTimeout(() => {
@@ -89,7 +90,7 @@ export function ProductTour() {
 
   const skip = () => {
     if (tourId) {
-      localStorage.setItem(`flowminer-tour-done::${tourId}`, '1');
+      localStorage.setItem(userScopedKey(`flowminer-tour-done::${tourId}`), '1');
     }
     setTourId(null);
     setSteps([]);
