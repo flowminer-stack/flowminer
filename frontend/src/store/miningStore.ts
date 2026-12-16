@@ -7,13 +7,27 @@ import type {
   RootCauseResponse,
   ProcessStatistics,
   ProcessSummary,
+  ProcessFilter,
 } from '@/types';
 import { mining as miningApi } from '@/api/client';
+
+type FilteredSlice = 'variants' | 'bottlenecks' | 'rootCause' | 'statistics' | 'summary';
+
+function detailOf(error: unknown): string | null {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  return typeof detail === 'string' ? detail : null;
+}
+
+function keyOf(filters?: ProcessFilter): string {
+  return filters && Object.keys(filters).length ? JSON.stringify(filters) : '';
+}
 
 // ─── Mining Slice ────────────────────────────────────────────────────────────
 
 interface MiningSlice {
   _cachedEventLogId: string | null;
+  // The filter each slice was fetched with, so a chip change refetches it.
+  _filterKeys: Partial<Record<FilteredSlice, string>>;
   discoveryResult: DiscoveryResponse | null;
   variants: VariantResponse | null;
   bottlenecks: BottleneckResponse | null;
@@ -33,19 +47,20 @@ interface MiningSlice {
     eventLogId: string,
     algorithm?: 'dfg' | 'alpha' | 'heuristic' | 'inductive' | 'split_miner',
   ) => Promise<void>;
-  fetchVariants: (eventLogId: string) => Promise<void>;
-  fetchBottlenecks: (eventLogId: string) => Promise<void>;
+  fetchVariants: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
+  fetchBottlenecks: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
   fetchConformance: (
     eventLogId: string,
     templateId?: string,
   ) => Promise<void>;
-  fetchRootCause: (eventLogId: string) => Promise<void>;
-  fetchStatistics: (eventLogId: string) => Promise<void>;
-  fetchSummary: (eventLogId: string) => Promise<void>;
+  fetchRootCause: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
+  fetchStatistics: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
+  fetchSummary: (eventLogId: string, filters?: ProcessFilter) => Promise<void>;
   clearMining: () => void;
 }
 
 const _miningDefaults = {
+  _filterKeys: {} as Partial<Record<FilteredSlice, string>>,
   discoveryResult: null as DiscoveryResponse | null,
   variants: null as VariantResponse | null,
   bottlenecks: null as BottleneckResponse | null,
@@ -83,45 +98,56 @@ export const useMiningStore = create<MiningSlice>()((set, get) => ({
       set({ discoveryResult: result, discoveryLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to discover process';
+        detailOf(error) ??
+        (error instanceof Error ? error.message : 'Failed to discover process');
       set({ discoveryLoading: false, error: message });
     }
   },
 
-  fetchVariants: async (eventLogId) => {
+  fetchVariants: async (eventLogId, filters) => {
     const s = get();
+    const key = keyOf(filters);
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.variants !== null) {
+    } else if (s.variants !== null && (s._filterKeys.variants ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, variants: key } }));
     set({ variantsLoading: true, error: null });
     try {
-      const variants = await miningApi.getVariants(eventLogId);
+      const variants = await miningApi.getVariants(eventLogId, filters);
+      // A newer request (another filter) owns the slice now.
+      if ((get()._filterKeys.variants ?? '') !== key) return;
       set({ variants, variantsLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to fetch variants';
+        detailOf(error) ??
+        (error instanceof Error ? error.message : 'Failed to fetch variants');
       set({ variantsLoading: false, error: message });
     }
   },
 
-  fetchBottlenecks: async (eventLogId) => {
+  fetchBottlenecks: async (eventLogId, filters) => {
     const s = get();
+    const key = keyOf(filters);
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.bottlenecks !== null) {
+    } else if (s.bottlenecks !== null && (s._filterKeys.bottlenecks ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, bottlenecks: key } }));
     set({ bottlenecksLoading: true, error: null });
     try {
-      const bottlenecks = await miningApi.getBottlenecks(eventLogId);
+      const bottlenecks = await miningApi.getBottlenecks(eventLogId, filters);
+      // A newer request (another filter) owns the slice now.
+      if ((get()._filterKeys.bottlenecks ?? '') !== key) return;
       set({ bottlenecks, bottlenecksLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error
+        detailOf(error) ??
+        (error instanceof Error
           ? error.message
-          : 'Failed to fetch bottlenecks';
+          : 'Failed to fetch bottlenecks');
       set({ bottlenecksLoading: false, error: message });
     }
   },
@@ -142,67 +168,83 @@ export const useMiningStore = create<MiningSlice>()((set, get) => ({
       set({ conformance, conformanceLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error
+        detailOf(error) ??
+        (error instanceof Error
           ? error.message
-          : 'Failed to fetch conformance';
+          : 'Failed to fetch conformance');
       set({ conformanceLoading: false, error: message });
     }
   },
 
-  fetchRootCause: async (eventLogId) => {
+  fetchRootCause: async (eventLogId, filters) => {
     const s = get();
+    const key = keyOf(filters);
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.rootCause !== null) {
+    } else if (s.rootCause !== null && (s._filterKeys.rootCause ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, rootCause: key } }));
     set({ rootCauseLoading: true, error: null });
     try {
-      const rootCause = await miningApi.getRootCause(eventLogId);
+      const rootCause = await miningApi.getRootCause(eventLogId, filters);
+      // A newer request (another filter) owns the slice now.
+      if ((get()._filterKeys.rootCause ?? '') !== key) return;
       set({ rootCause, rootCauseLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error
+        detailOf(error) ??
+        (error instanceof Error
           ? error.message
-          : 'Failed to fetch root cause analysis';
+          : 'Failed to fetch root cause analysis');
       set({ rootCauseLoading: false, error: message });
     }
   },
 
-  fetchStatistics: async (eventLogId) => {
+  fetchStatistics: async (eventLogId, filters) => {
     const s = get();
+    const key = keyOf(filters);
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.statistics !== null) {
+    } else if (s.statistics !== null && (s._filterKeys.statistics ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, statistics: key } }));
     set({ statisticsLoading: true, error: null });
     try {
-      const statistics = await miningApi.getStatistics(eventLogId);
+      const statistics = await miningApi.getStatistics(eventLogId, filters);
+      // A newer request (another filter) owns the slice now.
+      if ((get()._filterKeys.statistics ?? '') !== key) return;
       set({ statistics, statisticsLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error
+        detailOf(error) ??
+        (error instanceof Error
           ? error.message
-          : 'Failed to fetch statistics';
+          : 'Failed to fetch statistics');
       set({ statisticsLoading: false, error: message });
     }
   },
 
-  fetchSummary: async (eventLogId) => {
+  fetchSummary: async (eventLogId, filters) => {
     const s = get();
+    const key = keyOf(filters);
     if (s._cachedEventLogId !== eventLogId) {
       set({ _cachedEventLogId: eventLogId, ..._miningDefaults });
-    } else if (s.summary !== null) {
+    } else if (s.summary !== null && (s._filterKeys.summary ?? '') === key) {
       return;
     }
+    set((st) => ({ _filterKeys: { ...st._filterKeys, summary: key } }));
     set({ summaryLoading: true, error: null });
     try {
-      const summary = await miningApi.getSummary(eventLogId);
+      const summary = await miningApi.getSummary(eventLogId, filters);
+      // A newer request (another filter) owns the slice now.
+      if ((get()._filterKeys.summary ?? '') !== key) return;
       set({ summary, summaryLoading: false });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to fetch summary';
+        detailOf(error) ??
+        (error instanceof Error ? error.message : 'Failed to fetch summary');
       set({ summaryLoading: false, error: message });
     }
   },

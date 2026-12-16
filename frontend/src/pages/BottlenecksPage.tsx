@@ -7,7 +7,7 @@ import HintTooltip from '@/components/common/Tooltip';
 import clsx from 'clsx';
 import ExportButtons from '@/components/common/ExportButtons';
 import PageHeader from '@/components/common/PageHeader';
-import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import EmptyState from '@/components/common/EmptyState';
 import RelatedAnalyses from '@/components/common/RelatedAnalyses';
 import {
@@ -58,7 +58,9 @@ export default function BottlenecksPage() {
     });
   };
   const { bottlenecks, bottlenecksLoading, error, fetchBottlenecks } = useMiningStore();
-  const { data: queueData, loading: queueLoading } = useQueueAnalysis(eventLogId);
+  // The filter chips scope this page (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+  const { data: queueData, loading: queueLoading } = useQueueAnalysis(eventLogId, filters);
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [dbsmSort, setDbsmSort] = useState<'desc' | 'asc' | null>(null);
@@ -66,9 +68,9 @@ export default function BottlenecksPage() {
 
   useEffect(() => {
     if (eventLogId) {
-      fetchBottlenecks(eventLogId);
+      fetchBottlenecks(eventLogId, filters);
     }
-  }, [eventLogId, fetchBottlenecks]);
+  }, [eventLogId, fetchBottlenecks, filters]);
 
   // Deep-link focus: ?activity=<name> (e.g. from a process-map node's "Explain"
   // chip) pre-filters the list to that activity.
@@ -125,7 +127,7 @@ export default function BottlenecksPage() {
     return (
       <ErrorState
         message={error}
-        onRetry={() => eventLogId && fetchBottlenecks(eventLogId)}
+        onRetry={() => eventLogId && fetchBottlenecks(eventLogId, filters)}
       />
     );
   }
@@ -143,6 +145,7 @@ export default function BottlenecksPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Bottleneck Analysis"
         icon={Activity}
         backTo={-1}
@@ -153,10 +156,8 @@ export default function BottlenecksPage() {
             bottleneck{criticalBottlenecks.length !== 1 ? 's' : ''} detected
           </>
         }
-        actions={eventLogId && <ExportButtons eventLogId={eventLogId} analysis="bottlenecks" />}
+        actions={eventLogId && <ExportButtons eventLogId={eventLogId} analysis="bottlenecks" filters={filters} />}
       />
-
-      <FilterScopeNotice eventLogId={eventLogId} />
 
       {/* Summary cards */}
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">

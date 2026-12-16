@@ -2,7 +2,21 @@ import { useEffect, useState } from 'react';
 import { Filter, ChevronDown, Clock, Activity, Users, BarChart3, ArrowRight, X, Ban } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
-import type { ProcessFilter, FilterOptions } from '@/types';
+import type { ProcessFilter, FilterOptions, TimeMode } from '@/types';
+
+const DEFAULT_TIME_MODE: TimeMode = 'intersecting';
+
+const TIME_MODES: { value: TimeMode; label: string; help: string }[] = [
+  { value: 'intersecting', label: 'Cases active in the range', help: 'Whole cases with any event in the range.' },
+  { value: 'started', label: 'Cases that started in it', help: 'Whole cases whose first event is in the range.' },
+  { value: 'completed', label: 'Cases that ended in it', help: 'Whole cases whose last event is in the range.' },
+  { value: 'contained', label: 'Cases fully inside it', help: 'Whole cases that start and end in the range.' },
+  {
+    value: 'trim',
+    label: 'Only events in the range',
+    help: 'Drops events outside the range, so cases that cross a bound are cut short and their durations shrink.',
+  },
+];
 import { getCached, setCached } from '@/store/analysisCache';
 
 interface FilterPanelProps {
@@ -82,6 +96,11 @@ function MultiSelect({ options, selected, onChange, placeholder }: {
 
 export default function FilterPanel({ eventLogId, filters, onChange }: FilterPanelProps) {
   const [options, setOptions] = useState<FilterOptions | null>(null);
+  // The mode to use once a time is picked; a range already set keeps its own
+  // (a range without one, e.g. from an older link, is the API default: trim).
+  const [pendingMode, setPendingMode] = useState<TimeMode>(DEFAULT_TIME_MODE);
+  const timeMode: TimeMode =
+    filters.time_mode ?? (filters.time_start || filters.time_end ? 'trim' : pendingMode);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -147,23 +166,57 @@ export default function FilterPanel({ eventLogId, filters, onChange }: FilterPan
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {/* Timeframe */}
+        {/* Timeframe. The mode says what the range keeps (A-008); new ranges
+            keep whole cases that were active in it. */}
         <Section label="Timeframe" icon={Clock}>
           <div className="space-y-1.5">
-            <label className="block text-[9px] uppercase tracking-wider text-fg-faint">From</label>
+            <label className="block text-[9px] uppercase tracking-wider text-fg-faint">From (UTC)</label>
             <input
               type="datetime-local"
               value={filters.time_start ?? ''}
-              onChange={(e) => onChange({ ...filters, time_start: e.target.value || undefined })}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  time_start: e.target.value || undefined,
+                  time_mode: filters.time_mode ?? pendingMode,
+                })
+              }
               className="w-full rounded border border-line bg-surface-1 px-2 py-1 text-[10px] text-fg outline-none focus:border-accent"
             />
-            <label className="block text-[9px] uppercase tracking-wider text-fg-faint">To</label>
+            <label className="block text-[9px] uppercase tracking-wider text-fg-faint">To (UTC)</label>
             <input
               type="datetime-local"
               value={filters.time_end ?? ''}
-              onChange={(e) => onChange({ ...filters, time_end: e.target.value || undefined })}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  time_end: e.target.value || undefined,
+                  time_mode: filters.time_mode ?? pendingMode,
+                })
+              }
               className="w-full rounded border border-line bg-surface-1 px-2 py-1 text-[10px] text-fg outline-none focus:border-accent"
             />
+            <label className="block text-[9px] uppercase tracking-wider text-fg-faint">Keep</label>
+            <select
+              value={timeMode}
+              onChange={(e) => {
+                const mode = e.target.value as TimeMode;
+                setPendingMode(mode);
+                if (filters.time_start || filters.time_end) onChange({ ...filters, time_mode: mode });
+              }}
+              className="w-full rounded border border-line bg-surface-1 px-2 py-1 text-[10px] text-fg outline-none focus:border-accent"
+            >
+              {TIME_MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[9px] text-fg-ghost">
+              {TIME_MODES.find(
+                (m) => m.value === timeMode,
+              )?.help}
+            </p>
           </div>
         </Section>
 

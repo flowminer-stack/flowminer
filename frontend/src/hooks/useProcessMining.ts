@@ -307,7 +307,9 @@ export function useDrift(
   eventLogId: string | undefined,
   window: string = 'auto',
   sensitivity: number = 0.15,
+  filters?: ProcessFilter,
 ): DriftState {
+  const fKey = filters && Object.keys(filters).length ? JSON.stringify(filters) : '';
   const [data, setData] = useState<DriftResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -323,7 +325,7 @@ export function useDrift(
     setError(null);
 
     mining
-      .getDrift(eventLogId, { window, sensitivity })
+      .getDrift(eventLogId, { window, sensitivity }, filters)
       .then((result) => {
         if (!cancelled) {
           setData(result);
@@ -342,7 +344,9 @@ export function useDrift(
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, window, sensitivity, tick]);
+    // fKey stands in for filters (a new object per render).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, window, sensitivity, tick, fKey]);
 
   return { data, loading, error, refetch };
 }
@@ -358,7 +362,9 @@ interface QueueAnalysisState {
 
 export function useQueueAnalysis(
   eventLogId: string | undefined,
+  filters?: ProcessFilter,
 ): QueueAnalysisState {
+  const fKey = filters && Object.keys(filters).length ? JSON.stringify(filters) : '';
   const [data, setData] = useState<QueueMiningResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -368,7 +374,7 @@ export function useQueueAnalysis(
     setLoading(true);
     setError(null);
     try {
-      const result = await mining.getQueueAnalysis(eventLogId);
+      const result = await mining.getQueueAnalysis(eventLogId, fKey ? (JSON.parse(fKey) as ProcessFilter) : undefined);
       setData(result);
     } catch (err) {
       const message =
@@ -377,7 +383,7 @@ export function useQueueAnalysis(
     } finally {
       setLoading(false);
     }
-  }, [eventLogId]);
+  }, [eventLogId, fKey]);
 
   useEffect(() => {
     fetch();

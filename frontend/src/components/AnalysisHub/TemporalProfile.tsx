@@ -18,6 +18,7 @@ function fmtDuration(s: number): string {
 export default function TemporalProfile({ eventLogId }: Props) {
   const { data, loading, error, retry, elapsedSec } = useAnalysisData<TemporalProfileResponse>(
     eventLogId, 'temporal_profile', miningApi.getTemporalProfile, 'Failed to load temporal profile',
+    { applyFilters: true },
   );
   const [profileSearch, setProfileSearch] = useState('');
   const [devSearch, setDevSearch] = useState('');

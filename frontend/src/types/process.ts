@@ -85,6 +85,8 @@ export interface TimelineResponse {
   start_time: string;
   end_time: string;
   total_events: number;
+  /** True when events holds only the first part of the log (A-209). */
+  truncated?: boolean;
 }
 
 // ─── Dotted Chart ────────────────────────────────────────────────────────────
@@ -103,6 +105,10 @@ export interface DottedChartResponse {
   resources: string[];
   case_count: number;
   time_range: { start: string; end: string };
+  /** Events in the (filtered) log. events may be a sample of whole cases (A-209). */
+  total_events?: number;
+  shown_cases?: number;
+  truncated?: boolean;
 }
 
 // ─── Social Network ──────────────────────────────────────────────────────────

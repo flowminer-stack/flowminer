@@ -9,6 +9,7 @@ interface Props { eventLogId: string; }
 export default function EventuallyFollowsGraph({ eventLogId }: Props) {
   const { data, loading, error, retry, elapsedSec } = useAnalysisData<EFGResponse>(
     eventLogId, 'efg', miningApi.getEFG, 'Failed to load eventually-follows graph',
+    { applyFilters: true },
   );
 
   if (loading) return <AnalysisLoading elapsedSec={elapsedSec} label="Computing eventually-follows matrix…" />;

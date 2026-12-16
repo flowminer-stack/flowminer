@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
-import type { EdgeStatsResponse } from '@/types';
+import type { EdgeStatsResponse, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 
@@ -19,6 +19,8 @@ interface EdgeDetailModalProps {
   eventLogId: string;
   source: string;
   target: string;
+  /** The active chips: the numbers cover the matching cases. */
+  filters?: ProcessFilter;
   open: boolean;
   onClose: () => void;
   onFilterWith: () => void;
@@ -29,11 +31,13 @@ export default function EdgeDetailModal({
   eventLogId,
   source,
   target,
+  filters,
   open,
   onClose,
   onFilterWith,
   onFilterWithout,
 }: EdgeDetailModalProps) {
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [data, setData] = useState<EdgeStatsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +48,7 @@ export default function EdgeDetailModal({
     setLoading(true);
     setError(null);
     mining
-      .getEdgeStats(eventLogId, source, target)
+      .getEdgeStats(eventLogId, source, target, filters)
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -60,7 +64,9 @@ export default function EdgeDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [open, eventLogId, source, target]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, eventLogId, source, target, fKey]);
 
   if (!open) return null;
 

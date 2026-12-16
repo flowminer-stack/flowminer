@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { GitCompare, AlertCircle, ChevronDown } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import EmptyState from '@/components/common/EmptyState';
 import clsx from 'clsx';
 import { type ColumnDef } from '@tanstack/react-table';
@@ -133,6 +134,9 @@ export default function ComparisonPage() {
     }
   }, [availableColumns, splitAttribute]);
 
+  // The filter chips scope both groups (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+
   const handleCompare = async () => {
     if (!eventLogId || !splitAttribute || !valueA || !valueB) return;
     setLoading(true);
@@ -144,10 +148,11 @@ export default function ComparisonPage() {
         split_attribute: splitAttribute,
         split_value_a: valueA,
         split_value_b: valueB,
-      });
+      }, filters);
       setResult(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Comparison failed');
+      const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setError(typeof detail === 'string' ? detail : e instanceof Error ? e.message : 'Comparison failed');
     } finally {
       setLoading(false);
     }
@@ -169,6 +174,7 @@ export default function ComparisonPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Process Comparison"
         icon={GitCompare}
         backTo={-1}

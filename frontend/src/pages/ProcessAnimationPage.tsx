@@ -4,6 +4,8 @@ import cytoscape, { Core } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { Play, Pause, RotateCcw, Rewind, FastForward } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
+import { toNodeId } from '@/utils/nodeId';
 import { format } from 'date-fns';
 import { mining as miningApi } from '@/api/client';
 import type { DiscoveryResponse, TimelineResponse } from '@/types';
@@ -37,6 +39,10 @@ export default function ProcessAnimationPage() {
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(0);
 
+  // The filter chips scope the replay (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+
   // ── Load both discovery and timeline ───────────────────────────────────
   useEffect(() => {
     if (!eventLogId) return;
@@ -50,8 +56,9 @@ export default function ProcessAnimationPage() {
             event_log_id: eventLogId,
             algorithm: 'dfg',
             parameters: {},
+            ...(filters ? { filters } : {}),
           }),
-          miningApi.getTimeline(eventLogId),
+          miningApi.getTimeline(eventLogId, filters),
         ]);
         if (!cancelled) {
           setDiscovery(d);
@@ -68,7 +75,9 @@ export default function ProcessAnimationPage() {
     return () => {
       cancelled = true;
     };
-  }, [eventLogId]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, fKey]);
 
   // ── Initialize cytoscape once discovery data is loaded ─────────────────
   useEffect(() => {
@@ -140,9 +149,11 @@ export default function ProcessAnimationPage() {
     const edgeCounts = new Map<string, number>();
     const nodeCounts = new Map<string, number>();
     slice.forEach((ev) => {
-      nodeCounts.set(ev.activity, (nodeCounts.get(ev.activity) || 0) + 1);
+      // Map node ids are derived from names (utils/nodeId), not the names.
+      const nodeId = toNodeId(ev.activity);
+      nodeCounts.set(nodeId, (nodeCounts.get(nodeId) || 0) + 1);
       if (ev.source) {
-        const edgeId = `${ev.source}__${ev.activity}`;
+        const edgeId = `${toNodeId(ev.source)}__${nodeId}`;
         edgeCounts.set(edgeId, (edgeCounts.get(edgeId) || 0) + 1);
       }
     });
@@ -227,6 +238,7 @@ export default function ProcessAnimationPage() {
   return (
     <div className="flex h-[calc(100vh-120px)] flex-col gap-3">
       <PageHeader
+        filterScope="applied"
         title="Animation Theater"
         icon={Play}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}

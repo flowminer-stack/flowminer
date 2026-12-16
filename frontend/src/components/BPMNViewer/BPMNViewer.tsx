@@ -46,12 +46,17 @@ function toHorizontal(xml: string): string {
 import 'bpmn-js/dist/assets/diagram-js.css';
 import 'bpmn-js/dist/assets/bpmn-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css';
+import type { ProcessFilter } from '@/types';
 
 interface BPMNViewerProps {
   eventLogId: string;
+  /** The active chips: the model is mined from the matching cases. */
+  filters?: ProcessFilter;
 }
 
-const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId }) => {
+const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters }) => {
+  const fKey = filters ? JSON.stringify(filters) : '';
+  const cacheKey = fKey ? `bpmn_export::${fKey}` : 'bpmn_export';
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<any>(null);
   const xmlRef = useRef<string | null>(null);
@@ -72,10 +77,10 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId }) => {
         // Dynamic import to avoid SSR issues and reduce initial bundle
         const BpmnJS = (await import('bpmn-js/lib/NavigatedViewer')).default;
 
-        let data = getCached<{ bpmn_xml: string }>(eventLogId, 'bpmn_export');
+        let data = getCached<{ bpmn_xml: string }>(eventLogId, cacheKey);
         if (!data) {
-          data = await mining.exportBpmn(eventLogId);
-          setCached(eventLogId, 'bpmn_export', data);
+          data = await mining.exportBpmn(eventLogId, filters);
+          setCached(eventLogId, cacheKey, data);
         }
 
         if (cancelled) return;
@@ -129,7 +134,9 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId }) => {
         viewerRef.current = null;
       }
     };
-  }, [eventLogId, horizontal]);
+    // cacheKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, horizontal, cacheKey]);
 
   const handleZoomIn = () => {
     try {

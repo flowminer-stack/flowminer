@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { mining as miningApi } from '@/api/client';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import type { ClusterResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PieChart } from 'lucide-react';
@@ -29,6 +30,8 @@ export default function CaseClustering({ eventLogId }: Props) {
   const [data, setData] = useState<ClusterResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The filter chips scope the cases being clustered (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
 
   const run = () => {
     const n = parseInt(inputVal, 10);
@@ -36,7 +39,7 @@ export default function CaseClustering({ eventLogId }: Props) {
     setNClusters(n);
     setLoading(true);
     setError(null);
-    miningApi.clusterCases(eventLogId, n)
+    miningApi.clusterCases(eventLogId, n, filters)
       .then(setData)
       .catch(() => setError('Failed to cluster cases'))
       .finally(() => setLoading(false));

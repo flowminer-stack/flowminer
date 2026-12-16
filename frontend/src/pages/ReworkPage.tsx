@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Repeat, RefreshCw, IterationCw, Target } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
-import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import HintTooltip from '@/components/common/Tooltip';
 import {
   BarChart,
@@ -123,7 +123,12 @@ export default function ReworkPage() {
 
   const tableColumns = useMemo(() => buildTableColumns(trackAsInitiative), [trackAsInitiative]);
 
-  const cached = eventLogId ? getCached<ReworkResponse>(eventLogId, 'rework') : null;
+  // The filter chips scope this page (A-007); the cache key includes them.
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+  const cacheKey = fKey ? `rework::${fKey}` : 'rework';
+
+  const cached = eventLogId ? getCached<ReworkResponse>(eventLogId, cacheKey) : null;
   const [data, setData] = useState<ReworkResponse | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
@@ -138,17 +143,17 @@ export default function ReworkPage() {
   useEffect(() => {
     if (!eventLogId) return;
     if (retryCount === 0) {
-      const existing = getCached<ReworkResponse>(eventLogId, 'rework');
+      const existing = getCached<ReworkResponse>(eventLogId, cacheKey);
       if (existing) { setData(existing); setLoading(false); return; }
     }
     setLoading(true);
     setError(null);
     mining
-      .getRework(eventLogId)
-      .then((d) => { setCached(eventLogId, 'rework', d); setData(d); })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load rework data'))
+      .getRework(eventLogId, filters)
+      .then((d) => { setCached(eventLogId, cacheKey, d); setData(d); })
+      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load rework data')))
       .finally(() => setLoading(false));
-  }, [eventLogId, retryCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventLogId, retryCount, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chartData = useMemo(() => {
     if (!data) return [];
@@ -174,14 +179,13 @@ export default function ReworkPage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Rework Analysis"
         icon={Repeat}
         backTo={-1}
         description="Activities repeated within the same case. Rework often indicates errors, rejections, or quality issues."
         subtitle={eventLog?.name ?? 'Event Log'}
       />
-
-      <FilterScopeNotice eventLogId={eventLogId} />
 
       {error ? (
         <ErrorState message={error} onRetry={retry} />

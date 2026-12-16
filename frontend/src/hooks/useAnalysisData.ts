@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getCached, setCached } from '@/store/analysisCache';
-import { useFilterStore } from '@/store/filterStore';
+import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
+import type { ProcessFilter } from '@/types';
 
 interface AnalysisDataResult<T> {
   data: T | null;
@@ -10,6 +11,15 @@ interface AnalysisDataResult<T> {
   /** Seconds elapsed since the current fetch started. Useful for UI
    *  components that want to show progress feedback on slow analyses. */
   elapsedSec: number;
+  /** The filter the data was fetched with (undefined when unfiltered). */
+  filters: ProcessFilter | undefined;
+}
+
+interface AnalysisDataOptions {
+  /** The endpoint takes the ``filters`` parameter: pass the active chips to
+   *  fetchFn and refetch when they change. Without it the chips are not
+   *  sent, and the view shows the "doesn't apply filters" notice. */
+  applyFilters?: boolean;
 }
 
 /**
@@ -19,26 +29,16 @@ interface AnalysisDataResult<T> {
 export function useAnalysisData<T>(
   eventLogId: string,
   analysisType: string,
-  fetchFn: (eventLogId: string) => Promise<T>,
+  fetchFn: (eventLogId: string, filters?: ProcessFilter) => Promise<T>,
   errorMessage = `Failed to load ${analysisType}`,
+  options: AnalysisDataOptions = {},
 ): AnalysisDataResult<T> {
-  // Associative cross-filter (Mehrwerk mpmX) — subscribe to the
-  // shared filter store so any chip change invalidates the cache
-  // key and re-fetches. The effective cache key folds in a stable
-  // hash of the active chip list, so two different filter sets
-  // don't clobber each other in the module cache.
-  const chips = useFilterStore((s) => s.chips);
-  const disabledChips = useFilterStore((s) => s.disabled);
-  const filterKey = (() => {
-    const active = chips.filter((c) => !disabledChips[c.id]);
-    if (active.length === 0) return '';
-    // Fast stable hash: type + JSON.stringify of payload, joined.
-    return active
-      .map((c) => `${c.type}:${JSON.stringify(c.payload)}`)
-      .sort()
-      .join('|');
-  })();
-  const cacheKey = filterKey ? `${analysisType}::${filterKey}` : analysisType;
+  // The active chips as a ProcessFilter, only for endpoints that take it.
+  // The cache key folds it in, so two filter sets don't clobber each other.
+  const activeFilter = useActiveProcessFilter(eventLogId);
+  const filters = options.applyFilters ? activeFilter : undefined;
+  const fKey = filterKey(filters);
+  const cacheKey = fKey ? `${analysisType}::${fKey}` : analysisType;
 
   const cached = getCached<T>(eventLogId, cacheKey);
   const [data, setData] = useState<T | null>(cached);
@@ -77,7 +77,7 @@ export function useAnalysisData<T>(
       }
     }, 1000);
 
-    fetchFn(eventLogId)
+    fetchFn(eventLogId, filters)
       .then((result) => {
         setCached(eventLogId, cacheKey, result);
         if (!ignore) setData(result);
@@ -102,5 +102,5 @@ export function useAnalysisData<T>(
     };
   }, [eventLogId, cacheKey, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data, loading, error, retry, elapsedSec };
+  return { data, loading, error, retry, elapsedSec, filters };
 }

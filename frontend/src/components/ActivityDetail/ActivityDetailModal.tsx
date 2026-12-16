@@ -23,11 +23,13 @@ import Modal from '@/components/common/Modal';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
-import type { ActivityDetailResponse } from '@/types';
+import type { ActivityDetailResponse, ProcessFilter } from '@/types';
 
 interface ActivityDetailModalProps {
   eventLogId: string;
   activityName: string;
+  /** The active chips: the numbers cover the matching cases. */
+  filters?: ProcessFilter;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -69,9 +71,11 @@ function FreqBar({ label, value, max }: { label: string; value: number; max: num
 export default function ActivityDetailModal({
   eventLogId,
   activityName,
+  filters,
   isOpen,
   onClose,
 }: ActivityDetailModalProps) {
+  const fKey = filters ? JSON.stringify(filters) : '';
   const [data, setData] = useState<ActivityDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,11 +86,13 @@ export default function ActivityDetailModal({
     setError(null);
     setData(null);
     mining
-      .getActivityDetail(eventLogId, activityName)
+      .getActivityDetail(eventLogId, activityName, filters)
       .then(setData)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load activity details'))
+      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load activity details')))
       .finally(() => setLoading(false));
-  }, [isOpen, eventLogId, activityName]);
+    // fKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, eventLogId, activityName, fKey]);
 
   const histogramData =
     data?.duration_histogram.map((bin, i) => ({

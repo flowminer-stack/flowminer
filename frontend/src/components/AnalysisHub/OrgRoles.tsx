@@ -4,17 +4,21 @@ import type { OrgRolesResponse } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Users } from 'lucide-react';
 import { getCached, setCached } from '@/store/analysisCache';
+import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 
 interface Props { eventLogId: string; }
 
 export default function OrgRoles({ eventLogId }: Props) {
-  const cached = getCached<OrgRolesResponse>(eventLogId, 'org_roles');
+  const filters = useActiveProcessFilter(eventLogId);
+  const fKey = filterKey(filters);
+  const cacheKey = fKey ? `org_roles::${fKey}` : 'org_roles';
+  const cached = getCached<OrgRolesResponse>(eventLogId, cacheKey);
   const [data, setData] = useState<OrgRolesResponse | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const existing = getCached<OrgRolesResponse>(eventLogId, 'org_roles');
+    const existing = getCached<OrgRolesResponse>(eventLogId, cacheKey);
     if (existing) {
       setData(existing);
       setLoading(false);
@@ -22,9 +26,9 @@ export default function OrgRoles({ eventLogId }: Props) {
     }
     setLoading(true);
     setError(null);
-    miningApi.getOrgRoles(eventLogId)
+    miningApi.getOrgRoles(eventLogId, filters)
       .then((d) => {
-        setCached(eventLogId, 'org_roles', d);
+        setCached(eventLogId, cacheKey, d);
         setData(d);
       })
       .catch((e) => {
@@ -36,7 +40,9 @@ export default function OrgRoles({ eventLogId }: Props) {
         }
       })
       .finally(() => setLoading(false));
-  }, [eventLogId]);
+    // cacheKey stands in for filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId, cacheKey]);
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
 

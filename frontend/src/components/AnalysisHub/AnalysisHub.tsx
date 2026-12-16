@@ -44,6 +44,7 @@ import CalendarHeatmap from './CalendarHeatmap';
 import SqlSandbox from './SqlSandbox';
 import AskAI from './AskAI';
 import { useEventLogData } from '@/hooks/useProcessMining';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
 
 interface AnalysisHubProps {
@@ -74,6 +75,9 @@ interface AnalysisItem {
   group: HubGroup;
   /** A good first analysis to try — flagged with a "Start here" star. */
   recommended?: boolean;
+  /** The view sends the filter chips to its endpoint. Others show the
+   *  "doesn't apply filters" notice (A-126). */
+  appliesFilters?: boolean;
   component: React.ComponentType<{ eventLogId: string }>;
 }
 
@@ -86,6 +90,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     keywords: ['slow', 'wait', 'duration', 'cycle time', 'dfg'],
     group: 'Performance',
     recommended: true,
+    appliesFilters: true,
     component: PerformanceDFG,
   },
   {
@@ -95,6 +100,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Find hand-offs with unusually variable timing',
     keywords: ['variance', 'deviation', 'outlier', 'timing'],
     group: 'Performance',
+    appliesFilters: true,
     component: TemporalProfile,
   },
   {
@@ -104,6 +110,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Per-case timeline (Gantt) to see where time goes',
     keywords: ['gantt', 'timeline', 'spectrum'],
     group: 'Performance',
+    appliesFilters: true,
     component: PerformanceSpectrum,
   },
   {
@@ -113,6 +120,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'See how many cases run at once over time (load)',
     keywords: ['load', 'wip', 'concurrency', 'work in progress'],
     group: 'Performance',
+    appliesFilters: true,
     component: CaseOverlap,
   },
   {
@@ -122,6 +130,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Spot work that piles up and is handled in batches',
     keywords: ['batching', 'queue', 'pile up'],
     group: 'Performance',
+    appliesFilters: true,
     component: BatchDetection,
   },
   {
@@ -149,6 +158,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Auto-discover the business rules the process follows',
     keywords: ['constraints', 'rules', 'declarative'],
     group: 'Conformance',
+    appliesFilters: true,
     component: DeclareRules,
   },
   {
@@ -158,6 +168,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Find the always / never ordering rules your process obeys',
     keywords: ['ordering', 'always', 'never', 'invariants'],
     group: 'Conformance',
+    appliesFilters: true,
     component: LogSkeleton,
   },
   {
@@ -167,6 +178,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Flag cases where one person both did and approved a step',
     keywords: ['segregation of duties', 'fraud', 'approval', 'audit'],
     group: 'Conformance',
+    appliesFilters: true,
     component: FourEyes,
   },
   {
@@ -176,6 +188,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'See which activities eventually follow which, even far apart',
     keywords: ['order', 'precedence', 'follows'],
     group: 'Behavior & Variants',
+    appliesFilters: true,
     component: EventuallyFollowsGraph,
   },
   {
@@ -185,6 +198,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Group similar cases to surface structural variants',
     keywords: ['segments', 'groups', 'similar', 'clusters'],
     group: 'Behavior & Variants',
+    appliesFilters: true,
     component: CaseClustering,
   },
   {
@@ -194,6 +208,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Discover the roles your resources actually play',
     keywords: ['teams', 'staff', 'people', 'who'],
     group: 'Organization',
+    appliesFilters: true,
     component: OrgRoles,
   },
   {
@@ -203,6 +218,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'See who hands work to whom, and where it stalls',
     keywords: ['handover', 'handoff', 'social network', 'collaboration'],
     group: 'Organization',
+    appliesFilters: true,
     component: SNAView,
   },
   {
@@ -240,6 +256,7 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     description: 'Export a per-case feature matrix to CSV for ML / BI',
     keywords: ['csv', 'ml', 'machine learning', 'export', 'download'],
     group: 'Advanced & Data',
+    appliesFilters: true,
     component: FeatureExport,
   },
 ];
@@ -364,7 +381,15 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
               </div>
             </div>
           ) : (
-            <ActiveComponent key={`${active.id}-${eventLogId}`} eventLogId={eventLogId} />
+            <>
+              <FilterScopeNotice
+                eventLogId={eventLogId}
+                applied={!!active.appliesFilters}
+                subject={active.label}
+                className="mb-3 mt-0"
+              />
+              <ActiveComponent key={`${active.id}-${eventLogId}`} eventLogId={eventLogId} />
+            </>
           )}
         </div>
       </div>

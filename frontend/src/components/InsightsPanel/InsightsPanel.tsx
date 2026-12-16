@@ -74,7 +74,7 @@ function InsightCard({ insight }: { insight: Insight }) {
 
 export default function InsightsPanel({ eventLogId }: InsightsPanelProps) {
   const { data, loading } = useAnalysisData<InsightsResponse>(
-    eventLogId, 'insights', miningApi.getInsights,
+    eventLogId, 'insights', miningApi.getInsights, undefined, { applyFilters: true },
   );
   const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);

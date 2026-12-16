@@ -4,6 +4,7 @@ import { Search, TrendingUp, TrendingDown } from 'lucide-react';
 import FeatureGuide from '@/components/common/FeatureGuide';
 import HintTooltip from '@/components/common/Tooltip';
 import PageHeader from '@/components/common/PageHeader';
+import { useActiveProcessFilter } from '@/store/filterStore';
 import EmptyState from '@/components/common/EmptyState';
 import clsx from 'clsx';
 import {
@@ -22,19 +23,20 @@ import { useEventLogData } from '@/hooks/useProcessMining';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import InsightBanner from '@/components/common/InsightBanner';
-import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { formatDuration } from '@/utils/format';
 
 export default function RootCausePage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
   const { rootCause, rootCauseLoading, error, fetchRootCause } = useMiningStore();
+  // The filter chips scope this page (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
 
   useEffect(() => {
     if (eventLogId) {
-      fetchRootCause(eventLogId);
+      fetchRootCause(eventLogId, filters);
     }
-  }, [eventLogId, fetchRootCause]);
+  }, [eventLogId, fetchRootCause, filters]);
 
   if (rootCauseLoading) {
     return (
@@ -50,7 +52,7 @@ export default function RootCausePage() {
     return (
       <ErrorState
         message={error}
-        onRetry={() => eventLogId && fetchRootCause(eventLogId)}
+        onRetry={() => eventLogId && fetchRootCause(eventLogId, filters)}
       />
     );
   }
@@ -65,14 +67,13 @@ export default function RootCausePage() {
   return (
     <div>
       <PageHeader
+        filterScope="applied"
         title="Root Cause Analysis"
         icon={Search}
         backTo={-1}
         description="Attributes that correlate with longer or shorter case durations. Significant correlations suggest factors affecting performance."
         subtitle={`${eventLog?.name ?? 'Event Log'} — identifying factors affecting process performance`}
       />
-
-      <FilterScopeNotice eventLogId={eventLogId} />
 
       <FeatureGuide
         storageKey="root-cause"
@@ -399,7 +400,7 @@ export default function RootCausePage() {
           description="Root cause analysis requires case attributes in your event log."
           action={
             <button
-              onClick={() => eventLogId && fetchRootCause(eventLogId)}
+              onClick={() => eventLogId && fetchRootCause(eventLogId, filters)}
               className="btn-secondary text-[12px]"
             >
               Retry analysis

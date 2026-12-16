@@ -25,6 +25,7 @@ const batchTypeBadge: Record<string, string> = {
 export default function BatchDetection({ eventLogId }: Props) {
   const { data, loading, error } = useAnalysisData<BatchResponse>(
     eventLogId, 'batches', miningApi.getBatches, 'Failed to load batch detection',
+    { applyFilters: true },
   );
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
