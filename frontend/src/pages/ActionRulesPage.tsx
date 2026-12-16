@@ -6,15 +6,11 @@ import {
   Play,
   Power,
   PowerOff,
-  Clock,
   Pencil,
-  History,
   ChevronRight,
-  CheckCircle2,
-  XCircle,
   Save,
-  AlertTriangle,
   ExternalLink,
+  ArrowRight,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { actionRules as actionRulesApi } from '@/api/actionRules';
@@ -23,10 +19,10 @@ import { eventLogs as eventLogsApi } from '@/api/client';
 import type { Connector, ConnectorRegistryEntry, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import PageHeader from '@/components/common/PageHeader';
-import EmptyState from '@/components/common/EmptyState';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, mono } from '@/components/ui';
 import { useUIStore, useProjectsStore } from '@/store';
-import { formatRelativeTime } from '@/utils/format';
+import { useWriteLock } from '@/store/authStore';
+import { formatDuration, formatRelativeTime } from '@/utils/format';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 
 // ─── Domain constants ─────────────────────────────────────────────────────────
@@ -80,7 +76,7 @@ const ACTION_TYPES = [
   { value: 'notify_webhook', label: 'Notify webhook' },
   { value: 'escalate', label: 'Escalate' },
   { value: 'tag_case', label: 'Tag case' },
-  { value: 'create_external_record', label: 'Create external ticket / record' },
+  { value: 'create_external_record', label: 'Open a ticket' },
 ] as const;
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
@@ -88,16 +84,6 @@ const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 const metricLabel = (m: string) => METRICS.find((x) => x.value === m)?.label ?? m;
 const operatorLabel = (o: string) => OPERATORS.find((x) => x.value === o)?.label ?? o;
 const actionLabel = (a: string) => ACTION_TYPES.find((x) => x.value === a)?.label ?? a;
-
-function conditionSummary(c: Record<string, any>): string {
-  if (!c || !c.metric) return 'No condition';
-  const metric = metricLabel(c.metric);
-  const op = operatorLabel(c.operator ?? 'gt');
-  const value = c.value ?? '';
-  let summary = `${metric} ${op} ${value}`;
-  if (c.current_activity) summary += ` (on "${c.current_activity}")`;
-  return summary;
-}
 
 // ─── Rule form ────────────────────────────────────────────────────────────────
 
@@ -290,21 +276,14 @@ function RuleForm({
   const selectedMetric = METRICS.find((m) => m.value === f.metric);
 
   return (
-    <div className="bg-surface-2 rounded-xl border border-line overflow-hidden">
-      <div className="px-6 py-4 border-b border-line bg-surface-1/50">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-accent/10 flex items-center justify-center">
-            <Zap className="w-5 h-5 text-accent" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-fg">
-              {initial ? 'Edit action rule' : 'Create action rule'}
-            </h2>
-            <p className="text-[12px] text-fg-muted">
-              Run an action automatically when cases match a condition
-            </p>
-          </div>
-        </div>
+    <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
+      <div className="border-b border-line-divider px-6 py-4">
+        <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em] text-fg">
+          {initial ? 'Edit rule' : 'New rule'}
+        </h2>
+        <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
+          Pick a condition and an action. FlowMiner runs the action for each open case that matches.
+        </p>
       </div>
 
       <div className="p-6 space-y-6">
@@ -318,10 +297,10 @@ function RuleForm({
               type="text"
               value={f.name}
               onChange={(e) => set('name', e.target.value)}
-              placeholder="e.g., Escalate stuck approvals"
+              placeholder="e.g. Escalate stuck approvals"
               className={clsx('input w-full', errors.name && 'border-danger/50')}
             />
-            {errors.name && <p className="mt-1 text-xs text-danger">{errors.name}</p>}
+            {errors.name && <p className="mt-1 text-[12px] text-danger">{errors.name}</p>}
           </div>
           <div>
             <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
@@ -332,7 +311,7 @@ function RuleForm({
               onChange={(e) => set('eventLogId', e.target.value)}
               className={clsx('select w-full', errors.eventLogId && 'border-danger/50')}
             >
-              <option value="">Select event log...</option>
+              <option value="">Pick an event log</option>
               {eventLogs.map((log) => (
                 <option key={log.id} value={log.id}>
                   {log.name}
@@ -340,7 +319,7 @@ function RuleForm({
               ))}
             </select>
             {errors.eventLogId && (
-              <p className="mt-1 text-xs text-danger">{errors.eventLogId}</p>
+              <p className="mt-1 text-[12px] text-danger">{errors.eventLogId}</p>
             )}
           </div>
         </div>
@@ -403,7 +382,7 @@ function RuleForm({
                 placeholder={isActivityMetric ? 'Activity name' : '0'}
                 className={clsx('input w-full', errors.value && 'border-danger/50')}
               />
-              {errors.value && <p className="mt-1 text-xs text-danger">{errors.value}</p>}
+              {errors.value && <p className="mt-1 text-[12px] text-danger">{errors.value}</p>}
             </div>
           </div>
 
@@ -417,7 +396,7 @@ function RuleForm({
                 type="text"
                 value={f.currentActivity}
                 onChange={(e) => set('currentActivity', e.target.value)}
-                placeholder="e.g., Approval"
+                placeholder="e.g. Approval"
                 className="input w-full max-w-sm"
               />
             </div>
@@ -436,9 +415,9 @@ function RuleForm({
                 type="button"
                 onClick={() => set('actionType', a.value)}
                 className={clsx(
-                  'px-4 py-2.5 rounded-lg text-sm font-medium border transition-all',
+                  'px-4 py-2.5 rounded-lg text-[13px] font-medium border transition-colors',
                   f.actionType === a.value
-                    ? 'bg-accent/10 text-accent border-line-strong'
+                    ? 'border-ink bg-ink text-ink-fg'
                     : 'bg-surface-2 text-fg-muted border-line hover:border-line-strong',
                 )}
               >
@@ -510,7 +489,7 @@ function RuleForm({
                   className={clsx('input w-full', errors.webhookUrl && 'border-danger/50')}
                 />
                 {errors.webhookUrl && (
-                  <p className="mt-1 text-xs text-danger">{errors.webhookUrl}</p>
+                  <p className="mt-1 text-[12px] text-danger">{errors.webhookUrl}</p>
                 )}
                 <p className="mt-1.5 text-[11px] text-fg-faint">
                   A POST with the rule + matched-case context is sent per matching case.
@@ -527,7 +506,7 @@ function RuleForm({
                   type="text"
                   value={f.escalateLevel}
                   onChange={(e) => set('escalateLevel', e.target.value)}
-                  placeholder="e.g., manager"
+                  placeholder="e.g. manager"
                   className="input w-full max-w-sm"
                 />
                 <p className="mt-1.5 text-[11px] text-fg-faint">
@@ -545,7 +524,7 @@ function RuleForm({
                   type="text"
                   value={f.tag}
                   onChange={(e) => set('tag', e.target.value)}
-                  placeholder="e.g., flagged"
+                  placeholder="e.g. flagged"
                   className="input w-full max-w-sm"
                 />
               </div>
@@ -581,7 +560,7 @@ function RuleForm({
                         ))}
                       </select>
                       {errors.connectorId && (
-                        <p className="mt-1 text-xs text-danger">
+                        <p className="mt-1 text-[12px] text-danger">
                           {errors.connectorId}
                         </p>
                       )}
@@ -602,7 +581,7 @@ function RuleForm({
                     type="text"
                     value={f.extTitle}
                     onChange={(e) => set('extTitle', e.target.value)}
-                    placeholder="e.g., Stuck case {case_id} at {current_activity}"
+                    placeholder="e.g. Stuck case {case_id} at {current_activity}"
                     className="input w-full"
                   />
                   <p className="mt-1.5 text-[11px] text-fg-faint">
@@ -664,7 +643,7 @@ function RuleForm({
               type="button"
               onClick={() => set('enabled', !f.enabled)}
               className={clsx(
-                'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-all',
+                'flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium border transition-colors',
                 f.enabled
                   ? 'bg-success/10 text-success border-line-strong'
                   : 'bg-surface-2 text-fg-muted border-line',
@@ -677,20 +656,77 @@ function RuleForm({
         </div>
       </div>
 
-      <div className="px-6 py-4 border-t border-line bg-surface-1 flex items-center justify-end gap-3">
-        <button onClick={onCancel} className="btn-ghost px-4 py-2 text-sm font-medium">
+      <div className="flex items-center justify-end gap-2 border-t border-line-divider bg-surface-1 px-6 py-4">
+        <Button variant="ghost" onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className="btn-primary flex items-center gap-1.5 px-5 py-2 text-sm font-semibold"
-        >
-          <Save className="w-4 h-4" />
-          {saving ? 'Saving...' : initial ? 'Update rule' : 'Create rule'}
-        </button>
+        </Button>
+        <Button variant="primary" icon={<Save size={14} />} onClick={handleSave} disabled={saving}>
+          {saving ? 'Saving…' : initial ? 'Save rule' : 'Create rule'}
+        </Button>
       </div>
     </div>
+  );
+}
+
+// ─── Rule display helpers ─────────────────────────────────────────────────────
+
+const SECONDS_METRICS = new Set(['case_duration', 'time_on_activity']);
+
+/** "Case duration > 3d", with seconds turned into a readable span. */
+function conditionText(c: Record<string, any>): string {
+  if (!c || !c.metric) return 'No condition set';
+  const op = operatorLabel(c.operator ?? 'gt');
+  const raw = c.value;
+  const value =
+    SECONDS_METRICS.has(c.metric) && raw !== '' && raw != null && !Number.isNaN(Number(raw))
+      ? formatDuration(Number(raw))
+      : String(raw ?? '');
+  if (c.metric === 'current_activity') return `Current activity ${op} "${value}"`;
+  return `${metricLabel(c.metric)} ${op} ${value}`;
+}
+
+/** The detail that goes with an action, e.g. "high priority" or the tag name. */
+function actionDetail(a: Record<string, any>): string | null {
+  const p = a?.params ?? {};
+  switch (a?.type) {
+    case 'create_task':
+    case 'notify_in_app':
+      return [p.title ? `"${p.title}"` : null, p.priority ? `${p.priority} priority` : null].filter(Boolean).join(', ') || null;
+    case 'notify_webhook':
+      try {
+        return p.url ? new URL(p.url).host : null;
+      } catch {
+        return p.url ?? null;
+      }
+    case 'escalate':
+      return p.level ? `to ${p.level}` : null;
+    case 'tag_case':
+      return p.tag ? `as "${p.tag}"` : null;
+    case 'create_external_record':
+      return p.title ? `"${p.title}"` : null;
+    default:
+      return null;
+  }
+}
+
+function cooldownText(seconds: number): string {
+  if (!seconds) return 'no cooldown';
+  return `${formatDuration(seconds)} cooldown`;
+}
+
+/** One "When ... then ..." line. Used by rule cards and the empty-state example. */
+function RuleSentence({ when, then, detail }: { when: string; then: string; detail?: string | null }) {
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-fg-secondary">
+      <span className="text-fg-muted">When</span>
+      <span className="rounded-md bg-surface-1 px-2 py-0.5 text-[12.5px] text-fg ring-1 ring-inset ring-line">
+        {when}
+      </span>
+      <ArrowRight size={14} aria-hidden className="text-fg-faint" />
+      <span className="text-fg-muted">then</span>
+      <span className="rounded-md bg-tint px-2 py-0.5 text-[12.5px] font-medium text-fg">{then}</span>
+      {detail && <span className="text-fg-muted">{detail}</span>}
+    </p>
   );
 }
 
@@ -699,6 +735,8 @@ function RuleForm({
 export default function ActionRulesPage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const { projects, fetchProjects } = useProjectsStore();
+  const lock = useWriteLock();
+  const lockTitle = lock ?? undefined;
 
   const [projectId, setProjectId] = useState('');
   const [rules, setRules] = useState<ActionRule[]>([]);
@@ -736,13 +774,13 @@ export default function ActionRulesPage() {
       const [ruleList, logList, connList] = await Promise.all([
         actionRulesApi.list(pid),
         eventLogsApi.list(pid),
-        connectorsApi.list(pid),
+        connectorsApi.list(pid).catch(() => [] as Connector[]),
       ]);
       setRules(ruleList);
       setLogs(logList);
       setConnectorList(connList);
     } catch {
-      addNotification({ type: 'error', title: 'Failed to load action rules' });
+      addNotification({ type: 'error', title: 'Could not load automations' });
     } finally {
       setLoading(false);
     }
@@ -762,11 +800,13 @@ export default function ActionRulesPage() {
   }, [projectId, loadForProject]);
 
   const openCreate = () => {
+    if (lock) return;
     setEditing(null);
     setModalOpen(true);
   };
 
   const openEdit = (rule: ActionRule) => {
+    if (lock) return;
     setEditing(rule);
     setModalOpen(true);
   };
@@ -787,7 +827,7 @@ export default function ActionRulesPage() {
     } catch {
       addNotification({
         type: 'error',
-        title: editing ? 'Failed to update rule' : 'Failed to create rule',
+        title: editing ? 'Could not update the rule' : 'Could not create the rule',
       });
     } finally {
       setSaving(false);
@@ -795,61 +835,30 @@ export default function ActionRulesPage() {
   };
 
   const handleToggle = async (rule: ActionRule) => {
+    if (lock) return;
     try {
       const updated = await actionRulesApi.update(rule.id, { enabled: !rule.enabled });
       setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
     } catch {
-      addNotification({ type: 'error', title: 'Failed to update rule' });
+      addNotification({ type: 'error', title: 'Could not update the rule' });
     }
   };
 
   const handleDelete = async (rule: ActionRule) => {
-    const ok = await confirmDialog({ title: `Delete rule "${rule.name}"?`, message: 'This will permanently remove the rule and stop any future automated actions it would trigger.', confirmLabel: 'Delete rule', danger: true });
+    if (lock) return;
+    const ok = await confirmDialog({
+      title: `Delete rule "${rule.name}"?`,
+      message: 'The rule is removed and stops acting on new cases. Tasks it already created stay in the inbox.',
+      confirmLabel: 'Delete rule',
+      danger: true,
+    });
     if (!ok) return;
     try {
       await actionRulesApi.delete(rule.id);
       setRules((prev) => prev.filter((r) => r.id !== rule.id));
       addNotification({ type: 'success', title: 'Rule deleted' });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to delete rule' });
-    }
-  };
-
-  const handleRunNow = async (rule: ActionRule) => {
-    setRunningId(rule.id);
-    try {
-      // dry_run=false actually dispatches the action against matching cases.
-      const res = await actionRulesApi.evaluate(rule.id, false);
-      const matched = res?.matched ?? 0;
-      const dispatched = Array.isArray(res?.dispatched) ? res.dispatched : [];
-      const failures = dispatched.filter((d: any) => d && d.success === false).length;
-      if (matched === 0) {
-        addNotification({
-          type: 'info',
-          title: 'Rule ran',
-          message: 'No cases matched the condition.',
-        });
-      } else if (failures > 0) {
-        addNotification({
-          type: 'error',
-          title: 'Rule ran with errors',
-          message: `${matched} case(s) matched, ${failures} action(s) failed.`,
-        });
-      } else {
-        addNotification({
-          type: 'success',
-          title: 'Rule fired',
-          message: `${matched} case(s) matched and ${actionLabel(
-            rule.action?.type,
-          ).toLowerCase()} dispatched.`,
-        });
-      }
-      await loadForProject(projectId);
-      if (expandedId === rule.id) await loadExecutions(rule.id);
-    } catch {
-      addNotification({ type: 'error', title: 'Failed to run rule' });
-    } finally {
-      setRunningId(null);
+      addNotification({ type: 'error', title: 'Could not delete the rule' });
     }
   };
 
@@ -862,6 +871,39 @@ export default function ActionRulesPage() {
     }
   }, []);
 
+  const handleRunNow = async (rule: ActionRule) => {
+    if (lock) return;
+    setRunningId(rule.id);
+    try {
+      // dry_run=false actually dispatches the action against matching cases.
+      const res = await actionRulesApi.evaluate(rule.id, false);
+      const matched = res?.matched ?? 0;
+      const dispatched = Array.isArray(res?.dispatched) ? res.dispatched : [];
+      const failures = dispatched.filter((d: any) => d && d.success === false).length;
+      if (matched === 0) {
+        addNotification({ type: 'info', title: 'Rule ran', message: 'No cases matched the condition.' });
+      } else if (failures > 0) {
+        addNotification({
+          type: 'error',
+          title: 'Rule ran with errors',
+          message: `${matched} matching cases, ${failures} actions failed.`,
+        });
+      } else {
+        addNotification({
+          type: 'success',
+          title: 'Rule ran',
+          message: `${matched} matching cases. ${actionLabel(rule.action?.type)} sent for each.`,
+        });
+      }
+      await loadForProject(projectId);
+      if (expandedId === rule.id) await loadExecutions(rule.id);
+    } catch {
+      addNotification({ type: 'error', title: 'Could not run the rule' });
+    } finally {
+      setRunningId(null);
+    }
+  };
+
   const toggleHistory = (ruleId: string) => {
     if (expandedId === ruleId) {
       setExpandedId(null);
@@ -871,250 +913,255 @@ export default function ActionRulesPage() {
     if (!executions[ruleId]) loadExecutions(ruleId);
   };
 
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  const totalFired = rules.reduce((s, r) => s + (r.trigger_count ?? 0), 0);
+  const lastFired = rules
+    .map((r) => r.last_triggered_at)
+    .filter((t): t is string => !!t)
+    .sort()
+    .at(-1);
+
+  const projectPicker = (
+    <label className="flex min-w-0 items-center gap-2">
+      <span className="sr-only">Project</span>
+      <select
+        value={projectId}
+        onChange={(e) => {
+          setProjectId(e.target.value);
+          setExpandedId(null);
+        }}
+        className="select h-[38px] max-w-[280px] text-[13px]"
+      >
+        {!projectId && <option value="">Pick a project</option>}
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
-    <div>
+    <Page width="default" gap="lg">
       <PageHeader
-        title="Action rules"
-        icon={Zap}
-        description="Close the loop — automatically create tasks, open tickets in Jira / ServiceNow, escalate, notify, or tag cases when they match a condition"
+        title="Automations"
+        subtitle="Rules that act on open cases for you, by project."
         actions={
-          <div className="flex items-center gap-2">
-            <select
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="select text-[12px]"
+          <>
+            {projectPicker}
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<Plus size={15} />}
+              onClick={openCreate}
+              disabled={!projectId || !!lock}
+              title={lockTitle}
             >
-              <option value="">Select project...</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button className="btn-primary" onClick={openCreate} disabled={!projectId}>
-              <Plus size={18} />
-              New Rule
-            </button>
-          </div>
+              New rule
+            </Button>
+          </>
         }
       />
 
       {loading ? (
-        <div className="mt-10">
-          <LoadingSpinner size="lg" text="Loading action rules..." fullPage />
-        </div>
+        <LoadingSpinner size="lg" text="Loading automations…" />
       ) : !projectId ? (
         <EmptyState
-          className="mt-10"
           icon={Zap}
-          title="Select a project"
-          description="Choose a project above to view and manage its action rules."
+          title="Pick a project"
+          description="Automations belong to a project. Choose one above to see its rules."
         />
       ) : rules.length === 0 ? (
-        <EmptyState
-          className="mt-10"
-          icon={Zap}
-          title="No action rules yet"
-          description="Create a rule to automatically act on cases that match a condition — escalate stuck cases, open a task, create a ticket in Jira / ServiceNow, fire a webhook, or tag them."
-          action={
-            <button className="btn-primary" onClick={openCreate}>
-              <Plus size={15} />
-              Create Rule
-            </button>
-          }
-        />
+        <AutomationsEmpty lock={lock} onCreate={openCreate} />
       ) : (
-        <div className="mt-6 space-y-3">
-          {rules.map((rule) => {
-            const isExpanded = expandedId === rule.id;
-            const ruleExecs = executions[rule.id] ?? [];
-            return (
-              <div key={rule.id} className={clsx('card p-5', !rule.enabled && 'opacity-60')}>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div
-                      className={clsx(
-                        'mt-0.5 rounded-lg p-2',
-                        rule.enabled ? 'bg-accent/10' : 'bg-tint',
-                      )}
-                    >
-                      <Zap
-                        size={18}
-                        className={rule.enabled ? 'text-accent' : 'text-fg-faint'}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-[13px] font-semibold text-fg truncate">
-                          {rule.name}
-                        </h3>
-                        <span className="badge badge-slate">
-                          {actionLabel(rule.action?.type)}
-                        </span>
-                      </div>
-                      {rule.description && (
-                        <p className="mt-0.5 text-[12px] text-fg-muted truncate">
-                          {rule.description}
-                        </p>
-                      )}
-                      <p className="mt-1 text-[12px] text-fg-secondary">
-                        <span className="text-fg-muted">If</span>{' '}
-                        {conditionSummary(rule.condition)}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-fg-faint">
-                        <span>{logName(rule.event_log_id)}</span>
-                        <span className="flex items-center gap-1">
-                          <Clock size={12} />
-                          cooldown {rule.cooldown_seconds}s
-                        </span>
-                        <span>fired {rule.trigger_count}×</span>
-                        {rule.last_triggered_at && (
-                          <span className="flex items-center gap-1">
-                            <History size={12} />
-                            last {formatRelativeTime(rule.last_triggered_at)}
+        <>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+            <StatCard
+              label="Rules"
+              value={rules.length}
+              unit={`${enabledCount} on`}
+              footnote={enabledCount === rules.length ? 'All rules are switched on.' : `${rules.length - enabledCount} paused.`}
+            />
+            <StatCard label="Times fired" value={totalFired.toLocaleString('en-US')} footnote="One firing is one matching case." />
+            <StatCard
+              label="Last fired"
+              value={<span className="text-[24px]">{lastFired ? formatRelativeTime(lastFired) : 'Not yet'}</span>}
+              footnote="FlowMiner checks every rule every five minutes."
+            />
+          </div>
+
+          <Card aria-labelledby="rules-h">
+            <CardHeader
+              id="rules-h"
+              title="Rules"
+              subtitle={`${rules.length} ${rules.length === 1 ? 'rule' : 'rules'} in this project`}
+            />
+            <ul className="m-0 list-none p-0">
+              {rules.map((rule) => {
+                const isExpanded = expandedId === rule.id;
+                const ruleExecs = executions[rule.id];
+                return (
+                  <li key={rule.id} className="border-b border-line-divider px-5 py-4 last:border-b-0">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className={clsx('m-0 text-[14px] font-semibold', rule.enabled ? 'text-fg' : 'text-fg-muted')}>
+                            {rule.name}
+                          </h3>
+                          {rule.enabled ? (
+                            <Pill tone="success" dot>
+                              On
+                            </Pill>
+                          ) : (
+                            <Pill dot>Paused</Pill>
+                          )}
+                        </div>
+                        {rule.description && <p className="m-0 text-[13px] text-fg-muted">{rule.description}</p>}
+                        <RuleSentence
+                          when={conditionText(rule.condition)}
+                          then={actionLabel(rule.action?.type)}
+                          detail={actionDetail(rule.action)}
+                        />
+                        <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-fg-muted">
+                          <span className="font-mono">{logName(rule.event_log_id)}</span>
+                          <span>{cooldownText(rule.cooldown_seconds)}</span>
+                          <span>
+                            fired <span className="font-mono">{rule.trigger_count}</span>{' '}
+                            {rule.trigger_count === 1 ? 'time' : 'times'}
                           </span>
+                          <span>
+                            last run {rule.last_triggered_at ? formatRelativeTime(rule.last_triggered_at) : 'never'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Play size={13} className={runningId === rule.id ? 'animate-pulse' : undefined} />}
+                          onClick={() => handleRunNow(rule)}
+                          disabled={!!lock || runningId === rule.id || !rule.event_log_id}
+                          title={lockTitle ?? 'Run now: act on every matching case, ignoring the cooldown'}
+                        >
+                          Run now
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          aria-label={rule.enabled ? 'Pause rule' : 'Switch rule on'}
+                          title={lockTitle ?? (rule.enabled ? 'Pause rule' : 'Switch rule on')}
+                          icon={rule.enabled ? <PowerOff size={14} /> : <Power size={14} />}
+                          onClick={() => handleToggle(rule)}
+                          disabled={!!lock}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          aria-label="Edit rule"
+                          title={lockTitle ?? 'Edit rule'}
+                          icon={<Pencil size={14} />}
+                          onClick={() => openEdit(rule)}
+                          disabled={!!lock}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          aria-label="Delete rule"
+                          title={lockTitle ?? 'Delete rule'}
+                          icon={<Trash2 size={14} />}
+                          onClick={() => handleDelete(rule)}
+                          disabled={!!lock}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleHistory(rule.id)}
+                      aria-expanded={isExpanded}
+                      className="mt-2.5 flex items-center gap-1 text-[12px] font-medium text-fg-secondary hover:text-fg"
+                    >
+                      <ChevronRight size={13} aria-hidden className={clsx('transition-transform', isExpanded && 'rotate-90')} />
+                      Recent runs
+                    </button>
+
+                    {isExpanded && (
+                      <div className="mt-2.5 overflow-hidden rounded-lg border border-line-divider bg-surface-1">
+                        {!ruleExecs ? (
+                          <p className="m-0 px-4 py-3 text-[12px] text-fg-muted">Loading runs…</p>
+                        ) : ruleExecs.length === 0 ? (
+                          <p className="m-0 px-4 py-3 text-[12px] text-fg-muted">
+                            No runs yet. The rule acts the first time a case matches.
+                          </p>
+                        ) : (
+                          <Table minWidth={420} pinFirst={false}>
+                            <thead>
+                              <tr>
+                                <th>Case</th>
+                                <th>When</th>
+                                <th>Result</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ruleExecs.map((ex) => (
+                                <tr key={ex.id}>
+                                  <td className={mono}>{ex.case_id}</td>
+                                  <td className="text-fg-muted">
+                                    {ex.triggered_at ? formatRelativeTime(ex.triggered_at) : 'Unknown'}
+                                  </td>
+                                  <td>
+                                    {ex.success ? (
+                                      <span className="inline-flex flex-wrap items-center gap-2">
+                                        <Pill tone="success" shape="tag">
+                                          Done
+                                        </Pill>
+                                        {ex.details?.external_url && (
+                                          <a
+                                            href={ex.details.external_url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-[12px] text-accent-strong hover:underline"
+                                            title={`Open in ${ex.details.external_system ?? 'the other system'}`}
+                                          >
+                                            <ExternalLink size={12} aria-hidden />
+                                            {ex.details.external_id || ex.details.external_system || 'Open'}
+                                          </a>
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className="inline-flex items-center gap-2"
+                                        title={ex.details?.error || ex.details?.note}
+                                      >
+                                        <Pill tone="accent" shape="tag">
+                                          Failed
+                                        </Pill>
+                                        <span className="text-[12px] text-fg-muted">
+                                          {ex.details?.error || ex.details?.note || ''}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </Table>
                         )}
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={clsx(
-                        'badge',
-                        rule.enabled ? 'badge-emerald' : 'badge-slate',
-                      )}
-                    >
-                      {rule.enabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                    <button
-                      onClick={() => handleRunNow(rule)}
-                      disabled={runningId === rule.id || !rule.event_log_id}
-                      className="btn-ghost p-1.5"
-                      title="Run now (dispatch actions for matching cases)"
-                    >
-                      <Play
-                        size={14}
-                        className={runningId === rule.id ? 'animate-pulse' : undefined}
-                      />
-                    </button>
-                    <button
-                      onClick={() => handleToggle(rule)}
-                      className="btn-ghost p-1.5"
-                      title={rule.enabled ? 'Disable rule' : 'Enable rule'}
-                    >
-                      {rule.enabled ? <PowerOff size={14} /> : <Power size={14} />}
-                    </button>
-                    <button
-                      onClick={() => openEdit(rule)}
-                      className="btn-ghost p-1.5"
-                      title="Edit rule"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(rule)}
-                      className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
-                      title="Delete rule"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* History toggle */}
-                <button
-                  onClick={() => toggleHistory(rule.id)}
-                  className="mt-3 flex items-center gap-1.5 text-[11px] font-medium text-fg-muted hover:text-fg"
-                >
-                  <ChevronRight
-                    size={13}
-                    className={clsx('transition-transform', isExpanded && 'rotate-90')}
-                  />
-                  Recent executions
-                </button>
-
-                {isExpanded && (
-                  <div className="mt-3 rounded-lg border border-line bg-surface-1">
-                    {ruleExecs.length === 0 ? (
-                      <p className="px-4 py-3 text-[12px] text-fg-faint">
-                        No executions recorded yet. Use “Run now” to fire the rule.
-                      </p>
-                    ) : (
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-line text-left">
-                            <th className="px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-                              Case
-                            </th>
-                            <th className="px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-                              When
-                            </th>
-                            <th className="px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-                              Result
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {ruleExecs.map((ex) => (
-                            <tr
-                              key={ex.id}
-                              className="border-b border-line/40 last:border-0"
-                            >
-                              <td className="px-4 py-2 font-mono text-[12px] text-fg-secondary">
-                                {ex.case_id}
-                              </td>
-                              <td className="px-4 py-2 text-[12px] text-fg-muted">
-                                {ex.triggered_at
-                                  ? formatRelativeTime(ex.triggered_at)
-                                  : '—'}
-                              </td>
-                              <td className="px-4 py-2">
-                                {ex.success ? (
-                                  <span className="inline-flex items-center gap-2 text-[12px] text-success">
-                                    <span className="inline-flex items-center gap-1">
-                                      <CheckCircle2 size={13} />
-                                      Success
-                                    </span>
-                                    {ex.details?.external_url && (
-                                      <a
-                                        href={ex.details.external_url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="inline-flex items-center gap-1 text-accent hover:underline"
-                                        title={`Open in ${
-                                          ex.details.external_system ?? 'external system'
-                                        }`}
-                                      >
-                                        <ExternalLink size={12} />
-                                        {ex.details.external_id ||
-                                          ex.details.external_system ||
-                                          'View'}
-                                      </a>
-                                    )}
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="inline-flex items-center gap-1 text-[12px] text-danger"
-                                    title={ex.details?.error || ex.details?.note}
-                                  >
-                                    <XCircle size={13} />
-                                    {ex.details?.error || ex.details?.note || 'Failed'}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
                     )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+          <p className="m-0 text-[12px] text-fg-muted">
+            Run now checks the rule against its log straight away and acts on every matching case, ignoring the cooldown.
+          </p>
+        </>
       )}
 
       <Modal
@@ -1140,17 +1187,58 @@ export default function ActionRulesPage() {
           />
         )}
       </Modal>
+    </Page>
+  );
+}
 
-      {/* Footnote */}
-      {projectId && rules.length > 0 && (
-        <div className="mt-6 flex items-start gap-2 text-[11px] text-fg-faint">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-          <span>
-            “Run now” evaluates the rule against its event log and dispatches the
-            action for every matching case immediately, bypassing the cooldown.
-          </span>
+/** What a project with no rules shows: what automations do, with a worked example. */
+function AutomationsEmpty({ lock, onCreate }: { lock: string | null; onCreate: () => void }) {
+  const examples = [
+    {
+      when: 'Time on current activity > 3d',
+      then: 'Create task',
+      detail: 'high priority, on "Approve invoice"',
+    },
+    { when: 'Rework count > 2', then: 'Tag case', detail: 'as "rework"' },
+    { when: 'Case duration > 14d', then: 'Escalate', detail: 'to manager' },
+  ];
+  return (
+    <section
+      aria-labelledby="auto-empty-h"
+      className="flex flex-col gap-5 rounded-xl border border-dashed border-line-strong bg-surface-2 px-6 py-8"
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[10px] bg-tint text-fg-secondary">
+          <Zap size={18} aria-hidden />
         </div>
-      )}
-    </div>
+        <h2 id="auto-empty-h" className="m-0 text-[16px] font-semibold text-fg">
+          No automations in this project yet
+        </h2>
+        <p className="m-0 max-w-[620px] text-[13px] leading-relaxed text-fg-secondary">
+          An automation is a rule with a condition and an action. FlowMiner checks open cases against the condition
+          every five minutes. When a case matches, it runs the action once, then waits for the cooldown before acting
+          on that case again. Tasks it creates land in the inbox, with a link back to the case.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className="text-[12px] font-medium text-fg-muted">Rules people start with</span>
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {examples.map((ex) => (
+            <li key={ex.when} className="rounded-lg border border-line bg-surface-1 px-3.5 py-2.5">
+              <RuleSentence when={ex.when} then={ex.then} detail={ex.detail} />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} disabled={!!lock} title={lock ?? undefined}>
+          New rule
+        </Button>
+        <ButtonLink to="/inbox" variant="secondary">
+          Open the inbox
+        </ButtonLink>
+        {lock && <span className="text-[12px] text-fg-muted">{lock}</span>}
+      </div>
+    </section>
   );
 }
