@@ -406,9 +406,11 @@ async def _save_generated_ocel(db: AsyncSession, *, project_id, name: str, ocel_
     await db.refresh(event_log)
 
     ocel_id = str(event_log.id)
-    _ocel_store[ocel_id] = ocel_obj
+    # Clear first: it moves the log's generation number, which makes the other
+    # API processes drop the parse they hold. The store entry set after it
+    # carries the new number.
     cache_clear_event_log(ocel_id)
-    _cc_cache.pop(ocel_id, None)
+    _ocel_store[ocel_id] = ocel_obj
     if old_path and old_path != file_path and old_path.endswith(_GENERATED_SUFFIX):
         try:
             os.remove(old_path)
@@ -1549,11 +1551,6 @@ def _compute_temporal_summary(ocel) -> dict:
 # ---------------------------------------------------------------------------
 
 
-# Process-local hint cache (cleared on restart). The authoritative cache is
-# the Redis layer below — this dict just shaves a few ms off in-process hits.
-_cc_cache: dict[str, dict] = {}
-
-
 def _build_ocel_graph(ocel):
     """Build the undirected bipartite event-object graph from ``ocel.relations``.
 
@@ -1647,7 +1644,7 @@ def get_connected_components(
     # Sync handler (dispatched to FastAPI threadpool) — use sync auth helper.
     _assert_ocel_access_sync(ocel_id, current_user)
 
-    cached = _cc_cache.get(ocel_id) or _ocel_cache_get(ocel_id, "connected_components")
+    cached = _ocel_cache_get(ocel_id, "connected_components")
     if cached is not None:
         return ConnectedComponentsResponse(
             total_components=cached["total_components"],
@@ -1667,7 +1664,6 @@ def get_connected_components(
             detail=f"Connected components computation failed: {e}",
         )
 
-    _cc_cache[ocel_id] = result
     _ocel_cache_set(ocel_id, "connected_components", result)
     return ConnectedComponentsResponse(
         total_components=result["total_components"],

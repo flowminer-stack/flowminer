@@ -21,9 +21,17 @@ logger = logging.getLogger(__name__)
 # Bounded to avoid unbounded memory growth (OCEL objects can be large).
 # ---------------------------------------------------------------------------
 class _BoundedOcelStore:
-    """Simple LRU-ish bounded store for OCEL objects (maxsize=50)."""
+    """Simple LRU-ish bounded store for OCEL objects (maxsize=50).
+
+    A cache of what is on disk: ``_get_ocel_or_404`` re-reads the file when an
+    entry is missing. Every entry carries the log's generation number
+    (``event_log_generation``). With several API processes, one can replace
+    a log's file, or re-map it, while the others hold the old parse. That
+    bumps the number, and the others drop their entry on the next ``get``.
+    """
     def __init__(self, maxsize: int = 50):
         self._data: dict = {}
+        self._generations: dict = {}
         self._maxsize = maxsize
 
     def __setitem__(self, key, value):
@@ -31,22 +39,38 @@ class _BoundedOcelStore:
             # Remove oldest 20% of entries
             keys_to_remove = list(self._data.keys())[:max(1, self._maxsize // 5)]
             for k in keys_to_remove:
-                del self._data[k]
+                self._data.pop(k, None)
+                self._generations.pop(k, None)
         self._data[key] = value
+        self._generations[key] = _generation(key)
 
     def get(self, key, default=None):
-        return self._data.get(key, default)
+        value = self._data.get(key)
+        if value is None:
+            return default
+        if self._generations.get(key) != _generation(key):
+            self._data.pop(key, None)
+            self._generations.pop(key, None)
+            return default
+        return value
 
     def __contains__(self, key):
-        return key in self._data
+        return self.get(key) is not None
 
     def clear(self):
         """Drop all cached OCEL objects. Used by the demo reset so a purge
         cycle doesn't leave stale (now-deleted) ocel_id entries behind."""
         self._data.clear()
+        self._generations.clear()
 
     def __len__(self):
         return len(self._data)
+
+
+def _generation(ocel_id) -> int:
+    from app.services.infra.result_cache import event_log_generation
+
+    return event_log_generation(str(ocel_id))
 
 
 _ocel_store = _BoundedOcelStore(maxsize=50)
