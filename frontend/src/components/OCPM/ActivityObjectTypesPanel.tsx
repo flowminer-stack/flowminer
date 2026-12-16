@@ -1,5 +1,8 @@
 import type { ActivityObjectTypesResponse } from '@/types';
-import { getTypeColor, formatNumber, intensity } from './shared';
+import { Table, num } from '@/components/ui';
+import { HeatLegend, heatFill, heatText } from '@/components/viz/vizKit';
+import { formatNumber, intensity } from './shared';
+import { TypeLabel } from './TypeLabel';
 
 // ─── Activity × Object Type Panel ────────────────────────────────────────────
 
@@ -11,19 +14,13 @@ export default function ActivityObjectTypesPanel({
   objectTypes: string[];
 }) {
   if (data.activities.length === 0) {
-    return (
-      <p className="py-4 text-center text-[12px] text-fg-muted">
-        No activity data available.
-      </p>
-    );
+    return <p className="m-0 py-4 text-center text-[13px] text-fg-muted">No activities to show.</p>;
   }
 
-  // Collect all object types appearing in any row
-  const colTypes = objectTypes.length > 0
-    ? objectTypes
-    : Array.from(
-        new Set(data.activities.flatMap((a) => Object.keys(a.object_types))),
-      ).sort();
+  const colTypes =
+    objectTypes.length > 0
+      ? objectTypes
+      : Array.from(new Set(data.activities.flatMap((a) => Object.keys(a.object_types)))).sort();
 
   const maxInCol = new Map<string, number>();
   for (const colType of colTypes) {
@@ -32,56 +29,37 @@ export default function ActivityObjectTypesPanel({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[11px]">
+    <div className="flex flex-col gap-2">
+      <Table minWidth={260 + colTypes.length * 90}>
         <thead>
           <tr>
-            <th className="border-b border-line pb-2 pr-4 text-left text-[10px] font-semibold uppercase tracking-wider text-fg-faint whitespace-nowrap">
-              Activity
-            </th>
-            <th className="border-b border-line pb-2 px-2 text-right text-[10px] font-semibold uppercase tracking-wider text-fg-faint whitespace-nowrap">
-              Events
-            </th>
+            <th scope="col">Activity</th>
+            <th scope="col" className={num}>Events</th>
             {colTypes.map((t) => (
-              <th
-                key={t}
-                className="border-b border-line pb-2 px-2 text-center text-[10px] font-medium whitespace-nowrap"
-                style={{ minWidth: 60, color: getTypeColor(objectTypes, t) }}
-                title={t}
-              >
-                <span className="block truncate max-w-[72px]">{t}</span>
+              <th key={t} scope="col" className={num}>
+                <TypeLabel types={objectTypes} type={t} maxWidth={90} className="justify-end" />
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {data.activities.map((row) => (
-            <tr key={row.activity} className="hover:bg-tint/50 transition-colors">
-              <td className="border-b border-line/40 py-1.5 pr-4 font-medium text-fg-secondary whitespace-nowrap">
-                {row.activity}
-              </td>
-              <td className="border-b border-line/40 py-1.5 px-2 text-right tabular-nums text-fg-muted">
-                {formatNumber(row.total_events)}
-              </td>
+            <tr key={row.activity}>
+              <th scope="row" className="whitespace-nowrap">{row.activity}</th>
+              <td className={num}>{formatNumber(row.total_events)}</td>
               {colTypes.map((colType) => {
                 const val = row.object_types[colType] ?? 0;
-                const alpha = val > 0 ? 0.1 + 0.65 * intensity(val, maxInCol.get(colType) ?? 1) : 0;
+                const t = intensity(val, maxInCol.get(colType) ?? 1);
                 return (
                   <td
                     key={colType}
-                    className="border-b border-line/40 py-1.5 px-2 text-center tabular-nums"
-                    style={{
-                      backgroundColor: val > 0
-                        ? `color-mix(in srgb, ${getTypeColor(objectTypes, colType)} ${Math.round(alpha * 100)}%, transparent)`
-                        : undefined,
-                    }}
+                    className={num}
+                    style={val > 0 ? { backgroundColor: heatFill(t), color: heatText(t) } : undefined}
                   >
                     {val > 0 ? (
-                      <span className="text-[11px] font-medium text-fg">
-                        {val.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                      </span>
+                      val.toLocaleString(undefined, { maximumFractionDigits: 2 })
                     ) : (
-                      <span className="text-[10px] text-fg-ghost">—</span>
+                      <span className="text-fg-muted">-</span>
                     )}
                   </td>
                 );
@@ -89,11 +67,14 @@ export default function ActivityObjectTypesPanel({
             </tr>
           ))}
         </tbody>
-      </table>
-      <p className="mt-2 text-[10px] text-fg-faint">
-        Each cell is the average number of objects of that type per event of the activity.
-        Events without an object of the type count as 0.
-      </p>
+      </Table>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="m-0 text-[12px] text-fg-muted">
+          Each cell is the average number of objects of that type per event of the activity. Events without an object of
+          the type count as 0. Shading is per column.
+        </p>
+        <HeatLegend low="Fewer" high="More" />
+      </div>
     </div>
   );
 }

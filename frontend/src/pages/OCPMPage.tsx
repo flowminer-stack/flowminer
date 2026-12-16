@@ -1,23 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import {
-  Boxes,
-  Layers,
-  RefreshCw,
-  ChevronDown,
-  X,
-  Check,
-  BarChart3,
-  Sparkles,
-  FileSearch,
-  ArrowRight,
-} from 'lucide-react';
+import { Boxes, RefreshCw, ChevronDown, X, Check, Sparkles, FileSearch, ArrowRight } from 'lucide-react';
 import clsx from 'clsx';
 import { ocel, projects as projectsApi, eventLogs as logsApi } from '@/api/client';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import PageHeader from '@/components/common/PageHeader';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { Button, Card, CardBody, CardHeader, EmptyState, Page, PageHeader, SegmentedControl } from '@/components/ui';
+import { useWriteLock } from '@/store/authStore';
 import ImprovementReport from '@/components/OCPM/ImprovementReport';
 import OcelDropZone from '@/components/OCPM/OcelDropZone';
 import MultiSelect from '@/components/OCPM/MultiSelect';
@@ -40,6 +29,9 @@ export default function OCPMPage() {
   const { eventLogId } = useParams<{ eventLogId?: string }>();
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
+  // Upload, convert and flatten each create a new log, so the demo and
+  // viewers can't use them.
+  const lock = useWriteLock();
 
   // State
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -80,6 +72,7 @@ export default function OCPMPage() {
     }).catch(() => setEventLogsLoading(false));
   }, []);
 
+  const logName = eventLogId ? allEventLogs.find((l) => l.id === eventLogId)?.name : undefined;
   const projectName = (id: string) => projectList.find((p) => p.id === id)?.name ?? '';
   const ocelLogs = allEventLogs.filter((l) => l.log_type === 'ocel');
   // Only standard logs can be converted; an OCEL log is already object-centric.
@@ -226,338 +219,295 @@ export default function OCPMPage() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <PageHeader
-        title="Object-Centric Process Mining"
-        icon={Boxes}
-        description="Discover object-centric directly-follows graphs from OCEL 2.0 data or convert existing event logs."
+  const typeTiles = summary && (
+    <Card aria-labelledby="ocpm-types-h">
+      <CardHeader
+        id="ocpm-types-h"
+        title="Open one object type"
+        subtitle="Flattens the log to one case per object of that type and opens it with every analysis: map, variants, bottlenecks, conformance and more."
       />
-      <FeatureGuide
-        storageKey="ocpm"
-        icon={Layers}
-        title="What object-centric process mining shows"
-        lead="Real processes touch several object types at once — an order, its items, the invoice. OCPM mines them together from an OCEL log instead of flattening everything to one case, so you can see how objects interact (e.g. an invoice stuck waiting on a not-yet-received purchase order)."
-        steps={[
-          { label: 'Choose object types', detail: 'pick which objects appear in the object-centric graph' },
-          { label: 'Read the OC-DFG', detail: 'edges are colour-coded per object type and annotated with frequency' },
-          { label: 'Inspect relationships', detail: 'see where one object type waits on or drives another' },
-        ]}
+      <CardBody>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">
+          {summary.object_types.map((type) => {
+            const count = summary.objects_per_type?.[type] ?? 0;
+            return (
+              <button
+                key={type}
+                type="button"
+                onClick={() => handleFlatten(type)}
+                disabled={!!lock}
+                title={lock ?? `Open ${type} as its own log`}
+                className="group flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-1"
+              >
+                <span
+                  aria-hidden
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: getTypeColor(summary.object_types, type) }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium text-fg">{type}</span>
+                  <span className="block font-mono text-[12px] text-fg-muted">{count.toLocaleString()} objects</span>
+                </span>
+                <ArrowRight size={14} className="shrink-0 text-fg-muted group-hover:text-fg" aria-hidden />
+              </button>
+            );
+          })}
+        </div>
+      </CardBody>
+    </Card>
+  );
+
+  return (
+    <Page>
+      <PageHeader
+        title={summary ? logName ?? 'Object-centric log' : 'Object-centric mining'}
+        breadcrumb={summary ? [{ label: 'Object-centric mining', to: '/ocpm' }] : undefined}
+        subtitle={
+          summary ? (
+            <>
+              OCEL 2.0 · <span className="font-mono text-[13px]">{summary.object_types.length}</span> object types ·{' '}
+              <span className="font-mono text-[13px]">{summary.activities.length}</span> activities
+            </>
+          ) : (
+            'Orders, items and invoices move together. Mine them as one log instead of flattening each to its own case.'
+          )
+        }
+        actions={
+          summary ? (
+            <>
+              <Button variant="secondary" size="lg" onClick={() => navigate('/ocpm')} icon={<X size={15} />}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                icon={<Sparkles size={15} />}
+                data-tour="ask-ai"
+                onClick={() =>
+                  useUIStore.getState().askAI(
+                    `What are the most important findings for this OCEL log across its ${summary.object_types.length} object types?`,
+                  )
+                }
+              >
+                Ask about this log
+              </Button>
+            </>
+          ) : undefined
+        }
       />
 
       {/* Loading state when auto-loading from event log */}
-      {!summary && eventLogId && !loadError && (
-        <div className="mt-8">
-          <LoadingSpinner size="lg" text="Loading OCEL data..." fullPage />
-        </div>
-      )}
+      {!summary && eventLogId && !loadError && <LoadingSpinner size="lg" text="Loading the OCEL log…" fullPage />}
 
       {/* The OCEL in the URL couldn't be loaded */}
       {!summary && eventLogId && loadError && (
-        <div className="card mx-auto mt-8 flex max-w-md flex-col items-center gap-3 p-8 text-center">
-          <FileSearch size={28} className="text-fg-ghost" />
-          <div>
-            <p className="text-[14px] font-semibold text-fg">OCEL log not found</p>
-            <p className="mt-1 text-[12px] text-fg-muted">{loadError}</p>
-          </div>
-          <button type="button" onClick={() => navigate('/ocpm')} className="btn-primary text-[12px]">
-            Show my OCEL logs
-          </button>
-        </div>
+        <EmptyState
+          icon={FileSearch}
+          title="OCEL log not found"
+          description={loadError}
+          action={
+            <Button variant="primary" onClick={() => navigate('/ocpm')}>
+              Show my OCEL logs
+            </Button>
+          }
+        />
       )}
 
       {/* Your OCEL logs, across every project you can open */}
       {!summary && !eventLogId && (
-        <div className="card p-4">
-          <h2 className="mb-1 text-[13px] font-semibold text-fg">Your OCEL logs</h2>
+        <Card aria-labelledby="ocel-logs-h">
+          <CardHeader
+            id="ocel-logs-h"
+            title="Your OCEL logs"
+            subtitle="Object-centric logs in every project you can open."
+          />
           {eventLogsLoading ? (
-            <p className="py-3 text-[12px] text-fg-muted">Loading logs…</p>
+            <p className="m-0 px-5 py-4 text-[13px] text-fg-muted">Loading logs…</p>
           ) : ocelLogs.length === 0 ? (
-            <p className="py-2 text-[12px] text-fg-muted">
-              No OCEL logs yet. Upload an OCEL 2.0 file or convert an event log below.
-            </p>
+            <EmptyState
+              variant="inline"
+              icon={Boxes}
+              title="No OCEL logs yet"
+              description="Upload an OCEL 2.0 file or convert an event log below."
+            />
           ) : (
-            <ul className="mt-2 divide-y divide-line/60">
+            <ul className="px-5 pb-1">
               {ocelLogs.map((log) => (
-                <li key={log.id}>
-                  <Link
-                    to={`/ocpm/${log.id}`}
-                    className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-tint"
-                  >
-                    <Boxes size={14} className="shrink-0 text-accent" />
+                <li key={log.id} className="border-b border-line-divider last:border-b-0">
+                  <Link to={`/ocpm/${log.id}`} className="group flex items-center gap-3 py-3">
+                    <Boxes size={15} className="shrink-0 text-fg-muted" aria-hidden />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12px] font-medium text-fg">{log.name}</span>
-                      <span className="block truncate text-[11px] text-fg-muted">
+                      <span className="block truncate font-mono text-[14px] text-fg group-hover:text-accent-strong">{log.name}</span>
+                      <span className="block truncate text-[12px] text-fg-muted">
                         {projectName(log.project_id)}
                         {log.status === 'ready'
                           ? ` · ${log.total_events.toLocaleString()} events · ${log.total_cases.toLocaleString()} objects`
                           : ` · ${log.status}`}
                       </span>
                     </span>
-                    <ArrowRight size={13} className="shrink-0 text-fg-faint" />
+                    <ArrowRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
                   </Link>
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </Card>
       )}
 
       {/* Entry panels */}
       {!summary && !eventLogId && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {/* Upload OCEL */}
-          <div className="card p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">Upload an OCEL file</h2>
-            <div className="mb-3">
-              <label htmlFor="ocel-upload-project" className="mb-1.5 block text-[11px] font-medium text-fg-muted">
-                Save in project
-              </label>
-              <select
-                id="ocel-upload-project"
-                value={uploadProjectId}
-                onChange={(e) => setUploadProjectId(e.target.value)}
-                disabled={projectList.length === 0}
-                className="w-full rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-secondary focus:border-accent/50 focus:outline-none disabled:opacity-50"
-              >
-                {projectList.length === 0 && <option value="">Create a project first</option>}
-                {projectList.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </div>
-            <OcelDropZone onFile={handleUpload} loading={uploadLoading} />
-          </div>
-
-          {/* Convert from event log */}
-          <div className="card p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">Convert an event log</h2>
-
-            {/* Event log selector */}
-            <div className="mb-3">
-              <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">Event Log</label>
-              <div className="relative" ref={eventLogDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setEventLogDropdownOpen((o) => !o)}
-                  disabled={eventLogsLoading}
-                  className="flex w-full items-center justify-between rounded-md border border-line bg-surface-1 px-3 py-2 text-left text-[12px] text-fg-secondary transition-colors hover:border-accent/50 focus:outline-none disabled:opacity-50"
+        <div className="flex flex-wrap items-start gap-3.5">
+          <Card aria-labelledby="ocel-up-h" className="flex-[1_1_380px]">
+            <CardHeader id="ocel-up-h" title="Upload an OCEL file" subtitle="JSON, XML or SQLite in the OCEL 2.0 format." />
+            <CardBody className="flex flex-col gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-fg-secondary">Save in project</span>
+                <select
+                  value={uploadProjectId}
+                  onChange={(e) => setUploadProjectId(e.target.value)}
+                  disabled={projectList.length === 0 || !!lock}
+                  title={lock ?? undefined}
+                  className="input"
                 >
-                  <span className={clsx('truncate', !selectedLog && 'text-fg-muted')}>
-                    {eventLogsLoading
-                      ? 'Loading event logs…'
-                      : selectedLog
-                        ? selectedLog.name
-                        : 'Select an event log'}
-                  </span>
-                  <ChevronDown
-                    size={12}
-                    className={clsx('ml-2 shrink-0 text-fg-faint transition-transform', eventLogDropdownOpen && 'rotate-180')}
-                  />
-                </button>
-                {eventLogDropdownOpen && (
-                  <div className="absolute left-0 top-full z-50 mt-1 max-h-52 w-full animate-fade-in overflow-y-auto rounded-md border border-line bg-surface-2 py-1 shadow-xl">
-                    {convertibleLogs.length === 0 ? (
-                      <p className="px-3 py-2 text-[11px] text-fg-faint">No event logs found</p>
-                    ) : (
-                      convertibleLogs.map((log) => (
-                        <button
-                          key={log.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedEventLogId(log.id);
-                            setSelectedColumns([]);
-                            setEventLogDropdownOpen(false);
-                          }}
-                          className={clsx(
-                            'flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] hover:bg-tint',
-                            log.id === selectedEventLogId ? 'text-accent' : 'text-fg-secondary',
-                          )}
-                        >
-                          {log.id === selectedEventLogId && <Check size={11} className="shrink-0" />}
-                          <span className="truncate">{log.name}</span>
-                          <span className="ml-auto shrink-0 text-[10px] text-fg-faint">{projectName(log.project_id)}</span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Column multi-select */}
-            <div className="mb-4">
-              <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">
-                Object Type Columns
+                  {projectList.length === 0 && <option value="">Create a project first</option>}
+                  {projectList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
               </label>
-              <MultiSelect
-                options={columnOptions}
-                selected={selectedColumns}
-                onChange={setSelectedColumns}
-                placeholder={selectedLog ? 'Select columns…' : 'Select an event log first'}
-              />
-              <p className="mt-1 text-[10px] text-fg-faint">
-                Each selected column becomes an object type. The OCEL is saved in the log&rsquo;s project.
-              </p>
-            </div>
+              <OcelDropZone onFile={handleUpload} loading={uploadLoading} lock={lock} />
+            </CardBody>
+          </Card>
 
-            <button
-              onClick={handleConvert}
-              disabled={!selectedEventLogId || selectedColumns.length === 0 || convertLoading}
-              className="btn-primary w-full"
-            >
-              {convertLoading ? (
-                <span className="flex items-center gap-2">
-                  <RefreshCw size={13} className="animate-spin" />
-                  Converting…
-                </span>
-              ) : (
-                'Convert to OCEL'
-              )}
-            </button>
-          </div>
+          <Card aria-labelledby="ocel-conv-h" className="flex-[1_1_380px]">
+            <CardHeader
+              id="ocel-conv-h"
+              title="Convert an event log"
+              subtitle="Pick the columns that name objects. Each one becomes an object type."
+            />
+            <CardBody className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <span id="ocel-conv-log" className="text-[12px] font-medium text-fg-secondary">Event log</span>
+                <div className="relative" ref={eventLogDropdownRef}>
+                  <button
+                    type="button"
+                    aria-labelledby="ocel-conv-log"
+                    aria-expanded={eventLogDropdownOpen}
+                    onClick={() => setEventLogDropdownOpen((o) => !o)}
+                    disabled={eventLogsLoading}
+                    className="input flex w-full items-center justify-between text-left disabled:opacity-60"
+                  >
+                    <span className={clsx('truncate', selectedLog ? 'text-fg' : 'text-fg-muted')}>
+                      {eventLogsLoading ? 'Loading event logs…' : selectedLog ? selectedLog.name : 'Choose an event log'}
+                    </span>
+                    <ChevronDown
+                      size={13}
+                      className={clsx('ml-2 shrink-0 text-fg-muted transition-transform', eventLogDropdownOpen && 'rotate-180')}
+                      aria-hidden
+                    />
+                  </button>
+                  {eventLogDropdownOpen && (
+                    <div className="absolute left-0 top-full z-50 mt-1 max-h-60 w-full animate-fade-in overflow-y-auto rounded-[10px] border border-line bg-surface-1 py-1 shadow-lg">
+                      {convertibleLogs.length === 0 ? (
+                        <p className="m-0 px-3 py-2 text-[12px] text-fg-muted">No ready event logs to convert.</p>
+                      ) : (
+                        convertibleLogs.map((log) => (
+                          <button
+                            key={log.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedEventLogId(log.id);
+                              setSelectedColumns([]);
+                              setEventLogDropdownOpen(false);
+                            }}
+                            className={clsx(
+                              'flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-surface-3',
+                              log.id === selectedEventLogId ? 'font-medium text-fg' : 'text-fg-secondary',
+                            )}
+                          >
+                            {log.id === selectedEventLogId && <Check size={13} className="shrink-0" aria-hidden />}
+                            <span className="truncate font-mono">{log.name}</span>
+                            <span className="ml-auto shrink-0 text-[12px] text-fg-muted">{projectName(log.project_id)}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-fg-secondary">Object type columns</span>
+                <MultiSelect
+                  options={columnOptions}
+                  selected={selectedColumns}
+                  onChange={setSelectedColumns}
+                  placeholder={selectedLog ? 'Choose columns' : 'Choose an event log first'}
+                />
+                <span className="text-[12px] text-fg-muted">The new OCEL log is saved in the same project as the event log.</span>
+              </div>
+
+              <Button
+                variant="primary"
+                onClick={handleConvert}
+                disabled={!!lock || !selectedEventLogId || selectedColumns.length === 0 || convertLoading}
+                title={lock ?? undefined}
+                icon={convertLoading ? <RefreshCw size={14} className="animate-spin" /> : undefined}
+                className="w-full justify-center"
+              >
+                {convertLoading ? 'Converting…' : 'Convert to OCEL'}
+              </Button>
+            </CardBody>
+          </Card>
         </div>
       )}
 
       {/* Results */}
       {summary && (
-        <div className="flex flex-col gap-4">
-          {/* Summary + actions */}
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <SummaryCards summary={summary} />
-            </div>
-            <button
-              onClick={() => navigate('/ocpm')}
-              className="btn-ghost mt-1 shrink-0 text-[11px]"
-            >
-              <X size={13} />
-              Close
-            </button>
-          </div>
+        <>
+          <SummaryCards summary={summary} />
 
-          {/* ── OCEL Insights ─────────────────────────────────────────────── */}
           <OCELInsightsPanel ocelId={summary.ocel_id} />
 
-          {/* ── Page tab bar + Ask AI ───────────────────────────────────── */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface-1 p-1 w-fit">
-              {([
-                { id: 'overview', label: 'Overview', icon: Boxes },
-                { id: 'analysis', label: 'Analysis', icon: BarChart3 },
-                { id: 'improvements', label: 'Improvements', icon: Sparkles },
-              ] as const).map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setPageTab(t.id)}
-                  className={clsx(
-                    'flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium transition-colors',
-                    pageTab === t.id
-                      ? 'bg-accent text-white'
-                      : 'text-fg-muted hover:bg-tint hover:text-fg-secondary',
-                  )}
-                >
-                  <t.icon size={12} />
-                  {t.label}
-                </button>
-              ))}
-            </div>
+          <SegmentedControl
+            label="View"
+            variant="muted"
+            value={pageTab}
+            onChange={setPageTab}
+            options={[
+              { value: 'overview', label: 'Overview' },
+              { value: 'analysis', label: 'Analyses' },
+              { value: 'improvements', label: 'What to improve' },
+            ]}
+          />
 
-            {/* Ask AI lives next to the page tabs because, like the
-                tabs, it is scoped to the current OCEL. The floating
-                chat panel opens with a prefilled question about the
-                log the operator is looking at. */}
-            <button
-              onClick={() =>
-                useUIStore.getState().askAI(
-                  `What are the most important findings for this OCEL log across its ${summary.object_types.length} object types?`,
-                )
-              }
-              className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-accent/90"
-              title="Ask AI about this OCEL log"
-              data-tour="ask-ai"
-            >
-              <Sparkles size={12} />
-              Ask AI
-            </button>
-          </div>
-
-          {/* ── Overview tab ──────────────────────────────────────────────── */}
           {pageTab === 'overview' && (
             <>
-              {/* Per-Object-Type Analysis (flatten) — clicking a type
-                  flattens the OCEL into a standard log for that type and
-                  opens its full process view. */}
-              <div className="card p-4">
-                <h3 className="mb-1 text-[13px] font-semibold text-fg">
-                  Analyze by Object Type
-                </h3>
-                <p className="mb-3 text-[11px] text-fg-muted">
-                  Select an object type to open its process view with full analysis — process map,
-                  variants, bottlenecks, conformance, 13+ analysis algorithms, and more.
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {summary.object_types.map((type) => {
-                    const color = getTypeColor(summary.object_types, type);
-                    const count = summary.objects_per_type?.[type] ?? 0;
-                    return (
-                      <button
-                        key={type}
-                        onClick={() => handleFlatten(type)}
-                        className="flex items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
-                      >
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-                        <div className="min-w-0">
-                          <p className="text-[12px] font-medium text-fg">{type}</p>
-                          <p className="text-[10px] text-fg-muted">{count.toLocaleString()} objects</p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* OC-DFG Graph */}
-              <div className="card overflow-hidden" style={{ height: '480px' }}>
+              <Card aria-label="Object-centric process map" className="h-[480px] bg-surface-1">
                 {discoverLoading ? (
                   <div className="flex h-full items-center justify-center">
-                    <LoadingSpinner size="lg" text="Discovering OC-DFG…" />
+                    <LoadingSpinner size="lg" text="Drawing the object-centric map…" />
                   </div>
                 ) : dfg ? (
                   <OCDFGGraph data={dfg} summary={summary} />
                 ) : (
-                  <div className="flex h-full items-center justify-center">
-                    <div className="text-center">
-                      <Boxes size={36} className="mx-auto mb-2 text-fg-ghost" />
-                      <p className="text-[12px] text-fg-muted">OC-DFG not available</p>
-                    </div>
-                  </div>
+                  <EmptyState variant="inline" icon={Boxes} title="No map" description="The object-centric map didn't load for this log." />
                 )}
-              </div>
+              </Card>
 
-              {/* ── OCEL-Native Analysis Panels (existing 3) ──────────────── */}
-              <AnalysisSection
-                ocelId={summary.ocel_id}
-                objectTypes={summary.object_types}
-              />
+              {typeTiles}
+
+              <AnalysisSection ocelId={summary.ocel_id} objectTypes={summary.object_types} />
             </>
           )}
 
-          {/* ── Analysis tab ──────────────────────────────────────────────── */}
           {pageTab === 'analysis' && (
-            <NativeAnalysisHub
-              ocelId={summary.ocel_id}
-              objectTypes={summary.object_types}
-            />
+            <NativeAnalysisHub ocelId={summary.ocel_id} objectTypes={summary.object_types} />
           )}
 
-          {/* ── Improvements tab ──────────────────────────────────────────── */}
-          {pageTab === 'improvements' && (
-            <ImprovementReport ocelId={summary.ocel_id} />
-          )}
-        </div>
+          {pageTab === 'improvements' && <ImprovementReport ocelId={summary.ocel_id} />}
+        </>
       )}
-    </div>
+    </Page>
   );
 }

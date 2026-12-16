@@ -1,6 +1,7 @@
 import type { ObjectLifecycleResponse } from '@/types';
 import { formatDuration } from '@/utils/format';
-import { getTypeColor, formatNumber } from './shared';
+import { formatNumber } from './shared';
+import { TypeLabel } from './TypeLabel';
 
 // ─── Object Lifecycle Panel ───────────────────────────────────────────────────
 
@@ -12,76 +13,54 @@ export default function ObjectLifecyclePanel({
   objectTypes: string[];
 }) {
   if (data.lifecycles.length === 0) {
-    return (
-      <p className="py-4 text-center text-[12px] text-fg-muted">
-        No lifecycle data available.
-      </p>
-    );
+    return <p className="m-0 py-4 text-center text-[13px] text-fg-muted">No lifecycles to show.</p>;
   }
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-      {data.lifecycles.map((lc) => {
-        const color = getTypeColor(objectTypes, lc.object_type);
-        return (
-          <div
-            key={lc.object_type}
-            className="rounded-md border border-line bg-surface-1 p-3"
-          >
-            <div className="flex items-center gap-2 mb-2">
-              <span
-                className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: color }}
-              />
-              <span
-                className="text-[12px] font-semibold truncate"
-                style={{ color }}
-                title={lc.object_type}
-              >
-                {lc.object_type}
-              </span>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-2.5">
+      {data.lifecycles.map((lc) => (
+        <div key={lc.object_type} className="rounded-[10px] border border-line bg-surface-1 p-3.5">
+          <TypeLabel types={objectTypes} type={lc.object_type} maxWidth={220} className="text-[13px] font-medium text-fg" />
+          <dl className="m-0 mt-2.5 grid grid-cols-3 gap-2">
+            <Fact label="Objects" value={formatNumber(lc.object_count)} />
+            <Fact
+              label="Average life"
+              value={lc.avg_lifecycle_duration == null ? '-' : formatDuration(lc.avg_lifecycle_duration)}
+            />
+            <Fact
+              label="Events each"
+              value={lc.avg_events_per_object > 0 ? lc.avg_events_per_object.toFixed(1) : '-'}
+            />
+          </dl>
+          {lc.activities.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1">
+              {lc.activities.slice(0, 8).map((act) => (
+                <span
+                  key={act}
+                  className="max-w-[120px] truncate rounded-[5px] bg-tint px-1.5 py-0.5 text-[11px] text-fg-secondary"
+                  title={act}
+                >
+                  {act}
+                </span>
+              ))}
+              {lc.activities.length > 8 && (
+                <span className="rounded-[5px] bg-tint px-1.5 py-0.5 text-[11px] text-fg-muted">
+                  +{lc.activities.length - 8} more
+                </span>
+              )}
             </div>
-            <div className="grid grid-cols-3 gap-1 text-center mb-2">
-              <div>
-                <p className="text-[18px] font-bold tabular-nums text-fg leading-none">
-                  {formatNumber(lc.object_count)}
-                </p>
-                <p className="mt-0.5 text-[9px] uppercase tracking-wider text-fg-faint">objects</p>
-              </div>
-              <div>
-                <p className="text-[18px] font-bold tabular-nums text-fg leading-none">
-                  {lc.avg_lifecycle_duration == null ? '—' : formatDuration(lc.avg_lifecycle_duration)}
-                </p>
-                <p className="mt-0.5 text-[9px] uppercase tracking-wider text-fg-faint">avg life</p>
-              </div>
-              <div>
-                <p className="text-[18px] font-bold tabular-nums text-fg leading-none">
-                  {lc.avg_events_per_object > 0 ? lc.avg_events_per_object.toFixed(1) : '—'}
-                </p>
-                <p className="mt-0.5 text-[9px] uppercase tracking-wider text-fg-faint">evt/obj</p>
-              </div>
-            </div>
-            {lc.activities.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-1">
-                {lc.activities.slice(0, 8).map((act) => (
-                  <span
-                    key={act}
-                    className="rounded px-1.5 py-0.5 text-[9px] font-medium bg-tint text-fg-muted truncate max-w-[100px]"
-                    title={act}
-                  >
-                    {act}
-                  </span>
-                ))}
-                {lc.activities.length > 8 && (
-                  <span className="rounded px-1.5 py-0.5 text-[9px] text-fg-faint bg-tint">
-                    +{lc.activities.length - 8} more
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[11px] text-fg-muted">{label}</dt>
+      <dd className="m-0 truncate font-mono text-[15px] font-medium tabular-nums text-fg">{value}</dd>
     </div>
   );
 }

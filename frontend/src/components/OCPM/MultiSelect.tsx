@@ -9,11 +9,13 @@ export default function MultiSelect({
   selected,
   onChange,
   placeholder,
+  disabled,
 }: {
   options: string[];
   selected: string[];
   onChange: (vals: string[]) => void;
   placeholder: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -39,32 +41,36 @@ export default function MultiSelect({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between rounded-md border border-line bg-surface-1 px-3 py-2 text-left text-[12px] text-fg-secondary transition-colors hover:border-accent/50 focus:outline-none"
+        className="input flex w-full items-center justify-between text-left disabled:opacity-60"
+        disabled={disabled}
+        aria-expanded={open}
       >
-        <span className="truncate text-fg-muted">
+        <span className={clsx('truncate', selected.length === 0 ? 'text-fg-muted' : 'text-fg')}>
           {selected.length === 0
             ? placeholder
             : `${selected.length} column${selected.length > 1 ? 's' : ''} selected`}
         </span>
-        <ChevronDown size={12} className={clsx('ml-2 shrink-0 text-fg-faint transition-transform', open && 'rotate-180')} />
+        <ChevronDown size={13} className={clsx('ml-2 shrink-0 text-fg-muted transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-full animate-fade-in rounded-md border border-line bg-surface-2 py-1 shadow-xl">
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-60 w-full animate-fade-in overflow-y-auto rounded-[10px] border border-line bg-surface-1 py-1 shadow-lg">
           {options.length === 0 ? (
-            <p className="px-3 py-2 text-[11px] text-fg-faint">No columns available</p>
+            <p className="px-3 py-2 text-[12px] text-fg-muted">This log has no columns to pick.</p>
           ) : (
             options.map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => toggle(opt)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-[12px] text-fg-secondary hover:bg-tint hover:text-fg"
+                role="menuitemcheckbox"
+                aria-checked={selected.includes(opt)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-[13px] text-fg-secondary hover:bg-surface-3 hover:text-fg"
               >
                 <div className={clsx(
                   'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                  selected.includes(opt) ? 'border-accent bg-accent' : 'border-line',
+                  selected.includes(opt) ? 'border-ink bg-ink' : 'border-line-strong',
                 )}>
-                  {selected.includes(opt) && <Check size={9} className="text-white" />}
+                  {selected.includes(opt) && <Check size={9} className="text-ink-fg" />}
                 </div>
                 {opt}
               </button>

@@ -9,6 +9,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { Card, CardBody, CardHeader } from '@/components/ui';
 import OCPetriNetPanel from './OCPetriNetPanel';
 import OPeraPerformancePanel from './OPeraPerformancePanel';
 import StateAwarePanel from './StateAwarePanel';
@@ -27,13 +28,13 @@ interface NativeAnalysisItem {
 }
 
 const NATIVE_ANALYSIS_ITEMS: NativeAnalysisItem[] = [
-  { id: 'oc-petri-net',  label: 'Activity Coverage',      icon: Network,   description: 'Which activities each object type participates in' },
-  { id: 'opera',         label: 'OPerA Performance',      icon: Timer,     description: 'Flow / sync / pooling / lagging time per activity' },
-  { id: 'state-aware',   label: 'State-Aware OCPM',       icon: Workflow,  description: 'Materialize object-state transitions (EDOC 2025)' },
-  { id: 'object-graph',  label: 'Object Graph',           icon: Share2,    description: 'Object-level interaction / ancestry graphs' },
-  { id: 'features',      label: 'Object Features',        icon: Sparkles,  description: 'Per-object feature matrix with CSV export' },
-  { id: 'temporal',      label: 'Temporal Summary',       icon: Calendar,  description: 'Event distribution over time' },
-  { id: 'components',    label: 'Connected Components',   icon: BarChart3, description: 'Graph component size distribution' },
+  { id: 'oc-petri-net',  label: 'Activity coverage',    icon: Network,   description: 'Which activities each object type takes part in.' },
+  { id: 'opera',         label: 'OPerA timing',         icon: Timer,     description: 'Flow, sync, pooling and lagging time per activity.' },
+  { id: 'state-aware',   label: 'Object states',        icon: Workflow,  description: 'The states each object type moves through, and how often.' },
+  { id: 'object-graph',  label: 'Object graph',         icon: Share2,    description: 'Which objects interact with or descend from which.' },
+  { id: 'features',      label: 'Object features',      icon: Sparkles,  description: 'One row of numbers per object, with a CSV export.' },
+  { id: 'temporal',      label: 'Over time',            icon: Calendar,  description: 'When events happen, by hour and by day.' },
+  { id: 'components',    label: 'Connected components', icon: BarChart3, description: 'Groups of objects linked through shared events.' },
 ];
 
 export default function NativeAnalysisHub({ ocelId, objectTypes }: { ocelId: string; objectTypes: string[] }) {
@@ -41,45 +42,34 @@ export default function NativeAnalysisHub({ ocelId, objectTypes }: { ocelId: str
   const active = NATIVE_ANALYSIS_ITEMS.find((a) => a.id === selected) ?? NATIVE_ANALYSIS_ITEMS[0];
 
   return (
-    <div className="flex gap-3 overflow-hidden" style={{ minHeight: 420 }}>
-      {/* Sidebar */}
-      <div className="w-48 shrink-0 overflow-y-auto rounded-lg border border-line bg-surface-1">
-        <div className="border-b border-line px-3 py-2">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">OCEL-Native Tools</p>
-        </div>
-        <nav className="py-1">
-          {NATIVE_ANALYSIS_ITEMS.map((item) => {
-            const isActive = item.id === selected;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setSelected(item.id)}
-                title={item.description}
-                className={clsx(
-                  'flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors',
-                  isActive
-                    ? 'bg-accent/10 text-accent'
-                    : 'text-fg-muted hover:bg-tint hover:text-fg-secondary',
-                )}
-              >
-                <item.icon size={13} className={isActive ? 'text-accent' : 'text-fg-faint'} />
-                <span className="text-[11px] font-medium leading-tight">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+    <div className="flex flex-wrap items-start gap-3.5">
+      <nav
+        aria-label="Object-centric analyses"
+        className="flex-[1_1_200px] overflow-hidden rounded-xl border border-line bg-surface-2 py-1.5 md:max-w-[220px]"
+      >
+        {NATIVE_ANALYSIS_ITEMS.map((item) => {
+          const isActive = item.id === selected;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSelected(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={clsx(
+                'flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[13px] transition-colors',
+                isActive ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:bg-surface-3 hover:text-fg',
+              )}
+            >
+              <item.icon size={14} className={isActive ? 'text-fg' : 'text-fg-muted'} aria-hidden />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Main content */}
-      <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface-1">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-          <active.icon size={14} className="text-accent" />
-          <div>
-            <h2 className="text-[13px] font-semibold text-fg">{active.label}</h2>
-            <p className="text-[10px] text-fg-faint">{active.description}</p>
-          </div>
-        </div>
-        <div className="flex-1 overflow-y-auto p-4">
+      <Card aria-labelledby="ocpm-tool-h" className="min-h-[420px] flex-[4_1_560px]">
+        <CardHeader id="ocpm-tool-h" title={active.label} subtitle={active.description} />
+        <CardBody>
           {active.id === 'oc-petri-net'  && <OCPetriNetPanel key={ocelId} ocelId={ocelId} />}
           {active.id === 'opera'         && <OPeraPerformancePanel key={ocelId} ocelId={ocelId} />}
           {active.id === 'state-aware'   && <StateAwarePanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
@@ -87,8 +77,8 @@ export default function NativeAnalysisHub({ ocelId, objectTypes }: { ocelId: str
           {active.id === 'features'      && <ObjectFeaturesPanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
           {active.id === 'temporal'      && <TemporalSummaryPanel key={ocelId} ocelId={ocelId} />}
           {active.id === 'components'    && <ConnectedComponentsPanel key={ocelId} ocelId={ocelId} />}
-        </div>
-      </div>
+        </CardBody>
+      </Card>
     </div>
   );
 }
