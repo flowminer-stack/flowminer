@@ -66,6 +66,33 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
     return act[:-1][same_case], act[1:][same_case], secs[same_case], labels
 
 
+def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
+    """Seconds from the previous event in the case to each occurrence of
+    ``activity`` that has one, indexed by case id.
+
+    This is the per-occurrence time behind ``avg_duration`` in
+    ``analyze_bottlenecks``; the what-if slider uses it so it speeds up the
+    same time the Bottlenecks page shows. Occurrences that start a case
+    have no previous event and are left out.
+    """
+    from app.services.transition_cache import get_transitions
+
+    t = get_transitions(df)
+    if t is not None:
+        labels = list(t.act_labels)
+        if activity not in labels:
+            return pd.Series(dtype=float)
+        code = labels.index(activity)
+        mask = (np.asarray(t.next_act_code) == code) & ~np.asarray(t.is_last)
+        return pd.Series(np.asarray(t.duration_secs)[mask], index=df[CASE_COL].to_numpy()[mask], dtype=float)
+
+    frame = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    prev = frame.groupby(CASE_COL, sort=False)[TIMESTAMP_COL].shift(1)
+    secs = (frame[TIMESTAMP_COL] - prev).dt.total_seconds()
+    mask = (frame[ACTIVITY_COL] == activity) & secs.notna()
+    return pd.Series(secs[mask].to_numpy(), index=frame.loc[mask, CASE_COL].to_numpy(), dtype=float)
+
+
 class BottleneckService:
     """Service for bottleneck detection and waiting time analysis."""
 

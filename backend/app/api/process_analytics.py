@@ -88,9 +88,10 @@ async def whatif_bottleneck(
     """Simulate cycle-time impact of speeding up one activity.
 
     Computes current avg case duration, subtracts the share of time
-    that activity contributes (based on its avg dwell × occurrences per
-    case), and scales that contribution down by ``speedup_pct``. Returns
-    the projected new avg and the saved time per case / across the log.
+    that activity contributes (the gaps from the previous event to each
+    occurrence, summed per case), and scales that contribution down by
+    ``speedup_pct``. Returns the projected new avg and the saved time per
+    case / across the log.
     """
     await _assert_event_log_access(body.event_log_id, db, current_user)
     _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
@@ -103,35 +104,26 @@ async def whatif_bottleneck(
     case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
     orig_avg = float(case_times["_dur"].mean())
 
-    # Dwell time contribution from the target activity, averaged per case.
-    # Use Rust-cached transition data to avoid DataFrame copy+shift.
-    _t = get_transitions(df)
-    if _t is not None:
-        df["_dwell"] = _t.duration_secs
-        act_rows = df[df[ACTIVITY_COL] == body.activity]
-    else:
-        sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
-        sorted_df["_next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
-        sorted_df["_dwell"] = (sorted_df["_next_ts"] - sorted_df[TIMESTAMP_COL]).dt.total_seconds()
-        act_rows = sorted_df[sorted_df[ACTIVITY_COL] == body.activity]
+    # The activity's time is the gap from the previous event in the case to
+    # it, the same measure the Bottlenecks page ranks by (A-202), so the
+    # slider speeds up the number the page shows. Occurrences that start a
+    # case have no gap and are left out of the average.
+    from app.services.bottleneck import gaps_before
+
+    act_rows = df[df[ACTIVITY_COL] == body.activity]
     if act_rows.empty:
         raise HTTPException(
             status_code=404,
             detail=f"Activity '{body.activity}' not found in the event log",
         )
 
-    act_dwell_valid = act_rows.dropna(subset=["_dwell"])
-    activity_avg_dwell = float(act_dwell_valid["_dwell"].mean()) if len(act_dwell_valid) else 0.0
+    gaps = gaps_before(df, body.activity)
+    activity_avg_dwell = float(gaps.mean()) if len(gaps) else 0.0
     activity_occurrences = int(len(act_rows))
     cases_affected = int(act_rows[CASE_COL].nunique())
     cases_total = int(len(case_times))
 
-    dwell_per_case = (
-        act_dwell_valid
-        .groupby(CASE_COL)["_dwell"]
-        .sum()
-        .reindex(case_times.index, fill_value=0)
-    )
+    dwell_per_case = gaps.groupby(level=0).sum().reindex(case_times.index, fill_value=0)
     contrib_avg = float(dwell_per_case.mean())
     saving_per_case = contrib_avg * (body.speedup_pct / 100.0)
     new_avg = max(0.0, orig_avg - saving_per_case)
