@@ -1,14 +1,8 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import {
-  Shield,
-  CheckCircle2,
-  XCircle,
-  Info,
-  RefreshCw,
-  AlertCircle,
-} from 'lucide-react';
+import { RefreshCw, Shield } from 'lucide-react';
 import clsx from 'clsx';
+import { Button, Card, CardHeader, EmptyState, Pill } from '@/components/ui';
 import { systemSettings } from '@/api/client';
 import type { SystemHealthResponse } from '@/api/client';
 import { useAuthStore } from '@/store';
@@ -55,154 +49,74 @@ export default function HealthTab() {
     };
   }, [canViewHealth, healthReloadKey]);
 
+  if (!canViewHealth) {
+    return <EmptyState icon={Shield} title="Admins only" description="Only admins can see the system health checks." />;
+  }
+
   return (
-    <div className="mt-6">
-      {!canViewHealth ? (
-        <div className="rounded-xl border border-dashed border-line bg-surface-2 p-10 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10 text-accent">
-            <Shield size={20} />
-          </div>
-          <p className="mt-3 text-[13px] font-semibold text-fg">
-            Admins only
-          </p>
-          <p className="mx-auto mt-1.5 max-w-md text-[12px] text-fg-muted">
-            The system-health diagnostics view is restricted to administrators.
-          </p>
-        </div>
-      ) : (
-        <div className="card p-6">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-[14px] font-semibold text-fg">
-                System health
-              </h2>
-              <p className="mt-1 text-[12px] text-fg-muted">
-                Live status of the components this deployment depends on.
-                Use this to self-diagnose configuration issues without
-                tailing container logs.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setHealthReloadKey((k) => k + 1)}
-              disabled={healthLoading}
-              className="btn-secondary shrink-0"
-            >
-              <RefreshCw
-                size={14}
-                className={clsx(healthLoading && 'animate-spin')}
-              />
-              Refresh
-            </button>
-          </div>
+    <Card aria-labelledby="health-h">
+      <CardHeader
+        id="health-h"
+        title="System health"
+        subtitle="The services this server depends on, checked now. No secret values are shown."
+        action={
+          <Button
+            size="sm"
+            onClick={() => setHealthReloadKey((k) => k + 1)}
+            disabled={healthLoading}
+            icon={<RefreshCw size={14} className={clsx(healthLoading && 'animate-spin')} />}
+          >
+            Check again
+          </Button>
+        }
+      />
 
-          {healthLoading && !health && (
-            <div className="mt-6 flex items-center gap-2 text-[12px] text-fg-muted">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-accent" />
-              Checking components…
-            </div>
-          )}
+      {healthLoading && !health && <p className="px-5 py-4 text-[13px] text-fg-muted">Checking...</p>}
 
-          {!healthLoading && healthError && !health && (
-            <div className="mt-6 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-[12px] text-danger">
-              <AlertCircle size={14} className="mt-0.5 shrink-0" />
-              <span>{healthError}</span>
-            </div>
-          )}
-
-          {health && (
-            <ul className="mt-6 divide-y divide-line border-t border-line">
-              {(
-                [
-                  { key: 'database', label: 'Database' },
-                  { key: 'redis', label: 'Redis' },
-                  { key: 'encryption', label: 'Encryption' },
-                  { key: 'llm_provider', label: 'LLM provider' },
-                  { key: 'smtp', label: 'SMTP (email alerts)' },
-                  { key: 'upload_dir', label: 'Upload directory' },
-                ] as const
-              ).map(({ key, label }) => {
-                const status = health[key];
-                // Two components have a "configured but disabled" middle
-                // state we render as a yellow indicator: SMTP without a
-                // host, and the LLM null fallback. Everything else is a
-                // straight green / red.
-                const isYellow =
-                  status.ok &&
-                  ((key === 'smtp' && status.detail.startsWith('disabled')) ||
-                    (key === 'llm_provider' && status.detail.startsWith('null')) ||
-                    (key === 'encryption' &&
-                      status.detail.startsWith('derived from SECRET_KEY')));
-                return (
-                  <li
-                    key={key}
-                    className="flex items-start justify-between gap-4 py-3"
-                  >
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={clsx(
-                          'mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full',
-                          !status.ok
-                            ? 'bg-danger'
-                            : isYellow
-                              ? 'bg-warning'
-                              : 'bg-success',
-                        )}
-                        aria-hidden
-                      />
-                      <div>
-                        <p className="text-[13px] font-medium text-fg">
-                          {label}
-                        </p>
-                        <p className="mt-0.5 break-words text-[11px] text-fg-muted">
-                          {status.detail}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={clsx(
-                        'badge shrink-0',
-                        !status.ok
-                          ? 'badge-rose'
-                          : isYellow
-                            ? 'badge-amber'
-                            : 'badge-emerald',
-                      )}
-                    >
-                      {!status.ok ? (
-                        <>
-                          <XCircle size={11} />
-                          Error
-                        </>
-                      ) : isYellow ? (
-                        <>
-                          <Info size={11} />
-                          Notice
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 size={11} />
-                          OK
-                        </>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          <p className="mt-5 flex items-start gap-1.5 text-[11px] text-fg-faint">
-            <Info size={11} className="mt-0.5 shrink-0" />
-            <span>
-              This view never shows secret values — only configuration
-              state and source. Use the operator-only{' '}
-              <span className="font-mono">/health/ready</span> probe for
-              load-balancer health checks.
-            </span>
-          </p>
-        </div>
+      {!healthLoading && healthError && !health && (
+        <p className="px-5 py-4 text-[13px] text-danger" role="alert">
+          {healthError}
+        </p>
       )}
-    </div>
+
+      {health && (
+        <ul className="divide-y divide-line-divider">
+          {(
+            [
+              { key: 'database', label: 'Database' },
+              { key: 'redis', label: 'Redis' },
+              { key: 'encryption', label: 'Encryption' },
+              { key: 'llm_provider', label: 'AI provider' },
+              { key: 'smtp', label: 'Email (SMTP)' },
+              { key: 'upload_dir', label: 'Upload folder' },
+            ] as const
+          ).map(({ key, label }) => {
+            const status = health[key];
+            // SMTP without a host, the null AI provider and an encryption key
+            // derived from SECRET_KEY all work, but deserve a look.
+            const notice =
+              status.ok &&
+              ((key === 'smtp' && status.detail.startsWith('disabled')) ||
+                (key === 'llm_provider' && status.detail.startsWith('null')) ||
+                (key === 'encryption' && status.detail.startsWith('derived from SECRET_KEY')));
+            return (
+              <li key={key} className="flex items-start justify-between gap-4 px-5 py-3">
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-fg">{label}</p>
+                  <p className="mt-0.5 break-words font-mono text-[12px] text-fg-muted">{status.detail}</p>
+                </div>
+                <Pill tone={!status.ok ? 'critical' : notice ? 'warning' : 'success'} dot={status.ok}>
+                  {!status.ok ? 'Error' : notice ? 'Check' : 'OK'}
+                </Pill>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="border-t border-line-divider px-5 py-3 text-[12px] text-fg-muted">
+        Load balancers should probe <span className="font-mono">/health/ready</span> instead.
+      </p>
+    </Card>
   );
 }

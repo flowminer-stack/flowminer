@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { KeyRound, Trash2 } from 'lucide-react';
+import { Button, Card, CardHeader, EmptyState, Pill } from '@/components/ui';
+import { Field, useSelfServiceLock } from './fields';
 import { apiKeys as apiKeysApi } from '@/api/client';
 import type { ApiKeyRecord, ApiKeyScope, NewApiKey } from '@/types';
 import { useUIStore } from '@/store';
@@ -28,6 +30,7 @@ export default function ApiKeysCard() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<NewApiKey | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lock = useSelfServiceLock();
 
   const load = async () => {
     try {
@@ -78,22 +81,22 @@ export default function ApiKeysCard() {
   };
 
   return (
-    <div className="card mt-6 p-6">
-      <h2 className="flex items-center gap-2 text-[14px] font-semibold text-fg">
-        <KeyRound size={15} />
-        API keys
-      </h2>
-      <p className="mt-1 max-w-xl text-[12px] text-fg-muted">
-        For scripts, the SDK and BI tools. A key acts as you. A read-only key can view data and run
-        analyses; a read and write key can also change data. No key can create other keys or change
-        your password.
-      </p>
+    <Card aria-labelledby="keys-h">
+      <CardHeader
+        id="keys-h"
+        title="API keys"
+        subtitle="For scripts, the SDK and BI tools. A key acts as you. Read-only keys view data and run analyses, read and write keys can change data too."
+      />
 
-      {error && <p className="mt-4 text-[12px] text-danger" role="alert">{error}</p>}
+      {error && (
+        <p className="px-5 pt-4 text-[12px] text-danger" role="alert">
+          {error}
+        </p>
+      )}
 
       {created && (
-        <div className="mt-4 rounded-lg border border-warning/30 bg-warning/5 p-4">
-          <p className="text-[12px] font-semibold text-fg">Copy the key for {created.name} now. It won't be shown again.</p>
+        <div className="mx-5 mt-4 rounded-[10px] border border-warning-line bg-warning-soft p-4 text-warning-strong">
+          <p className="text-[13px] font-semibold">Copy the key for {created.name} now. We won't show it again.</p>
           <div className="mt-2">
             <CopyField value={created.key} label="API key" />
           </div>
@@ -101,83 +104,96 @@ export default function ApiKeysCard() {
       )}
 
       {loading ? (
-        <p className="mt-4 text-[12px] text-fg-muted">Loading keys...</p>
+        <p className="px-5 py-4 text-[13px] text-fg-muted">Loading keys...</p>
       ) : keys.length > 0 ? (
-        <div className="mt-4 divide-y divide-line rounded-lg border border-line">
+        <ul className="divide-y divide-line-divider">
           {keys.map((k) => (
-            <div key={k.id} className="flex items-center justify-between gap-3 px-4 py-3">
+            <li key={k.id} className="flex items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-2 text-[12px] font-semibold text-fg">
+                <p className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-fg">
                   {k.name}
-                  <span className={k.scope === 'read_write' ? 'badge badge-amber' : 'badge badge-slate'}>
+                  <Pill tone={k.scope === 'read_write' ? 'warning' : 'neutral'} shape="tag">
                     {k.scope === 'read_write' ? 'Read and write' : 'Read only'}
-                  </span>
-                  {k.expired && <span className="badge badge-rose">Expired</span>}
+                  </Pill>
+                  {k.expired && (
+                    <Pill tone="accent" shape="tag">
+                      Expired
+                    </Pill>
+                  )}
                 </p>
-                <p className="mt-0.5 text-[11px] text-fg-faint">
-                  <span className="font-mono">{k.key_prefix}...</span>
+                <p className="mt-0.5 font-mono text-[12px] text-fg-muted">
+                  {k.key_prefix}...
                   {' · '}
-                  {k.expires_at ? `${k.expired ? 'Expired' : 'Expires'} ${shortDate(k.expires_at)}` : 'No expiry'}
+                  {k.expires_at ? `${k.expired ? 'expired' : 'expires'} ${shortDate(k.expires_at)}` : 'no expiry'}
                   {' · '}
-                  {k.last_used_at ? `Last used ${shortDate(k.last_used_at)}` : 'Never used'}
+                  {k.last_used_at ? `last used ${shortDate(k.last_used_at)}` : 'never used'}
                 </p>
               </div>
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                icon={<Trash2 size={14} />}
                 onClick={() => revoke(k)}
-                className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
+                disabled={!!lock}
                 aria-label={`Revoke ${k.name}`}
-                title="Revoke key"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
+                title={lock ?? 'Revoke key'}
+              />
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
-        <p className="mt-4 text-[12px] text-fg-muted">You have no API keys.</p>
+        <EmptyState
+          variant="inline"
+          icon={KeyRound}
+          title="No API keys"
+          description="Create one below when a script or BI tool needs to read FlowMiner."
+        />
       )}
 
-      <form onSubmit={create} className="mt-5 grid gap-3 border-t border-line pt-5 sm:grid-cols-[1fr,auto,auto,auto] sm:items-end">
-        <div>
-          <label htmlFor="key-name" className="block text-[12px] font-medium text-fg-muted">Name</label>
+      <form
+        onSubmit={create}
+        className="grid gap-3 border-t border-line-divider bg-surface-1 px-5 py-4 sm:grid-cols-[1fr,auto,auto,auto] sm:items-end"
+      >
+        <Field id="key-name" label="Name">
           <input
-            id="key-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Nightly export script"
+            placeholder="Nightly export script"
             maxLength={100}
-            className="input mt-1.5 text-[12px]"
+            disabled={!!lock}
+            className="input disabled:opacity-60"
           />
-        </div>
-        <div>
-          <label htmlFor="key-scope" className="block text-[12px] font-medium text-fg-muted">Access</label>
+        </Field>
+        <Field id="key-scope" label="Access">
           <select
-            id="key-scope"
             value={scope}
             onChange={(e) => setScope(e.target.value as ApiKeyScope)}
-            className="input mt-1.5 text-[12px]"
+            disabled={!!lock}
+            className="select disabled:opacity-60"
           >
             <option value="read">Read only</option>
             <option value="read_write">Read and write</option>
           </select>
-        </div>
-        <div>
-          <label htmlFor="key-expiry" className="block text-[12px] font-medium text-fg-muted">Expires after</label>
+        </Field>
+        <Field id="key-expiry" label="Expires after">
           <select
-            id="key-expiry"
             value={expiry ?? ''}
             onChange={(e) => setExpiry(e.target.value ? Number(e.target.value) : null)}
-            className="input mt-1.5 text-[12px]"
+            disabled={!!lock}
+            className="select disabled:opacity-60"
           >
             {EXPIRY_OPTIONS.map((o) => (
-              <option key={o.label} value={o.days ?? ''}>{o.label}</option>
+              <option key={o.label} value={o.days ?? ''}>
+                {o.label}
+              </option>
             ))}
           </select>
-        </div>
-        <button type="submit" disabled={creating || !name.trim()} className="btn-primary">
+        </Field>
+        <Button type="submit" variant="secondary" disabled={!!lock || creating || !name.trim()} title={lock ?? undefined} className="h-[38px]">
           {creating ? 'Creating...' : 'Create key'}
-        </button>
+        </Button>
       </form>
-    </div>
+    </Card>
   );
 }
