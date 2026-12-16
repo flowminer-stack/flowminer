@@ -61,7 +61,7 @@ class WidgetConfig(BaseModel):
 
 class DashboardFromTemplate(BaseModel):
     template_id: str = Field(..., description="Template id from GET /dashboards/templates")
-    name: str | None = Field(default=None, description="Dashboard name, defaults to the template name")
+    name: str | None = Field(default=None, description="Dashboard name, defaults to '<template name>: <log name>'")
     project_id: UUID | None = Field(
         default=None, description="Project ID, or null for a cross-project dashboard"
     )

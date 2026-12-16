@@ -167,7 +167,9 @@ async def create_dashboard_from_template(
 
     dashboard = Dashboard(
         project_id=body.project_id,
-        name=(body.name or "").strip() or template["name"],
+        # Name the log next to the template, so a dashboard named after one
+        # process can't quietly show another (M-018).
+        name=(body.name or "").strip() or f"{template['name']}: {event_log.name}",
         description=template["description"],
         layout=dict(DEFAULT_LAYOUT),
         widgets=instantiate_widgets(template, str(event_log.id)),

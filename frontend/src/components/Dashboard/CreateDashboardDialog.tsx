@@ -155,7 +155,14 @@ export default function CreateDashboardDialog({
         ? "This project only has object-centric logs, which templates don't support yet. Pick another project."
         : 'This project has no event logs yet. Upload one or pick another project.';
 
-  const effectiveName = nameTouched ? name : template?.name ?? '';
+  // A template's name says which process it was made for. Name the log too, so a
+  // dashboard named after one process can't quietly show another (M-018).
+  const pickedLogName = scopedSources.find((s) => s.id === eventLogId)?.name;
+  const effectiveName = nameTouched
+    ? name
+    : template
+      ? pickedLogName ? `${template.name}: ${pickedLogName}` : template.name
+      : '';
 
   const blocker = (() => {
     if (!effectiveName.trim()) return 'Name the dashboard.';
