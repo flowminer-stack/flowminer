@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pandas as pd
-from sqlalchemy import create_engine, inspect, literal_column, select, table as sa_table, text
+from sqlalchemy import bindparam, column as sa_column, create_engine, inspect, literal_column, select, table as sa_table, text
 from sqlalchemy.engine import URL
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
@@ -98,9 +98,14 @@ def _tcp_probe(ip: str, port: int, timeout: float) -> float:
     return (time.monotonic() - start) * 1000
 
 
-def _table_ref(name: str):
+def _table_ref(name: str, default_schema: str | None = None):
+    """The table as a SQLAlchemy construct, so each dialect quotes it its
+    own way. A bare name gets the config's ``schema`` (the one discovery
+    listed it from); ``schema.table`` keeps its own."""
     _assert_safe_ident(name, "table name")
     schema, _, tname = name.rpartition(".")
+    if not schema and default_schema:
+        schema = _assert_safe_ident(str(default_schema), "schema name")
     return sa_table(tname, schema=schema or None)
 
 
@@ -333,7 +338,8 @@ class DatabaseConnector(BaseConnector):
                     params = _query_params(q, None) or {}
                     with open_connection(engine, "Database preview") as conn:
                         return pd.read_sql(stmt, conn, params=params or None)
-                stmt = select(literal_column("*")).select_from(_table_ref(table)).limit(limit)
+                ref = _table_ref(table, config.get("schema"))
+                stmt = select(literal_column("*")).select_from(ref).limit(limit)
                 with open_connection(engine, "Database preview") as conn:
                     return pd.read_sql(stmt, conn)
             finally:
@@ -453,26 +459,21 @@ class DatabaseConnector(BaseConnector):
                 # quotes, which broke on a name containing `"`.
                 _assert_safe_ident(table, "table name")
 
-                select_cols = "*"
+                ref = _table_ref(table, config.get("schema"))
+                cols = []
                 if column_mapping:
-                    cols = [
+                    names = dict.fromkeys(
                         _assert_safe_ident(v, "column name")
                         for v in column_mapping.values()
                         if v is not None
-                    ]
-                    if cols:
-                        select_cols = ", ".join(f'"{c}"' for c in cols)
+                    )
+                    cols = [sa_column(n) for n in names]
+                stmt = select(*cols).select_from(ref) if cols else select(literal_column("*")).select_from(ref)
 
-                sql = f'SELECT {select_cols} FROM "{table}"'
-
-                conditions: list[str] = []
-                params: dict = {}
-
-                # Incremental filter — only fetch rows newer than last sync.
+                # Incremental filter, only rows newer than the last sync.
                 if incremental_col and since is not None:
                     _assert_safe_ident(incremental_col, "column name")
-                    conditions.append(f'"{incremental_col}" > :since')
-                    params["since"] = since
+                    stmt = stmt.where(sa_column(incremental_col) > bindparam("since", value=since))
 
                 # where_clause is no longer concatenated into SQL. The
                 # old behaviour of f-stringing a user-supplied WHERE
@@ -491,10 +492,8 @@ class DatabaseConnector(BaseConnector):
                         "filter into the query field instead."
                     )
 
-                if conditions:
-                    sql += " WHERE " + " AND ".join(conditions)
-
-                df = pd.read_sql(text(sql), engine, params=params or None)
+                with engine.connect() as conn:
+                    df = pd.read_sql(stmt, conn)
             else:
                 engine.dispose()
                 raise ValueError(

@@ -133,3 +133,61 @@ async def test_changing_the_mapping_or_source_clears_the_sync_cursor(client, mak
     await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
                        json={"column_mapping": {**MAPPING, "resource_column": "changed_by"}})
     assert await state() == (None, None)
+
+
+# ─── 4. A schema in the config qualifies the table in preview and fetch ──────
+
+
+@pytest.fixture
+def schema_db(tmp_path, monkeypatch, upload_dir):
+    """A SQLite source with a second database attached as schema "sales".
+    Both have an ``events`` table with different rows."""
+    import sqlite3
+
+    from sqlalchemy import create_engine, event
+
+    from app.services.connectors import database_connector
+    from app.services.infra import celery_dispatch
+
+    main, sales = tmp_path / "main.sqlite", tmp_path / "sales.sqlite"
+    for path, rows in ((main, [("M-1", "wrong", "2026-01-01 10:00:00")]),
+                       (sales, [("S-1", "created", "2026-01-01 10:00:00"),
+                                ("S-1", "paid", "2026-01-02 10:00:00")])):
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE events (order_id TEXT, status TEXT, changed_at TEXT)")
+        con.executemany("INSERT INTO events VALUES (?,?,?)", rows)
+        con.commit()
+        con.close()
+
+    async def fake_engine(config):
+        engine = create_engine(f"sqlite:///{main}")
+
+        @event.listens_for(engine, "connect")
+        def attach(dbapi_conn, _record):
+            dbapi_conn.execute(f"ATTACH DATABASE '{sales}' AS sales")
+
+        return engine
+
+    monkeypatch.setattr(database_connector, "checked_engine", fake_engine)
+    monkeypatch.setattr(database_connector, "_tcp_probe", lambda ip, port, timeout: 42.0)
+    monkeypatch.setattr(celery_dispatch, "broker_available", lambda: False)
+
+
+async def test_schema_from_config_qualifies_preview_and_fetch(client, make_user, schema_db, test_engine):
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    cfg = {**DB_CONFIG, "schema": "sales"}
+    found = (await client.post("/api/v1/connectors/discover", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "config": cfg})).json()
+    assert [t["name"] for t in found["tables"]] == ["events"]
+
+    preview = (await client.post("/api/v1/connectors/preview", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "config": cfg, "table": "events"})).json()
+    assert preview["error"] is None
+    assert [r[0] for r in preview["rows"]] == ["S-1", "S-1"]
+
+    c = await _create(client, token, pid, column_mapping=MAPPING, config={**cfg, "table": "events"})
+    run = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert run["status"] == "succeeded", run
+    log = await _log(test_engine, run["event_log_id"])
+    assert log.total_events == 2 and log.total_cases == 1
