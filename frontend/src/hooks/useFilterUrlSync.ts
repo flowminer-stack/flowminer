@@ -35,9 +35,13 @@ export function useFilterUrlSync(eventLogId?: string | null) {
     } else {
       params.set('filters', encodeURIComponent(serialise()));
     }
-    const newUrl = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
-    // replaceState — don't pollute browser history with every chip tweak.
-    window.history.replaceState(null, '', newUrl);
+    const qs = params.toString();
+    // No bare "?" when there is nothing to put after it.
+    const newUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    if (newUrl === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
+    // replaceState, so chip tweaks don't add history entries. Keep the
+    // router's own history state.
+    window.history.replaceState(window.history.state, '', newUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chips, disabled]);
 }
