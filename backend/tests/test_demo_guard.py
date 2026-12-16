@@ -31,6 +31,7 @@ OTHER_ID = uuid.uuid4()
 EXPECTED_ALLOWED = {
     ("POST", "/api/v1/mining/discover"),
     ("POST", "/api/v1/mining/compare"),
+    ("POST", "/api/v1/mining/compare-logs"),
     ("POST", "/api/v1/mining/simulate"),
     ("POST", "/api/v1/mining/simulate/monte-carlo"),
     ("POST", "/api/v1/mining/simulate/des/{event_log_id}"),
@@ -58,6 +59,8 @@ EXPECTED_ALLOWED = {
     ("POST", "/api/v1/ocel/{ocel_id}/state-aware"),
     ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/explain"),
     ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/narrate"),
+    ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/job"),
+    ("POST", "/api/v1/task-mining/cross-link"),
     ("POST", "/api/v1/dashboard-data/widget"),
     ("POST", "/api/v1/dashboard-data/shared/{share_token}/widgets/{widget_id}"),
     ("POST", "/api/v1/auth/demo"),
@@ -171,6 +174,22 @@ def _bearer(user_id: uuid.UUID) -> list[tuple[bytes, bytes]]:
 
 def test_allowlist_matches_the_reviewed_copy():
     assert set(DEMO_ALLOWED_WRITES) == EXPECTED_ALLOWED
+
+
+def test_every_read_only_compute_route_is_open_in_the_demo():
+    """A POST that viewers may call because it only computes should work for
+    demo visitors too, unless DEMO_EXCLUDED_COMPUTE says why not."""
+    from app.api.write_guard import READ_ONLY_COMPUTE
+    from app.middleware.demo_guard import DEMO_EXCLUDED_COMPUTE
+
+    allowed = {f"{m} {p}" for m, p in DEMO_ALLOWED_WRITES}
+    missing = sorted(set(READ_ONLY_COMPUTE) - allowed - set(DEMO_EXCLUDED_COMPUTE))
+    assert missing == [], f"compute routes blocked in the demo without a reason: {missing}"
+    # An exclusion must name a real compute route that the demo does block.
+    for key, reason in DEMO_EXCLUDED_COMPUTE.items():
+        assert key in READ_ONLY_COMPUTE
+        assert key not in allowed
+        assert reason.strip()
 
 
 def test_every_allowlist_entry_is_a_real_route():
