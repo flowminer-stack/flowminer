@@ -468,6 +468,10 @@ async def get_counterfactual(
     case_id: str = Query(..., description="Case ID to generate a counterfactual for"),
     max_generations: int = Query(20, ge=5, le=100),
     population_size: int = Query(32, ge=8, le=128),
+    noise_threshold: float = Query(
+        0.2, ge=0.0, le=1.0,
+        description="Reference model: leave out behaviour seen in fewer than this share of cases at a choice.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -475,7 +479,8 @@ async def get_counterfactual(
 
     Runs a small genetic algorithm (insert/delete/swap/replace) to
     find the minimum-edit rewrite of the case's trace that becomes
-    conformant against the discovered reference model, while
+    conformant against a reference model of the log's usual behaviour
+    (Inductive Miner with rare behaviour filtered out), while
     respecting mined *"A must precede B"* temporal constraints.
 
     Inspired by Buliga et al. (AAAI 2025, arXiv:2503.01792) — the
@@ -495,6 +500,8 @@ async def get_counterfactual(
             None,
             max_generations,
             population_size,
+            42,
+            noise_threshold,
         )
     except Exception as e:
         logger.error("Counterfactual generation failed: %s", e, exc_info=True)

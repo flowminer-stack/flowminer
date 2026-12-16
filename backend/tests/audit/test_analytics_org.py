@@ -239,8 +239,9 @@ async def test_causal_dag_recovers_planted_edge(audit):
 
 
 async def test_counterfactual_on_running_example_never_edits(audit):
-    """The reference model is mined from the same log with the plain
-    inductive miner, which fits every trace, so no case ever needs an edit."""
+    """The reference model leaves out behaviour below 20% at a choice
+    (A-311). Every running-example case is still common enough to fit it,
+    so no case needs an edit."""
     lid = await audit.add_running_example()
     for case in ["1", "2", "3", "4", "5", "6"]:
         body = await audit.get(f"/mining/counterfactual/{lid}", case_id=case)
@@ -248,7 +249,6 @@ async def test_counterfactual_on_running_example_never_edits(audit):
         assert body["edit_distance"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="A-311: counterfactual is a no-op; the self-discovered reference model accepts every trace")
 async def test_counterfactual_repairs_rare_deviation(audit):
     df, exp = gt.rare_deviation_log()
     lid = await audit.add_log(df, name="deviation.csv")

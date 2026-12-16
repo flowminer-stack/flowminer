@@ -457,3 +457,20 @@ def test_features_keep_numbers_numeric_and_sum_cost():
     assert "case:concept:name" not in body["columns"]
     assert sorted(r["cost:total"] for r in body["rows"]) == sorted(exp["case_costs"].values())
     assert all(isinstance(v, float) for r in body["rows"] for v in r.values() if v is not None)
+
+
+# ─── Counterfactual reference model (A-311) ──────────────────────────────────
+
+
+def test_counterfactual_reports_its_reference_model():
+    from app.services.counterfactual import generate_counterfactual
+
+    df, exp = gt.rare_deviation_log()
+    frame = _loaded(df)
+    body = generate_counterfactual(frame, exp["deviating_case"])
+    assert body["reference_model"]["kind"] == "inductive_miner_infrequent"
+    assert body["final_fitness"] >= 0.999 and body["edit_distance"] == 1
+    # With nothing filtered out, the mined model accepts the deviation:
+    # the old behaviour, still available on request.
+    plain = generate_counterfactual(frame, exp["deviating_case"], noise_threshold=0.0)
+    assert plain["initial_fitness"] == 1.0 and plain["edit_distance"] == 0
