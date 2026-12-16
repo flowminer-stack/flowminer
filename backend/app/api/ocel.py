@@ -5,7 +5,9 @@ Provides endpoints for uploading OCEL files, converting traditional event
 logs to OCEL, retrieving summaries, discovering OC-DFGs, and flattening an
 OCEL back to a traditional log for standard DFG discovery.
 
-OCEL objects are kept in a simple in-memory store keyed by a generated UUID.
+Every OCEL is an EventLog row (log_type 'ocel') with a file on disk; its id
+is the ocel_id. Parsed OCEL objects are cached in a bounded in-memory store
+and re-read from the file on a miss.
 """
 
 import json
