@@ -220,7 +220,6 @@ async def test_sql_sandbox_cannot_name_another_tenants_staging_file():
 # ─── X-023: expression evaluator resource limits ─────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-023: safe_eval allows huge string and integer results")
 def test_x023_safe_eval_allows_memory_blowup():
     import pandas as pd
 

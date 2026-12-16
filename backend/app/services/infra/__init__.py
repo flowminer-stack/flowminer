@@ -24,6 +24,7 @@ __all__ = [
     "result_cache",
     "safe_expression",
     "secret_box",
+    "spreadsheet",
     "token_revocation",
     "url_guard",
     "usage",

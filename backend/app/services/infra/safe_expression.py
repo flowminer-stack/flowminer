@@ -13,15 +13,33 @@ If the expression touches anything outside that allowlist — dunders,
 attribute access, function calls we don't recognize, comprehensions,
 lambda, await, etc. — we raise ``UnsafeExpressionError`` with a specific
 reason so the user can fix their mapping.
+
+Resource limits. An allowed expression can still ask for a huge result:
+``'a' * 10**9`` and ``'%0999999999d' % 1`` each build a 1 GB string, and
+``9**9**9`` keeps a CPU busy for minutes. So:
+
+  * ``*`` and ``%`` refuse text operands (string repetition and printf-style
+    formatting have no use in a column formula);
+  * ``**`` refuses exponents above ``MAX_EXPONENT`` and integer powers whose
+    result would have more than ``MAX_INT_BITS`` bits;
+  * ``+`` on text refuses results longer than ``MAX_TEXT_LENGTH`` characters
+    per value;
+  * evaluation stops after ``TIME_LIMIT_SECONDS``, checked at every node.
 """
 
 from __future__ import annotations
 
 import ast
 import operator as _op
+import time
 from typing import Any
 
 import pandas as pd
+
+MAX_EXPONENT = 1000
+MAX_INT_BITS = 4096
+MAX_TEXT_LENGTH = 10_000
+TIME_LIMIT_SECONDS = 10.0
 
 
 class UnsafeExpressionError(ValueError):
@@ -76,6 +94,65 @@ def _to_series(x: Any) -> pd.Series:
     return pd.Series([x])
 
 
+_TEXT_KINDS = {"string", "bytes", "mixed", "mixed-integer"}
+
+
+def _is_text(value: Any) -> bool:
+    """A string, or a Series that holds strings."""
+    if isinstance(value, (str, bytes)):
+        return True
+    if isinstance(value, pd.Series):
+        if value.dtype == object:
+            return pd.api.types.infer_dtype(value, skipna=True) in _TEXT_KINDS
+        return pd.api.types.is_string_dtype(value.dtype)
+    return False
+
+
+def _max_text_length(value: Any) -> int:
+    if isinstance(value, (str, bytes)):
+        return len(value)
+    if isinstance(value, pd.Series):
+        if not _is_text(value) or not len(value):
+            return 32  # numbers turned into text are short
+        lengths = value.astype(str).str.len()
+        return int(lengths.max()) if lengths.notna().any() else 0
+    return len(str(value))
+
+
+def _check_power(base: Any, exponent: Any) -> None:
+    if isinstance(exponent, pd.Series):
+        numeric = pd.to_numeric(exponent, errors="coerce").abs()
+        largest = numeric.max() if len(numeric) else 0
+        if pd.notna(largest) and largest > MAX_EXPONENT:
+            raise UnsafeExpressionError(f"exponent too large (max {MAX_EXPONENT})")
+        return
+    if isinstance(exponent, (int, float)) and abs(exponent) > MAX_EXPONENT:
+        raise UnsafeExpressionError(f"exponent too large (max {MAX_EXPONENT})")
+    if isinstance(base, int) and isinstance(exponent, int) and exponent > 0:
+        if max(abs(base), 2).bit_length() * exponent > MAX_INT_BITS:
+            raise UnsafeExpressionError("result too large")
+
+
+def _check_binop(op: ast.operator, left: Any, right: Any) -> None:
+    """Refuse operations whose result could be far larger than their inputs."""
+    if isinstance(op, ast.Pow):
+        _check_power(left, right)
+    elif isinstance(op, ast.Mult):
+        if _is_text(left) or _is_text(right):
+            raise UnsafeExpressionError("text can't be multiplied")
+        if isinstance(left, int) and isinstance(right, int):
+            if abs(left).bit_length() + abs(right).bit_length() > MAX_INT_BITS:
+                raise UnsafeExpressionError("result too large")
+    elif isinstance(op, ast.Mod):
+        if _is_text(left):
+            raise UnsafeExpressionError("the % operator doesn't work on text")
+    elif isinstance(op, ast.Add):
+        if (_is_text(left) or _is_text(right)) and (
+            _max_text_length(left) + _max_text_length(right) > MAX_TEXT_LENGTH
+        ):
+            raise UnsafeExpressionError(f"text result too long (max {MAX_TEXT_LENGTH} characters)")
+
+
 def safe_eval(expression: str, df: pd.DataFrame) -> Any:
     """Evaluate an arithmetic / comparison expression over a DataFrame.
 
@@ -93,10 +170,18 @@ def safe_eval(expression: str, df: pd.DataFrame) -> Any:
     except SyntaxError as e:
         raise UnsafeExpressionError(f"syntax error: {e.msg}") from e
 
-    return _walk(tree.body, df)
+    deadline = time.monotonic() + TIME_LIMIT_SECONDS
+    try:
+        return _walk(tree.body, df, deadline)
+    except OverflowError:
+        raise UnsafeExpressionError("result too large") from None
 
 
-def _walk(node: ast.AST, df: pd.DataFrame) -> Any:
+def _walk(node: ast.AST, df: pd.DataFrame, deadline: float = float("inf")) -> Any:
+    if time.monotonic() > deadline:
+        raise UnsafeExpressionError(
+            f"expression took longer than {TIME_LIMIT_SECONDS:g} seconds"
+        )
     # ── Literals ──────────────────────────────────────────────────────────
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float, str, bool)) or node.value is None:
@@ -126,8 +211,9 @@ def _walk(node: ast.AST, df: pd.DataFrame) -> Any:
         op_fn = _BIN_OPS.get(type(node.op))
         if op_fn is None:
             raise UnsafeExpressionError(f"operator not allowed: {type(node.op).__name__}")
-        left = _walk(node.left, df)
-        right = _walk(node.right, df)
+        left = _walk(node.left, df, deadline)
+        right = _walk(node.right, df, deadline)
+        _check_binop(node.op, left, right)
         return op_fn(left, right)
 
     # ── Unary operations ─────────────────────────────────────────────────
@@ -135,18 +221,18 @@ def _walk(node: ast.AST, df: pd.DataFrame) -> Any:
         op_fn = _UNARY_OPS.get(type(node.op))
         if op_fn is None:
             raise UnsafeExpressionError(f"unary operator not allowed: {type(node.op).__name__}")
-        return op_fn(_walk(node.operand, df))
+        return op_fn(_walk(node.operand, df, deadline))
 
     # ── Comparisons (chained) ────────────────────────────────────────────
     if isinstance(node, ast.Compare):
-        left = _walk(node.left, df)
+        left = _walk(node.left, df, deadline)
         result = None
         current = left
         for op, right_node in zip(node.ops, node.comparators):
             cmp_fn = _CMP_OPS.get(type(op))
             if cmp_fn is None:
                 raise UnsafeExpressionError(f"comparison operator not allowed: {type(op).__name__}")
-            right = _walk(right_node, df)
+            right = _walk(right_node, df, deadline)
             piece = cmp_fn(current, right)
             result = piece if result is None else result & piece
             current = right
@@ -157,7 +243,7 @@ def _walk(node: ast.AST, df: pd.DataFrame) -> Any:
         op_fn = _BOOL_OPS.get(type(node.op))
         if op_fn is None:
             raise UnsafeExpressionError(f"boolean operator not allowed: {type(node.op).__name__}")
-        values = [_walk(v, df) for v in node.values]
+        values = [_walk(v, df, deadline) for v in node.values]
         acc = values[0]
         for v in values[1:]:
             acc = op_fn(acc, v)
@@ -172,7 +258,7 @@ def _walk(node: ast.AST, df: pd.DataFrame) -> Any:
             raise UnsafeExpressionError(f"function not allowed: {fname}")
         if node.keywords:
             raise UnsafeExpressionError("keyword arguments are not allowed")
-        args = [_walk(a, df) for a in node.args]
+        args = [_walk(a, df, deadline) for a in node.args]
         return _ALLOWED_FUNCS[fname](*args)
 
     # ── Everything else is rejected ──────────────────────────────────────
