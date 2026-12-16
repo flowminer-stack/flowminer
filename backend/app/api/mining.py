@@ -1341,32 +1341,40 @@ async def get_activity_detail(
 @router.get("/quality/{event_log_id}", response_model=DataQualityResponse)
 async def get_data_quality(
     event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Run a data quality report on the event log.
+    Run a data quality report on the event log, or on the cases ``filters``
+    keeps.
 
     Checks for missing values, duplicate events, timestamp anomalies,
     single-event cases, high-frequency catch-all activities, and rare
-    activities. Returns a scored summary with individual issues.
+    activities. Returns a scored summary with individual issues. Rows the
+    loader dropped from the file are reported for the unfiltered log only:
+    they belong to no case, so no filter can select them.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "quality")
+    cached = _get_cached(event_log_id, "quality", _filter_cache_params(filters))
     if cached is not None:
         return DataQualityResponse(**cached)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     from app.services.data_quality import compute_data_quality, file_load_report
 
     def _quality() -> dict:
         # The source file shows what the loader dropped or reordered.
-        report = file_load_report(event_log.file_path, event_log.case_id_column, event_log.timestamp_column)
+        report = None
+        if filters is None:
+            report = file_load_report(
+                event_log.file_path, event_log.case_id_column, event_log.timestamp_column
+            )
         return compute_data_quality(df, report)
 
     result = await _run_in_thread(_quality)
-    _set_cached(event_log_id, "quality", result)
+    _set_cached(event_log_id, "quality", result, _filter_cache_params(filters))
     return DataQualityResponse(**result)
 
 
