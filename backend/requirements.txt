@@ -63,7 +63,7 @@ scikit-learn
 # endpoint (/predict/explain). Imported LAZILY inside predictive_service so
 # the module still imports when shap is absent (the endpoint then returns a
 # clean {available: false, ...}); ship it so explanations actually run.
-shap>=0.46.0
+shap>=0.54.1
 pytest
 pytest-asyncio
 aiosqlite
