@@ -633,7 +633,8 @@ def price(
             "why": (
                 f'"{a["activity"]}" runs {runs:,} times in {a["cases"]:,} cases and takes '
                 f"{fmt_duration(per_run)} of hands-on work each time. It scores {readiness:.0f} of 100 "
-                f"on automation readiness: frequent, short and rarely redone."
+                f"on automation readiness, which weighs how often it runs, how long it takes, how "
+                f"often it is redone and how many cases it is in."
             ),
             "activity": a["activity"],
             "source_activity": None,
