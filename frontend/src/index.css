@@ -2,101 +2,114 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Design tokens. The palette comes from the 2026-12 app redesign
+   (docs/design/redesign-foundation.md has the hex to class table). Values are
+   "R G B" triplets so Tailwind can add an alpha (bg-accent/10). */
 :root {
-  /* Light theme (default) */
-  --c-s0: 248 249 251;    /* page bg — very subtle cool white */
-  --c-s1: 241 242 246;    /* sidebar, inputs */
-  --c-s2: 255 255 255;    /* cards */
-  --c-s3: 243 244 247;    /* hover / elevated */
-  --c-s4: 231 233 238;    /* more elevated */
-  --c-s5: 214 217 224;    /* highest contrast bg */
+  /* Light theme (default). Warm off-white ground, white cards. */
+  --c-s0: 247 247 245;    /* #F7F7F5 page ground */
+  --c-s1: 251 251 250;    /* #FBFBFA inset areas, inputs, menus */
+  --c-s2: 255 255 255;    /* #FFFFFF cards and the sidebar */
+  --c-s3: 243 244 241;    /* #F3F4F1 hover */
+  --c-s4: 236 237 233;    /* #ECEDE9 dividers, muted segmented group */
+  --c-s5: 220 222 217;    /* #DCDED9 strongest fill, scrollbar hover */
 
-  --c-fg: 14 16 21;       /* primary text */
-  --c-fg2: 52 57 72;      /* secondary */
-  /* Text tiers. Every tier below fg-secondary is at least 4.5:1 on the page
-     background (s0) and on the card, sidebar and hover surfaces (s1, s2, s3),
-     so any of them is safe for real text. fg-faint and fg-ghost were lighter
-     before and failed WCAG AA (U-063); text-fg-ghost is used for text in
-     ~90 places, so the token itself had to pass. */
-  --c-fgm: 84 90 108;     /* muted — 6.1:1 on s1 */
-  --c-fgf: 100 106 124;   /* faint — 4.8:1 on s1 */
-  --c-fgg: 104 110 128;   /* ghost — 4.5:1 on s1 */
+  --c-fg: 17 19 18;       /* #111312 primary text */
+  --c-fg2: 71 76 73;      /* #474C49 secondary text */
+  /* Every text tier is 4.5:1 or better on s0 to s3 and on tint. */
+  --c-fgm: 90 95 92;      /* #5A5F5C muted, 5.8:1 on tint */
+  --c-fgf: 97 102 99;     /* #616663 faint, 5.2:1 on tint */
+  --c-fgg: 101 106 103;   /* #656A67 ghost, 4.9:1 on tint */
 
-  --c-line: 225 227 234;  /* borders */
-  --c-lines: 206 209 218; /* strong borders */
+  --c-line: 227 228 224;  /* #E3E4E0 card and sidebar borders */
+  --c-lines: 217 219 214; /* #D9DBD6 control borders (secondary button, inputs) */
+  --c-divider: 236 237 233; /* #ECEDE9 rules inside a card, table rows */
 
-  --c-tint: 241 242 246;  /* subtle bg tint */
+  --c-tint: 242 242 238;  /* #F2F2EE muted fill: active nav, neutral pills */
+  --c-row-hover: 250 250 248; /* #FAFAF8 table row hover */
 
-  --c-accent: 66 86 196;      /* #4256c4 — saturated indigo. 5.8:1 on s1 and 5.0:1 on its own 10% tint, so accent text passes AA. */
-  --c-accent-h: 52 70 176;    /* #3446b0 — darker on hover */
-  --c-accent-muted: #eaedfa;
-  --c-accent-subtle: rgba(81, 104, 217, 0.08);
+  /* Ink is the near-black fill of primary buttons and active segments. */
+  --c-ink: 17 19 18;      /* #111312 */
+  --c-on-ink: 255 255 255;
 
-  /* Semantic status colors */
-  /* Text in these colours sits on tints of itself (bg-success/20 and so on),
-     so each is dark enough for 4.5:1 on its own 20% tint. */
-  --c-danger: 185 28 28;      /* #b91c1c */
-  --c-success: 3 105 76;      /* #03694c */
-  --c-warning: 150 72 0;      /* #964800 */
+  /* Accent. The fill is #D9480F (4.3:1 with white, so not for small text).
+     Text in the accent colour uses the strong shade (5.7:1 on white). */
+  --c-accent: 217 72 15;      /* #D9480F */
+  --c-accent-h: 184 61 13;    /* #B83D0D strong: text, hover */
+  --c-accent-muted: #FFF4EE;  /* soft background behind accent text */
+  --c-accent-subtle: rgba(217, 72, 15, 0.08);
 
-  /* Shadows — tiered depth system */
-  --shadow-xs: 0 1px 2px rgba(14,16,21,0.05);
-  --shadow-sm: 0 1px 3px rgba(14,16,21,0.07), 0 1px 2px rgba(14,16,21,0.04);
-  --shadow-md: 0 4px 14px -2px rgba(14,16,21,0.09), 0 1px 4px rgba(14,16,21,0.05);
-  --shadow-lg: 0 10px 30px -4px rgba(14,16,21,0.12), 0 2px 8px rgba(14,16,21,0.06);
-  --shadow-xl: 0 20px 48px -8px rgba(14,16,21,0.16), 0 4px 12px rgba(14,16,21,0.08);
+  /* Status colours. Each is 4.5:1 or better as text on white and on its own
+     20% tint. */
+  --c-danger: 180 35 24;      /* #B42318 */
+  --c-success: 31 107 69;     /* #1F6B45 */
+  --c-warning: 122 79 0;      /* #7A4F00 */
+  --c-info: 47 111 176;       /* #2F6FB0 */
+
+  /* The redesign is flat: cards have a border, no shadow. Popovers and
+     dialogs keep a soft shadow so they lift off the page. */
+  --shadow-xs: 0 1px 2px rgba(17,19,18,0.06);
+  --shadow-sm: 0 1px 2px rgba(17,19,18,0.05);
+  --shadow-md: 0 4px 14px -2px rgba(17,19,18,0.08), 0 1px 4px rgba(17,19,18,0.04);
+  --shadow-lg: 0 10px 30px -4px rgba(17,19,18,0.12), 0 2px 8px rgba(17,19,18,0.06);
+  --shadow-xl: 0 20px 48px -8px rgba(17,19,18,0.16), 0 4px 12px rgba(17,19,18,0.08);
 
   /* Chart colors */
-  --chart-grid: #e4e6ea;
-  --chart-tick: #6c7283;
-  --chart-tooltip-bg: #ffffff;
-  --chart-tooltip-border: #e0e2e8;
-  --chart-tooltip-text: #3d4250;
+  --chart-grid: #ECEDE9;
+  --chart-tick: #5A5F5C;
+  --chart-tooltip-bg: #FFFFFF;
+  --chart-tooltip-border: #E3E4E0;
+  --chart-tooltip-text: #474C49;
 }
 
 .dark {
-  /* Dark theme — charcoal, not pitch-black */
-  --c-s0: 20 20 24;       /* page bg */
-  --c-s1: 28 28 33;       /* sidebar, inputs */
-  --c-s2: 34 34 40;       /* cards */
-  --c-s3: 43 43 50;       /* hover / elevated */
-  --c-s4: 55 55 62;       /* more elevated */
-  --c-s5: 72 72 80;       /* highest contrast bg */
+  /* Dark theme. Warm near-black with the same hierarchy: the ground is the
+     darkest layer, cards sit one step up, hover one more. */
+  --c-s0: 18 19 17;       /* #121311 page ground */
+  --c-s1: 23 24 22;       /* #171816 inset areas, inputs, menus */
+  --c-s2: 27 28 26;       /* #1B1C1A cards and the sidebar */
+  --c-s3: 36 37 34;       /* #242522 hover */
+  --c-s4: 46 47 44;       /* #2E2F2C dividers */
+  --c-s5: 58 59 55;       /* #3A3B37 strongest fill */
 
-  --c-fg: 242 242 245;    /* primary text */
-  --c-fg2: 196 196 206;   /* secondary */
+  --c-fg: 237 237 234;    /* #EDEDEA */
+  --c-fg2: 196 198 193;   /* #C4C6C1 */
   /* Same rule as the light theme: 4.5:1 or better on s0 to s3. */
-  --c-fgm: 164 164 178;   /* muted */
-  --c-fgf: 152 152 166;   /* faint */
-  --c-fgg: 148 148 162;   /* ghost */
+  --c-fgm: 166 169 163;   /* #A6A9A3 */
+  --c-fgf: 157 160 154;   /* #9DA09A */
+  --c-fgg: 153 156 150;   /* #999C96 */
 
-  --c-line: 46 46 54;     /* borders */
-  --c-lines: 62 62 72;    /* strong borders */
+  --c-line: 44 45 42;     /* #2C2D2A */
+  --c-lines: 58 60 56;    /* #3A3C38 */
+  --c-divider: 38 39 36;  /* #262724 */
 
-  --c-tint: 42 42 50;     /* subtle bg tint */
+  --c-tint: 35 36 33;     /* #232421 */
+  --c-row-hover: 31 32 29; /* #1F201D */
 
-  --c-accent: 121 134 232;    /* #7986e8 — matches light accent with more air for dark bg */
-  --c-accent-h: 140 152 240;  /* lighter on hover */
-  --c-accent-muted: #1c203c;
-  --c-accent-subtle: rgba(121, 134, 232, 0.12);
+  --c-ink: 237 237 234;   /* light fill, dark text: the primary button inverts */
+  --c-on-ink: 18 19 17;
 
-  /* Semantic status colors — slightly brighter for dark */
-  --c-danger: 248 113 113;    /* #f87171 */
-  --c-success: 52 211 153;    /* #34d399 */
-  --c-warning: 251 191 36;    /* #fbbf24 */
+  --c-accent: 224 86 28;      /* #E0561C, 4.9:1 with the ground */
+  --c-accent-h: 242 136 79;   /* #F2884F strong: text on dark */
+  --c-accent-muted: #2B1B12;
+  --c-accent-subtle: rgba(224, 86, 28, 0.14);
 
-  /* Shadows — subtle on dark (dark surfaces absorb less) */
+  --c-danger: 240 123 110;    /* #F07B6E */
+  --c-success: 91 196 138;    /* #5BC48A */
+  --c-warning: 224 176 74;    /* #E0B04A */
+  --c-info: 127 174 224;      /* #7FAEE0 */
+
   --shadow-xs: 0 1px 2px rgba(0,0,0,0.25);
-  --shadow-sm: 0 1px 3px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.25);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.25);
   --shadow-md: 0 4px 14px -2px rgba(0,0,0,0.45), 0 1px 4px rgba(0,0,0,0.30);
   --shadow-lg: 0 10px 30px -4px rgba(0,0,0,0.55), 0 2px 8px rgba(0,0,0,0.35);
   --shadow-xl: 0 20px 48px -8px rgba(0,0,0,0.65), 0 4px 12px rgba(0,0,0,0.40);
 
-  --chart-grid: #2a2a30;
-  --chart-tick: #7e7e8a;
-  --chart-tooltip-bg: #222228;
-  --chart-tooltip-border: #2e2e36;
-  --chart-tooltip-text: #b6b6c0;
+  --chart-grid: #2C2D2A;
+  --chart-tick: #9DA09A;
+  --chart-tooltip-bg: #1B1C1A;
+  --chart-tooltip-border: #2E2F2C;
+  --chart-tooltip-text: #C4C6C1;
 }
 
 /* ═══ Base ═════════════════════════════════════════════════════════════════ */
@@ -147,101 +160,66 @@
 @layer components {
 
   /* ─── Card ─────────────────────────────────────────────────────────── */
+  /* Flat: white, 1px border, 12px radius, no shadow. */
   .card {
     @apply rounded-xl border border-line bg-surface-2;
-    box-shadow: var(--shadow-sm);
   }
 
   .card-interactive {
-    @apply card cursor-pointer transition-all duration-150;
+    @apply card cursor-pointer transition-colors duration-150;
   }
   .card-interactive:hover {
-    @apply border-line-strong bg-surface-3;
-    box-shadow: var(--shadow-md);
-    transform: translateY(-1px);
-  }
-  .card-interactive:active {
-    transform: translateY(0);
-    box-shadow: var(--shadow-sm);
+    @apply border-line-strong bg-row-hover;
   }
 
   /* ─── Badges ───────────────────────────────────────────────────────── */
+  /* Small status labels. Text sits on a tint of its own colour, which every
+     status token is dark (or, in dark mode, light) enough to pass AA on. */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tracking-wide;
+    @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold;
   }
-  .badge-accent {
-    background-color: var(--c-accent-muted);
-    color: rgb(var(--c-accent));
+  .badge-accent,
+  .badge-indigo {
+    @apply bg-accent-soft text-accent-strong;
   }
   .badge-emerald {
-    @apply bg-emerald-50 text-emerald-700;
+    @apply bg-success/10 text-success;
   }
   .badge-amber {
-    @apply bg-amber-50 text-amber-700;
+    @apply bg-warning/10 text-warning;
   }
   .badge-rose {
-    @apply bg-red-50 text-red-700;
+    @apply bg-danger/10 text-danger;
   }
   .badge-slate {
-    @apply bg-surface-3 text-fg-muted;
+    @apply bg-tint text-fg-secondary;
   }
-  .badge-indigo {
-    background-color: var(--c-accent-muted);
-    color: rgb(var(--c-accent));
-  }
-  .dark .badge-emerald {
-    background-color: rgba(16, 185, 129, 0.12);
-    @apply text-emerald-400;
-  }
-  .dark .badge-amber {
-    background-color: rgba(245, 158, 11, 0.12);
-    @apply text-amber-400;
-  }
-  .dark .badge-rose {
-    background-color: rgba(239, 68, 68, 0.12);
-    @apply text-red-400;
-  }
-  .dark .badge-slate {
-    @apply text-fg-muted;
-  }
+  .dark .badge-emerald { @apply bg-success/15; }
+  .dark .badge-amber { @apply bg-warning/15; }
+  .dark .badge-rose { @apply bg-danger/15; }
 
   /* ─── Buttons ──────────────────────────────────────────────────────── */
+  /* The same look as components/ui/Button. Primary is near-black ink, not
+     the accent: the accent marks findings, not actions. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-[14px] font-semibold tracking-tight transition-all duration-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 disabled:pointer-events-none disabled:opacity-40 select-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors duration-100 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 select-none;
   }
   .btn-primary {
-    @apply btn bg-accent text-white hover:bg-accent-hover active:scale-[0.98];
-    box-shadow: 0 1px 3px rgba(81,104,217,0.35), 0 1px 1px rgba(0,0,0,0.06);
-  }
-  .btn-primary:hover {
-    box-shadow: 0 2px 6px rgba(81,104,217,0.4), 0 1px 2px rgba(0,0,0,0.08);
+    @apply btn bg-ink text-ink-fg hover:bg-ink/85;
   }
   .btn-secondary {
-    @apply btn border border-line bg-surface-2 text-fg-secondary hover:border-line-strong hover:bg-surface-3 active:scale-[0.98];
-    box-shadow: var(--shadow-xs);
+    @apply btn border border-line-strong bg-surface-2 text-fg hover:bg-surface-3;
   }
   .btn-danger {
-    @apply btn bg-red-50 text-red-700 hover:bg-red-100 active:scale-[0.98];
+    @apply btn bg-danger/10 text-danger hover:bg-danger/15;
   }
   .btn-ghost {
-    @apply btn text-fg-muted hover:bg-tint hover:text-fg;
-  }
-
-  .dark .btn-primary {
-    box-shadow: 0 1px 3px rgba(121,134,232,0.3), 0 1px 1px rgba(0,0,0,0.2);
-  }
-  .dark .btn-danger {
-    background-color: rgba(239, 68, 68, 0.12);
-    @apply text-red-400;
-  }
-  .dark .btn-danger:hover {
-    background-color: rgba(239, 68, 68, 0.20);
+    @apply btn text-fg-secondary hover:bg-tint hover:text-fg;
   }
 
   /* ─── Inputs ───────────────────────────────────────────────────────── */
   .input {
-    @apply block w-full rounded-lg border border-line bg-surface-1 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-accent/40 focus:outline-none focus:ring-2 focus:ring-accent/15 focus-visible:border-accent focus-visible:ring-accent/40;
-    box-shadow: var(--shadow-xs);
+    @apply block w-full rounded-lg border border-line-strong bg-surface-2 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-fg-muted focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
   }
   .select {
     @apply input cursor-pointer appearance-none pr-9;
@@ -262,17 +240,16 @@
   }
 
   /* ─── Segment controls (pill button groups) ────────────────────────── */
+  /* White group with 3px padding; the active segment is ink. */
   .segment-group {
-    @apply flex rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5;
-    box-shadow: var(--shadow-xs);
+    @apply flex gap-0.5 rounded-[9px] border border-line bg-surface-2 p-[3px];
   }
   .segment-btn {
-    @apply rounded-md px-2.5 py-1 text-[12px] font-semibold transition-all duration-100 cursor-pointer select-none;
-    @apply text-fg-muted hover:bg-surface-3 hover:text-fg;
+    @apply cursor-pointer select-none rounded-[7px] px-2.5 py-1 text-[12px] font-medium transition-colors duration-100;
+    @apply text-fg-secondary hover:bg-surface-3 hover:text-fg;
   }
   .segment-btn-active {
-    @apply bg-surface-2 text-fg shadow-sm;
-    box-shadow: var(--shadow-xs);
+    @apply bg-ink text-ink-fg hover:bg-ink hover:text-ink-fg;
   }
 
   /* ─── Process map ──────────────────────────────────────────────────── */
@@ -297,16 +274,16 @@
 
   /* ─── Stat card ────────────────────────────────────────────────────── */
   .stat-card {
-    @apply card p-4 flex items-center gap-3.5;
+    @apply card flex items-center gap-3.5 p-4;
   }
   .stat-icon {
     @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl;
   }
   .stat-value {
-    @apply text-[24px] font-bold tabular-nums text-fg tracking-tight leading-none;
+    @apply font-mono text-[24px] font-semibold leading-none tracking-tight text-fg tabular-nums;
   }
   .stat-label {
-    @apply text-[12px] text-fg-muted mt-1;
+    @apply mt-1 text-[12px] text-fg-muted;
   }
 
   /* ─── Page header ──────────────────────────────────────────────────── */
@@ -314,23 +291,23 @@
     @apply mb-6;
   }
   .page-title {
-    @apply text-[22px] font-bold tracking-tight text-fg leading-tight;
+    @apply text-[24px] font-semibold leading-tight tracking-[-0.02em] text-fg;
   }
   .page-subtitle {
-    @apply mt-1 text-[13px] text-fg-muted;
+    @apply mt-1 text-[14px] text-fg-secondary;
   }
 
   /* ─── Section heading ──────────────────────────────────────────────── */
   .section-heading {
-    @apply text-[14px] font-semibold text-fg;
+    @apply text-[16px] font-semibold text-fg;
   }
 
   /* ─── Empty state ──────────────────────────────────────────────────── */
   .empty-state {
-    @apply flex flex-col items-center justify-center rounded-xl border border-dashed border-line bg-surface-2/60 py-16 px-8 text-center;
+    @apply flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface-2 px-8 py-16 text-center;
   }
   .empty-state-icon {
-    @apply flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-3 text-fg-faint;
+    @apply flex h-12 w-12 items-center justify-center rounded-xl bg-tint text-fg-muted;
   }
   .empty-state-title {
     @apply mt-4 text-[15px] font-semibold text-fg;
@@ -339,33 +316,59 @@
     @apply mt-1.5 max-w-xs text-[13px] text-fg-muted;
   }
 
+  /* ─── Data table ───────────────────────────────────────────────────── */
+  /* 12px muted header, 1px row rules, hover tint. components/ui/Table uses
+     these; a plain <table className="fm-table"> gets the same look. */
+  .fm-table {
+    @apply w-full border-separate border-spacing-0 text-[13px];
+  }
+  .fm-table thead th {
+    @apply border-b border-line-divider px-2 py-2.5 text-left text-[12px] font-medium text-fg-muted;
+  }
+  .fm-table tbody th,
+  .fm-table tbody td {
+    @apply border-b border-line-divider px-2 py-3 align-middle;
+  }
+  .fm-table tbody th {
+    @apply text-left font-normal;
+  }
+  .fm-table tbody tr:last-child > * {
+    @apply border-b-0;
+  }
+  .fm-table tbody tr:hover > * {
+    @apply bg-row-hover;
+  }
+  .fm-table tr > :first-child {
+    @apply pl-5;
+  }
+  .fm-table tr > :last-child {
+    @apply pr-5;
+  }
+
   /* ─── Breadcrumb (back navigation) ─────────────────────────────────── */
   .breadcrumb {
-    @apply inline-flex items-center gap-1 text-[12px] font-medium text-fg-muted hover:text-fg transition-colors -mt-0.5 mb-2;
+    @apply -mt-0.5 mb-2 inline-flex items-center gap-1 text-[13px] text-fg-muted transition-colors hover:text-fg;
   }
   .breadcrumb svg {
     @apply shrink-0;
   }
 }
 
-/* ═══ Text on accent fills in dark mode ═══════════════════════════════════
-   The dark accent is a light periwinkle (it needs to read as text on dark
-   surfaces), so white on it is 3.4:1. Dark text on it is 5.9:1. */
-.dark .btn-primary,
-.dark .bg-accent.text-white {
-  color: rgb(var(--c-s0));
-}
-
-/* ═══ Accent text in dark mode ════════════════════════════════════════════
-   The accent is tuned for fills (white text sits on it). As text on its own
-   tint it is 4.2:1 on a card, below AA. The hover shade is lighter and
-   passes, so accent text uses it. */
-.dark .text-accent {
+/* ═══ Accent as text ══════════════════════════════════════════════════════
+   The accent fill (#D9480F) is 4.3:1 on white, just under AA for small text,
+   so accent-coloured text uses the strong shade in both themes. */
+.text-accent {
   color: rgb(var(--c-accent-h) / var(--tw-text-opacity, 1));
 }
-.dark .badge-accent,
-.dark .badge-indigo {
-  color: rgb(var(--c-accent-h));
+
+/* White text on an accent fill: darken the fill to the strong shade in light
+   mode (5.7:1). In dark mode the text turns near-black instead (4.9:1). */
+.bg-accent.text-white {
+  background-color: rgb(var(--c-accent-h));
+}
+.dark .bg-accent.text-white {
+  background-color: rgb(var(--c-accent));
+  color: rgb(var(--c-s0));
 }
 
 /* ═══ Utilities ═══════════════════════════════════════════════════════════ */
@@ -530,29 +533,34 @@
     print-color-adjust: exact;
     /* Print on white paper with the light palette, even from dark mode. */
     --c-s0: 255 255 255;
-    --c-s1: 241 242 246;
+    --c-s1: 251 251 250;
     --c-s2: 255 255 255;
-    --c-s3: 243 244 247;
-    --c-s4: 231 233 238;
-    --c-s5: 214 217 224;
-    --c-fg: 14 16 21;
-    --c-fg2: 52 57 72;
-    --c-fgm: 95 101 120;
-    --c-fgf: 120 126 144;
-    --c-fgg: 150 156 172;
-    --c-line: 225 227 234;
-    --c-lines: 206 209 218;
-    --c-tint: 241 242 246;
-    --c-accent: 81 104 217;
-    --c-accent-h: 68 90 200;
-    --c-danger: 220 38 38;
-    --c-success: 5 150 105;
-    --c-warning: 217 119 6;
-    --chart-grid: #e4e6ea;
-    --chart-tick: #6c7283;
-    --chart-tooltip-bg: #ffffff;
-    --chart-tooltip-border: #e0e2e8;
-    --chart-tooltip-text: #3d4250;
+    --c-s3: 243 244 241;
+    --c-s4: 236 237 233;
+    --c-s5: 220 222 217;
+    --c-fg: 17 19 18;
+    --c-fg2: 71 76 73;
+    --c-fgm: 90 95 92;
+    --c-fgf: 97 102 99;
+    --c-fgg: 101 106 103;
+    --c-line: 227 228 224;
+    --c-lines: 217 219 214;
+    --c-divider: 236 237 233;
+    --c-tint: 242 242 238;
+    --c-row-hover: 250 250 248;
+    --c-ink: 17 19 18;
+    --c-on-ink: 255 255 255;
+    --c-accent: 217 72 15;
+    --c-accent-h: 184 61 13;
+    --c-danger: 180 35 24;
+    --c-success: 31 107 69;
+    --c-warning: 122 79 0;
+    --c-info: 47 111 176;
+    --chart-grid: #ECEDE9;
+    --chart-tick: #5A5F5C;
+    --chart-tooltip-bg: #FFFFFF;
+    --chart-tooltip-border: #E3E4E0;
+    --chart-tooltip-text: #474C49;
     background: #fff;
   }
   body.fm-printing-dashboard *:not(:has([data-print-root])):not([data-print-root]):not([data-print-root] *) {

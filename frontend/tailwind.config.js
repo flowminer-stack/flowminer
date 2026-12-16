@@ -30,15 +30,29 @@ export default {
         line: {
           DEFAULT: 'rgb(var(--c-line) / <alpha-value>)',
           strong: 'rgb(var(--c-lines) / <alpha-value>)',
+          // Rules inside a card: header dividers, table rows.
+          divider: 'rgb(var(--c-divider) / <alpha-value>)',
         },
         // Subtle tint (hover states, pills)
         tint: {
           DEFAULT: 'rgb(var(--c-tint) / <alpha-value>)',
         },
-        // Accent
+        // Table row hover.
+        row: {
+          hover: 'rgb(var(--c-row-hover) / <alpha-value>)',
+        },
+        // Near-black fill of primary buttons and active segments, and the
+        // text that sits on it. Inverts in dark mode.
+        ink: {
+          DEFAULT: 'rgb(var(--c-ink) / <alpha-value>)',
+          fg: 'rgb(var(--c-on-ink) / <alpha-value>)',
+        },
+        // Accent. DEFAULT is the fill; strong is for text and hover.
         accent: {
           DEFAULT: 'rgb(var(--c-accent) / <alpha-value>)',
           hover: 'rgb(var(--c-accent-h) / <alpha-value>)',
+          strong: 'rgb(var(--c-accent-h) / <alpha-value>)',
+          soft: 'var(--c-accent-muted)',
           muted: 'var(--c-accent-muted)',
           subtle: 'var(--c-accent-subtle)',
         },
@@ -54,6 +68,9 @@ export default {
         },
         warning: {
           DEFAULT: 'rgb(var(--c-warning) / <alpha-value>)',
+        },
+        info: {
+          DEFAULT: 'rgb(var(--c-info) / <alpha-value>)',
         },
       },
       animation: {
