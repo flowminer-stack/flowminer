@@ -1,139 +1,282 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { TemporalProfileResponse } from '@/types';
-import AnalysisLoading from '@/components/common/AnalysisLoading';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { Button, Pill, SegmentedControl } from '@/components/ui';
+import { RequestProgress } from './analysisKit';
+import { VizCard, fmtInt, infoTint, logTimeScale, shortDuration, vizColor } from '@/components/viz/vizKit';
 
-interface Props { eventLogId: string; }
+// Timing variability (Temporal.dc.html): the usual time between two steps,
+// and the cases that fall far outside it.
 
-function fmtDuration(s: number): string {
-  if (!s && s !== 0) return '—';
-  if (s < 60) return `${s.toFixed(0)}s`;
-  if (s < 3600) return `${(s / 60).toFixed(1)}m`;
-  if (s < 86400) return `${(s / 3600).toFixed(1)}h`;
-  return `${(s / 86400).toFixed(1)}d`;
+interface Props {
+  eventLogId: string;
+}
+
+const KEY_PAIRS = 10;
+const PAGE_CASES = 12;
+
+type Dir = 'all' | 'slow' | 'fast';
+
+/** The API sends the pair as [source, target]; older builds sent "a -> b". */
+function pairText(p: unknown): string {
+  if (Array.isArray(p)) return p.map(String).join(' → ');
+  return String(p ?? '').replace(/\s*->\s*/g, ' → ');
 }
 
 export default function TemporalProfile({ eventLogId }: Props) {
   const { data, loading, error, retry, elapsedSec } = useAnalysisData<TemporalProfileResponse>(
-    eventLogId, 'temporal_profile', miningApi.getTemporalProfile, 'Failed to load temporal profile',
+    eventLogId,
+    'temporal_profile',
+    miningApi.getTemporalProfile,
+    'Failed to load the timing profile',
     { applyFilters: true },
   );
-  const [profileSearch, setProfileSearch] = useState('');
-  const [devSearch, setDevSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [dir, setDir] = useState<Dir>('all');
+  const [cases, setCases] = useState(PAGE_CASES);
 
-  if (loading) return <AnalysisLoading elapsedSec={elapsedSec} label="Computing temporal profile…" />;
+  const model = useMemo(() => {
+    if (!data) return null;
+    const profiles = data.profiles.filter((p) => Number.isFinite(p.mean) && p.mean >= 0);
+    // "Key" pairs: spread over the range of averages, so the chart shows
+    // the short steps and the long ones side by side.
+    const byMean = [...profiles].sort((a, b) => a.mean - b.mean);
+    const n = Math.min(KEY_PAIRS, byMean.length);
+    const key =
+      byMean.length <= KEY_PAIRS
+        ? byMean
+        : Array.from({ length: n }, (_, i) => byMean[Math.round((i * (byMean.length - 1)) / (n - 1))]);
+    const wide = profiles.filter((p) => p.stdev >= p.mean).length;
+
+    // One row per case: its worst deviation, with the others listed under it.
+    const perCase = new Map<string, { pair: string; expected: number; actual: number; ratio: number }[]>();
+    for (const d of data.deviations) {
+      if (!d.is_deviation) continue;
+      const ratio = d.expected > 0 ? d.actual / d.expected : d.actual > 0 ? Infinity : 1;
+      const list = perCase.get(d.case_id) ?? [];
+      list.push({ pair: pairText(d.activity_pair), expected: d.expected, actual: d.actual, ratio });
+      perCase.set(d.case_id, list);
+    }
+    const outliers = [...perCase.entries()]
+      .map(([id, list]) => {
+        const worst = list.reduce((a, b) => (Math.abs(Math.log(b.ratio || 1e-9)) > Math.abs(Math.log(a.ratio || 1e-9)) ? b : a));
+        return { id, worst, others: list.filter((x) => x !== worst) };
+      })
+      .sort((a, b) => Math.abs(Math.log(b.worst.ratio || 1e-9)) - Math.abs(Math.log(a.worst.ratio || 1e-9)));
+    const maxT = Math.max(3600, ...profiles.map((p) => p.mean + p.stdev), ...outliers.map((o) => o.worst.actual));
+    return { profiles: byMean, key, wide, outliers, maxT };
+  }, [data]);
+
+  if (loading) return <RequestProgress label="Measuring the time between steps" elapsedSec={elapsedSec} />;
   if (error) return <ErrorState message={error} onRetry={retry} />;
-  if (!data) return null;
+  if (!model || model.profiles.length === 0)
+    return <p className="py-10 text-center text-[13px] text-fg-muted">No step pairs with timing in this log.</p>;
 
-  const filteredProfiles = data.profiles.filter((p) => {
-    if (!profileSearch) return true;
-    const q = profileSearch.toLowerCase();
-    return p.source.toLowerCase().includes(q) || p.target.toLowerCase().includes(q);
-  });
-
-  const filteredDevs = data.deviations.filter((d) => {
-    if (!devSearch) return true;
-    const q = devSearch.toLowerCase();
-    return d.case_id.toLowerCase().includes(q) || d.activity_pair.toLowerCase().includes(q);
-  });
-
-  const deviatingOnly = filteredDevs.filter((d) => d.is_deviation);
+  const scale = logTimeScale(60, model.maxT);
+  const q = query.trim().toLowerCase();
+  const rows = q
+    ? model.profiles.filter((p) => `${p.source} ${p.target}`.toLowerCase().includes(q))
+    : showAll
+      ? model.profiles
+      : model.key;
+  const outs = model.outliers.filter((o) => dir === 'all' || (dir === 'slow' ? o.worst.ratio > 1 : o.worst.ratio < 1));
+  const gridLines = scale.ticks.map((t) => (
+    <span key={t.label} aria-hidden className="absolute inset-y-0 w-px bg-tint" style={{ left: `${t.x}%` }} />
+  ));
 
   return (
-    <div className="space-y-5">
-      <p className="mb-3 text-[11px] text-fg-muted">Expected timing between activity pairs (mean ± standard deviation). Deviations flag cases that are abnormally fast or slow.</p>
-      {/* Profiles */}
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <h4 className="text-[12px] font-semibold text-fg">Activity Pair Profiles</h4>
+    <div className="flex flex-col gap-4">
+      <VizCard labelledBy="rng-h" className="px-5 py-[18px]">
+        <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="rng-h" className="m-0 text-[15px] font-semibold text-fg">
+            {q ? 'Matching hand-offs' : showAll ? 'Every hand-off' : 'Usual range for key hand-offs'}
+          </h2>
+          <span className="text-[12px] text-fg-muted">
+            Dot = average · bar = typical spread (±1 standard deviation) · log scale
+          </span>
+        </div>
+        <div className="mb-3 flex flex-wrap items-center gap-2.5">
+          <label className="sr-only" htmlFor="tp-search">
+            Find a hand-off
+          </label>
           <input
-            type="text"
-            placeholder="Search activities…"
-            value={profileSearch}
-            onChange={(e) => setProfileSearch(e.target.value)}
-            className="rounded border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg placeholder-fg-ghost outline-none focus:border-accent"
+            id="tp-search"
+            type="search"
+            placeholder="Find a hand-off"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="input h-8 w-60 text-[13px]"
           />
+          {!q && model.profiles.length > model.key.length && (
+            <Button variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? `Show ${model.key.length} key hand-offs` : `Show all ${fmtInt(model.profiles.length)}`}
+            </Button>
+          )}
         </div>
-        <div className="overflow-auto rounded-lg border border-line">
-          <table className="min-w-full text-[11px]">
-            <thead>
-              <tr className="border-b border-line bg-surface-1">
-                <th className="px-3 py-2 text-left font-semibold text-fg-faint">Source</th>
-                <th className="px-3 py-2 text-left font-semibold text-fg-faint">Target</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Mean</th>
-                <th className="px-3 py-2 text-right font-semibold text-fg-faint">Std Dev</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredProfiles.length === 0 ? (
-                <tr><td colSpan={4} className="py-6 text-center text-fg-muted">No profiles found.</td></tr>
-              ) : filteredProfiles.map((p, i) => (
-                <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                  <td className="px-3 py-1.5 text-fg-secondary">{p.source}</td>
-                  <td className="px-3 py-1.5 text-fg-secondary">{p.target}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-fg">{fmtDuration(p.mean)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-fg-muted">± {fmtDuration(p.stdev)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Deviations */}
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <h4 className="text-[12px] font-semibold text-fg">
-            Temporal Deviations
-            {deviatingOnly.length > 0 && (
-              <span className="ml-2 rounded-full bg-danger/12 px-1.5 py-0.5 text-[10px] text-danger">{deviatingOnly.length}</span>
-            )}
-          </h4>
-          <input
-            type="text"
-            placeholder="Search case/pair…"
-            value={devSearch}
-            onChange={(e) => setDevSearch(e.target.value)}
-            className="rounded border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg placeholder-fg-ghost outline-none focus:border-accent"
-          />
-        </div>
-        {filteredDevs.length === 0 ? (
-          <p className="py-4 text-center text-[11px] text-fg-muted">No deviations found.</p>
-        ) : (
-          <div className="overflow-auto rounded-lg border border-line">
-            <table className="min-w-full text-[11px]">
-              <thead>
-                <tr className="border-b border-line bg-surface-1">
-                  <th className="px-3 py-2 text-left font-semibold text-fg-faint">Case</th>
-                  <th className="px-3 py-2 text-left font-semibold text-fg-faint">Activity Pair</th>
-                  <th className="px-3 py-2 text-right font-semibold text-fg-faint">Expected</th>
-                  <th className="px-3 py-2 text-right font-semibold text-fg-faint">Actual</th>
-                  <th className="px-3 py-2 text-center font-semibold text-fg-faint">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredDevs.map((d, i) => (
-                  <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                    <td className="px-3 py-1.5 font-mono text-fg-secondary">{d.case_id}</td>
-                    <td className="px-3 py-1.5 text-fg-secondary">{d.activity_pair}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-fg">{fmtDuration(d.expected)}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-fg">{fmtDuration(d.actual)}</td>
-                    <td className="px-3 py-1.5 text-center">
-                      {d.is_deviation ? (
-                        <span className="inline-block rounded-full bg-danger/12 px-2 py-0.5 text-[10px] text-danger">Deviation</span>
-                      ) : (
-                        <span className="inline-block rounded-full bg-success/10 px-2 py-0.5 text-[10px] text-success">OK</span>
-                      )}
-                    </td>
-                  </tr>
+        <div className={showAll || q ? 'max-h-[560px] overflow-auto' : 'overflow-x-auto'}>
+          <div className="min-w-[640px]">
+            <div className="grid h-5 grid-cols-[minmax(150px,260px)_1fr_104px] items-end gap-3" aria-hidden>
+              <span />
+              <div className="relative h-5">
+                {scale.ticks.map((t, i) => (
+                  <span
+                    key={t.label}
+                    className="absolute bottom-0.5 whitespace-nowrap text-[11px] text-fg-muted"
+                    style={{
+                      left: `${t.x}%`,
+                      transform: i === 0 && t.x < 3 ? 'none' : t.x > 96 ? 'translateX(-100%)' : 'translateX(-50%)',
+                    }}
+                  >
+                    {t.label}
+                  </span>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              <span className="text-right text-[11px] text-fg-muted">Average</span>
+            </div>
+            {rows.length === 0 && <p className="py-6 text-center text-[13px] text-fg-muted">No hand-off matches.</p>}
+            <ul className="m-0 list-none p-0">
+              {rows.map((p) => {
+                const a = scale.x(Math.max(1, p.mean - p.stdev));
+                const b = scale.x(p.mean + p.stdev);
+                return (
+                  <li
+                    key={`${p.source}|${p.target}`}
+                    className="grid h-9 grid-cols-[minmax(150px,260px)_1fr_104px] items-center gap-3 border-t border-tint"
+                  >
+                    <span className="truncate text-[13px] text-fg" title={`${p.source} → ${p.target}`}>
+                      {p.source} → {p.target}
+                    </span>
+                    <div className="relative h-9" aria-hidden>
+                      {gridLines}
+                      <span
+                        className="absolute top-3.5 h-2 rounded"
+                        style={{ left: `${Math.max(0, a)}%`, width: `${Math.max(0.6, Math.min(100, b) - Math.max(0, a))}%`, background: infoTint(28) }}
+                      />
+                      <span
+                        className="absolute top-[18px] h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                        style={{ left: `${Math.max(0, scale.x(p.mean))}%`, background: vizColor.info, boxShadow: `0 0 0 2px ${vizColor.surface}` }}
+                      />
+                    </div>
+                    <span className="text-right font-mono text-[12px] text-fg">
+                      {shortDuration(p.mean)} <span className="text-fg-muted">± {shortDuration(p.stdev)}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+        <p className="m-0 mt-3 text-[13px] leading-normal text-fg-secondary">
+          For <span className="font-mono text-fg">{fmtInt(model.wide)}</span> of{' '}
+          <span className="font-mono text-fg">{fmtInt(model.profiles.length)}</span> hand-offs the spread is as large as the
+          average itself, so a single average hides a lot. Use the outliers below rather than the averages to find problems.
+        </p>
+      </VizCard>
+
+      <VizCard labelledBy="out-h" className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2.5 px-5 pb-3 pt-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 id="out-h" className="m-0 text-[15px] font-semibold text-fg">
+              Cases far outside the usual
+            </h2>
+            <span className="text-[12px] text-fg-muted">
+              One row per case instead of one per step pair, so the same case isn&apos;t listed many times.
+            </span>
+          </div>
+          <SegmentedControl
+            className="ml-auto"
+            label="Filter"
+            variant="muted"
+            value={dir}
+            onChange={(v) => {
+              setDir(v);
+              setCases(PAGE_CASES);
+            }}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'slow', label: 'Slower than usual' },
+              { value: 'fast', label: 'Faster than usual' },
+            ]}
+          />
+        </div>
+        {outs.length === 0 ? (
+          <p className="m-0 border-t border-line-divider px-5 py-6 text-center text-[13px] text-fg-muted">
+            No case is far outside the usual here.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <ul className="m-0 min-w-[720px] list-none p-0">
+              {outs.slice(0, cases).map((o) => {
+                const r = o.worst.ratio;
+                const slow = r >= 1;
+                const mult = slow ? (Number.isFinite(r) ? `${r >= 10 ? Math.round(r) : r.toFixed(1)}× usual` : 'far above usual') : `${(1 / Math.max(r, 1e-6)).toFixed(r < 0.1 ? 0 : 1)}× faster`;
+                return (
+                  <li key={o.id} className="border-t border-line-divider px-5 py-2.5 text-[13px]">
+                    <div className="grid grid-cols-[minmax(64px,140px)_minmax(0,1fr)_240px_110px] items-center gap-3">
+                      <span className="truncate font-mono font-medium text-fg" title={o.id}>
+                        {o.id}
+                      </span>
+                      <span className="truncate text-fg" title={o.worst.pair}>
+                        {o.worst.pair}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span aria-hidden className="relative h-1.5 flex-1 rounded-[3px] bg-tint">
+                          <span
+                            className="absolute inset-y-0 left-0 rounded-[3px]"
+                            style={{ width: `${scale.x(o.worst.expected)}%`, background: infoTint(45) }}
+                          />
+                          <span
+                            className="absolute -top-0.5 h-2.5 w-[3px] bg-accent"
+                            style={{ left: `${Math.min(99, scale.x(o.worst.actual))}%` }}
+                          />
+                        </span>
+                        <span className="whitespace-nowrap font-mono text-[12px] text-fg">
+                          {shortDuration(o.worst.actual)} vs {shortDuration(o.worst.expected)}
+                        </span>
+                      </span>
+                      <span className="justify-self-end">
+                        <Pill tone={slow && r >= 10 ? 'critical' : slow ? 'accent' : 'neutral'} shape="tag">
+                          {mult}
+                        </Pill>
+                      </span>
+                    </div>
+                    {o.others.length > 0 && (
+                      <details className="mt-1 pl-[calc(min(140px,20%)+12px)] text-[12px] text-fg-muted">
+                        <summary className="cursor-pointer select-none hover:text-fg">
+                          {o.others.length} more step {o.others.length === 1 ? 'pair' : 'pairs'} off in this case
+                        </summary>
+                        <ul className="m-0 mt-1 list-none p-0">
+                          {o.others.slice(0, 20).map((x, i) => (
+                            <li key={i} className="flex gap-3 py-0.5">
+                              <span className="min-w-0 flex-1 truncate">{x.pair}</span>
+                              <span className="font-mono">
+                                {shortDuration(x.actual)} vs {shortDuration(x.expected)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
-      </div>
+        {outs.length > cases && (
+          <div className="border-t border-line-divider px-5 py-2.5">
+            <Button variant="secondary" size="sm" onClick={() => setCases((c) => c + PAGE_CASES)}>
+              Show {Math.min(PAGE_CASES, outs.length - cases)} more cases
+            </Button>
+            <span className="ml-3 text-[12px] text-fg-muted">
+              {fmtInt(outs.length)} cases in all
+            </span>
+          </div>
+        )}
+      </VizCard>
     </div>
   );
 }

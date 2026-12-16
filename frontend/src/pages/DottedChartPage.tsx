@@ -1,343 +1,385 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
-import ChartA11y from '@/components/common/ChartA11y';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
-import { ScatterChart as ScatterIcon, Calendar, Hash } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
+import { ScatterChart as ScatterIcon } from 'lucide-react';
+import type { EChartsOption } from 'echarts';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { RequestError, RequestProgress } from '@/components/AnalysisHub/analysisKit';
+import { Button, EmptyState, Page, SegmentedControl } from '@/components/ui';
 import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
-import EmptyState from '@/components/common/EmptyState';
-import clsx from 'clsx';
-import {
-  ScatterChart,
-  Scatter,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts';
-import { useEventLogData } from '@/hooks/useProcessMining';
 import { mining } from '@/api/client';
-import { PageLoading, PageError } from '@/components/common/PageStates';
-import type { DottedChartResponse, DottedChartEvent } from '@/types';
+import type { DottedChartResponse } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
+import { describeApiError } from '@/utils/apiError';
+import CaseTimelineRows, {
+  TimelineLegend,
+  activityPalette,
+  type TimelineCase,
+  type TimelineMode,
+} from '@/components/viz/CaseTimelineRows';
+import { VizCard, VizControl, VizPageHeader, fmtInt, shortDuration } from '@/components/viz/vizKit';
+import { useResolvedColors } from '@/components/viz/echartsViz';
 
-// ─── Categorical color palette (10 muted tones) ──────────────────────────────
+// Case timelines (Timelines.dc.html). One row per case, one mark per event,
+// lined up by time since arrival or by calendar date. The full dotted chart
+// (every sampled event, by case, activity or resource) sits below it.
 
-const ACTIVITY_COLORS = [
-  '#6ea8d8', // muted blue
-  '#7ec8a0', // sage green
-  '#e6a56e', // warm amber
-  '#b88fd4', // soft violet
-  '#e88080', // dusty rose
-  '#5bbcb8', // teal
-  '#d4c56a', // muted gold
-  '#e08daf', // mauve
-  '#7ab3e0', // sky blue
-  '#a8d48a', // light green
-];
+const PAGE_ROWS = 20;
 
-type YMode = 'case' | 'resource' | 'activity';
+type YMode = 'case' | 'activity' | 'resource';
 
-const yModeLabels: Record<YMode, string> = {
-  case: 'Case ID',
-  resource: 'Resource',
-  activity: 'Activity',
-};
-
-function formatTs(ts: string): string {
-  try {
-    return new Date(ts).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  } catch {
-    return ts;
-  }
-}
-
-interface DotEntry {
-  x: number;
-  y: number;
-  activity: string;
-  case_id: string;
-  resource: string | null;
-  timestamp: string;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function CustomTooltip({ active, payload }: any) {
-  if (!active || !payload?.length) return null;
-  const d: DotEntry = payload[0]?.payload;
-  if (!d) return null;
-  return (
-    <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 shadow-xl text-[11px]">
-      <p className="font-semibold text-fg mb-1">{d.activity}</p>
-      <p className="text-fg-muted">Case: <span className="text-fg-secondary">{d.case_id}</span></p>
-      {d.resource && (
-        <p className="text-fg-muted">Resource: <span className="text-fg-secondary">{d.resource}</span></p>
-      )}
-      <p className="text-fg-muted">Time: <span className="text-fg-secondary">{new Date(d.timestamp).toLocaleString()}</span></p>
-    </div>
-  );
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  const i = Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))));
+  return sorted[i];
 }
 
 export default function DottedChartPage() {
-  const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
+  const { eventLogId = '' } = useParams<{ eventLogId: string }>();
 
   // The filter chips scope this page (A-007); the cache key includes them.
   const filters = useActiveProcessFilter(eventLogId);
   const fKey = filterKey(filters);
   const cacheKey = fKey ? `dotted_chart::${fKey}` : 'dotted_chart';
-  const cached = eventLogId ? getCached<DottedChartResponse>(eventLogId, cacheKey) : null;
-  const [data, setData] = useState<DottedChartResponse | null>(cached);
-  const [loading, setLoading] = useState(!cached);
+  const [data, setData] = useState<DottedChartResponse | null>(() =>
+    eventLogId ? getCached<DottedChartResponse>(eventLogId, cacheKey) : null,
+  );
+  const [loading, setLoading] = useState(!data);
   const [error, setError] = useState<string | null>(null);
-  const [retryCount, setRetryCount] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const [mode, setMode] = useState<TimelineMode>('relative');
+  const [rows, setRows] = useState(PAGE_ROWS);
   const [yMode, setYMode] = useState<YMode>('case');
 
-  const retry = useCallback(() => {
-    setError(null);
-    setLoading(true);
-    setRetryCount((c) => c + 1);
-  }, []);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
 
   useEffect(() => {
     if (!eventLogId) return;
-    if (retryCount === 0) {
+    if (attempt === 0) {
       const existing = getCached<DottedChartResponse>(eventLogId, cacheKey);
-      if (existing) { setData(existing); setLoading(false); return; }
+      if (existing) {
+        setData(existing);
+        setLoading(false);
+        return;
+      }
     }
+    let ignore = false;
+    const started = Date.now();
     setLoading(true);
     setError(null);
+    setElapsed(0);
+    const tick = setInterval(() => !ignore && setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
     mining
       .getDottedChart(eventLogId, filters)
-      .then((d) => { setCached(eventLogId, cacheKey, d); setData(d); })
-      .catch((e) => setError(e?.response?.data?.detail ?? (e instanceof Error ? e.message : 'Failed to load dotted chart')))
-      .finally(() => setLoading(false));
-  }, [eventLogId, retryCount, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
+      .then((d) => {
+        setCached(eventLogId, cacheKey, d);
+        if (!ignore) setData(d);
+      })
+      .catch((e) => !ignore && setError(describeApiError(e, 'Could not load the case timelines.').message))
+      .finally(() => {
+        clearInterval(tick);
+        if (!ignore) setLoading(false);
+      });
+    return () => {
+      ignore = true;
+      clearInterval(tick);
+    };
+  }, [eventLogId, attempt, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Build color map for activities
-  const activityColorMap = useMemo(() => {
-    if (!data) return {} as Record<string, string>;
-    return Object.fromEntries(
-      data.activities.map((act, i) => [act, ACTIVITY_COLORS[i % ACTIVITY_COLORS.length]]),
-    );
-  }, [data]);
-
-  // Build Y-axis index maps for resource/activity modes
-  const resourceIndexMap = useMemo(() => {
-    if (!data) return {} as Record<string, number>;
-    return Object.fromEntries(data.resources.map((r, i) => [r, i]));
-  }, [data]);
-
-  const activityIndexMap = useMemo(() => {
-    if (!data) return {} as Record<string, number>;
-    return Object.fromEntries(data.activities.map((a, i) => [a, i]));
-  }, [data]);
-
-  // Transform events into scatter points
-  const scatterData = useMemo((): DotEntry[] => {
-    if (!data) return [];
-    return data.events.map((ev: DottedChartEvent) => {
-      let y: number;
-      if (yMode === 'case') {
-        y = ev.case_index;
-      } else if (yMode === 'resource') {
-        y = ev.resource ? (resourceIndexMap[ev.resource] ?? 0) : 0;
-      } else {
-        y = activityIndexMap[ev.activity] ?? 0;
+  // Cases in the response, each with its events in time order, sorted by
+  // arrival.
+  const model = useMemo(() => {
+    if (!data) return null;
+    const byCase = new Map<string, { t: number; activity: string; resource: string | null }[]>();
+    const counts = new Map<string, number>();
+    for (const ev of data.events) {
+      const t = Date.parse(ev.timestamp);
+      if (Number.isNaN(t)) continue;
+      let list = byCase.get(ev.case_id);
+      if (!list) {
+        list = [];
+        byCase.set(ev.case_id, list);
       }
-      return {
-        x: new Date(ev.timestamp).getTime(),
-        y,
-        activity: ev.activity,
-        case_id: ev.case_id,
-        resource: ev.resource,
-        timestamp: ev.timestamp,
-      };
-    });
-  }, [data, yMode, resourceIndexMap, activityIndexMap]);
-
-  // Y-axis tick formatter
-  const yTickFormatter = useMemo(() => {
-    if (yMode === 'resource') {
-      const invMap = Object.fromEntries(
-        Object.entries(resourceIndexMap).map(([k, v]) => [v, k]),
-      );
-      return (v: number) => invMap[v]?.slice(0, 12) ?? String(v);
+      list.push({ t, activity: ev.activity, resource: ev.resource });
+      counts.set(ev.activity, (counts.get(ev.activity) ?? 0) + 1);
     }
-    if (yMode === 'activity') {
-      const invMap = Object.fromEntries(
-        Object.entries(activityIndexMap).map(([k, v]) => [v, k]),
-      );
-      return (v: number) => invMap[v]?.slice(0, 14) ?? String(v);
+    const cases: TimelineCase[] = [];
+    for (const [id, events] of byCase) {
+      events.sort((a, b) => a.t - b.t);
+      cases.push({ id, events });
     }
-    return (v: number) => String(v);
-  }, [yMode, resourceIndexMap, activityIndexMap]);
+    cases.sort((a, b) => a.events[0].t - b.events[0].t);
+    const durations = cases.map((c) => (c.events[c.events.length - 1].t - c.events[0].t) / 1000).sort((a, b) => a - b);
+    return { cases, counts, durations, palette: activityPalette(counts) };
+  }, [data]);
 
-  const yTicks = useMemo(() => {
-    if (!data) return undefined;
-    if (yMode === 'case') return undefined;
-    if (yMode === 'resource') return data.resources.map((_, i) => i);
-    return data.activities.map((_, i) => i);
-  }, [data, yMode]);
+  // Rows to draw: spread evenly over all cases so the sample covers the whole
+  // time range, then shown in arrival order.
+  const shown = useMemo(() => {
+    if (!model) return [];
+    const n = model.cases.length;
+    if (n <= rows) return model.cases;
+    const step = n / rows;
+    return Array.from({ length: rows }, (_, i) => model.cases[Math.floor(i * step + step / 2)]);
+  }, [model, rows]);
 
+  const total = data?.case_count ?? 0;
+  const sampled = model?.cases.length ?? 0;
+  const header = (
+    <VizPageHeader
+      eventLogId={eventLogId}
+      title="Case timelines"
+      subtitle="One row per case, one mark per event. Replaces the separate Gantt and dotted charts."
+      actions={
+        <VizControl label="Line up by">
+          <SegmentedControl
+            label="Line up by"
+            variant="muted"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'relative', label: 'Time since arrival' },
+              { value: 'calendar', label: 'Calendar date' },
+            ]}
+          />
+        </VizControl>
+      }
+    />
+  );
+
+  let body: React.ReactNode;
   if (loading) {
-    return <PageLoading title="Dotted chart" icon={ScatterIcon} what="the dotted chart" />;
-  }
-
-  if (error) {
-    return <PageError title="Dotted chart" icon={ScatterIcon} message={error} onRetry={retry} />;
-  }
-
-  const timeRange = data?.time_range;
-
-  return (
-    <div>
-      <PageHeader
-        filterScope="applied"
-        title="Dotted chart"
+    body = (
+      <VizCard>
+        <RequestProgress
+          label="Reading the events of each case"
+          hint="Large logs take a few seconds. The chart reads a sample of whole cases."
+          elapsedSec={elapsed}
+        />
+      </VizCard>
+    );
+  } else if (error) {
+    body = <RequestError message={error} onRetry={retry} />;
+  } else if (!model || model.cases.length === 0) {
+    body = (
+      <EmptyState
         icon={ScatterIcon}
-        backTo={-1}
-        description="Each dot represents one event. Columns are time; rows are cases, resources, or activities depending on the selected Y-axis mode."
-        subtitle={eventLog?.name ?? 'Event Log'}
+        title="No events to show"
+        description="The log, or the part of it the filters leave, has no events with a time."
       />
-
-      {/* Stats bar */}
-      {data && (
-        <div className="mt-5 flex flex-wrap gap-4">
-          <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
-            <Hash size={14} className="text-fg-faint" />
-            <span className="text-[12px] text-fg-muted">Events:</span>
-            <span className="text-[12px] font-semibold text-fg">
-              {data.truncated && data.total_events != null
-                ? `${data.events.length.toLocaleString()} of ${data.total_events.toLocaleString()}`
-                : data.events.length.toLocaleString()}
-            </span>
+    );
+  } else {
+    const median = quantile(model.durations, 0.5);
+    const p90 = quantile(model.durations, 0.9);
+    const scaleNote =
+      (mode === 'relative' ? 'Time axis is logarithmic.' : 'Linear calendar time.') +
+      ` ${fmtInt(shown.length)} of ${fmtInt(total)} cases shown.`;
+    body = (
+      <>
+        {mode === 'relative' && (
+          <p className="m-0 rounded-[10px] border border-line bg-surface-2 px-4 py-3 text-[14px] leading-normal text-fg-secondary">
+            Half of these cases finish within <span className="font-mono text-fg">{shortDuration(median)}</span>. One in ten
+            takes longer than <span className="font-mono text-fg">{shortDuration(p90)}</span>. The log scale gives the first
+            hours as much room as the following months, so early steps stay readable.
+          </p>
+        )}
+        <VizCard label="Timelines" className="overflow-hidden">
+          <div className="overflow-x-auto px-5 pb-3 pt-4">
+            <CaseTimelineRows cases={shown} mode={mode} colorFor={model.palette.colorFor} />
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
-            <Hash size={14} className="text-fg-faint" />
-            <span className="text-[12px] text-fg-muted">Cases:</span>
-            <span className="text-[12px] font-semibold text-fg">
-              {data.case_count.toLocaleString()}
-            </span>
-          </div>
-          {data.truncated && (
-            <p className="basis-full text-[11px] text-fg-muted">
-              The log has more events than the chart draws, so it shows{' '}
-              {(data.shown_cases ?? 0).toLocaleString()} of {data.case_count.toLocaleString()} cases,
-              spread evenly over the whole time range. Every dot of a shown case is drawn.
-            </p>
-          )}
-          {timeRange && (
-            <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
-              <Calendar size={14} className="text-fg-faint" />
-              <span className="text-[12px] text-fg-muted">Range:</span>
-              <span className="text-[12px] font-semibold text-fg">
-                {formatTs(timeRange.start)} &ndash; {formatTs(timeRange.end)}
-              </span>
+          {shown.length < model.cases.length && (
+            <div className="flex flex-wrap items-center gap-3 border-t border-line-divider px-5 py-2.5">
+              <Button variant="secondary" size="sm" onClick={() => setRows((r) => Math.min(model.cases.length, r + PAGE_ROWS))}>
+                Show {Math.min(PAGE_ROWS, model.cases.length - shown.length)} more cases
+              </Button>
+              {rows > PAGE_ROWS && (
+                <Button variant="ghost" size="sm" onClick={() => setRows(PAGE_ROWS)}>
+                  Show fewer
+                </Button>
+              )}
             </div>
           )}
-        </div>
-      )}
+          <TimelineLegend items={model.palette.legend} others={model.palette.others} note={scaleNote} />
+        </VizCard>
+        {data?.truncated && (
+          <p className="m-0 text-[12px] leading-normal text-fg-muted">
+            The log has more events than the page draws, so it reads{' '}
+            <span className="font-mono">{fmtInt(sampled)}</span> of <span className="font-mono">{fmtInt(total)}</span> cases,
+            spread evenly over the whole time range. Every event of a case it reads is drawn.
+          </p>
+        )}
+        <EveryEvent data={data!} cases={model.cases} palette={model.palette} yMode={yMode} setYMode={setYMode} />
+      </>
+    );
+  }
 
-      {/* Y-axis mode toggle */}
-      <div className="mt-4 flex items-center gap-2">
-        <span className="text-[12px] text-fg-muted">Y-axis:</span>
-        <div className="rounded-md border border-line bg-surface-1 p-0.5 flex">
-          {(Object.keys(yModeLabels) as YMode[]).map((mode) => (
-            <button
-              key={mode}
-              onClick={() => setYMode(mode)}
-              className={clsx(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                yMode === mode
-                  ? 'bg-accent text-surface-0'
-                  : 'text-fg-muted hover:bg-tint hover:text-fg-secondary',
-              )}
-            >
-              {yModeLabels[mode]}
-            </button>
-          ))}
-        </div>
-      </div>
+  return (
+    <Page width="narrow" gap="md">
+      {header}
+      <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
+      {body}
+    </Page>
+  );
+}
 
-      {/* Chart */}
-      {data && scatterData.length > 0 ? (
-        <div className="card mt-5 p-5">
-          <ChartA11y
-            className="h-[600px]"
-            label={`Dotted chart. ${scatterData.length.toLocaleString()} events plotted over time, grouped by ${yModeLabels[yMode].toLowerCase()}.`}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 60 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                <XAxis
-                  dataKey="x"
-                  type="number"
-                  domain={['auto', 'auto']}
-                  scale="time"
-                  tickFormatter={(v: number) =>
-                    new Date(v).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                    })
-                  }
-                  fontSize={11}
-                  tick={{ fill: 'var(--chart-tick)' }}
-                  name="Timestamp"
-                />
-                <YAxis
-                  dataKey="y"
-                  type="number"
-                  tickFormatter={yTickFormatter}
-                  ticks={yTicks}
-                  fontSize={11}
-                  tick={{ fill: 'var(--chart-tick)' }}
-                  width={yMode === 'case' ? 50 : 110}
-                  name={yModeLabels[yMode]}
-                />
-                <Tooltip content={<CustomTooltip />} />
-                <Scatter data={scatterData} isAnimationActive={false}>
-                  {scatterData.map((entry, index) => (
-                    <Cell
-                      key={index}
-                      fill={activityColorMap[entry.activity] ?? '#94a3b8'}
-                      fillOpacity={0.85}
-                      r={5}
-                    />
-                  ))}
-                </Scatter>
-              </ScatterChart>
-            </ResponsiveContainer>
-          </ChartA11y>
+// ─── Every event (the dotted chart) ─────────────────────────────────────────
 
-          {/* Legend */}
-          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-line pt-4">
-            {data.activities.map((act) => (
-              <div key={act} className="flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: activityColorMap[act] }}
-                />
-                <span className="text-[11px] text-fg-muted">{act}</span>
-              </div>
-            ))}
-          </div>
+function EveryEvent({
+  data,
+  cases,
+  palette,
+  yMode,
+  setYMode,
+}: {
+  data: DottedChartResponse;
+  cases: TimelineCase[];
+  palette: ReturnType<typeof activityPalette>;
+  yMode: YMode;
+  setYMode: (m: YMode) => void;
+}) {
+  const hasResources = data.resources.length > 0;
+  const mode: YMode = yMode === 'resource' && !hasResources ? 'case' : yMode;
+  const seriesCss = [...palette.legend.map((l) => l.color), palette.colorFor('\u0000other')];
+  const tokens = useResolvedColors([
+    ...seriesCss,
+    'rgb(var(--c-fgm))',
+    'rgb(var(--c-divider))',
+    'rgb(var(--c-fg2))',
+    'rgb(var(--c-s2))',
+    'rgb(var(--c-line))',
+  ]);
+  const colors = tokens.slice(0, seriesCss.length);
+  const [tick, grid, text, surface, border] = tokens.slice(seriesCss.length);
+
+  const option = useMemo((): EChartsOption => {
+    const caseRow = new Map(cases.map((c, i) => [c.id, i]));
+    const actRow = new Map(data.activities.map((a, i) => [a, i]));
+    const resRow = new Map(data.resources.map((r, i) => [r, i]));
+    const slot = new Map(palette.legend.map((l, i) => [l.label, i]));
+    const otherSlot = palette.legend.length;
+    // [time, row, event index] per series, so the tooltip can find the event.
+    const buckets: [number, number, number][][] = Array.from({ length: otherSlot + 1 }, () => []);
+    data.events.forEach((ev, i) => {
+      const t = Date.parse(ev.timestamp);
+      if (Number.isNaN(t)) return;
+      const y =
+        mode === 'case'
+          ? caseRow.get(ev.case_id) ?? 0
+          : mode === 'activity'
+            ? actRow.get(ev.activity) ?? 0
+            : ev.resource
+              ? resRow.get(ev.resource) ?? 0
+              : 0;
+      buckets[slot.get(ev.activity) ?? otherSlot].push([t, y, i]);
+    });
+    // Stray events years away from the rest squash the chart, so start
+    // zoomed to the 1st to 99th percentile of event times.
+    const times = buckets.flat().map((b) => b[0]).sort((a, b) => a - b);
+    const lo = times[Math.floor(times.length * 0.01)] ?? undefined;
+    const hi = times[Math.min(times.length - 1, Math.ceil(times.length * 0.99))] ?? undefined;
+    const pad = lo !== undefined && hi !== undefined ? (hi - lo) * 0.02 : 0;
+    const categories = mode === 'activity' ? data.activities : mode === 'resource' ? data.resources : null;
+    const events = data.events;
+    return {
+      animation: false,
+      grid: { left: categories ? 150 : 56, right: 20, top: 12, bottom: 64 },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: surface,
+        borderColor: border,
+        textStyle: { color: text, fontSize: 12 },
+        formatter: (p: unknown) => {
+          const v = (p as { value?: [number, number, number] }).value;
+          const ev = v ? events[v[2]] : undefined;
+          if (!ev) return '';
+          return safeHtml`<b>${ev.activity}</b><br/>Case <span style="font-family:Geist Mono,monospace">${ev.case_id}</span><br/>${new Date(ev.timestamp).toLocaleString()}${ev.resource ? ` · ${ev.resource}` : ''}`;
+        },
+      },
+      xAxis: {
+        type: 'time',
+        axisLine: { lineStyle: { color: grid } },
+        axisLabel: { color: tick, fontSize: 11 },
+        splitLine: { show: true, lineStyle: { color: grid } },
+      },
+      yAxis: categories
+        ? {
+            type: 'category',
+            data: categories,
+            inverse: true,
+            axisLabel: { color: tick, fontSize: 11, width: 136, overflow: 'truncate' },
+            axisLine: { lineStyle: { color: grid } },
+            splitLine: { show: false },
+          }
+        : {
+            type: 'value',
+            inverse: true,
+            min: 0,
+            max: Math.max(1, cases.length - 1),
+            name: 'Cases, by arrival',
+            nameLocation: 'middle',
+            nameGap: 40,
+            nameTextStyle: { color: tick, fontSize: 11 },
+            axisLabel: { color: tick, fontSize: 11 },
+            splitLine: { lineStyle: { color: grid } },
+          },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined },
+        { type: 'slider', xAxisIndex: 0, startValue: lo !== undefined ? lo - pad : undefined, endValue: hi !== undefined ? hi + pad : undefined, height: 18, bottom: 12, borderColor: grid, textStyle: { color: tick, fontSize: 10 } },
+      ],
+      series: buckets.map((pts, i) => ({
+        type: 'scatter',
+        name: i < otherSlot ? palette.legend[i].label : 'Other',
+        data: pts,
+        symbolSize: 4,
+        large: true,
+        largeThreshold: 1500,
+        itemStyle: { color: colors[i], opacity: 0.85 },
+      })),
+    };
+  }, [data, cases, palette, mode, colors, tick, grid, text, surface, border]);
+
+  const rowsCount = mode === 'activity' ? data.activities.length : mode === 'resource' ? data.resources.length : cases.length;
+  const height = mode === 'case' ? 520 : Math.max(280, Math.min(900, rowsCount * 22 + 90));
+
+  return (
+    <VizCard labelledBy="every-event-h" className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-divider px-5 py-4">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h2 id="every-event-h" className="m-0 text-[15px] font-semibold text-fg">
+            Every event
+          </h2>
+          <span className="text-[12px] text-fg-muted">
+            <span className="font-mono">{fmtInt(data.events.length)}</span> events over calendar time. Scroll on the chart to zoom.
+          </span>
         </div>
-      ) : (
-        !loading && (
-          <EmptyState
-            className="mt-8"
-            icon={ScatterIcon}
-            title="No event data available"
-            description="The event log contains no events to display in the dotted chart."
+        <VizControl label="Rows">
+          <SegmentedControl
+            label="Rows"
+            variant="muted"
+            size="sm"
+            value={mode}
+            onChange={setYMode}
+            options={[
+              { value: 'case', label: 'Cases' },
+              { value: 'activity', label: 'Activities' },
+              {
+                value: 'resource',
+                label: 'Resources',
+                disabled: !hasResources,
+                title: hasResources ? undefined : 'This log has no resource column',
+              },
+            ]}
           />
-        )
-      )}
-    </div>
+        </VizControl>
+      </div>
+      <div
+        role="img"
+        aria-label={`Dotted chart of ${data.events.length} events over time, one row per ${mode}.`}
+        className="px-2 pt-2"
+      >
+        <EChart option={option} height={height} />
+      </div>
+    </VizCard>
   );
 }
