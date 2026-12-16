@@ -122,7 +122,15 @@ schedule}`. The schedule is off unless one is sent. Mapping keys sent inside
 
 Config is merged into the stored one. A secret left out or sent masked keeps
 its stored value; a key sent as `null` is removed. A new mapping applies to
-the connector's event log at once. Schedules: `null` or `"off"`, `hourly`,
+the connector's event log at once.
+
+When the edit changes what the connector reads (the table, query, object,
+endpoint, schema, URL, host or database, or any other key that picks the
+rows) or changes the column mapping, the sync cursor is cleared:
+`last_sync` goes back to null and `sync_status` to `never_synced`. The next
+sync is then a full one that replaces the log instead of appending rows from
+a different source to it. A scheduled connector is due at once. Changing a
+password, name or schedule keeps the cursor. Schedules: `null` or `"off"`, `hourly`,
 `daily`, `weekly`, `30m` or `2h` style intervals, or a five-field cron
 expression in UTC. Anything else is a 422.
 

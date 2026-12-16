@@ -606,18 +606,33 @@ async def update_connector(
     if body.name is not None:
         connector.name = body.name
     mapping_changed = False
+    source_changed = False
+    before_mapping = clean_mapping(connector.column_mapping)
     if body.config is not None:
+        from app.services.connectors.incremental import data_config_changed
+
         _refuse_ciphertext(body.config)
         incoming, legacy = split_legacy_mapping(body.config)
+        service = _get_connector_service(connector.connector_type)
+        before = _merge_config(connector, {})
         merged = _merge_config(connector, incoming)
-        await _validate_for_save(_get_connector_service(connector.connector_type), merged, connector.project_id)
+        await _validate_for_save(service, merged, connector.project_id)
         connector.config = encrypt_connector_config(merged, ctype)
+        source_changed = data_config_changed(before, merged, getattr(service, "object_field", None))
         if legacy and "column_mapping" not in sent:
-            connector.column_mapping = {**clean_mapping(connector.column_mapping), **legacy}
+            connector.column_mapping = {**before_mapping, **legacy}
             mapping_changed = True
     if "column_mapping" in sent:
         connector.column_mapping = clean_mapping(body.column_mapping)
         mapping_changed = True
+    if mapping_changed and clean_mapping(connector.column_mapping) == before_mapping:
+        mapping_changed = False
+    if source_changed or mapping_changed:
+        # Rows in the log were read with the old table, query or mapping.
+        # Appending to them would mix two sources in one log, so the next
+        # sync starts over and replaces the log.
+        connector.sync_state = None
+        connector.last_sync = None
     if "schedule" in sent:
         connector.schedule = _schedule(body.schedule)
     if body.status is not None:

@@ -75,3 +75,30 @@ def next_sync_state(now: datetime) -> dict:
     """State to persist after a successful sync (high-watermark = sync time)."""
     iso = now.astimezone(timezone.utc).isoformat()
     return SyncState(cursor_field="synced_at", cursor_value=iso, synced_at=iso).model_dump()
+
+
+# Config keys that decide which rows a connector reads. When one of them
+# changes, rows already in the log came from somewhere else, so the next sync
+# has to replace the log instead of appending to it. Credentials, limits and
+# timeouts are left out: changing those doesn't change what a row means.
+DATA_KEYS = frozenset({
+    # what to read
+    "table", "query", "schema", "db_schema", "soql_query", "object_type", "sobject",
+    "model", "resource", "view", "endpoint", "entity_set", "query_filter",
+    "object_class", "function_module", "use_change_documents", "cdhdr_entity_set",
+    "cdpos_entity_set", "mode", "event_type", "project_key", "jql", "dataset",
+    "data_path", "method", "body", "file_path", "incremental_column",
+    # where to read it from
+    "url", "base_url", "instance_url", "host", "port", "database", "dialect",
+    "project_id", "account", "warehouse", "owner", "repo", "subdomain",
+    "shop_domain", "tenant", "realm", "ashost", "sysnr", "client",
+})
+
+
+def data_config_changed(old: Optional[dict], new: Optional[dict], object_field: Optional[str] = None) -> bool:
+    """True when a key that decides which rows are read differs."""
+    old, new = old or {}, new or {}
+    keys = set(DATA_KEYS)
+    if object_field:
+        keys.add(object_field)
+    return any(old.get(k) != new.get(k) for k in keys)

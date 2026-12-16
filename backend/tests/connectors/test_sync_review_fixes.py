@@ -79,3 +79,57 @@ def test_merge_rows_keeps_distinct_events_and_drops_only_repeats_of_old_rows():
     # Identical rows within one new batch are kept too.
     twice = pd.DataFrame({"c": ["3", "3"], "a": ["x", "x"], "t": ["t9", "t9"], "who": ["a", "a"]})
     assert len(merge_rows(old, twice, mapping)) == 6
+
+
+# ─── 3. Changing what a connector reads makes the next sync a full one ───────
+
+
+async def test_changing_the_table_makes_the_next_sync_replace_the_log(client, make_user, source_db, test_engine):
+    import sqlite3
+
+    con = sqlite3.connect(source_db)
+    con.execute("CREATE TABLE returns (order_id TEXT, status TEXT, changed_at TEXT, changed_by TEXT, total_amount REAL)")
+    con.executemany("INSERT INTO returns VALUES (?,?,?,?,?)", [
+        ("R-1", "opened", "2026-01-01 10:00:00", "web", 1.0),
+        ("R-1", "closed", "2026-01-02 10:00:00", "web", 1.0)])
+    con.commit()
+    con.close()
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid, column_mapping=MAPPING,
+                      config={**DB_CONFIG, "table": "order_events", "incremental_column": "changed_at"})
+    first = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert first["status"] == "succeeded"
+    r = await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                           json={"config": {"table": "returns"}})
+    assert r.status_code == 200, r.text
+    second = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert second["status"] == "succeeded", second
+    assert second["message"].startswith("Synced 2 rows"), second["message"]
+    log = await _log(test_engine, second["event_log_id"])
+    assert log.total_events == 2 and log.total_cases == 1
+
+
+async def test_changing_the_mapping_or_source_clears_the_sync_cursor(client, make_user, source_db, test_engine):
+    from app.models import Connector
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid, column_mapping=MAPPING,
+                      config={**DB_CONFIG, "table": "order_events", "incremental_column": "changed_at"})
+    await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))
+
+    async def state():
+        async with AsyncSession(test_engine) as s:
+            row = await s.get(Connector, uuid.UUID(c["id"]))
+            return row.sync_state, row.last_sync
+
+    assert (await state())[0]
+    # A secret or a rename alone keeps the cursor.
+    await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                       json={"name": "Renamed", "config": {"password": "another-pass-9999"}})
+    assert (await state())[0]
+    await client.patch(f"/api/v1/connectors/{c['id']}", headers=auth_header(token),
+                       json={"column_mapping": {**MAPPING, "resource_column": "changed_by"}})
+    assert await state() == (None, None)
