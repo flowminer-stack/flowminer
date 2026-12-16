@@ -53,8 +53,9 @@ export default function AppTeamHeatmap({ eventLogId }: { eventLogId: string }) {
         </h3>
       </div>
       <p className="text-[11px] text-fg-muted">
-        How much time each team spends in each application. Darker cells
-        are hotter — click any cell to focus on that team-app combination.
+        Time per team and application. The time of an event is the gap to
+        the next event in its case, so it includes waiting. Darker cells
+        are hotter. Click any cell to focus on that team-app combination.
       </p>
       <div className="mt-4 overflow-auto rounded-lg border border-line">
         <table className="min-w-full text-[11px]">

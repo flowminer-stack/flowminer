@@ -84,7 +84,9 @@ export default function InterAppGraph({
       </div>
       <p className="text-[11px] text-fg-muted">
         Directed graph of worker navigation between applications. Edge
-        thickness = number of transitions, tooltip shows avg dwell.
+        thickness = number of switches. The tooltip shows the average time
+        on the source app before the switch, from the first event there to
+        the first event on the target app.
       </p>
       <div className="mt-4 overflow-auto">
         <svg width={size} height={size} className="rounded-lg bg-surface-1">
@@ -106,7 +108,7 @@ export default function InterAppGraph({
                 strokeOpacity={0.5}
               >
                 <title>
-                  {e.source_app} → {e.target_app} · {e.count} transitions · avg {fmtDur(e.avg_dwell_seconds)}
+                  {e.source_app} → {e.target_app} · {e.count} switches · avg {fmtDur(e.avg_dwell_seconds)} on {e.source_app} before switching
                 </title>
               </line>
             );
