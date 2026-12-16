@@ -29,6 +29,7 @@ import {
   ScatterChart,
   FileDown,
   Tags,
+  ClipboardList,
 } from 'lucide-react';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
@@ -59,6 +60,7 @@ import StaffAssignment from './StaffAssignment';
 import DensityClusters from './DensityClusters';
 import ExportLog from './ExportLog';
 import CaseTags from './CaseTags';
+import Blueprint from './Blueprint';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
@@ -74,6 +76,7 @@ interface AnalysisHubProps {
 
 // Intent-first groups, matching the analysis palette's taxonomy. Ordered.
 export const HUB_GROUP_ORDER = [
+  'Plan',
   'Performance',
   'Conformance',
   'Behavior & Variants',
@@ -302,6 +305,17 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   { id: 'monte-carlo', label: 'Simulation ranges', icon: Dices, description: 'Rerun a what-if to see how much it moves.', keywords: ['monte carlo', 'simulation', 'uncertainty', 'range', 'what if'], group: 'Prediction & what-if', component: SimulationRanges },
   { id: 'export-log', label: 'Export log', icon: FileDown, description: 'Original file, XES or simulation inputs.', keywords: ['xes', 'download', 'export', 'digital twin', 'simulation parameters'], group: 'Advanced & Data', component: ExportLog },
   { id: 'case-tags', label: 'Case tags', icon: Tags, description: 'Label cases and see tags added by rules.', keywords: ['tags', 'labels', 'annotate'], group: 'Advanced & Data', component: CaseTags },
+  {
+    id: 'blueprint',
+    label: 'Blueprint',
+    icon: ClipboardList,
+    description: 'What to fix or automate first, with a yearly saving.',
+    subtitle: 'Waits, repeats, automation candidates and off-path cases, ranked by the time or money each could save in a year.',
+    keywords: ['roadmap', 'savings', 'roi', 'priorities', 'opportunities', 'fix first', 'automate', 'report', 'business case'],
+    group: 'Plan',
+    appliesFilters: true,
+    component: Blueprint,
+  },
 ];
 
 
@@ -427,6 +441,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
   {
     title: 'Money and impact',
     entries: [
+      hubEntry('blueprint'),
       pageEntry('automation-roi', 'Automation ROI', 'Which steps are worth automating.', ['savings', 'cost', 'money', 'rpa']),
       pageEntry('sustainability', 'Sustainability', 'Footprint of the process.', ['co2', 'carbon', 'esg', 'green']),
     ],
