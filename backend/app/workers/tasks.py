@@ -642,6 +642,28 @@ def sync_connector(connector_id: str):
         return {"status": "failed", "message": type(e).__name__}
 
 
+def _demo_project_ids(session) -> set:
+    """Projects of the shared demo account when DEMO_MODE is on, else empty.
+
+    The demo's rules and alerts are showcase content with their run history
+    seeded from the logs. Running them on the schedule would add a task per
+    matching case every hour and load the 1.6M-event P2P log every five
+    minutes, so the periodic jobs skip them.
+    """
+    if not settings.DEMO_MODE:
+        return set()
+    from app.models import Project, User
+
+    return {
+        row[0]
+        for row in session.execute(
+            select(Project.id).join(User, Project.created_by == User.id).where(
+                User.email == settings.DEMO_USER_EMAIL
+            )
+        ).all()
+    }
+
+
 @celery_app.task(name="app.workers.tasks.scheduled_alert_check")
 def scheduled_alert_check():
     """
@@ -658,7 +680,8 @@ def scheduled_alert_check():
         result = session.execute(
             select(Alert.project_id).where(Alert.is_active == True).distinct()
         )
-        project_ids = [row[0] for row in result.all()]
+        skip = _demo_project_ids(session)
+        project_ids = [row[0] for row in result.all() if row[0] not in skip]
 
         if not project_ids:
             logger.info("No projects with active alerts found")
@@ -1051,6 +1074,7 @@ def dispatch_all_action_rules():
 
     session = _get_sync_session()
     try:
+        skip = _demo_project_ids(session)
         project_ids = [
             row[0]
             for row in session.execute(
@@ -1058,6 +1082,7 @@ def dispatch_all_action_rules():
                 .where(ActionRule.enabled == True)  # noqa: E712
                 .distinct()
             ).all()
+            if row[0] not in skip
         ]
 
         if not project_ids:
@@ -1549,8 +1574,8 @@ def check_conformance_drift():
 def reset_demo_data():
     """Hourly demo reset.
 
-    Purges every project owned by the demo user and re-runs the seeder
-    so the next visitor starts from a clean slate. No-op when
+    Re-runs the seeder, which adds any missing demo content and changes
+    nothing that exists. No-op when
     ``settings.DEMO_MODE`` is off so the task is safe to register
     unconditionally in the beat schedule — on normal deployments it
     fires every hour and immediately returns.

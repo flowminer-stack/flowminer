@@ -535,6 +535,18 @@ async def seed_demo_data(db: AsyncSession) -> None:
 
         await db.commit()
 
+    # Automations, alerts, Inbox tasks, initiatives and the rest, about the
+    # logs above. Only in DEMO_MODE: SEED_SAMPLE_DATA_ON_FIRST_BOOT installs
+    # get the logs alone. Adds what is missing and never touches what exists.
+    if settings.DEMO_MODE:
+        from app.services.demo_showcase import seed_showcase
+
+        try:
+            await seed_showcase(db, user)
+        except Exception:
+            logger.exception("demo seeder: showcase content failed, continuing")
+            await db.rollback()
+
 
 async def purge_demo_data(db: AsyncSession) -> None:
     """Delete every project (and its event logs) owned by the demo
@@ -589,6 +601,12 @@ async def purge_demo_data(db: AsyncSession) -> None:
 
 
 async def reset_demo_data(db: AsyncSession) -> None:
-    """Purge + seed. Call from the Celery beat hourly job."""
-    await purge_demo_data(db)
+    """Hourly top-up from the Celery beat job: re-run the seeder, which
+    adds anything missing and changes nothing that exists.
+
+    It used to purge and re-seed. Visitors can't write, so there is nothing
+    to wipe, and the purge failed anyway once tasks, alerts or rules pointed
+    at the demo logs (their foreign keys block the bulk delete).
+    ``purge_demo_data`` stays for a manual reset.
+    """
     await seed_demo_data(db)
