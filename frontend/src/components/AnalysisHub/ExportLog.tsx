@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Download, FileDown } from 'lucide-react';
 import advancedAnalyses from '@/api/advancedAnalyses';
 import { useEventLogData } from '@/hooks/useProcessMining';
+import { Button } from '@/components/ui';
 import { Note, RequestError, requestErrorText } from './analysisKit';
 
 interface Props { eventLogId: string; }
@@ -57,20 +58,26 @@ export default function ExportLog({ eventLogId }: Props) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3.5">
       <Note>Each download covers the whole log. The filter chips don&apos;t apply here.</Note>
       {error && <RequestError message={error} />}
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
         {ITEMS.map((item) => (
-          <div key={item.kind} className="flex flex-col rounded-lg border border-line bg-surface-2 p-3">
-            <p className="mb-1 flex items-center gap-1.5 text-[12px] font-semibold text-fg">
-              <FileDown size={13} className="text-fg-faint" /> {item.title}
-            </p>
-            <p className="mb-3 flex-1 text-[11px] leading-relaxed text-fg-muted">{item.body}</p>
-            <button onClick={() => download(item.kind)} disabled={busy !== null} className="btn-secondary self-start text-[11px]">
-              <Download size={12} /> {busy === item.kind ? 'Preparing...' : item.button}
-            </button>
-          </div>
+          <section key={item.kind} className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
+            <h2 className="m-0 flex items-center gap-2 text-[15px] font-semibold text-fg">
+              <FileDown size={15} aria-hidden className="text-fg-muted" /> {item.title}
+            </h2>
+            <p className="flex-1 text-[13px] leading-normal text-fg-secondary">{item.body}</p>
+            <Button
+              size="sm"
+              className="mt-1 self-start"
+              icon={<Download size={14} />}
+              onClick={() => download(item.kind)}
+              disabled={busy !== null}
+            >
+              {busy === item.kind ? 'Preparing…' : item.button}
+            </Button>
+          </section>
         ))}
       </div>
     </div>

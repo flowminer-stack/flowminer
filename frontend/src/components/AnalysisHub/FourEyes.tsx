@@ -2,11 +2,27 @@ import { useEffect, useState } from 'react';
 import { mining as miningApi, eventLogs as eventLogsApi } from '@/api/client';
 import type { FourEyesResponse, EventLog } from '@/types';
 import { Eye } from 'lucide-react';
-import clsx from 'clsx';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useActiveProcessFilter } from '@/store/filterStore';
+import { Button, ButtonLink, Table } from '@/components/ui';
+import {
+  RankedListDetail,
+  RankedListCard,
+  RowSelectButton,
+  rankedRowClass,
+  DetailHeader,
+  DetailActions,
+  SetupFirst,
+  SetupAsideCard,
+  SetupPreview,
+  SetupBullets,
+  SummaryStrip,
+} from '@/components/patterns';
+import { RequestError } from './analysisKit';
 
 interface Props { eventLogId: string; }
+
+const SELECT = 'input h-10 w-full max-w-[280px] py-0 text-[14px]';
 
 export default function FourEyes({ eventLogId }: Props) {
   const cachedLog = getCached<EventLog>(eventLogId, 'eventLog');
@@ -24,6 +40,7 @@ export default function FourEyes({ eventLogId }: Props) {
   const [loading, setLoading] = useState(!cachedLog);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState(0);
 
   useEffect(() => {
     const existing = getCached<EventLog>(eventLogId, 'eventLog');
@@ -59,121 +76,148 @@ export default function FourEyes({ eventLogId }: Props) {
     miningApi.checkFourEyes(eventLogId, act1, act2, filters)
       .then((r) => {
         setCheckedPair([act1, act2]);
+        setSelected(0);
         setResult(r);
       })
-      .catch(() => setError('Failed to check four-eyes constraint'))
+      .catch(() => setError('The four-eyes check failed. Try again.'))
       .finally(() => setChecking(false));
   };
 
   const activities = eventLog?.activities_list ?? [];
+  const same = act1 !== '' && act1 === act2;
+
+  const picker = (label: string, value: string, onChange: (v: string) => void) =>
+    loading ? (
+      <div className="skeleton h-10 w-full max-w-[280px] rounded-lg" aria-label="Loading activities" />
+    ) : (
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
+        {activities.map((a) => <option key={a} value={a}>{a}</option>)}
+      </select>
+    );
+
+  const setup = (
+    <SetupFirst
+      id="four-eyes-h"
+      title="Check that two steps are done by two people"
+      description="Segregation of duties. FlowMiner looks for cases where the same person did both steps, for example created and approved an order."
+      steps={[
+        { title: 'First step', hint: 'Usually the one that creates or requests.', children: picker('First activity', act1, setAct1) },
+        { title: 'Second step', hint: 'Usually the one that approves or releases.', children: picker('Second activity', act2, setAct2) },
+        {
+          title: 'Run the check',
+          hint: same ? 'Pick two different steps.' : 'Checks every case in scope. Takes a few seconds.',
+          state: checking ? 'running' : result ? 'done' : 'todo',
+          children: (
+            <Button
+              variant="primary"
+              size="lg"
+              className="self-start"
+              icon={<Eye size={15} />}
+              onClick={check}
+              disabled={checking || loading || !act1 || !act2 || same}
+            >
+              {checking ? 'Checking…' : result ? 'Check again' : 'Check cases'}
+            </Button>
+          ),
+        },
+      ]}
+      aside={
+        <SetupAsideCard title="Once checked, you'll see">
+          <SetupPreview />
+          <SetupBullets
+            items={[
+              'How many cases broke the rule, out of all cases in scope.',
+              'Each case where one person did both steps, and who it was.',
+            ]}
+            footnote="Needs a resource column, so FlowMiner knows who did each step."
+          />
+        </SetupAsideCard>
+      }
+    />
+  );
+
+  const rate = result && result.total_cases > 0 ? (result.violating_cases / result.total_cases) * 100 : 0;
+  const v = result?.violations[selected] ?? result?.violations[0];
 
   return (
-    <div className="space-y-4">
-      <p className="mb-3 text-[11px] text-fg-muted">Checks whether two activities are always performed by different people (segregation of duties). Violations may indicate compliance risks.</p>
+    <div className="flex flex-col gap-3.5">
+      {setup}
+      {error && <RequestError message={error} onRetry={check} />}
 
-      {/* Controls */}
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-fg-faint">Activity A</label>
-          {loading ? (
-            <div className="h-7 w-40 animate-pulse rounded border border-line bg-surface-1" />
-          ) : (
-            <select
-              value={act1}
-              onChange={(e) => setAct1(e.target.value)}
-              className="rounded border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg outline-none focus:border-accent"
-            >
-              {activities.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
-          )}
-        </div>
-        <div className="space-y-1">
-          <label className="block text-[10px] font-medium uppercase tracking-wider text-fg-faint">Activity B</label>
-          {loading ? (
-            <div className="h-7 w-40 animate-pulse rounded border border-line bg-surface-1" />
-          ) : (
-            <select
-              value={act2}
-              onChange={(e) => setAct2(e.target.value)}
-              className="rounded border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg outline-none focus:border-accent"
-            >
-              {activities.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
-          )}
-        </div>
-        <button
-          onClick={check}
-          disabled={checking || loading || !act1 || !act2}
-          className={clsx(
-            'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium transition-colors',
-            checking || loading ? 'cursor-not-allowed opacity-50 bg-tint text-fg-muted' : 'bg-accent text-white hover:bg-accent/90',
-          )}
-        >
-          {checking ? <div className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Eye size={12} />}
-          Check
-        </button>
-      </div>
-
-      {error && <p className="text-[11px] text-danger">{error}</p>}
-
-      {/* Results */}
       {result && (
-        <div className="space-y-3">
-          {/* Summary stats */}
-          <div className="grid grid-cols-3 gap-3">
-            {[
-              { label: 'Total Cases', value: result.total_cases.toLocaleString() },
-              { label: 'Violating Cases', value: result.violating_cases.toLocaleString() },
-              {
-                label: 'Violation Rate',
-                value: result.total_cases > 0
-                  ? `${((result.violating_cases / result.total_cases) * 100).toFixed(1)}%`
-                  : '0%',
-              },
-            ].map((s) => (
-              <div key={s.label} className="rounded-lg border border-line bg-surface-1 p-3">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{s.label}</p>
-                <p className={clsx(
-                  'mt-1 text-[18px] font-bold tabular-nums',
-                  s.label === 'Violation Rate' && result.violating_cases > 0 ? 'text-danger' : 'text-fg',
-                )}>{s.value}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Violations table. The count drives the verdict, so the card can
-              never say "no violations" next to a non-zero rate. */}
-          {result.violating_cases > 0 ? (
-            <div>
-              <p className="mb-2 text-[11px] text-fg-faint">Cases where the same resource performed both activities:</p>
-              <div className="overflow-auto rounded-lg border border-line">
-                <table className="min-w-full text-[11px]">
+        result.violating_cases > 0 ? (
+          <RankedListDetail
+            summary={
+              <SummaryStrip
+                ariaLabel="Four-eyes result"
+                value={`${rate.toFixed(1)}%`}
+                label="of cases had one person do both steps"
+                sub={`${result.violating_cases.toLocaleString()} of ${result.total_cases.toLocaleString()}`}
+              >
+                Checked &quot;{checkedPair[0]}&quot; against &quot;{checkedPair[1]}&quot;. Each row is a case
+                where the same resource did both.
+              </SummaryStrip>
+            }
+            list={
+              <RankedListCard
+                id="four-eyes-list"
+                title="Cases that break the rule"
+                subtitle="Select a row to see the case."
+                footer={
+                  result.violations.length < result.violating_cases
+                    ? `Showing ${result.violations.length.toLocaleString()} of ${result.violating_cases.toLocaleString()} cases.`
+                    : undefined
+                }
+              >
+                <Table minWidth={360}>
                   <thead>
-                    <tr className="border-b border-line bg-surface-1">
-                      <th className="px-3 py-2 text-left font-semibold text-fg-faint">Case ID</th>
-                      <th className="px-3 py-2 text-left font-semibold text-fg-faint">Resource</th>
+                    <tr>
+                      <th scope="col">Case</th>
+                      <th scope="col">Resource</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {result.violations.map((v, i) => (
-                      <tr key={i} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                        <td className="px-3 py-1.5 font-mono text-fg-secondary">{v.case_id}</td>
-                        <td className="px-3 py-1.5 text-fg-secondary">{v.resource}</td>
+                    {result.violations.map((row, i) => (
+                      <tr key={`${row.case_id}-${i}`} className={rankedRowClass(i === selected)}>
+                        <td className="!py-1.5">
+                          <RowSelectButton mono selected={i === selected} onSelect={() => setSelected(i)}>
+                            {row.case_id}
+                          </RowSelectButton>
+                        </td>
+                        <td className="text-fg-secondary">{row.resource}</td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 rounded-lg border border-success/20 bg-success/5 px-3 py-2.5">
-              <span className="text-[18px]">✓</span>
-              <p className="text-[11px] text-success">
-                No violations found. No case has the same resource doing both &quot;{checkedPair[0]}&quot; and &quot;{checkedPair[1]}&quot;.
-              </p>
-            </div>
-          )}
-        </div>
+                </Table>
+              </RankedListCard>
+            }
+            detailLabel="Selected case"
+            detail={
+              v && (
+                <>
+                  <DetailHeader eyebrow="Case" title={v.case_id} mono>
+                    {v.resource} did both &quot;{checkedPair[0]}&quot; and &quot;{checkedPair[1]}&quot; in this case.
+                  </DetailHeader>
+                  <DetailActions
+                    primary={
+                      <ButtonLink
+                        variant="primary"
+                        to={`/process/${eventLogId}?tab=cases&case=${encodeURIComponent(v.case_id)}`}
+                      >
+                        Open the case
+                      </ButtonLink>
+                    }
+                  />
+                </>
+              )
+            }
+          />
+        ) : (
+          <div role="status" className="rounded-xl border border-success/30 bg-success/5 px-5 py-4 text-[14px] text-success">
+            No violations. In <span className="font-mono">{result.total_cases.toLocaleString()}</span> cases, nobody did
+            both &quot;{checkedPair[0]}&quot; and &quot;{checkedPair[1]}&quot;.
+          </div>
+        )
       )}
     </div>
   );

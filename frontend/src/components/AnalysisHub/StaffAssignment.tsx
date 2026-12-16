@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import clsx from 'clsx';
 import advancedAnalyses, { type StaffAssignment as Assignment, type StaffAssignmentResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
-import { Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { EmptyState, SegmentedControl, Table, num } from '@/components/ui';
+import {
+  DetailHeader,
+  DetailInset,
+  RankBar,
+  RankedListCard,
+  RankedListDetail,
+  RowSelectButton,
+  rankedRowClass,
+} from '@/components/patterns';
+import { AnalysisCard, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
@@ -14,6 +23,7 @@ export default function StaffAssignment({ eventLogId }: Props) {
   const fKey = filterKey(filters);
   const req = useRequest<StaffAssignmentResponse>(eventLogId, fKey ? `r006_staff::${fKey}` : 'r006_staff');
   const [view, setView] = useState<'activity' | 'person'>('activity');
+  const [selected, setSelected] = useState(0);
   const load = () => req.run(() => advancedAnalyses.staffAssignment(eventLogId, filters), 'Could not load who does what.');
   useEffect(() => {
     if (!req.data && !req.loading && !req.error) load();
@@ -27,7 +37,7 @@ export default function StaffAssignment({ eventLogId }: Props) {
       list.push(a);
       out.set(a.activity, list);
     }
-    return [...out.entries()];
+    return [...out.entries()].sort((a, b) => b[1][0].activity_total - a[1][0].activity_total);
   }, [req.data]);
 
   // Per person, the activity they spend the most events on (the service's
@@ -53,87 +63,122 @@ export default function StaffAssignment({ eventLogId }: Props) {
   if (!req.data) return null;
   if (req.data.reason || req.data.assignments.length === 0) {
     return (
-      <p className="py-10 text-center text-[12px] text-fg-muted">
-        {req.data.reason === 'no resource column'
-          ? 'This log has no resource column, so there is no one to assign.'
-          : 'No person did any activity at least three times.'}
-      </p>
+      <EmptyState
+        title={req.data.reason === 'no resource column' ? 'No resource column' : 'No assignments found'}
+        description={
+          req.data.reason === 'no resource column'
+            ? 'This log has no resource column, so there is no one to assign.'
+            : 'No person did any activity at least three times.'
+        }
+      />
     );
   }
 
+  const maxEvents = byActivity[0]?.[1][0].activity_total || 1;
+  const sel = byActivity[Math.min(selected, Math.max(0, byActivity.length - 1))];
+
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3.5">
       <Note>
         For each activity, the people who did it and their share of its events. Pairs with fewer than three events
-        are left out, so small shares may not add up to 100%. This counts what happened in the log; it says nothing
+        are left out, so small shares may not add up to 100%. This counts what happened in the log. It says nothing
         about who is allowed or best suited to do the work.
         {req.data.assignments.length >= PAIR_CAP && ` Only the first ${PAIR_CAP} activity and person pairs, in activity name order, are shown.`}
       </Note>
-      <div className="flex gap-1 text-[11px]" role="tablist">
-        {(['activity', 'person'] as const).map((v) => (
-          <button
-            key={v}
-            role="tab"
-            aria-selected={view === v}
-            onClick={() => setView(v)}
-            className={clsx(
-              'rounded-md px-2.5 py-1 font-medium transition-colors',
-              view === v ? 'bg-accent/10 text-accent' : 'text-fg-muted hover:bg-tint',
-            )}
-          >
-            {v === 'activity' ? 'By activity' : 'By person'}
-          </button>
-        ))}
+      <div>
+        <SegmentedControl
+          label="Group by"
+          variant="muted"
+          value={view}
+          onChange={setView}
+          options={[{ value: 'activity', label: 'By activity' }, { value: 'person', label: 'By person' }]}
+        />
       </div>
 
       {view === 'activity' ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {byActivity.map(([activity, list]) => (
-            <div key={activity} className="rounded-lg border border-line bg-surface-2 p-3">
-              <p className="mb-2 text-[11px] font-semibold text-fg">
-                {activity} <span className="font-normal text-fg-faint">{list[0].activity_total.toLocaleString()} events</span>
-              </p>
-              <div className="space-y-1">
-                {list.slice(0, 8).map((a) => (
-                  <div key={a.resource} className="flex items-center gap-2 text-[10px]">
-                    <span className="w-24 shrink-0 truncate text-fg-secondary" title={a.resource}>{a.resource}</span>
-                    <div className="h-1.5 flex-1 rounded-full bg-surface-1">
-                      <div className="h-1.5 rounded-full bg-accent" style={{ width: `${Math.max(2, a.confidence * 100)}%` }} />
-                    </div>
-                    <span className="w-16 shrink-0 text-right tabular-nums text-fg-muted">{pct(a.confidence)} ({a.event_count})</span>
-                  </div>
-                ))}
-                {list.length > 8 && <p className="text-[10px] text-fg-faint">and {list.length - 8} more people</p>}
-              </div>
-            </div>
-          ))}
-        </div>
+        <RankedListDetail
+          list={
+            <RankedListCard id="staff-h" title="Activities, busiest first" subtitle="Select an activity to see who does it.">
+              <Table minWidth={460}>
+                <thead>
+                  <tr>
+                    <th scope="col" className="w-[40%]">Activity</th>
+                    <th scope="col">Events</th>
+                    <th scope="col" className="!text-right">People</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {byActivity.map(([activity, list], i) => {
+                    const on = sel?.[0] === activity;
+                    return (
+                      <tr key={activity} className={rankedRowClass(on)}>
+                        <td className="!py-1.5">
+                          <RowSelectButton selected={on} onSelect={() => setSelected(i)}>{activity}</RowSelectButton>
+                        </td>
+                        <td>
+                          <div className="flex items-center gap-2.5">
+                            <RankBar share={list[0].activity_total / maxEvents} tone="ink" />
+                            <span className="min-w-[56px] text-right font-mono text-fg-secondary">{list[0].activity_total.toLocaleString()}</span>
+                          </div>
+                        </td>
+                        <td className={num + ' text-fg-secondary'}>{list.length}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            </RankedListCard>
+          }
+          detailLabel="Selected activity"
+          detail={
+            sel && (
+              <>
+                <DetailHeader eyebrow="Activity" title={sel[0]}>
+                  {sel[1][0].activity_total.toLocaleString()} events, done by {sel[1].length} {sel[1].length === 1 ? 'person' : 'people'} with three or more.
+                </DetailHeader>
+                <DetailInset title="Who does it">
+                  <ul className="m-0 flex max-h-[420px] list-none flex-col gap-2.5 overflow-y-auto p-0 pr-1">
+                    {sel[1].map((a) => (
+                      <li key={a.resource} className="flex flex-col gap-1 text-[13px]">
+                        <span className="flex justify-between gap-2">
+                          <span className="truncate text-fg" title={a.resource}>{a.resource}</span>
+                          <span className="shrink-0 font-mono text-fg-secondary">{pct(a.confidence)} ({a.event_count.toLocaleString()})</span>
+                        </span>
+                        <RankBar share={a.confidence} tone="ink" />
+                      </li>
+                    ))}
+                  </ul>
+                </DetailInset>
+              </>
+            )
+          }
+        />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="w-full text-[11px]">
-            <thead className="bg-surface-2 text-left text-fg-faint">
+        <AnalysisCard title="People, busiest first" padded={false}>
+          <Table minWidth={560}>
+            <thead>
               <tr>
-                <th className="px-3 py-2 font-medium">Person</th>
-                <th className="px-3 py-2 font-medium">Events</th>
-                <th className="px-3 py-2 font-medium">Activities</th>
-                <th className="px-3 py-2 font-medium">Most of their work</th>
+                <th scope="col">Person</th>
+                <th scope="col" className="!text-right">Events</th>
+                <th scope="col" className="!text-right">Activities</th>
+                <th scope="col">Most of their work</th>
               </tr>
             </thead>
             <tbody>
               {byPerson.map((p) => (
-                <tr key={p.resource} className="border-t border-line">
-                  <td className="px-3 py-1.5 text-fg-secondary">{p.resource}</td>
-                  <td className="px-3 py-1.5 tabular-nums text-fg-muted">{p.events.toLocaleString()}</td>
-                  <td className="px-3 py-1.5 tabular-nums text-fg-muted">{p.sorted.length}</td>
-                  <td className="px-3 py-1.5 text-fg-secondary">
+                <tr key={p.resource}>
+                  <th scope="row" className="text-fg">{p.resource}</th>
+                  <td className={num + ' text-fg-secondary'}>{p.events.toLocaleString()}</td>
+                  <td className={num + ' text-fg-secondary'}>{p.sorted.length}</td>
+                  <td className="text-fg-secondary">
                     {p.sorted[0].activity}{' '}
-                    <span className="tabular-nums text-fg-faint">{pct(p.sorted[0].event_count / p.events)} of their events</span>
+                    <span className="font-mono text-fg-muted">{pct(p.sorted[0].event_count / p.events)}</span> of their events
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        </AnalysisCard>
       )}
     </div>
   );

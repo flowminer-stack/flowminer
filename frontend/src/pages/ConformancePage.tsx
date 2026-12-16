@@ -1,100 +1,305 @@
-import { useEffect, useMemo, useState } from 'react';
-import ChartA11y from '@/components/common/ChartA11y';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import {
-  ShieldCheck,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  TrendingUp,
-  Download,
-  Target,
-  Activity,
-} from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
-import EmptyState from '@/components/common/EmptyState';
-import HintTooltip from '@/components/common/Tooltip';
+import { AlertTriangle, Download, Target } from 'lucide-react';
+import clsx from 'clsx';
+import type { ColumnDef } from '@tanstack/react-table';
 import ComplianceMatrix from '@/components/Conformance/ComplianceMatrix';
 import SideBySideConformance from '@/components/Conformance/SideBySideConformance';
 import StochasticConformancePanel from '@/components/Conformance/StochasticConformancePanel';
 import ConformanceDeviationHeatmap from '@/components/Conformance/ConformanceDeviationHeatmap';
-import AlignmentPanel, { type ConformanceView } from '@/components/Conformance/AlignmentPanel';
-import ReferenceModelPanel from '@/components/Conformance/ReferenceModelPanel';
+import { useAlignmentJob, type ConformanceView } from '@/components/Conformance/AlignmentPanel';
+import ReferenceModelPanel, { ReferenceModelDropZone } from '@/components/Conformance/ReferenceModelPanel';
+import { useLogHeaderActions } from '@/components/Layout/LogFrame';
+import { Button, ButtonLink, Card, CardHeader, Pill, SegmentedControl } from '@/components/ui';
+import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useActiveProcessFilter } from '@/store/filterStore';
 import ExplainButton from '@/components/AI/ExplainButton';
-import { mining as miningApi } from '@/api/client';
-import { useUIStore } from '@/store';
-import clsx from 'clsx';
-import {
-  PieChart,
-  Pie,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-} from 'recharts';
-import { useMiningStore } from '@/store';
-import { useEventLogData } from '@/hooks/useProcessMining';
-import { PageLoading, PageError } from '@/components/common/PageStates';
 import DataTable from '@/components/common/DataTable';
-import type { ColumnDef } from '@tanstack/react-table';
-import type {
-  ConformanceModelChoice,
-  ConformanceResponse,
-  Deviation,
-  ReferenceModelInfo,
-} from '@/types';
+import LoadingSpinner from '@/components/common/LoadingSpinner';
+import HintTooltip from '@/components/common/Tooltip';
+import { mining as miningApi } from '@/api/client';
+import { useMiningStore, useUIStore } from '@/store';
+import { useEventLogData } from '@/hooks/useProcessMining';
+import type { ConformanceModelChoice, ConformanceResponse, Deviation, ReferenceModelInfo } from '@/types';
+
+// ─── What to check against ──────────────────────────────────────────────────
+
+type CheckOption = 'designed' | 'rules' | 'disc';
+
+function OptionCards({
+  value,
+  onChange,
+  stored,
+}: {
+  value: CheckOption;
+  onChange: (v: CheckOption) => void;
+  stored: boolean;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const options: { id: CheckOption; title: string; tag: string; good?: boolean; text: string }[] = [
+    {
+      id: 'designed',
+      title: 'Your designed process',
+      tag: stored ? 'Current' : 'Recommended',
+      good: true,
+      text: stored
+        ? 'Cases are checked against the BPMN or PNML model you uploaded. This is the real compliance check.'
+        : 'Upload the BPMN or PNML model you expect cases to follow. This is the real compliance check.',
+    },
+    {
+      id: 'rules',
+      title: 'Rules, no model needed',
+      tag: '5 rule types',
+      text: 'SLA and timing rules, must-happen and order rules, or rules found automatically.',
+    },
+    {
+      id: 'disc',
+      title: 'Model mined from this log',
+      tag: stored ? 'Quick check' : 'Current',
+      text: 'A quick sanity check of how well a discovered model explains your cases.',
+    },
+  ];
+
+  // Arrow keys move between the options, as in any radio group.
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (i + step + options.length) % options.length;
+    onChange(options[next].id);
+    refs.current[next]?.focus();
+  };
+
+  return (
+    <section aria-labelledby="cmp-h" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="cmp-h" className="m-0 text-[18px] font-semibold tracking-[-0.01em] text-fg">
+          What should cases follow?
+        </h2>
+        <span className="text-[13px] text-fg-secondary">Pick what to check every case against.</span>
+      </div>
+      <div role="radiogroup" aria-label="Check against" className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3">
+        {options.map((o, i) => {
+          const on = o.id === value;
+          return (
+            <button
+              key={o.id}
+              ref={(el) => (refs.current[i] = el)}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              tabIndex={on ? 0 : -1}
+              onClick={() => onChange(o.id)}
+              onKeyDown={(e) => onKey(e, i)}
+              className={clsx(
+                'flex flex-col gap-1.5 rounded-xl border bg-surface-2 p-4 text-left text-fg transition-colors',
+                on ? 'border-ink shadow-[0_0_0_1px_rgb(var(--c-ink))]' : 'border-line hover:border-line-strong',
+              )}
+            >
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="text-[15px] font-semibold">{o.title}</span>
+                <Pill tone={o.good ? 'success' : 'neutral'} className="!text-[11px]">
+                  {o.tag}
+                </Pill>
+              </span>
+              <span className="text-[13px] leading-normal text-fg-secondary">{o.text}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// ─── Results ────────────────────────────────────────────────────────────────
+
+function fmtPct(v: number): string {
+  return v >= 0.9995 ? '100%' : `${(v * 100).toFixed(1)}%`;
+}
+
+function fitnessText(v: number): string {
+  if (v >= 0.995) return 'Every case can be replayed on the model.';
+  if (v >= 0.9) return 'Almost every case can be replayed on the model.';
+  if (v >= 0.5) return 'Many cases need steps the model does not allow.';
+  return 'Most cases do not run the way the model says.';
+}
+
+function precisionText(v: number | null): string {
+  if (v == null) return 'Not measured by this method.';
+  if (v < 0.5) return 'The model allows far more paths than cases actually take.';
+  if (v < 0.8) return 'The model allows some paths cases never take.';
+  return 'The model allows little beyond what cases actually do.';
+}
+
+function generalizationText(v: number | null): string {
+  if (v == null) return 'Not measured by this method.';
+  if (v >= 0.8) return 'New cases would likely fit too.';
+  if (v >= 0.5) return 'Some new cases may not fit.';
+  return 'The model is tailored to these cases and may not fit new ones.';
+}
+
+function MetricCell({
+  label,
+  value,
+  text,
+  poor,
+  hint,
+}: {
+  label: string;
+  value: ReactNode;
+  text: string;
+  poor?: boolean;
+  hint?: string;
+}) {
+  return (
+    <div
+      className={clsx(
+        'flex flex-col gap-1.5 border-line-divider p-[18px] [&:not(:last-child)]:border-r max-[520px]:[&:not(:last-child)]:border-b max-[520px]:[&:not(:last-child)]:border-r-0',
+        poor && 'bg-accent-soft',
+      )}
+    >
+      <span className="text-[12px] text-fg-muted">
+        {hint ? <HintTooltip text={hint}>{label}</HintTooltip> : label}
+      </span>
+      <span
+        className={clsx(
+          'text-[28px] font-semibold tabular-nums tracking-[-0.02em]',
+          poor ? 'text-accent-strong' : 'text-fg',
+        )}
+      >
+        {value}
+      </span>
+      <span className="text-[12px] leading-[1.45] text-fg-secondary">{text}</span>
+    </div>
+  );
+}
+
+function ResultsCard({
+  title,
+  result,
+  loading,
+  error,
+  onRetry,
+  method,
+}: {
+  title: ReactNode;
+  result: ConformanceResponse | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  method: ReactNode;
+}) {
+  const deviating = result ? result.total_cases - result.conformant_cases : 0;
+  const share = result && result.total_cases > 0 ? result.conformant_cases / result.total_cases : 1;
+  return (
+    <section aria-label="Results" className="overflow-hidden rounded-xl border border-line bg-surface-2">
+      <div className="flex flex-col gap-1 border-b border-line-divider px-[18px] py-3.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+          <h2 className="m-0 text-[15px] font-semibold text-fg">{title}</h2>
+          <div className="ml-auto">{method}</div>
+        </div>
+      </div>
+      {loading ? (
+        <div role="status" className="flex flex-col items-center gap-3 py-14 text-center">
+          <LoadingSpinner size="md" />
+          <p className="text-[13px] text-fg-secondary">Checking every case against the model</p>
+          <p className="max-w-sm text-[12px] text-fg-muted">Large logs can take a minute. The rest of the page stays usable.</p>
+        </div>
+      ) : error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 px-[18px] py-6">
+          <p className="flex-[1_1_300px] text-[13px] text-fg-secondary">{error}</p>
+          <Button size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : result ? (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+          <MetricCell
+            label="Fitness"
+            value={fmtPct(result.fitness)}
+            text={fitnessText(result.fitness)}
+            poor={result.fitness < 0.5}
+            hint="How well the cases fit the model. 100% means every case can be replayed on it exactly."
+          />
+          <MetricCell
+            label="Precision"
+            value={result.precision == null ? 'n/a' : fmtPct(result.precision)}
+            text={precisionText(result.precision)}
+            poor={result.precision != null && result.precision < 0.5}
+            hint="Escaping edges (ETC). The share of the model's options that cases actually use. A model that allows anything has fitness 100% and precision near 0."
+          />
+          <MetricCell
+            label="Generalization"
+            value={result.generalization == null ? 'n/a' : fmtPct(result.generalization)}
+            text={generalizationText(result.generalization)}
+            poor={result.generalization != null && result.generalization < 0.5}
+          />
+          <MetricCell
+            label="Conformant cases"
+            value={
+              <>
+                {result.conformant_cases.toLocaleString()}
+                <span className="text-[14px] font-normal text-fg-muted"> of {result.total_cases.toLocaleString()}</span>
+              </>
+            }
+            text={
+              deviating === 0
+                ? 'No deviations found.'
+                : `${deviating.toLocaleString()} ${deviating === 1 ? 'case deviates' : 'cases deviate'} from the model.`
+            }
+            poor={share < 0.5}
+          />
+        </div>
+      ) : (
+        <p className="px-[18px] py-6 text-[13px] text-fg-secondary">No conformance result for this log yet.</p>
+      )}
+    </section>
+  );
+}
+
+function MeterRow({ label, share, value, tone }: { label: string; share: number; value: string; tone: 'ink' | 'muted' }) {
+  return (
+    <div className="flex items-center gap-2.5 text-[13px]">
+      <span className="w-[120px] shrink-0 text-fg-secondary">{label}</span>
+      <span aria-hidden className="h-2 flex-1 overflow-hidden rounded-[3px] bg-tint">
+        <span
+          className={clsx('block h-2', tone === 'ink' ? 'bg-ink' : 'bg-fg-faint')}
+          style={{ width: `${Math.max(0, Math.min(1, share)) * 100}%` }}
+        />
+      </span>
+      <span className="min-w-[92px] shrink-0 whitespace-nowrap text-right font-mono">{value}</span>
+    </div>
+  );
+}
 
 const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   {
     accessorKey: 'case_id',
-    header: 'Case ID',
-    cell: ({ getValue }) => (
-      <span className="font-mono text-xs">{getValue<string>()}</span>
-    ),
+    header: 'Case',
+    cell: ({ getValue }) => <span className="font-mono text-[13px]">{getValue<string>()}</span>,
   },
   {
     accessorKey: 'deviation_type',
     header: 'Type',
     cell: ({ getValue }) => {
       const type = getValue<string>();
-      const badge = (
-        <span
-          className={clsx(
-            'badge',
-            type === 'missing'
-              ? 'badge-amber'
-              : type === 'unexpected'
-                ? 'badge-rose'
-                : 'badge-slate',
-          )}
-        >
+      const hint =
+        type === 'missing'
+          ? 'An expected activity was skipped'
+          : type === 'unexpected'
+            ? "An activity occurred that the model doesn't expect"
+            : null;
+      const pill = (
+        <Pill shape="tag" tone={type === 'unexpected' ? 'accent' : type === 'missing' ? 'warning' : 'neutral'}>
           {type}
-        </span>
+        </Pill>
       );
-      if (type === 'missing') {
-        return <HintTooltip text="An expected activity was skipped">{badge}</HintTooltip>;
-      }
-      if (type === 'unexpected') {
-        return <HintTooltip text="An activity occurred that the model doesn't expect">{badge}</HintTooltip>;
-      }
-      return badge;
+      return hint ? <HintTooltip text={hint}>{pill}</HintTooltip> : pill;
     },
   },
-  {
-    accessorKey: 'activity',
-    header: 'Activity',
-    cell: ({ getValue }) => getValue<string>() ?? '--',
-  },
-  {
-    accessorKey: 'expected',
-    header: 'Expected',
-    cell: ({ getValue }) => getValue<string>() ?? '--',
-  },
-  {
-    accessorKey: 'actual',
-    header: 'Actual',
-    cell: ({ getValue }) => getValue<string>() ?? '--',
-  },
+  { accessorKey: 'activity', header: 'Activity', cell: ({ getValue }) => getValue<string>() ?? '-' },
+  { accessorKey: 'expected', header: 'Expected', cell: ({ getValue }) => getValue<string>() ?? '-' },
+  { accessorKey: 'actual', header: 'Actual', cell: ({ getValue }) => getValue<string>() ?? '-' },
   {
     id: 'explain',
     header: '',
@@ -114,57 +319,82 @@ const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   },
 ];
 
-function MetricGauge({
-  value,
-  label,
-  color,
-}: {
-  value: number | null;
-  label: string;
-  color: string;
-}) {
-  if (value === null) {
-    return (
-      <div className="flex flex-col items-center">
-        <div className="text-xl font-bold tabular-nums text-fg">N/A</div>
-        <div className="text-[11px] text-fg-muted">{label}</div>
-      </div>
-    );
-  }
-
-  const percentage = (value * 100).toFixed(1);
-
+/** A card that mounts a heavy panel only when asked to. */
+function OnDemand({ id, title, subtitle, label, children }: { id: string; title: string; subtitle: string; label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-col items-center">
-      <div className={clsx('text-xl font-bold tabular-nums', color)}>{percentage}%</div>
-      <div className="mt-1 text-[11px] text-fg-muted">{label}</div>
-    </div>
+    <Card aria-labelledby={id}>
+      <CardHeader
+        id={id}
+        title={title}
+        subtitle={subtitle}
+        divider={open}
+        action={
+          <Button size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? 'Hide' : label}
+          </Button>
+        }
+      />
+      {open && <div className="p-4">{children}</div>}
+    </Card>
   );
 }
 
-type ConformanceTab = 'token_replay' | 'stochastic';
+// ─── Rules ──────────────────────────────────────────────────────────────────
+
+function RuleChecks({ eventLogId, hasResource }: { eventLogId: string; hasResource: boolean }) {
+  const rules: { name: string; text: string; id: string; needsResource?: boolean }[] = [
+    { name: 'SLA and timing', text: 'Time limits between steps, for example a release within 7 days of registration.', id: 'timed-compliance' },
+    { name: 'Order and must-happen', text: 'A step that must happen, or must come before another, in every case.', id: 'ltl-check' },
+    { name: 'Discover rules automatically', text: 'Find the rules your cases already follow (DECLARE).', id: 'declare' },
+    { name: 'Always / never ordering', text: 'Spot pairs of steps that always or never happen together (log skeleton).', id: 'log-skeleton' },
+    { name: 'Four-eyes', text: 'The same person must not do both of two steps.', id: 'four-eyes', needsResource: true },
+  ];
+  return (
+    <section aria-label="Rule checks" className="rounded-xl border border-line bg-surface-2 p-2">
+      {rules.map((r) => {
+        const locked = !!r.needsResource && !hasResource;
+        return (
+          <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg px-3 py-3.5 hover:bg-row-hover">
+            <span className="flex flex-[1_1_360px] flex-col gap-[3px]">
+              <span className="text-[14px] font-medium text-fg">{r.name}</span>
+              <span className="text-[13px] text-fg-secondary">{r.text}</span>
+            </span>
+            {locked && <span className="text-[12px] text-fg-muted">Needs a resource column</span>}
+            {locked ? (
+              <Button size="sm" disabled aria-disabled="true">
+                Unavailable
+              </Button>
+            ) : (
+              <ButtonLink size="sm" to={`/process/${eventLogId}?tab=analysis&analysis=${r.id}`}>
+                Set up
+              </ButtonLink>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+// ─── Page ───────────────────────────────────────────────────────────────────
 
 export default function ConformancePage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [activeTab, setActiveTab] = useState<ConformanceTab>('token_replay');
-  // The page loads token replay. A finished background alignment can be
-  // shown instead; AlignmentPanel runs it and reports its result here.
-  const [view, setView] = useState<ConformanceView>('token_replay');
-  const [alignmentResult, setAlignmentResult] = useState<ConformanceResponse | null>(null);
-
   const { eventLog } = useEventLogData(eventLogId);
-
-  // The filter chips scope every number on the page (A-007), and the
-  // picker chooses the model (A-108). Both go to every request below.
   const filters = useActiveProcessFilter(eventLogId);
-  const [modelChoice, setModelChoice] = useState<ConformanceModelChoice>('auto');
-  const scope = useMemo(() => ({ model: modelChoice, filters }), [modelChoice, filters]);
+
   const [refInfo, setRefInfo] = useState<ReferenceModelInfo | null>(null);
   const [refLoading, setRefLoading] = useState(true);
   const [modelVersion, setModelVersion] = useState(0);
+  // Null until the user picks: the default follows whether a model is stored.
+  const [picked, setPicked] = useState<CheckOption | null>(null);
+  const [view, setView] = useState<ConformanceView>('token_replay');
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [showSideBySide, setShowSideBySide] = useState(false);
+  const sideBySideRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!eventLogId) return;
@@ -172,19 +402,63 @@ export default function ConformancePage() {
     setRefLoading(true);
     miningApi
       .getReferenceModel(eventLogId)
-      .then((info) => {
-        if (!cancelled) setRefInfo(info);
-      })
-      .catch(() => {
-        if (!cancelled) setRefInfo(null);
-      })
-      .finally(() => {
-        if (!cancelled) setRefLoading(false);
-      });
+      .then((info) => !cancelled && setRefInfo(info))
+      .catch(() => !cancelled && setRefInfo(null))
+      .finally(() => !cancelled && setRefLoading(false));
     return () => {
       cancelled = true;
     };
   }, [eventLogId]);
+
+  const stored = !!refInfo?.stored;
+  const option: CheckOption = picked ?? (stored ? 'designed' : 'disc');
+  const modelChoice: ConformanceModelChoice = option === 'designed' && stored ? 'auto' : 'discovered';
+  // Results show for the mined model, and for the designed process once one is stored.
+  const showsResults = !refLoading && (option === 'disc' || (option === 'designed' && stored));
+  const scope = useMemo(() => ({ model: modelChoice, filters }), [modelChoice, filters]);
+
+  const { conformance: tokenReplay, conformanceLoading, error, fetchConformance } = useMiningStore();
+
+  useEffect(() => {
+    if (!eventLogId || !showsResults) return;
+    if (modelVersion > 0) useMiningStore.setState({ conformance: null });
+    fetchConformance(eventLogId, filters, modelChoice);
+    setView('token_replay');
+  }, [eventLogId, fetchConformance, filters, modelChoice, modelVersion, showsResults]);
+
+  const pageResult = showsResults && !conformanceLoading ? tokenReplay : null;
+  const alignment = useAlignmentJob({
+    eventLogId: eventLogId ?? '',
+    scope,
+    pageResult,
+    tokenReplayShown: view === 'token_replay',
+  });
+  const showingAlignment = view === 'alignment' && alignment.result !== null;
+  const conformance = showingAlignment ? alignment.result : pageResult;
+
+  const onModelChanged = (info: ReferenceModelInfo) => {
+    setRefInfo(info);
+    setPicked(info.stored ? 'designed' : 'disc');
+    // The stored model changed: results for the old model are stale.
+    setModelVersion((v) => v + 1);
+  };
+
+  const exportPdf = async () => {
+    if (!eventLogId) return;
+    setExportingPdf(true);
+    try {
+      // The PDF reports the same result as the one on screen.
+      await miningApi.downloadConformancePdf(eventLogId, showingAlignment ? 'alignment' : 'auto', scope);
+    } catch (err) {
+      addNotification({
+        type: 'error',
+        title: 'PDF export failed',
+        message: err instanceof Error ? err.message : 'Unknown error',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const trackAsInitiative = () => {
     if (!eventLog?.project_id || !conformance) return;
@@ -202,412 +476,245 @@ export default function ConformancePage() {
       },
     });
   };
-  const {
-    conformance: tokenReplay,
-    conformanceLoading,
-    error,
-    fetchConformance,
-  } = useMiningStore();
-  const showingAlignment = view === 'alignment' && alignmentResult !== null;
-  const conformance = showingAlignment ? alignmentResult : tokenReplay;
 
-  const exportPdf = async () => {
-    if (!eventLogId) return;
-    setExportingPdf(true);
-    try {
-      // The PDF reports the same result as the one on screen.
-      await miningApi.downloadConformancePdf(
-        eventLogId,
-        showingAlignment ? 'alignment' : 'auto',
-        scope,
-      );
-    } catch (err) {
-      addNotification({
-        type: 'error',
-        title: 'PDF export failed',
-        message: err instanceof Error ? err.message : 'Unknown error',
-      });
-    } finally {
-      setExportingPdf(false);
-    }
-  };
+  useLogHeaderActions(
+    conformance ? (
+      <>
+        <Button icon={<Target size={14} />} onClick={trackAsInitiative} title="Create an initiative to track conformance">
+          Track as initiative
+        </Button>
+        <Button
+          icon={<Download size={14} />}
+          onClick={exportPdf}
+          disabled={exportingPdf}
+          title="Download a PDF conformance report"
+        >
+          {exportingPdf ? 'Generating' : 'PDF report'}
+        </Button>
+      </>
+    ) : null,
+    [conformance, exportingPdf, eventLog?.project_id],
+  );
 
-  useEffect(() => {
-    if (eventLogId) {
-      if (modelVersion > 0) useMiningStore.setState({ conformance: null });
-      fetchConformance(eventLogId, filters, modelChoice);
-    }
-    setView('token_replay');
-    setAlignmentResult(null);
-  }, [eventLogId, fetchConformance, filters, modelChoice, modelVersion]);
+  if (!eventLogId) return null;
 
-  const onModelChanged = (info: ReferenceModelInfo) => {
-    setRefInfo(info);
-    // The stored model changed: results for the old model are stale.
-    setModelVersion((v) => v + 1);
-  };
+  const hasResource = !!eventLog?.resource_column;
+  const logActivities = eventLog?.total_activities ?? 0;
+  const notInModel = refInfo?.log_activities_not_in_model ?? [];
 
-  if (conformanceLoading) {
-    return <PageLoading title="Conformance checking" icon={ShieldCheck} what="conformance" />;
-  }
+  const methodControl = conformance || alignment.pageAligned ? (
+    <SegmentedControl<ConformanceView>
+      label="Method"
+      variant="muted"
+      size="sm"
+      value={alignment.pageAligned ? 'alignment' : showingAlignment ? 'alignment' : 'token_replay'}
+      onChange={(v) => {
+        if (v === 'token_replay') setView('token_replay');
+        else if (alignment.result) setView('alignment');
+        else if (alignment.canStart) alignment.start();
+      }}
+      options={[
+        {
+          value: 'token_replay',
+          label: 'Token replay · fast',
+          disabled: alignment.pageAligned,
+          title: alignment.pageAligned ? 'This log is small enough to align while the page loads' : undefined,
+        },
+        {
+          value: 'alignment',
+          label: alignment.busy ? 'Alignment · running' : alignment.starting ? 'Alignment · starting' : 'Alignment · exact',
+          disabled: !alignment.pageAligned && !alignment.result && !alignment.canStart,
+          title: alignment.result || alignment.pageAligned ? undefined : alignment.canStart ? 'Starts exact alignment in the background' : alignment.status,
+        },
+      ]}
+    />
+  ) : null;
 
-  if (error) {
-    return (
-      <PageError
-        title="Conformance checking"
-        icon={ShieldCheck}
-        message={error}
-        onRetry={() => eventLogId && fetchConformance(eventLogId, filters, modelChoice)}
-      />
+  const resultsTitle =
+    option === 'designed' ? (
+      <>
+        How well cases fit <span className="font-mono font-medium">{refInfo?.name ?? 'your process'}</span>
+      </>
+    ) : (
+      'How well cases fit the discovered model'
     );
-  }
-
-  const conformantRate = conformance
-    ? ((conformance.conformant_cases / conformance.total_cases) * 100).toFixed(
-        1,
-      )
-    : '0';
-
-  const pieData = conformance
-    ? [
-        {
-          name: 'Conformant',
-          value: conformance.conformant_cases,
-        },
-        {
-          name: 'Deviating',
-          value: conformance.total_cases - conformance.conformant_cases,
-        },
-      ]
-    : [];
-
-  const pieColors = ['#10b981', '#f43f5e'];
 
   return (
-    <div>
-      <PageHeader
-        title="Conformance checking"
-        icon={ShieldCheck}
-        filterScope="applied"
-        description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
-        subtitle={`${eventLog?.name ?? 'Event Log'}: ${
-          tokenReplay?.model_source === 'discovered_from_log'
-            ? 'checked against a model discovered from the same log'
-            : tokenReplay?.model_name
-              ? `checked against the reference model "${tokenReplay.model_name}"`
-              : 'checked against the reference model'
-        }`}
-        actions={
-          conformance ? (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={trackAsInitiative}
-                className="btn-secondary flex items-center gap-1.5"
-                title="Create an Initiative to track conformance improvement"
-              >
-                <Target size={14} />
-                Track as Initiative
-              </button>
-              <button
-                onClick={exportPdf}
-                disabled={exportingPdf}
-                className="btn-secondary flex items-center gap-1.5"
-                title="Download a standardized PDF conformance report"
-              >
-                <Download size={14} />
-                {exportingPdf ? 'Generating…' : 'PDF report'}
-              </button>
-            </div>
-          ) : undefined
-        }
-      />
+    <div className="flex flex-col gap-3.5">
+      <OptionCards value={option} onChange={setPicked} stored={stored} />
 
-      {eventLogId && (
-        <ReferenceModelPanel
+      {refLoading && (
+        <div className="flex justify-center py-10">
+          <LoadingSpinner size="md" />
+        </div>
+      )}
+
+      {!refLoading && option === 'designed' && !stored && (
+        <ReferenceModelDropZone
           eventLogId={eventLogId}
-          info={refInfo}
-          loading={refLoading}
-          choice={modelChoice}
-          onChoiceChange={setModelChoice}
+          maxUploadBytes={refInfo?.max_upload_bytes}
           onModelChanged={onModelChanged}
         />
       )}
 
-      {/* Tab switcher */}
-      <div className="mt-6 flex gap-1 border-b border-line">
-        <button
-          type="button"
-          onClick={() => setActiveTab('token_replay')}
-          className={clsx(
-            'flex items-center gap-1.5 border-b-2 px-4 py-2 text-[13px] font-medium transition-colors',
-            activeTab === 'token_replay'
-              ? 'border-accent text-accent'
-              : 'border-transparent text-fg-muted hover:text-fg',
-          )}
-        >
-          <ShieldCheck size={14} />
-          Fitness and deviations
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('stochastic')}
-          className={clsx(
-            'flex items-center gap-1.5 border-b-2 px-4 py-2 text-[13px] font-medium transition-colors',
-            activeTab === 'stochastic'
-              ? 'border-accent text-accent'
-              : 'border-transparent text-fg-muted hover:text-fg',
-          )}
-        >
-          <Activity size={14} />
-          Stochastic (EMD)
-        </button>
-      </div>
-
-      {/* Stochastic tab */}
-      {activeTab === 'stochastic' && eventLogId && (
-        <div className="mt-6">
-          <StochasticConformancePanel
-            key={modelVersion}
-            eventLogId={eventLogId}
-            model={modelChoice}
-            filters={filters}
-          />
-        </div>
+      {!refLoading && option === 'designed' && stored && refInfo && (
+        <ReferenceModelPanel eventLogId={eventLogId} info={refInfo} onModelChanged={onModelChanged} />
       )}
 
-      {activeTab === 'token_replay' && tokenReplay?.model_source === 'discovered_from_log' && (
-        <div
-          role="note"
-          className="mt-6 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-[12px] leading-relaxed text-fg-secondary"
-        >
-          <AlertCircle size={14} className="mt-0.5 shrink-0 text-warning" />
-          <p>
-            <span className="font-semibold text-fg">
-              {refInfo?.stored
-                ? 'Checked against a model discovered from this log, as you chose.'
-                : 'No reference model is stored with this log.'}
-            </span>{' '}
-            It was checked against a model the Inductive Miner discovered from the same cases, so
-            fitness near 100% is expected and says nothing about compliance with your target
-            process. Deviations here are cases the discovered model could not fit, not breaches of
-            a rule. Upload your process as BPMN or PNML above to check against it.
-          </p>
-        </div>
-      )}
+      {option === 'rules' && <RuleChecks eventLogId={eventLogId} hasResource={hasResource} />}
 
-      {activeTab === 'token_replay' && eventLogId && tokenReplay && (
-        <AlignmentPanel
-          key={`${modelChoice}|${modelVersion}|${JSON.stringify(filters ?? {})}`}
-          eventLogId={eventLogId}
-          scope={scope}
-          pageResult={tokenReplay}
-          view={view}
-          onViewChange={setView}
-          onAlignmentResult={setAlignmentResult}
-        />
-      )}
-
-      {activeTab === 'token_replay' && conformance && (
+      {showsResults && (
         <>
-          {/* Metrics */}
-          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="card flex flex-col items-center p-6">
-              <HintTooltip text="How well the event log fits the process model. 100% = all cases follow the model exactly.">
-                <MetricGauge
-                  value={conformance.fitness}
-                  label="Fitness"
-                  color="text-success"
-                />
-              </HintTooltip>
-            </div>
-            <div className="card flex flex-col items-center p-6">
-              <HintTooltip text="Precision (Escaping Edges / ETC): measures how much phantom behaviour the model allows that the log never walks. Calculated by following the log's prefix tree through the model — each time the model offers a transition the log never takes, that is an 'escaping edge'. Precision = 1 − (escaping edge rate). A flower model has fitness 1.0 but precision near 0.">
-                <MetricGauge
-                  value={conformance.precision}
-                  label="Precision (ETC)"
-                  color="text-accent"
-                />
-              </HintTooltip>
-            </div>
-            <div className="card flex flex-col items-center p-6">
-              <HintTooltip text="How well the model generalizes to unseen behavior. Higher = more general.">
-                <MetricGauge
-                  value={conformance.generalization}
-                  label="Generalization"
-                  color="text-warning"
-                />
-              </HintTooltip>
-            </div>
-            <div className="card flex flex-col items-center p-6">
-              <div className="text-xl font-bold tabular-nums text-fg">
-                {conformantRate}%
+          {option === 'disc' && (
+            <Callout
+              tone="warning"
+              icon={<AlertTriangle size={16} />}
+              action={
+                <button type="button" className={calloutButtonClass('warning')} onClick={() => setPicked('designed')}>
+                  {stored ? 'Use your process' : 'Upload your process'}
+                </button>
+              }
+            >
+              This is a sanity check, not compliance. The model was mined from these same cases, so a fitness near 100% is
+              expected.
+            </Callout>
+          )}
+
+          <ResultsCard
+            title={resultsTitle}
+            result={conformance}
+            loading={conformanceLoading}
+            error={error}
+            onRetry={() => fetchConformance(eventLogId, filters, modelChoice)}
+            method={methodControl}
+          />
+          {(alignment.status || conformance?.note) && !conformanceLoading && (
+            <p className="-mt-1.5 px-1 text-[12px] leading-relaxed text-fg-muted">
+              {alignment.status}
+              {conformance?.note && <span className="text-warning"> {conformance.note}</span>}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-3.5">
+            <section
+              aria-labelledby="mvl-h"
+              className="flex flex-[1_1_420px] flex-col gap-2.5 rounded-xl border border-line bg-surface-2 px-[18px] py-4"
+            >
+              <h2 id="mvl-h" className="m-0 text-[15px] font-semibold text-fg">
+                Model vs. log
+              </h2>
+              {option === 'designed' && refInfo ? (
+                <>
+                  <MeterRow
+                    label="Your model"
+                    share={logActivities ? (refInfo.visible_transitions ?? 0) / Math.max(logActivities, refInfo.visible_transitions ?? 0) : 0}
+                    value={`${refInfo.visible_transitions ?? 0} activities`}
+                    tone="ink"
+                  />
+                  <MeterRow
+                    label="This log"
+                    share={logActivities / Math.max(logActivities, refInfo.visible_transitions ?? 0, 1)}
+                    value={`${logActivities} activities`}
+                    tone="muted"
+                  />
+                  <p className="m-0 text-[13px] leading-normal text-fg-secondary">
+                    {notInModel.length === 0
+                      ? 'Every activity in the log is in your model.'
+                      : `${notInModel.length} ${notInModel.length === 1 ? 'activity occurs' : 'activities occur'} in the log but not in your model. Each run of one counts as a deviation.`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <MeterRow label="Mined log" share={1} value={`${logActivities} activities`} tone="muted" />
+                  <p className="m-0 text-[13px] leading-normal text-fg-secondary">
+                    The check doesn't report how many activities the discovered model kept, so only the log side is
+                    shown. Compare the two maps to see what the miner left out.
+                  </p>
+                </>
+              )}
+              <Button
+                size="sm"
+                className="self-start"
+                aria-expanded={showSideBySide}
+                onClick={() => {
+                  setShowSideBySide(true);
+                  requestAnimationFrame(() => sideBySideRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+                }}
+              >
+                Compare side by side
+              </Button>
+            </section>
+
+            {hasResource ? (
+              <div className="min-w-0 flex-[1_1_360px]">
+                <ComplianceMatrix eventLogId={eventLogId} />
               </div>
-              <div className="mt-1 text-[11px] text-fg-muted">
-                Conformant Cases
-              </div>
-            </div>
+            ) : (
+              <section
+                aria-labelledby="cbt-h"
+                className="flex flex-[1_1_360px] flex-col gap-2.5 rounded-xl border border-line bg-surface-2 px-[18px] py-4"
+              >
+                <div className="flex items-center gap-2">
+                  <h2 id="cbt-h" className="m-0 text-[15px] font-semibold text-fg">
+                    Compliance by team
+                  </h2>
+                  <Pill shape="tag">Locked</Pill>
+                </div>
+                <p className="m-0 text-[13px] leading-normal text-fg-secondary">
+                  See which teams or resources break which rules. This log has no resource column mapped yet.
+                </p>
+                {eventLog && (
+                  <ButtonLink size="sm" className="self-start" to={`/upload/${eventLog.project_id}`}>
+                    Map a resource column
+                  </ButtonLink>
+                )}
+              </section>
+            )}
           </div>
 
-          {/* Chart & summary */}
-          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {/* Pie chart */}
-            <div className="card p-5">
-              <h2 className="text-[14px] font-semibold text-fg">
-                Case Distribution
-              </h2>
-              <ChartA11y className="mt-4 h-48">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pieData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={50}
-                      outerRadius={80}
-                      paddingAngle={2}
-                    >
-                      {pieData.map((_, index) => (
-                        <Cell key={index} fill={pieColors[index]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid var(--chart-tooltip-border)',
-                        fontSize: '12px',
-                        backgroundColor: 'var(--chart-tooltip-bg)',
-                        color: 'var(--chart-tooltip-text)',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </ChartA11y>
-              <div className="mt-2 flex justify-center gap-6">
-                <div className="flex items-center gap-2 text-[12px]">
-                  <div className="h-3 w-3 rounded-full bg-success" />
-                  <span className="text-fg-muted">
-                    Conformant ({conformance.conformant_cases})
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[12px]">
-                  <div className="h-3 w-3 rounded-full bg-danger" />
-                  <span className="text-fg-muted">
-                    Deviating (
-                    {conformance.total_cases - conformance.conformant_cases})
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Summary stats */}
-            <div className="card p-5">
-              <h2 className="text-[14px] font-semibold text-fg">Summary</h2>
-              <div className="mt-4 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2
-                      size={16}
-                      className="text-success"
-                    />
-                    <span className="text-[12px] text-fg-muted">
-                      Conformant Cases
-                    </span>
-                  </div>
-                  <span className="text-[12px] font-semibold text-fg">
-                    {conformance.conformant_cases.toLocaleString()} /{' '}
-                    {conformance.total_cases.toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <XCircle size={16} className="text-danger" />
-                    <span className="text-[12px] text-fg-muted">
-                      Total Deviations
-                    </span>
-                  </div>
-                  <span className="text-[12px] font-semibold text-fg">
-                    {conformance.deviations.length.toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <TrendingUp size={16} className="text-accent" />
-                    <span className="text-[12px] text-fg-muted">
-                      Fitness Score
-                    </span>
-                  </div>
-                  <span className="text-[12px] font-semibold text-fg">
-                    {(conformance.fitness * 100).toFixed(1)}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle size={16} className="text-warning" />
-                    <span className="text-[12px] text-fg-muted">
-                      Deviation Types
-                    </span>
-                  </div>
-                  <span className="text-[12px] font-semibold text-fg">
-                    {new Set(conformance.deviations.map((d) => d.deviation_type))
-                      .size}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Deviations table */}
-          {conformance.deviations.length > 0 && (
-            <div className="mt-6">
-              <h2 className="text-[14px] font-semibold text-fg">
-                Deviations
-              </h2>
-              <div className="mt-4">
-                <DataTable
-                  data={conformance.deviations}
-                  columns={deviationColumns}
-                  searchable
-                  searchPlaceholder="Search deviations..."
-                  paginated
-                  pageSize={10}
-                  emptyMessage="No deviations"
-                  emptyDescription="All cases conform to the reference model."
-                />
-              </div>
+          {showSideBySide && (
+            <div ref={sideBySideRef} className="scroll-mt-4">
+              <SideBySideConformance
+                eventLogId={eventLogId}
+                reference={modelChoice !== 'discovered' && refInfo?.stored ? refInfo : null}
+              />
             </div>
           )}
 
-          {/* Deviation heatmap */}
-          <ConformanceDeviationHeatmap conformance={conformance} />
+          {conformance && conformance.deviations.length > 0 && (
+            <>
+              <Card aria-labelledby="dev-h">
+                <CardHeader
+                  id="dev-h"
+                  title="Deviations"
+                  subtitle={`${conformance.deviations.length.toLocaleString()} found. Each row is one step a case did differently from the model.`}
+                />
+                <div className="p-4">
+                  <DataTable
+                    data={conformance.deviations}
+                    columns={deviationColumns}
+                    searchable
+                    searchPlaceholder="Search deviations"
+                    paginated
+                    pageSize={10}
+                    emptyMessage="No deviations"
+                    emptyDescription="All cases conform to the model."
+                  />
+                </div>
+              </Card>
+              <ConformanceDeviationHeatmap conformance={conformance} />
+            </>
+          )}
+
+          <OnDemand
+            id="emd-h"
+            title="Stochastic conformance (EMD)"
+            subtitle="Compares how often each path happens in the log with how likely the model makes it."
+            label="Run"
+          >
+            <StochasticConformancePanel key={modelVersion} eventLogId={eventLogId} model={modelChoice} filters={filters} />
+          </OnDemand>
         </>
-      )}
-
-      {!conformance && !conformanceLoading && (
-        <EmptyState
-          className="mt-16"
-          icon={ShieldCheck}
-          title="No conformance data available"
-          description="No conformance data is available for this event log."
-        />
-      )}
-
-      {/* Compliance matrix (Minit / ARIS parity) — token-replay tab only */}
-      {activeTab === 'token_replay' && eventLogId && conformance && (
-        <div className="mt-8">
-          <ComplianceMatrix eventLogId={eventLogId} />
-        </div>
-      )}
-
-      {/* Side-by-side conformance (ARIS parity) — token-replay tab only */}
-      {activeTab === 'token_replay' && eventLogId && conformance && (
-        <div className="mt-8">
-          <SideBySideConformance
-            eventLogId={eventLogId}
-            reference={modelChoice !== 'discovered' && refInfo?.stored ? refInfo : null}
-          />
-        </div>
       )}
     </div>
   );
