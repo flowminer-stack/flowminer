@@ -21,6 +21,7 @@ import 'bpmn-js/dist/assets/diagram-js.css';
 import 'bpmn-js/dist/assets/bpmn-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css';
 import type { ProcessFilter } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 /**
  * Transform a BPMN XML layout from vertical (top-down) to horizontal (left-right)
@@ -113,6 +114,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
   const [xml, setXml] = useState<string | null>(null);
   const [xmlError, setXmlError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const writeLock = useWriteLock();
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Wait for the slider to settle before mining again.
@@ -228,12 +230,16 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
         { icon: FileDown, label: 'PNML file', detail: 'Petri net of the model on screen', run: exportPnml, disabled: !!busy },
       ],
       actions: (
-        <Button onClick={useAsReference} disabled={!!busy} title="Check every case against the model on screen">
+        <Button
+          onClick={useAsReference}
+          disabled={!!busy || !!writeLock}
+          title={writeLock ?? 'Check every case against the model on screen'}
+        >
           {busy === 'store the model as the reference' ? 'Saving…' : 'Use as reference model'}
         </Button>
       ),
     },
-    [busy, xml, noiseQuery, fKey, eventLogId],
+    [busy, xml, noiseQuery, fKey, eventLogId, writeLock],
   );
 
   const toolbar = (
