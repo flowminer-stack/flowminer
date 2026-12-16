@@ -2,21 +2,22 @@ import { useEffect, useMemo, useState } from 'react';
 import ChartA11y from '@/components/common/ChartA11y';
 import { Link, useParams } from 'react-router-dom';
 import { Activity, HeartPulse, Clock, ShieldCheck, Repeat, Gauge, TrendingUp } from 'lucide-react';
+import clsx from 'clsx';
 import {
   RadialBarChart,
   RadialBar,
   PolarAngleAxis,
   ResponsiveContainer,
 } from 'recharts';
-import PageHeader from '@/components/common/PageHeader';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { VizPageHeader } from '@/components/viz/vizKit';
+import { HowItWorks } from '@/components/Benchmark/HowItWorks';
+import { Card, CardHeader, Page, Pill, type PillTone } from '@/components/ui';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import CostOfQualityCard from '@/components/Scorecards/CostOfQualityCard';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { useActiveProcessFilter } from '@/store/filterStore';
 import { conformanceMethodLabel } from '@/components/Conformance/AlignmentPanel';
 import { mining } from '@/api/client';
-import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceResponse, ReworkResponse, ProcessStatistics } from '@/types';
 import { formatDuration, formatNumber } from '@/utils/format';
 import { describeApiError } from '@/utils/apiError';
@@ -27,26 +28,27 @@ import { describeApiError } from '@/utils/apiError';
  * (weighted conformance + SLA + flow consistency + rework) rendered as a
  * multi-ring radial gauge, above a command bar of KPI tiles that go amber/
  * red when a dimension slips. Every input is an existing endpoint; the score
- * is a pure frontend roll-up with graceful degradation — a dimension whose
- * endpoint fails is dropped and its weight redistributed.
+ * is a pure frontend roll-up. A dimension whose endpoint fails is dropped
+ * and its weight redistributed.
  */
 
 type Band = 'good' | 'warn' | 'bad';
 function band(score0to100: number): Band {
   return score0to100 >= 80 ? 'good' : score0to100 >= 60 ? 'warn' : 'bad';
 }
+// Fills for rings and bars. The accent marks the bad band, as a finding.
 const BAND_COLOR: Record<Band, string> = {
-  good: '#10b981', // emerald
-  warn: '#f59e0b', // amber
-  bad: '#f43f5e', // rose
+  good: 'rgb(var(--c-success))',
+  warn: 'rgb(var(--c-warning))',
+  bad: 'rgb(var(--c-accent))',
 };
-// Text in a band's colour uses the theme's status tokens, which meet 4.5:1.
-// BAND_COLOR is for fills and the large score.
+// Text in a band's colour uses tokens that meet 4.5:1.
 const BAND_TEXT: Record<Band, string> = {
   good: 'rgb(var(--c-success))',
   warn: 'rgb(var(--c-warning))',
-  bad: 'rgb(var(--c-danger))',
+  bad: 'rgb(var(--c-accent-h))',
 };
+const BAND_TONE: Record<Band, PillTone> = { good: 'success', warn: 'warning', bad: 'accent' };
 const BAND_LABEL: Record<Band, string> = { good: 'Healthy', warn: 'Needs attention', bad: 'At risk' };
 
 interface Dimension {
@@ -89,7 +91,6 @@ interface Tile {
 
 export default function ProcessHealthPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
   // The chips scope conformance, rework and statistics, so the score (A-007).
   const filters = useActiveProcessFilter(eventLogId);
 
@@ -141,7 +142,7 @@ export default function ProcessHealthPage() {
             label: 'Conformance',
             weight: 0.3,
             value: null,
-            detail: 'left out: no reference model, and a model discovered from the log always fits',
+            detail: 'left out, since there is no reference model and a model found in the log always fits it',
           }
         : {
             key: 'conformance',
@@ -219,117 +220,86 @@ export default function ProcessHealthPage() {
     }));
 
   return (
-    <div>
-      <PageHeader
+    <Page width="narrow" gap="md">
+      <VizPageHeader
+        eventLogId={eventLogId ?? ''}
         title="Process health"
-        icon={HeartPulse}
-        backTo={eventLogId ? `/process/${eventLogId}` : -1}
-        description="A single composite score for how well this process is running right now — conformance, SLA, flow consistency, and rework rolled into one number, with the dimensions broken out."
-        subtitle={eventLog?.name ?? 'Event Log'}
-        filterScope="applied"
+        subtitle="One score from 0 to 100 for how well this process runs, built from conformance, SLA, flow and rework."
       />
-      <FeatureGuide
-        storageKey="process-health"
-        icon={HeartPulse}
-        title="How the health score is built"
-        lead="A single 0-100 score that blends the signals that matter — conformance, SLA adherence, flow consistency and rework — into one number you can track over time, with each contributing dimension broken out so you know what is dragging it down."
-        steps={[
-          { label: 'Read the score', detail: 'higher is healthier' },
-          { label: 'Open the factors', detail: 'see which dimensions hurt the score most' },
-          { label: 'Fix the worst', detail: 'jump into the underlying analysis to act' },
-        ]}
-      />
+      <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
 
-      {/* KPI command bar */}
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
         {tiles.map((tile) => (
-          <div key={tile.label} className="card p-3">
-            <div className="flex items-center gap-1.5 text-fg-muted">
-              <tile.icon size={13} className={tile.band ? bandText(tile.band) : 'text-accent'} />
-              <span className="text-[10px] font-semibold uppercase tracking-wider">{tile.label}</span>
-            </div>
-            <div className="mt-1.5 flex items-end justify-between gap-1">
-              <span className={`text-xl font-bold tabular-nums ${tile.band ? bandText(tile.band) : 'text-fg'}`}>
+          <div key={tile.label} className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-line bg-surface-2 px-4 py-3">
+            <span className="text-[13px] text-fg-secondary">{tile.label}</span>
+            <div className="flex items-end justify-between gap-1">
+              <span
+                className={clsx(
+                  'text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums',
+                  tile.band ? bandText(tile.band) : 'text-fg',
+                )}
+              >
                 {tile.value}
               </span>
-              {tile.spark && <Sparkline points={tile.spark} color="rgb(var(--c-accent))" />}
+              {tile.spark && <Sparkline points={tile.spark} color="rgb(var(--c-info))" />}
             </div>
           </div>
         ))}
       </div>
 
-      {/* Cost of quality — dollar impact of rework, bottlenecks, escalations */}
-      {eventLogId && (
-        <div className="mt-4">
-          <FilterScopeNotice eventLogId={eventLogId} subject="The cost of quality card" className="mb-2 mt-0" />
-          <CostOfQualityCard eventLogId={eventLogId} />
-        </div>
-      )}
-
-      {/* Health ring + dimension breakdown */}
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="card relative flex flex-col items-center justify-center p-6 lg:col-span-1">
-          <div className="relative h-[260px] w-full">
+      <div className="flex flex-wrap items-stretch gap-3.5">
+        <Card padding="md" className="flex min-w-0 flex-[1_1_280px] flex-col items-center justify-center">
+          <div className="relative h-[240px] w-full">
             <ChartA11y className="h-full w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadialBarChart
-                innerRadius="42%"
-                outerRadius="100%"
-                data={ringData}
-                startAngle={90}
-                endAngle={-270}
-                barSize={12}
-              >
-                <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
-                <RadialBar background dataKey="value" cornerRadius={6} angleAxisId={0} />
-              </RadialBarChart>
-            </ResponsiveContainer>
+              <ResponsiveContainer width="100%" height="100%">
+                <RadialBarChart innerRadius="42%" outerRadius="100%" data={ringData} startAngle={90} endAngle={-270} barSize={12}>
+                  <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
+                  <RadialBar background={{ fill: 'rgb(var(--c-tint))' }} dataKey="value" cornerRadius={6} angleAxisId={0} />
+                </RadialBarChart>
+              </ResponsiveContainer>
             </ChartA11y>
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-5xl font-bold tabular-nums" style={{ color: BAND_COLOR[b] }}>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
+              <span className="text-[44px] font-semibold leading-none tracking-[-0.03em] tabular-nums" style={{ color: BAND_TEXT[b] }}>
                 {score}
               </span>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted">/ 100</span>
-              <span className="mt-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: BAND_TEXT[b], backgroundColor: BAND_COLOR[b] + '1a' }}>
-                {BAND_LABEL[b]}
-              </span>
+              <span className="text-[13px] text-fg-muted">/ 100</span>
+              <Pill tone={BAND_TONE[b]}>{BAND_LABEL[b]}</Pill>
             </div>
           </div>
-          <p className="mt-2 text-center text-[11px] text-fg-faint">Composite process health score</p>
-        </div>
+          <p className="m-0 mt-2 text-center text-[12px] text-fg-muted">Each ring is one part of the score.</p>
+        </Card>
 
-        <div className="card p-5 lg:col-span-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">Dimension breakdown</p>
-          <div className="mt-4 space-y-4">
+        <Card aria-labelledby="health-dim-h" className="flex-[2_1_440px]">
+          <CardHeader id="health-dim-h" title="What makes up the score" subtitle="A part that can't be measured drops out and the others share its weight." />
+          <div className="space-y-4 px-5 py-4">
             {dimensions.map((d) => {
               const pct = d.value == null ? null : Math.round(d.value * 100);
               const db = pct == null ? null : band(pct);
               return (
                 <div key={d.key}>
-                  <div className="flex items-center justify-between text-[12px]">
+                  <div className="flex items-center justify-between text-[13px]">
                     <span className="font-medium text-fg">{d.label}</span>
                     {pct == null ? (
-                      <span className="text-fg-faint">unavailable</span>
+                      <span className="text-fg-muted">not scored</span>
                     ) : (
-                      <span className="font-semibold tabular-nums" style={{ color: BAND_TEXT[db as Band] }}>{pct}%</span>
+                      <span className="font-mono font-semibold" style={{ color: BAND_TEXT[db as Band] }}>
+                        {pct}%
+                      </span>
                     )}
                   </div>
-                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-tint">
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-tint">
                     {pct != null && (
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{ width: `${pct}%`, backgroundColor: BAND_COLOR[db as Band] }}
-                      />
+                      <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: BAND_COLOR[db as Band] }} />
                     )}
                   </div>
-                  <p className="mt-1 text-[10px] text-fg-faint">
-                    weight {Math.round(d.weight * 100)}%
-                    {d.detail && <> · {d.detail}</>}
+                  <p className="m-0 mt-1 text-[12px] text-fg-muted">
+                    Weight <span className="font-mono">{Math.round(d.weight * 100)}%</span>
+                    {d.detail && <>. {d.detail.charAt(0).toUpperCase() + d.detail.slice(1)}</>}
                     {d.key === 'conformance' && d.value != null && eventLogId && conf?.method !== 'alignment' && (
                       <>
-                        {' · '}
-                        <Link to={`/conformance/${eventLogId}`} className="text-accent hover:underline">
-                          run the exact alignment check
+                        {'. '}
+                        <Link to={`/conformance/${eventLogId}`} className="text-fg underline-offset-2 hover:underline">
+                          Run the exact alignment check
                         </Link>
                       </>
                     )}
@@ -338,9 +308,25 @@ export default function ProcessHealthPage() {
               );
             })}
           </div>
-        </div>
+        </Card>
       </div>
-    </div>
+
+      {eventLogId && (
+        <div className="flex flex-col gap-2">
+          <FilterScopeNotice eventLogId={eventLogId} subject="The cost of quality card" className="mt-0" />
+          <CostOfQualityCard eventLogId={eventLogId} />
+        </div>
+      )}
+
+      <HowItWorks
+        lead="The score blends four signals. Each counts for its weight, and higher is healthier."
+        steps={[
+          'Read the score and its label. 80 and up is healthy, under 60 is at risk.',
+          'Look at the parts to see which one pulls the score down.',
+          'Open that analysis, such as conformance or rework, to act on it.',
+        ]}
+      />
+    </Page>
   );
 }
 
@@ -348,5 +334,5 @@ function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
 function bandText(b: Band): string {
-  return b === 'good' ? 'text-success' : b === 'warn' ? 'text-warning' : 'text-danger';
+  return b === 'good' ? 'text-success' : b === 'warn' ? 'text-warning' : 'text-accent-strong';
 }
