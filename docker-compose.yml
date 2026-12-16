@@ -3,7 +3,7 @@
 # Running `docker compose up -d` with this file gives you:
 #   * Pre-built, version-pinned images pulled from GHCR
 #     (ghcr.io/flowminer-stack/flowminer-{backend,frontend}). The tag
-#     is ${FLOWMINER_VERSION:-v0.2.0}: a git checkout of a release names
+#     is ${FLOWMINER_VERSION:-v0.3.0}: a git checkout of a release names
 #     its own images, or pin FLOWMINER_VERSION in .env. The kept
 #     `build:` stanzas only matter for building from source (Dokploy,
 #     contributors). Building with this file alone tags the result as
@@ -186,7 +186,7 @@ x-backend-build: &backend_build
 # and share its name, so `docker compose build` builds it once. (With a
 # `build:` on each, compose started five identical builds at the same time.)
 x-worker: &worker
-  image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
+  image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.3.0}
   restart: *restart_policy
   logging: *logging
   <<: *hardening
@@ -295,7 +295,7 @@ services:
   # ─── FastAPI backend ───────────────────────────────────────────────
   backend:
     build: *backend_build
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.3.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening
@@ -368,7 +368,7 @@ services:
 
   # ─── Celery beat (scheduler) ───────────────────────────────────────
   beat:
-    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.2.0}
+    image: ghcr.io/flowminer-stack/flowminer-backend:${FLOWMINER_VERSION:-v0.3.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening
@@ -417,7 +417,7 @@ services:
       dockerfile: Dockerfile
       args:
         VERSION: ${FLOWMINER_VERSION:-dev}
-    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.2.0}
+    image: ghcr.io/flowminer-stack/flowminer-frontend:${FLOWMINER_VERSION:-v0.3.0}
     restart: *restart_policy
     logging: *logging
     <<: *hardening

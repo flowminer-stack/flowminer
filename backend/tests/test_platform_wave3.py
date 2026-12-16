@@ -139,7 +139,7 @@ def test_local_builds_get_their_own_tag():
     for name in build:
         assert build[name]["image"].endswith(":${FLOWMINER_VERSION:-local}")
         # The base file still names the release tag, so pull and up run releases.
-        assert base[name]["image"].endswith(":${FLOWMINER_VERSION:-v0.2.0}")
+        assert base[name]["image"].endswith(":${FLOWMINER_VERSION:-v0.3.0}")
     assert set(build) == {n for n, s in base.items() if s.get("image", "").startswith("ghcr.io/")}
 
 

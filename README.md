@@ -152,7 +152,7 @@ Check out the release you want, then run `make upgrade`:
 
 ```bash
 git fetch --tags
-git checkout v0.2.0      # docker-compose.yml names the images of its release
+git checkout v0.3.0      # docker-compose.yml names the images of its release
 make upgrade
 ```
 
@@ -178,6 +178,13 @@ docker compose up -d
 
 They keep the UI on its host port only when `.env` has a `COMPOSE_FILE`
 line. `make init-env` writes one; older `.env` files don't have it.
+
+**Changes in v0.3.0 that need an action or a look.**
+
+- **Connectors.** One migration runs on upgrade. Each connector now keeps
+  one event log that every sync refreshes. New connectors have no schedule
+  until you set one, and schedules under 5 minutes are refused. After you
+  change a connector's server, port or database, enter its password again.
 
 **Changes in v0.2.0 that need an action or a look.**
 

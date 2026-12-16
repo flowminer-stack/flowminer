@@ -9,6 +9,77 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-16
+
+A redesign of the whole app, a new way to connect systems, and Blueprint,
+a ranked list of what to fix or automate first.
+
+### Upgrade notes (read before you upgrade)
+
+- **Migration.** One database migration runs on upgrade. It adds sync runs
+  for connectors and gives each connector one event log. Column mappings
+  that older versions stored inside a connector's settings move to the
+  connector's mapping.
+- **Connector syncs.** Each connector now owns one event log that every
+  sync refreshes, instead of a new log per sync. New connectors have no
+  schedule until you set one, and schedules shorter than 5 minutes are
+  refused. Changing a connector's table, query or mapping makes the next
+  sync replace its log.
+- **Saved passwords.** When you change a connector's server, port or
+  database, enter its password again. A saved password is only reused for
+  the server it was saved for.
+- **The frontend still listens on 8080**, as in 0.2.0. No proxy change is
+  needed.
+
+### Added
+
+- **Connect a system from inside a project.** A guided flow to choose a
+  source, connect and test it check by check before anything is saved,
+  pick a table with a 20-row preview, map columns (the same screen as file
+  upload), and sync in the background with progress. A project's Data tab
+  lists its sources with status, last and next sync, counts, edit and
+  schedule.
+- **Blueprint.** A ranked list of waits, repeated steps, automation
+  candidates and slower off-path cases, with hours and money saved a year,
+  the maths and assumptions behind each number, a CSV export and a PDF
+  client report. Money appears only when you set a cost rate.
+- **BPMN drawn from the process tree**, with a noise filter, repeat and
+  optional-step markers, PNML export and "Use as reference model". Large
+  models fold into stages.
+- **Process city as a 3D model** you can turn, tilt and zoom.
+- **Quarterly windows for concept drift.**
+- **Sub-views** for Performance (Timing, Automation candidates) and Cases
+  (Outliers, Tagged).
+
+### Changed
+
+- **New design across the app.** New sidebar and page frame, a shared log
+  header with tabs, and redesigned Overview, Projects, project page,
+  process map, variants, performance, conformance, cases and All analyses
+  pages. The visualisations (replay, case timelines, calendar, workload,
+  timing variability, eventually-follows, case clusters, performance map,
+  happy path) are rebuilt to the same design, and the app works on phones.
+- **The process map opens at a readable density** and flows top to bottom.
+- **All analyses is a searchable catalogue** with design titles, and every
+  log tab has Export, Share and Ask.
+- **The 3D city no longer uses WebGL**, so large logs open without freezing
+  the tab.
+
+### Fixed
+
+- Connector column mappings entered in the form were never applied, so
+  database, warehouse, CSV and REST connectors produced unmapped logs.
+- Scheduled syncs skipped the connector's default mapping.
+- A successful manual sync showed "Sync failed".
+- Every new connector synced hourly and created a new log each time.
+- The Salesforce form saved keys the backend didn't read, REST headers
+  crashed the sync, and the ServiceNow record limit was ignored.
+- Saved connectors couldn't be edited.
+- Deleting a project with connectors failed on Postgres.
+- A blocked private address didn't say which setting allows it.
+- The demo seeder read the Sepsis case named "NA" as missing and counted
+  1,049 cases instead of 1,050.
+
 ## [0.2.0] — 2026-12-16
 
 The dashboard overhaul plus the December 2026 audit program: six audit tracks
@@ -241,7 +312,8 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.1
 [0.1.0]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.0
