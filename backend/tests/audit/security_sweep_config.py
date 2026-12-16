@@ -110,5 +110,7 @@ for _k in (
     "POST /api/v1/teams/{team_id}/members", "DELETE /api/v1/teams/{team_id}/members/{user_id}",
     "GET /api/v1/usage", "PUT /api/v1/privacy/{project_id}", "GET /api/v1/users/{user_id}",
     "PUT /api/v1/users/{user_id}",
+    "POST /api/v1/users/invite", "POST /api/v1/users/{user_id}/invite",
+    "POST /api/v1/users/{user_id}/reset-link",
 ):
     CONTROL[_k] = "admin"

@@ -43,7 +43,6 @@ from tests.audit.security_sweep_config import CONTROL, OVERRIDES
 # ─── Confirmed findings (xfail strict until fixed) ───────────────────────────
 
 FINDINGS_OWNER: dict[str, str] = {
-    "POST /api/v1/projects": "X-007: any user can create a project inside another team",
 }
 
 FINDINGS_MIXED: dict[str, str] = {

@@ -177,7 +177,6 @@ async def test_x004_viewer_publishes_dashboard():
     assert r.status_code == 403, f"viewer shared the dashboard: {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="X-007: project creation accepts any team_id")
 async def test_x007_outsider_plants_project_in_another_team():
     world = await get_world()
     async with fresh_client(world) as c:
