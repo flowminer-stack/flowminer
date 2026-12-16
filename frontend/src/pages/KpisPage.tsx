@@ -1,181 +1,73 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
-import {
-  Plus,
-  Target,
-  RefreshCw,
-  Trash2,
-  Pencil,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Clock,
-  ChevronDown,
-  ChevronUp,
-  Play,
-} from 'lucide-react';
+import { Plus, Target, RefreshCw, Trash2, Pencil, Play, ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import clsx from 'clsx';
-import { format } from 'date-fns';
+import { formatDistanceToNow } from 'date-fns';
 import { customKpis as kpisApi } from '@/api/customKpis';
 import type { CustomKpi, KpiCreate, KpiUpdate, KpiStatus, KpiMetric } from '@/types/customKpi';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import EmptyState from '@/components/common/EmptyState';
-import PageHeader from '@/components/common/PageHeader';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import Modal from '@/components/common/Modal';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { Button, Card, EmptyState, Page, PageHeader, Pill, SegmentedControl, StatCard } from '@/components/ui';
+import { TrendChart, readHistory } from '@/components/Value/TrendChart';
 import { useUIStore, useProjectsStore, useEventLogsStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { formatDuration } from '@/utils/format';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const METRIC_LABELS: Record<KpiMetric, string> = {
-  avg_case_duration: 'Avg Case Duration',
-  case_count: 'Case Count',
-  event_count: 'Event Count',
-  activity_count: 'Activity Count',
-  rework_rate: 'Rework Rate',
-  variant_count: 'Variant Count',
-  conformance_fitness: 'Conformance Fitness',
-  bottleneck_count: 'Bottleneck Count',
-  median_case_duration: 'Median Case Duration',
-  custom_expression: 'Custom Expression',
+  avg_case_duration: 'Average case duration',
+  case_count: 'Case count',
+  event_count: 'Event count',
+  activity_count: 'Activity count',
+  rework_rate: 'Rework rate',
+  variant_count: 'Variant count',
+  conformance_fitness: 'Conformance fitness',
+  bottleneck_count: 'Bottleneck count',
+  median_case_duration: 'Median case duration',
+  custom_expression: 'Custom expression',
 };
 
-const METRIC_OPTIONS: KpiMetric[] = [
-  'avg_case_duration',
-  'case_count',
-  'event_count',
-  'activity_count',
-  'rework_rate',
-  'variant_count',
-  'conformance_fitness',
-  'bottleneck_count',
-  'median_case_duration',
-  'custom_expression',
-];
+const METRIC_OPTIONS = Object.keys(METRIC_LABELS) as KpiMetric[];
 
-// Plain-English meaning of each metric, surfaced as helper text under the
-// metric selector so users understand what they're tracking and which way is
-// "good". `higherIsBetter` is undefined for metrics with no inherent direction.
-const METRIC_META: Record<
-  KpiMetric,
-  { description: string; unit?: string; higherIsBetter?: boolean }
-> = {
-  avg_case_duration: {
-    description: 'Mean time from the first to the last event in a case.',
-    unit: 's',
-    higherIsBetter: false,
-  },
-  case_count: {
-    description: 'Number of cases in the log (throughput).',
-    higherIsBetter: true,
-  },
-  event_count: {
-    description: 'Total number of events recorded across all cases.',
-  },
-  activity_count: {
-    description: 'Number of distinct activities — a process-complexity indicator.',
-    higherIsBetter: false,
-  },
-  rework_rate: {
-    description: 'Share of cases that repeat at least one activity.',
-    unit: '%',
-    higherIsBetter: false,
-  },
-  variant_count: {
-    description: 'Number of distinct paths through the process — a complexity indicator.',
-    higherIsBetter: false,
-  },
-  conformance_fitness: {
-    description: 'How well cases fit the reference model (replay fitness).',
-    unit: '%',
-    higherIsBetter: true,
-  },
-  bottleneck_count: {
-    description: 'Number of detected bottlenecks — a complexity / friction indicator.',
-    higherIsBetter: false,
-  },
-  median_case_duration: {
-    description: 'Median case duration — like the average, but robust to outliers.',
-    unit: 's',
-    higherIsBetter: false,
-  },
-  custom_expression: {
-    description: 'Your own arithmetic formula or filter over the base metrics.',
-  },
+// What each metric means and which way is good. `higherIsBetter` is left out
+// for metrics with no direction.
+const METRIC_META: Record<KpiMetric, { description: string; higherIsBetter?: boolean }> = {
+  avg_case_duration: { description: 'Mean time from the first to the last event in a case.', higherIsBetter: false },
+  case_count: { description: 'Number of cases in the log (throughput).', higherIsBetter: true },
+  event_count: { description: 'Total number of events recorded across all cases.' },
+  activity_count: { description: 'Number of distinct activities. More means a more complex process.', higherIsBetter: false },
+  rework_rate: { description: 'Share of cases that repeat at least one activity.', higherIsBetter: false },
+  variant_count: { description: 'Number of distinct paths through the process.', higherIsBetter: false },
+  conformance_fitness: { description: 'How well cases fit the reference model (replay fitness).', higherIsBetter: true },
+  bottleneck_count: { description: 'Number of steps flagged as bottlenecks.', higherIsBetter: false },
+  median_case_duration: { description: 'Median case duration. Like the average, but outliers move it less.', higherIsBetter: false },
+  custom_expression: { description: 'Your own formula over the base metrics, or a case filter.' },
 };
 
-// Ready-made KPIs shown as chips at the top of the create modal. Clicking one
-// prefills name / metric / unit / description; thresholds are left blank so the
-// user sets the bands that matter to them.
 interface KpiTemplate {
   label: string;
   name: string;
   metric: KpiMetric;
   unit: string;
-  description: string;
 }
 
+// Ready-made KPIs offered at the top of the create dialog. Thresholds stay
+// blank so people set the bands that matter to them.
 const KPI_TEMPLATES: KpiTemplate[] = [
-  {
-    label: 'Average cycle time',
-    name: 'Average cycle time',
-    metric: 'avg_case_duration',
-    unit: 's',
-    description: METRIC_META.avg_case_duration.description,
-  },
-  {
-    label: 'Median cycle time',
-    name: 'Median cycle time',
-    metric: 'median_case_duration',
-    unit: 's',
-    description: METRIC_META.median_case_duration.description,
-  },
-  {
-    label: 'Throughput',
-    name: 'Throughput',
-    metric: 'case_count',
-    unit: 'cases',
-    description: METRIC_META.case_count.description,
-  },
-  {
-    label: 'Rework rate',
-    name: 'Rework rate',
-    metric: 'rework_rate',
-    unit: '%',
-    description: METRIC_META.rework_rate.description,
-  },
-  {
-    label: 'Conformance fitness',
-    name: 'Conformance fitness',
-    metric: 'conformance_fitness',
-    unit: '%',
-    description: METRIC_META.conformance_fitness.description,
-  },
-  {
-    label: 'Process variants',
-    name: 'Process variants',
-    metric: 'variant_count',
-    unit: '',
-    description: METRIC_META.variant_count.description,
-  },
-  {
-    label: 'Bottlenecks',
-    name: 'Bottlenecks',
-    metric: 'bottleneck_count',
-    unit: '',
-    description: METRIC_META.bottleneck_count.description,
-  },
-  {
-    label: 'Custom …',
-    name: '',
-    metric: 'custom_expression',
-    unit: '',
-    description: METRIC_META.custom_expression.description,
-  },
+  { label: 'Average cycle time', name: 'Average cycle time', metric: 'avg_case_duration', unit: 's' },
+  { label: 'Median cycle time', name: 'Median cycle time', metric: 'median_case_duration', unit: 's' },
+  { label: 'Throughput', name: 'Throughput', metric: 'case_count', unit: 'cases' },
+  { label: 'Rework rate', name: 'Rework rate', metric: 'rework_rate', unit: '%' },
+  { label: 'Conformance fitness', name: 'Conformance fitness', metric: 'conformance_fitness', unit: '%' },
+  { label: 'Process variants', name: 'Process variants', metric: 'variant_count', unit: '' },
+  { label: 'Bottlenecks', name: 'Bottlenecks', metric: 'bottleneck_count', unit: '' },
+  { label: 'Custom formula', name: '', metric: 'custom_expression', unit: '' },
 ];
 
+// Same rule as the backend's compute: a value at or above a threshold trips it.
 function deriveStatus(kpi: CustomKpi): KpiStatus {
   if (kpi.last_value === null) return 'ok';
   const v = kpi.last_value;
@@ -184,98 +76,58 @@ function deriveStatus(kpi: CustomKpi): KpiStatus {
   return 'ok';
 }
 
+type FilterKey = 'all' | KpiStatus | 'pending';
+function filterKey(kpi: CustomKpi): FilterKey {
+  return kpi.last_value === null ? 'pending' : deriveStatus(kpi);
+}
+
+const isSeconds = (unit: string | null) => unit === 's' || unit === 'sec' || unit === 'seconds';
+
+/** The number alone, compact, with no unit. Durations in seconds read as "5d 8h". */
+function formatNumber(value: number, unit: string | null): string {
+  if (isSeconds(unit)) return formatDuration(value);
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (abs >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
+  return value.toLocaleString('en-US', { maximumFractionDigits: abs < 10 ? 2 : 1 });
+}
+
+/** The number with its unit, for targets and thresholds. */
 function formatValue(value: number | null, unit: string | null): string {
-  if (value === null) return '—';
-  const formatted =
-    Math.abs(value) >= 1_000_000
-      ? `${(value / 1_000_000).toFixed(2)}M`
-      : Math.abs(value) >= 1_000
-        ? `${(value / 1_000).toFixed(1)}k`
-        : value % 1 === 0
-          ? value.toString()
-          : value.toFixed(3);
-  return unit ? `${formatted} ${unit}` : formatted;
+  if (value === null) return 'not set';
+  const n = formatNumber(value, unit);
+  if (isSeconds(unit) || !unit) return n;
+  return unit === '%' ? `${n}%` : `${n} ${unit}`;
 }
 
-// ─── Status badge ─────────────────────────────────────────────────────────────
-
-interface StatusBadgeProps {
-  status: KpiStatus;
-  hasValue: boolean;
+function parseServerDate(iso: string): Date {
+  return new Date(iso.includes('T') ? iso : iso.replace(' ', 'T'));
 }
 
-function StatusBadge({ status, hasValue }: StatusBadgeProps) {
-  if (!hasValue) {
-    return (
-      <span className="badge badge-slate flex items-center gap-1">
-        <Clock size={10} />
-        Not computed
-      </span>
-    );
-  }
-  if (status === 'critical') {
-    return (
-      <span className="badge badge-rose flex items-center gap-1">
-        <XCircle size={10} />
-        Critical
-      </span>
-    );
-  }
-  if (status === 'warning') {
-    return (
-      <span className="badge badge-amber flex items-center gap-1">
-        <AlertTriangle size={10} />
-        Warning
-      </span>
-    );
-  }
-  return (
-    <span className="badge badge-emerald flex items-center gap-1">
-      <CheckCircle2 size={10} />
-      OK
-    </span>
-  );
-}
-
-// ─── Gauge bar ────────────────────────────────────────────────────────────────
-
-interface GaugeBarProps {
-  kpi: CustomKpi;
-  status: KpiStatus;
-}
-
-function GaugeBar({ kpi, status }: GaugeBarProps) {
+/** How far the value is from its target, and whether that is good. */
+function gapToTarget(kpi: CustomKpi): { text: string; good: boolean | null; up: boolean } | null {
   if (kpi.last_value === null || kpi.target_value === null) return null;
+  const diff = kpi.last_value - kpi.target_value;
+  const up = diff > 0;
+  const dir = METRIC_META[kpi.metric]?.higherIsBetter;
+  if (diff === 0) return { text: 'On target', good: true, up };
+  const size = isSeconds(kpi.unit)
+    ? formatDuration(Math.abs(diff))
+    : kpi.target_value !== 0
+      ? `${Math.abs((diff / kpi.target_value) * 100).toFixed(0)}%`
+      : formatValue(Math.abs(diff), kpi.unit);
+  const good = dir === undefined ? null : dir ? up : !up;
+  return { text: `${size} ${up ? 'above' : 'below'} target`, good, up };
+}
 
-  const pct = Math.min(100, Math.max(0, (kpi.last_value / kpi.target_value) * 100));
+// ─── Status pill ─────────────────────────────────────────────────────────────
 
-  const barColor =
-    status === 'critical'
-      ? 'bg-danger'
-      : status === 'warning'
-        ? 'bg-warning'
-        : 'bg-success';
-
-  return (
-    <div className="mt-3">
-      <div className="mb-1 flex items-center justify-between text-[11px] text-fg-faint">
-        <span>0</span>
-        <span>Target: {formatValue(kpi.target_value, kpi.unit)}</span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
-        <div
-          className={clsx('h-full rounded-full transition-all duration-500', barColor)}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      {kpi.warning_threshold !== null && (
-        <div
-          className="absolute top-0 h-full w-px bg-warning/60"
-          style={{ left: `${Math.min(100, (kpi.warning_threshold / kpi.target_value) * 100)}%` }}
-        />
-      )}
-    </div>
-  );
+function StatusPill({ kpi }: { kpi: CustomKpi }) {
+  if (kpi.last_value === null) return <Pill tone="neutral">Not measured</Pill>;
+  const s = deriveStatus(kpi);
+  if (s === 'critical') return <Pill tone="critical" shape="tag">Critical</Pill>;
+  if (s === 'warning') return <Pill tone="warning" dot>Warning</Pill>;
+  return <Pill tone="success" dot>On track</Pill>;
 }
 
 // ─── KPI card ────────────────────────────────────────────────────────────────
@@ -283,169 +135,160 @@ function GaugeBar({ kpi, status }: GaugeBarProps) {
 interface KpiCardProps {
   kpi: CustomKpi;
   eventLogId: string | null;
+  lock: string | null;
   onComputed: (updated: CustomKpi) => void;
   onEdit: (kpi: CustomKpi) => void;
   onDelete: (kpi: CustomKpi) => void;
 }
 
-function KpiCard({ kpi, eventLogId, onComputed, onEdit, onDelete }: KpiCardProps) {
+function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCardProps) {
   const addNotification = useUIStore((s) => s.addNotification);
   const [computing, setComputing] = useState(false);
   const status = deriveStatus(kpi);
+  const history = useMemo(() => readHistory(kpi.filters), [kpi.filters]);
+  const gap = gapToTarget(kpi);
+  const measured = kpi.last_value !== null;
+  const fmt = useCallback((v: number) => formatValue(v, kpi.unit), [kpi.unit]);
 
   const handleCompute = async () => {
     if (!eventLogId) {
       addNotification({
         type: 'error',
-        title: 'Select an event log first',
-        message: 'Choose an event log from the selector at the top of the page.',
+        title: 'Pick an event log first',
+        message: 'Choose the log to measure against in the bar above the cards.',
       });
       return;
     }
     setComputing(true);
     try {
       const result = await kpisApi.compute(kpi.id, eventLogId);
-      // Merge the result back into a CustomKpi shape so the parent can refresh state
-      onComputed({
-        ...kpi,
-        last_value: result.value,
-        last_computed_at: new Date().toISOString(),
-      });
+      onComputed({ ...kpi, last_value: result.value, last_computed_at: new Date().toISOString() });
       addNotification({
         type: result.status === 'critical' ? 'error' : result.status === 'warning' ? 'warning' : 'success',
-        title: `${kpi.name}: ${formatValue(result.value, result.unit)}`,
-        message:
-          result.expression_warnings.length > 0
-            ? `Warnings: ${result.expression_warnings.join('; ')}`
-            : undefined,
+        title: `${kpi.name} is ${formatValue(result.value, result.unit)}`,
+        message: result.expression_warnings.length > 0 ? `Warnings: ${result.expression_warnings.join('; ')}` : undefined,
       });
     } catch {
-      addNotification({ type: 'error', title: `Failed to compute "${kpi.name}"` });
+      addNotification({ type: 'error', title: `Couldn't measure "${kpi.name}"` });
     } finally {
       setComputing(false);
     }
   };
 
-  const statusBorderColor =
-    status === 'critical'
-      ? 'border-l-danger'
-      : status === 'warning'
-        ? 'border-l-warning'
-        : kpi.last_value !== null
-          ? 'border-l-success'
-          : 'border-l-line';
+  const unitSuffix = kpi.unit && !isSeconds(kpi.unit) ? (kpi.unit === '%' ? '%' : kpi.unit) : null;
 
   return (
-    <div
-      className={clsx(
-        'card border-l-[3px] p-5 transition-all',
-        statusBorderColor,
-      )}
-    >
-      {/* Header row */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-[13px] font-semibold text-fg truncate">{kpi.name}</h3>
-            <StatusBadge status={status} hasValue={kpi.last_value !== null} />
+    <Card as="article" aria-label={kpi.name} className="flex flex-col">
+      <div className="flex flex-col gap-3 px-5 pb-4 pt-[18px]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h3 className="m-0 truncate text-[14px] font-semibold text-fg">{kpi.name}</h3>
+            <span className="truncate text-[12px] text-fg-muted">{METRIC_LABELS[kpi.metric] ?? kpi.metric}</span>
           </div>
-          {kpi.description && (
-            <p className="mt-0.5 text-[11px] text-fg-faint line-clamp-1">{kpi.description}</p>
+          <StatusPill kpi={kpi} />
+        </div>
+
+        <div className="flex items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex items-baseline gap-1.5">
+              <span
+                className={clsx(
+                  'font-semibold leading-none tracking-[-0.03em] tabular-nums',
+                  measured ? 'text-[30px]' : 'text-[20px]',
+                  measured && status !== 'ok' ? 'text-accent-strong' : measured ? 'text-fg' : 'text-fg-muted',
+                )}
+              >
+                {measured ? formatNumber(kpi.last_value as number, kpi.unit) : 'No value yet'}
+              </span>
+              {measured && unitSuffix && <span className="text-[13px] text-fg-muted">{unitSuffix}</span>}
+            </div>
+            <span className="text-[12px] text-fg-secondary">
+              Target <span className="font-mono">{formatValue(kpi.target_value, kpi.unit)}</span>
+            </span>
+          </div>
+          {history.length >= 2 && (
+            <div className="w-[120px] shrink-0">
+              <TrendChart
+                compact
+                points={history}
+                target={kpi.target_value}
+                format={fmt}
+                height={44}
+                tone={status === 'ok' ? 'ink' : 'accent'}
+                label={`${kpi.name} over the last ${history.length} measurements`}
+              />
+            </div>
           )}
         </div>
 
-        {/* Action buttons */}
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            onClick={handleCompute}
-            disabled={computing}
-            title="Compute KPI"
-            className="btn-ghost p-1.5 text-accent hover:bg-accent/10 disabled:opacity-40"
-          >
-            {computing ? (
-              <RefreshCw size={14} className="animate-spin" />
-            ) : (
-              <Play size={14} />
-            )}
-          </button>
-          <button
-            onClick={() => onEdit(kpi)}
-            title="Edit KPI"
-            className="btn-ghost p-1.5"
-          >
-            <Pencil size={13} />
-          </button>
-          <button
-            onClick={() => onDelete(kpi)}
-            title="Delete KPI"
-            className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
-          >
-            <Trash2 size={13} />
-          </button>
-        </div>
-      </div>
-
-      {/* Value display */}
-      <div className="mt-3 flex items-end gap-3">
-        <div>
-          <p className="text-[11px] text-fg-faint">Current value</p>
-          <p
+        {gap && (
+          <span
             className={clsx(
-              'text-2xl font-bold tabular-nums',
-              status === 'critical'
-                ? 'text-danger'
-                : status === 'warning'
-                  ? 'text-warning'
-                  : kpi.last_value !== null
-                    ? 'text-success'
-                    : 'text-fg-muted',
+              'inline-flex items-center gap-1 text-[12px] font-medium',
+              gap.good === true ? 'text-success' : gap.good === false ? 'text-accent-strong' : 'text-fg-secondary',
             )}
           >
-            {kpi.last_value !== null ? formatValue(kpi.last_value, kpi.unit) : '—'}
-          </p>
+            {gap.up ? <ArrowUpRight size={13} aria-hidden /> : <ArrowDownRight size={13} aria-hidden />}
+            {gap.text}
+          </span>
+        )}
+        {!measured && (
+          <span className="text-[12px] text-fg-muted">Measure it against a log to see where it stands.</span>
+        )}
+      </div>
+
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-line-divider px-3 py-2 pl-5">
+        {kpi.warning_threshold !== null || kpi.critical_threshold !== null ? (
+          <span className="min-w-0 truncate font-mono text-[11.5px] text-fg-muted">
+            {kpi.warning_threshold !== null && `warn ≥ ${formatValue(kpi.warning_threshold, kpi.unit)}`}
+            {kpi.warning_threshold !== null && kpi.critical_threshold !== null && ' · '}
+            {kpi.critical_threshold !== null && `crit ≥ ${formatValue(kpi.critical_threshold, kpi.unit)}`}
+          </span>
+        ) : (
+          <span className="min-w-0 truncate text-[12px] text-fg-muted">
+            {kpi.last_computed_at
+              ? `Measured ${formatDistanceToNow(parseServerDate(kpi.last_computed_at), { addSuffix: true })}`
+              : 'No warning bands set'}
+          </span>
+        )}
+        <div className="flex shrink-0 items-center">
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            aria-label={`Measure ${kpi.name} now`}
+            title={lock ?? 'Measure now'}
+            disabled={!!lock || computing}
+            onClick={handleCompute}
+            icon={computing ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            aria-label={`Edit ${kpi.name}`}
+            title={lock ?? 'Edit'}
+            disabled={!!lock}
+            onClick={() => onEdit(kpi)}
+            icon={<Pencil size={13} />}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            aria-label={`Delete ${kpi.name}`}
+            title={lock ?? 'Delete'}
+            disabled={!!lock}
+            onClick={() => onDelete(kpi)}
+            icon={<Trash2 size={13} />}
+          />
         </div>
-        {kpi.target_value !== null && (
-          <div className="mb-1">
-            <p className="text-[11px] text-fg-faint">Target</p>
-            <p className="text-[13px] font-medium text-fg-muted">
-              {formatValue(kpi.target_value, kpi.unit)}
-            </p>
-          </div>
-        )}
       </div>
-
-      {/* Gauge */}
-      <div className="relative">
-        <GaugeBar kpi={kpi} status={status} />
-      </div>
-
-      {/* Footer meta */}
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-fg-faint">
-        <span className="rounded bg-surface-3 px-1.5 py-0.5 font-mono">
-          {METRIC_LABELS[kpi.metric]}
-        </span>
-        {kpi.warning_threshold !== null && (
-          <span>
-            Warn ≥ {formatValue(kpi.warning_threshold, kpi.unit)}
-          </span>
-        )}
-        {kpi.critical_threshold !== null && (
-          <span>
-            Crit ≥ {formatValue(kpi.critical_threshold, kpi.unit)}
-          </span>
-        )}
-        {kpi.last_computed_at && (
-          <span className="ml-auto flex items-center gap-1">
-            <Clock size={10} />
-            {format(new Date(kpi.last_computed_at), 'MMM d, h:mm a')}
-          </span>
-        )}
-      </div>
-    </div>
+    </Card>
   );
 }
 
-// ─── Create / Edit modal form ─────────────────────────────────────────────────
+// ─── Create / edit form ──────────────────────────────────────────────────────
 
 interface KpiFormData {
   name: string;
@@ -477,66 +320,65 @@ function kpiToForm(kpi: CustomKpi): KpiFormData {
     expression: kpi.expression ?? '',
     unit: kpi.unit ?? '',
     target_value: kpi.target_value !== null ? String(kpi.target_value) : '',
-    warning_threshold:
-      kpi.warning_threshold !== null ? String(kpi.warning_threshold) : '',
-    critical_threshold:
-      kpi.critical_threshold !== null ? String(kpi.critical_threshold) : '',
+    warning_threshold: kpi.warning_threshold !== null ? String(kpi.warning_threshold) : '',
+    critical_threshold: kpi.critical_threshold !== null ? String(kpi.critical_threshold) : '',
   };
 }
 
-interface KpiFormProps {
+const LABEL = 'block text-[12px] font-medium text-fg-secondary';
+const HINT = 'font-normal text-fg-muted';
+
+function KpiForm({
+  form,
+  onChange,
+  mode,
+}: {
   form: KpiFormData;
   onChange: (f: KpiFormData) => void;
   mode: 'create' | 'edit';
-}
-
-function KpiForm({ form, onChange, mode }: KpiFormProps) {
-  const set = (key: keyof KpiFormData, val: string) =>
-    onChange({ ...form, [key]: val });
-
-  const showExpression =
-    form.metric === 'custom_expression' || form.expression.trim() !== '';
+}) {
+  const set = (key: keyof KpiFormData, val: string) => onChange({ ...form, [key]: val });
+  const showExpression = mode === 'create' && (form.metric === 'custom_expression' || form.expression.trim() !== '');
+  const meta = METRIC_META[form.metric];
 
   return (
     <div className="space-y-4">
-      {/* Name */}
       <div>
-        <label className="block text-[12px] font-medium text-fg-muted">
-          Name <span className="text-danger">*</span>
+        <label htmlFor="kpi-name" className={LABEL}>
+          Name
         </label>
         <input
+          id="kpi-name"
           type="text"
           value={form.name}
           onChange={(e) => set('name', e.target.value)}
-          placeholder="e.g., Weekly Rework Rate"
+          placeholder="Weekly rework rate"
           className="input mt-1.5"
           autoFocus
         />
       </div>
 
-      {/* Description */}
       <div>
-        <label className="block text-[12px] font-medium text-fg-muted">
-          Description{' '}
-          <span className="font-normal text-fg-faint">(optional)</span>
+        <label htmlFor="kpi-desc" className={LABEL}>
+          Description <span className={HINT}>(optional)</span>
         </label>
         <textarea
+          id="kpi-desc"
           value={form.description}
           onChange={(e) => set('description', e.target.value)}
-          placeholder="What does this KPI measure?"
+          placeholder="What does this KPI tell you?"
           rows={2}
           className="input mt-1.5 resize-none"
         />
       </div>
 
-      {/* Metric */}
       {mode === 'create' && (
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted">
-            Metric <span className="text-danger">*</span>
+          <label htmlFor="kpi-metric" className={LABEL}>
+            Metric
           </label>
           <select
-            aria-label="Metric"
+            id="kpi-metric"
             value={form.metric}
             onChange={(e) => set('metric', e.target.value as KpiMetric)}
             className="select mt-1.5"
@@ -547,56 +389,46 @@ function KpiForm({ form, onChange, mode }: KpiFormProps) {
               </option>
             ))}
           </select>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-fg-faint">
-            {METRIC_META[form.metric].description}
-            {METRIC_META[form.metric].higherIsBetter !== undefined && (
-              <span
-                className={clsx(
-                  'ml-1 font-medium',
-                  METRIC_META[form.metric].higherIsBetter
-                    ? 'text-success'
-                    : 'text-warning',
-                )}
-              >
-                {METRIC_META[form.metric].higherIsBetter
-                  ? '· higher is better'
-                  : '· higher is worse'}
+          <p className="mt-1.5 text-[12px] leading-relaxed text-fg-muted">
+            {meta.description}
+            {meta.higherIsBetter !== undefined && (
+              <span className="ml-1 font-medium text-fg-secondary">
+                {meta.higherIsBetter ? 'Higher is better.' : 'Lower is better.'}
               </span>
             )}
           </p>
         </div>
       )}
 
-      {/* Expression (shown when metric = custom_expression OR if there is already an expression) */}
       {showExpression && (
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted">
-            Expression
+          <label htmlFor="kpi-expr" className={LABEL}>
+            Formula
           </label>
           <textarea
+            id="kpi-expr"
             value={form.expression}
             onChange={(e) => set('expression', e.target.value)}
-            placeholder={
-              'Arithmetic formula over base metrics, e.g.\n  rework_rate * case_count\nor filter DSL, e.g.\n  case.duration > 7d'
-            }
+            placeholder={'rework_rate * case_count\nor a filter such as\ncase.duration > 7d'}
             rows={3}
             className="input mt-1.5 resize-none font-mono text-[12px]"
           />
-          <p className="mt-1 text-[11px] text-fg-faint">
-            Available scalars: avg_case_duration, case_count, event_count,
-            activity_count, rework_rate, variant_count, conformance_fitness,
-            bottleneck_count, median_case_duration
+          <p className="mt-1 text-[12px] text-fg-muted">
+            Use <span className="font-mono">avg_case_duration</span>, <span className="font-mono">case_count</span>,{' '}
+            <span className="font-mono">event_count</span>, <span className="font-mono">activity_count</span>,{' '}
+            <span className="font-mono">rework_rate</span>, <span className="font-mono">variant_count</span>,{' '}
+            <span className="font-mono">conformance_fitness</span>, <span className="font-mono">bottleneck_count</span>{' '}
+            and <span className="font-mono">median_case_duration</span>.
           </p>
         </div>
       )}
 
-      {/* Unit */}
       <div>
-        <label className="block text-[12px] font-medium text-fg-muted">
-          Unit{' '}
-          <span className="font-normal text-fg-faint">(optional — e.g. %, s, €)</span>
+        <label htmlFor="kpi-unit" className={LABEL}>
+          Unit <span className={HINT}>(optional, such as %, s or €)</span>
         </label>
         <input
+          id="kpi-unit"
           type="text"
           value={form.unit}
           onChange={(e) => set('unit', e.target.value)}
@@ -605,113 +437,87 @@ function KpiForm({ form, onChange, mode }: KpiFormProps) {
         />
       </div>
 
-      {/* Thresholds row */}
-      <div className="grid grid-cols-3 gap-3">
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted">
-            Target
-          </label>
-          <input
-            type="number"
-            value={form.target_value}
-            onChange={(e) => set('target_value', e.target.value)}
-            placeholder="—"
-            className="input mt-1.5"
-            step="any"
-          />
-        </div>
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-warning" />
-            Warning ≥
-          </label>
-          <input
-            type="number"
-            value={form.warning_threshold}
-            onChange={(e) => set('warning_threshold', e.target.value)}
-            placeholder="—"
-            className="input mt-1.5"
-            step="any"
-          />
-        </div>
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-danger" />
-            Critical ≥
-          </label>
-          <input
-            type="number"
-            value={form.critical_threshold}
-            onChange={(e) => set('critical_threshold', e.target.value)}
-            placeholder="—"
-            className="input mt-1.5"
-            step="any"
-          />
-        </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {(
+          [
+            ['target_value', 'Target'],
+            ['warning_threshold', 'Warning at or above'],
+            ['critical_threshold', 'Critical at or above'],
+          ] as const
+        ).map(([key, label]) => (
+          <div key={key}>
+            <label htmlFor={`kpi-${key}`} className={LABEL}>
+              {label}
+            </label>
+            <input
+              id={`kpi-${key}`}
+              type="number"
+              value={form[key]}
+              onChange={(e) => set(key, e.target.value)}
+              placeholder="Not set"
+              className="input mt-1.5"
+              step="any"
+            />
+          </div>
+        ))}
       </div>
+      {mode === 'edit' && (
+        <p className="rounded-lg bg-surface-1 px-3.5 py-2.5 text-[12px] text-fg-muted">
+          The metric and formula are fixed once a KPI exists. Create a new KPI to measure something else.
+        </p>
+      )}
     </div>
   );
 }
 
-// ─── Summary strip ────────────────────────────────────────────────────────────
+// ─── Empty state ─────────────────────────────────────────────────────────────
 
-interface SummaryStripProps {
-  kpis: CustomKpi[];
-}
+const EXAMPLES = [
+  { name: 'Median cycle time', value: '6d 4h', target: '5d', pill: <Pill tone="warning" dot>Warning</Pill> },
+  { name: 'Rework rate', value: '8.2%', target: '10%', pill: <Pill tone="success" dot>On track</Pill> },
+  { name: 'Conformance fitness', value: '71%', target: '90%', pill: <Pill tone="critical" shape="tag">Critical</Pill> },
+];
 
-function SummaryStrip({ kpis }: SummaryStripProps) {
-  const computed = kpis.filter((k) => k.last_value !== null);
-  const critical = computed.filter((k) => deriveStatus(k) === 'critical').length;
-  const warning = computed.filter((k) => deriveStatus(k) === 'warning').length;
-  const ok = computed.filter((k) => deriveStatus(k) === 'ok').length;
-
+function KpisEmpty({ projectName, lock, onCreate }: { projectName?: string; lock: string | null; onCreate: () => void }) {
   return (
-    <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <div className="card p-4">
-        <div className="flex items-center gap-3">
-          <div className="rounded-md bg-accent/10 p-2">
-            <Target size={18} className="text-accent" />
-          </div>
-          <div>
-            <p className="text-xl font-bold tabular-nums text-fg">{kpis.length}</p>
-            <p className="text-[11px] text-fg-muted">Total KPIs</p>
-          </div>
+    <Card className="flex flex-wrap items-stretch">
+      <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3 px-6 py-6 max-sm:px-4">
+        <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-fg">Track the numbers you report on</h2>
+        <p className="m-0 max-w-[520px] text-[14px] leading-normal text-fg-secondary">
+          A KPI watches one number from {projectName ? <span className="text-fg">{projectName}</span> : 'this project'},
+          such as cycle time, rework or conformance. Give it a target and warning bands, and each card shows where it
+          stands and how it moved since the last measurements.
+        </p>
+        <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-[13px] text-fg-secondary">
+          <li>Pick a ready-made KPI or write your own formula.</li>
+          <li>Set a target, and the values that count as a warning or critical.</li>
+          <li>Measure it against a log to get its value.</li>
+        </ol>
+        <div className="mt-1">
+          <Button variant="primary" size="lg" icon={<Plus size={15} />} disabled={!!lock} title={lock ?? undefined} onClick={onCreate}>
+            New KPI
+          </Button>
         </div>
       </div>
-      <div className="card p-4">
-        <div className="flex items-center gap-3">
-          <div className="rounded-md bg-success/10 p-2">
-            <CheckCircle2 size={18} className="text-success" />
+      <div
+        aria-hidden
+        className="flex flex-[1_1_300px] flex-col justify-center gap-2 border-l border-line-divider bg-surface-1 px-5 py-6 max-[700px]:border-l-0 max-[700px]:border-t"
+      >
+        <span className="text-[12px] text-fg-muted">What a few KPIs look like</span>
+        {EXAMPLES.map((e) => (
+          <div key={e.name} className="flex items-center justify-between gap-3 rounded-[10px] border border-line bg-surface-2 px-3.5 py-2.5">
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate text-[13px] font-medium text-fg">{e.name}</span>
+              <span className="font-mono text-[11.5px] text-fg-muted">target {e.target}</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="text-[18px] font-semibold tabular-nums text-fg">{e.value}</span>
+              {e.pill}
+            </div>
           </div>
-          <div>
-            <p className="text-xl font-bold tabular-nums text-fg">{ok}</p>
-            <p className="text-[11px] text-fg-muted">On target</p>
-          </div>
-        </div>
+        ))}
       </div>
-      <div className="card p-4">
-        <div className="flex items-center gap-3">
-          <div className="rounded-md border border-warning-line bg-warning-soft p-2">
-            <AlertTriangle size={18} className="text-warning" />
-          </div>
-          <div>
-            <p className="text-xl font-bold tabular-nums text-fg">{warning}</p>
-            <p className="text-[11px] text-fg-muted">Warning</p>
-          </div>
-        </div>
-      </div>
-      <div className="card p-4">
-        <div className="flex items-center gap-3">
-          <div className="rounded-md bg-danger/10 p-2">
-            <XCircle size={18} className="text-danger" />
-          </div>
-          <div>
-            <p className="text-xl font-bold tabular-nums text-fg">{critical}</p>
-            <p className="text-[11px] text-fg-muted">Critical</p>
-          </div>
-        </div>
-      </div>
-    </div>
+    </Card>
   );
 }
 
@@ -722,35 +528,34 @@ export default function KpisPage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const { projects, fetchProjects } = useProjectsStore();
   const { eventLogs, fetchEventLogs } = useEventLogsStore();
+  const lock = useWriteLock();
 
-  // If no projectId in params (standalone route), allow picking from a selector
+  // Without a project in the URL (/kpis), the page offers a project picker.
   const [activeProjectId, setActiveProjectId] = useState<string>(projectId ?? '');
   const [kpis, setKpis] = useState<CustomKpi[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedLogId, setSelectedLogId] = useState<string>('');
 
-  // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<KpiFormData>(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
 
-  // Edit modal state
   const [editKpi, setEditKpi] = useState<CustomKpi | null>(null);
   const [editForm, setEditForm] = useState<KpiFormData>(EMPTY_FORM);
   const [editing, setEditing] = useState(false);
 
-  // Sort / filter
-  const [sortKey, setSortKey] = useState<'name' | 'status' | 'created_at'>('created_at');
-  const [sortAsc, setSortAsc] = useState(true);
-  const [filterStatus, setFilterStatus] = useState<KpiStatus | 'all'>('all');
+  const [sortKey, setSortKey] = useState<'status' | 'name' | 'newest'>('status');
+  const [filter, setFilter] = useState<FilterKey>('all');
+
+  useEffect(() => {
+    if (projectId) setActiveProjectId(projectId);
+  }, [projectId]);
 
   useEffect(() => {
     fetchProjects();
   }, [fetchProjects]);
 
-  // On first load, default to the project the user was just working in
-  // (same context rule as the Benchmark/Initiatives auto-continue), falling
-  // back to the first project, if none was provided via route.
+  // Default to the project the user was last in, then the first project.
   useEffect(() => {
     if (!activeProjectId && projects.length > 0) {
       const last = useUIStore.getState().lastProjectId;
@@ -762,10 +567,9 @@ export default function KpisPage() {
     if (!activeProjectId) return;
     setLoading(true);
     try {
-      const list = await kpisApi.list(activeProjectId);
-      setKpis(list);
+      setKpis(await kpisApi.list(activeProjectId));
     } catch {
-      addNotification({ type: 'error', title: 'Failed to load KPIs' });
+      addNotification({ type: 'error', title: "Couldn't load KPIs" });
     } finally {
       setLoading(false);
     }
@@ -778,15 +582,21 @@ export default function KpisPage() {
     }
   }, [activeProjectId, loadKpis, fetchEventLogs]);
 
-  // Reset log selection when project changes
   useEffect(() => {
     setSelectedLogId('');
   }, [activeProjectId]);
 
-  // ── CRUD handlers ─────────────────────────────────────────────────────────
+  // Measure against the only log without asking.
+  useEffect(() => {
+    if (!selectedLogId && eventLogs.length === 1) setSelectedLogId(eventLogs[0].id);
+  }, [eventLogs, selectedLogId]);
+
+  // ── CRUD ──────────────────────────────────────────────────────────────────
+
+  const num = (s: string) => (s !== '' ? Number(s) : undefined);
 
   const handleCreate = async () => {
-    if (!createForm.name.trim() || !activeProjectId) return;
+    if (lock || !createForm.name.trim() || !activeProjectId) return;
     setCreating(true);
     try {
       const payload: KpiCreate = {
@@ -796,59 +606,56 @@ export default function KpisPage() {
         metric: createForm.metric,
         expression: createForm.expression.trim() || undefined,
         unit: createForm.unit.trim() || undefined,
-        target_value: createForm.target_value !== '' ? Number(createForm.target_value) : undefined,
-        warning_threshold:
-          createForm.warning_threshold !== '' ? Number(createForm.warning_threshold) : undefined,
-        critical_threshold:
-          createForm.critical_threshold !== '' ? Number(createForm.critical_threshold) : undefined,
+        target_value: num(createForm.target_value),
+        warning_threshold: num(createForm.warning_threshold),
+        critical_threshold: num(createForm.critical_threshold),
       };
       const created = await kpisApi.create(payload);
       setKpis((prev) => [...prev, created]);
       setCreateOpen(false);
       setCreateForm(EMPTY_FORM);
-      addNotification({ type: 'success', title: `KPI "${created.name}" created` });
+      addNotification({ type: 'success', title: `Created "${created.name}"` });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to create KPI' });
+      addNotification({ type: 'error', title: "Couldn't create the KPI" });
     } finally {
       setCreating(false);
     }
   };
 
   const openEdit = (kpi: CustomKpi) => {
+    if (lock) return;
     setEditKpi(kpi);
     setEditForm(kpiToForm(kpi));
   };
 
   const handleEdit = async () => {
-    if (!editKpi || !editForm.name.trim()) return;
+    if (lock || !editKpi || !editForm.name.trim()) return;
     setEditing(true);
     try {
       const payload: KpiUpdate = {
         name: editForm.name.trim(),
         description: editForm.description.trim() || undefined,
         unit: editForm.unit.trim() || undefined,
-        target_value:
-          editForm.target_value !== '' ? Number(editForm.target_value) : undefined,
-        warning_threshold:
-          editForm.warning_threshold !== '' ? Number(editForm.warning_threshold) : undefined,
-        critical_threshold:
-          editForm.critical_threshold !== '' ? Number(editForm.critical_threshold) : undefined,
+        target_value: num(editForm.target_value),
+        warning_threshold: num(editForm.warning_threshold),
+        critical_threshold: num(editForm.critical_threshold),
       };
       const updated = await kpisApi.update(editKpi.id, payload);
       setKpis((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
       setEditKpi(null);
-      addNotification({ type: 'success', title: `KPI "${updated.name}" updated` });
+      addNotification({ type: 'success', title: `Saved "${updated.name}"` });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to update KPI' });
+      addNotification({ type: 'error', title: "Couldn't save the KPI" });
     } finally {
       setEditing(false);
     }
   };
 
   const handleDelete = async (kpi: CustomKpi) => {
+    if (lock) return;
     const ok = await confirmDialog({
-      title: `Delete KPI "${kpi.name}"?`,
-      message: 'This KPI definition and all its historical values will be permanently removed.',
+      title: `Delete "${kpi.name}"?`,
+      message: 'The KPI and its measurements are removed for everyone in the project.',
       confirmLabel: 'Delete KPI',
       danger: true,
     });
@@ -858,7 +665,7 @@ export default function KpisPage() {
       setKpis((prev) => prev.filter((k) => k.id !== kpi.id));
       addNotification({ type: 'success', title: 'KPI deleted' });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to delete KPI' });
+      addNotification({ type: 'error', title: "Couldn't delete the KPI" });
     }
   };
 
@@ -866,307 +673,255 @@ export default function KpisPage() {
     setKpis((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
   };
 
-  // ── Sort + filter ─────────────────────────────────────────────────────────
+  // ── Counts, filter, sort ─────────────────────────────────────────────────
 
-  const cycleSort = (key: typeof sortKey) => {
-    if (sortKey === key) setSortAsc((a) => !a);
-    else {
-      setSortKey(key);
-      setSortAsc(true);
-    }
-  };
+  const counts = useMemo(() => {
+    const c = { all: kpis.length, ok: 0, warning: 0, critical: 0, pending: 0 };
+    for (const k of kpis) c[filterKey(k)] += 1;
+    return c;
+  }, [kpis]);
 
-  const STATUS_ORDER: Record<KpiStatus, number> = { critical: 0, warning: 1, ok: 2 };
-
-  const displayed = [...kpis]
-    .filter((k) => {
-      if (filterStatus === 'all') return true;
-      return deriveStatus(k) === filterStatus;
-    })
-    .sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === 'name') cmp = a.name.localeCompare(b.name);
-      else if (sortKey === 'status') {
-        const sa = a.last_value !== null ? deriveStatus(a) : 'ok';
-        const sb = b.last_value !== null ? deriveStatus(b) : 'ok';
-        cmp = STATUS_ORDER[sa] - STATUS_ORDER[sb];
-      } else {
-        cmp = (a.created_at ?? '').localeCompare(b.created_at ?? '');
-      }
-      return sortAsc ? cmp : -cmp;
-    });
-
-  const SortIcon = ({ col }: { col: typeof sortKey }) =>
-    sortKey === col ? (
-      sortAsc ? (
-        <ChevronUp size={12} />
-      ) : (
-        <ChevronDown size={12} />
-      )
-    ) : null;
-
-  // ── Render ────────────────────────────────────────────────────────────────
+  const ORDER: Record<FilterKey, number> = { critical: 0, warning: 1, ok: 2, pending: 3, all: 4 };
+  const displayed = useMemo(
+    () =>
+      kpis
+        .filter((k) => filter === 'all' || filterKey(k) === filter)
+        .sort((a, b) => {
+          if (sortKey === 'name') return a.name.localeCompare(b.name);
+          if (sortKey === 'newest') return (b.created_at ?? '').localeCompare(a.created_at ?? '');
+          return ORDER[filterKey(a)] - ORDER[filterKey(b)] || a.name.localeCompare(b.name);
+        }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kpis, filter, sortKey],
+  );
 
   const currentProject = projects.find((p) => p.id === activeProjectId);
+  const lastMeasured = useMemo(() => {
+    const ts = kpis.map((k) => k.last_computed_at).filter((t): t is string => !!t).sort();
+    return ts.length ? ts[ts.length - 1] : null;
+  }, [kpis]);
+
+  const subtitle =
+    kpis.length > 0 ? (
+      <>
+        <span className="font-mono">{kpis.length}</span> {kpis.length === 1 ? 'KPI' : 'KPIs'}
+        {lastMeasured && <> · last measured {formatDistanceToNow(parseServerDate(lastMeasured), { addSuffix: true })}</>}
+      </>
+    ) : (
+      'Targets and warning bands for the numbers you report on.'
+    );
+
+  const openCreate = () => {
+    if (lock) return;
+    setCreateForm(EMPTY_FORM);
+    setCreateOpen(true);
+  };
 
   return (
-    <div>
+    <Page width="default" gap="md">
       <PageHeader
-        title="Custom KPIs"
-        icon={Target}
-        description="Define, track, and compute custom process performance indicators against your event logs."
+        breadcrumb={
+          currentProject && projectId
+            ? [
+                { label: 'Projects', to: '/projects' },
+                { label: currentProject.name, to: `/projects/${currentProject.id}` },
+              ]
+            : undefined
+        }
+        title="KPIs"
+        subtitle={subtitle}
         actions={
-          <button
-            onClick={() => setCreateOpen(true)}
-            disabled={!activeProjectId}
-            className="btn-primary"
-          >
-            <Plus size={16} />
-            New KPI
-          </button>
+          <>
+            {kpis.length > 0 && (
+              <Button
+                variant="secondary"
+                size="lg"
+                icon={<RefreshCw size={14} className={loading ? 'animate-spin' : ''} />}
+                onClick={loadKpis}
+                disabled={loading}
+              >
+                Refresh
+              </Button>
+            )}
+            {kpis.length > 0 && (
+              <Button
+                variant="primary"
+                size="lg"
+                icon={<Plus size={15} />}
+                onClick={openCreate}
+                disabled={!activeProjectId || !!lock}
+                title={lock ?? undefined}
+              >
+                New KPI
+              </Button>
+            )}
+          </>
         }
       />
 
-      {/* Show the project subnav whenever a project is active — whether it came
-          from the URL (/kpis/:id) or was picked via the selector on /kpis. */}
-      {activeProjectId && <ProjectSubnav projectId={activeProjectId} active="kpis" />}
+      {activeProjectId && <ProjectSubnav projectId={activeProjectId} active="kpis" className="" />}
 
-      <FeatureGuide
-        storageKey="kpis"
-        icon={Target}
-        title="Track the metrics that matter"
-        lead="A custom KPI watches one number over your mined process (cycle time, throughput, rework, conformance) with a target plus warning/critical thresholds, so you see at a glance when a process drifts off target."
-        steps={[
-          {
-            label: 'Pick a metric or template',
-            detail: 'Start from a ready-made KPI or choose a base metric.',
-          },
-          {
-            label: 'Set a target and thresholds',
-            detail: 'Warning and critical fire when the value crosses them.',
-          },
-          {
-            label: 'Compute',
-            detail: 'Run it to see the live value and its status badge.',
-          },
-        ]}
-      />
-
-      {/* Project + event log selectors */}
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        {!projectId && (
-          <div className="flex items-center gap-2">
-            <label className="text-[12px] font-medium text-fg-muted">Project</label>
-            <select
-              aria-label="Project"
-              value={activeProjectId}
-              onChange={(e) => setActiveProjectId(e.target.value)}
-              className="select"
-            >
-              <option value="">Select project…</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {activeProjectId && (
-          <div className="flex items-center gap-2">
-            <label className="text-[12px] font-medium text-fg-muted">
-              Event log for compute
-            </label>
-            <select
-              aria-label="Event log for compute"
-              value={selectedLogId}
-              onChange={(e) => setSelectedLogId(e.target.value)}
-              className="select"
-            >
-              <option value="">Select event log…</option>
-              {eventLogs.map((el) => (
-                <option key={el.id} value={el.id}>
-                  {el.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <button
-          onClick={loadKpis}
-          disabled={!activeProjectId || loading}
-          className="btn-secondary ml-auto"
-          title="Refresh"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          Refresh
-        </button>
-      </div>
-
-      {/* Summary strip */}
-      {activeProjectId && kpis.length > 0 && <SummaryStrip kpis={kpis} />}
-
-      {/* Toolbar */}
-      {activeProjectId && kpis.length > 0 && (
-        <div className="mt-5 flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-fg-muted">Filter:</span>
-          {(['all', 'ok', 'warning', 'critical'] as const).map((s) => (
-            <button
-              key={s}
-              onClick={() => setFilterStatus(s)}
-              className={clsx(
-                'rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors',
-                filterStatus === s
-                  ? 'bg-accent text-white'
-                  : 'bg-surface-3 text-fg-muted hover:bg-tint',
-              )}
-            >
-              {s === 'all' ? 'All' : s.charAt(0).toUpperCase() + s.slice(1)}
-            </button>
-          ))}
-
-          <span className="ml-4 text-[12px] text-fg-muted">Sort:</span>
-          {(['name', 'status', 'created_at'] as const).map((col) => (
-            <button
-              key={col}
-              onClick={() => cycleSort(col)}
-              className={clsx(
-                'flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors',
-                sortKey === col
-                  ? 'bg-accent/15 text-accent'
-                  : 'bg-surface-3 text-fg-muted hover:bg-tint',
-              )}
-            >
-              {col === 'created_at' ? 'Date' : col.charAt(0).toUpperCase() + col.slice(1)}
-              <SortIcon col={col} />
-            </button>
-          ))}
-
-          <span className="ml-auto text-[11px] text-fg-faint">
-            {displayed.length} of {kpis.length} KPIs
-          </span>
+      {!projectId && projects.length > 1 && (
+        <div className="flex items-center gap-2">
+          <label htmlFor="kpi-project" className="text-[13px] text-fg-secondary">
+            Project
+          </label>
+          <select
+            id="kpi-project"
+            value={activeProjectId}
+            onChange={(e) => setActiveProjectId(e.target.value)}
+            className="select w-auto min-w-[220px]"
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
-      {/* Body */}
       {!activeProjectId ? (
-        <div className="mt-12">
-          <EmptyState
-            icon={Target}
-            title="No project selected"
-            description="Select a project above to view its KPIs."
-          />
-        </div>
-      ) : loading ? (
-        <LoadingSpinner size="lg" text="Loading KPIs…" fullPage />
+        <EmptyState icon={Target} title="No project yet" description="KPIs belong to a project. Create a project and add a log first." />
+      ) : loading && kpis.length === 0 ? (
+        <LoadingSpinner size="lg" text="Loading KPIs…" />
       ) : kpis.length === 0 ? (
-        <div className="mt-10">
-          <EmptyState
-            icon={Target}
-            title="No KPIs yet"
-            description={
-              <>
-                Define custom KPIs for{' '}
-                <span className="font-medium text-fg">{currentProject?.name ?? 'this project'}</span>.
-                Recipes can also create KPIs automatically — check the{' '}
-                <span className="font-medium text-fg">Templates</span> page.
-              </>
-            }
-            action={
-              <button onClick={() => setCreateOpen(true)} className="btn-primary">
-                <Plus size={15} />
-                Create First KPI
-              </button>
-            }
-          />
-        </div>
-      ) : displayed.length === 0 ? (
-        <div className="mt-8">
-          <EmptyState
-            icon={Target}
-            title="No KPIs match this filter"
-            description="Try a different status filter."
-            compact
-          />
-        </div>
+        <KpisEmpty projectName={currentProject?.name} lock={lock} onCreate={openCreate} />
       ) : (
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {displayed.map((kpi) => (
-            <KpiCard
-              key={kpi.id}
-              kpi={kpi}
-              eventLogId={selectedLogId || null}
-              onComputed={handleComputed}
-              onEdit={openEdit}
-              onDelete={handleDelete}
+        <>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-3.5">
+            <StatCard label="On track" value={counts.ok} unit={`of ${counts.all}`} footnote="Below every warning band." />
+            <StatCard
+              label="Warning"
+              value={counts.warning}
+              emphasis={counts.warning > 0}
+              footnote="Past the warning value."
             />
-          ))}
-        </div>
+            <StatCard
+              label="Critical"
+              value={counts.critical}
+              emphasis={counts.critical > 0}
+              footnote="Past the critical value."
+            />
+            <StatCard label="Not measured" value={counts.pending} footnote="No value yet." />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+            <SegmentedControl
+              label="Show"
+              variant="muted"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: `All ${counts.all}` },
+                { value: 'critical', label: `Critical ${counts.critical}` },
+                { value: 'warning', label: `Warning ${counts.warning}` },
+                { value: 'ok', label: `On track ${counts.ok}` },
+                ...(counts.pending > 0 ? [{ value: 'pending' as const, label: `Not measured ${counts.pending}` }] : []),
+              ]}
+            />
+            <SegmentedControl
+              label="Sort"
+              showLabel
+              variant="muted"
+              size="sm"
+              value={sortKey}
+              onChange={setSortKey}
+              options={[
+                { value: 'status', label: 'Worst first' },
+                { value: 'name', label: 'Name' },
+                { value: 'newest', label: 'Newest' },
+              ]}
+            />
+            <div className="ml-auto flex items-center gap-2">
+              <label htmlFor="kpi-log" className="text-[13px] text-fg-secondary">
+                Measure against
+              </label>
+              <select
+                id="kpi-log"
+                value={selectedLogId}
+                onChange={(e) => setSelectedLogId(e.target.value)}
+                className="select h-8 w-auto min-w-[180px] max-w-[260px] py-0 text-[13px]"
+                disabled={!!lock}
+                title={lock ?? undefined}
+              >
+                <option value="">Pick a log…</option>
+                {eventLogs.map((el) => (
+                  <option key={el.id} value={el.id}>
+                    {el.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {displayed.length === 0 ? (
+            <EmptyState
+              title="No KPIs in this group"
+              description="Pick another group above to see the rest."
+              action={
+                <Button size="sm" onClick={() => setFilter('all')}>
+                  Show all
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5 max-[400px]:grid-cols-1">
+              {displayed.map((kpi) => (
+                <KpiCard
+                  key={kpi.id}
+                  kpi={kpi}
+                  eventLogId={selectedLogId || null}
+                  lock={lock}
+                  onComputed={handleComputed}
+                  onEdit={openEdit}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </div>
+          )}
+        </>
       )}
 
-      {/* ── Create Modal ─────────────────────────────────────────────────── */}
       <Modal
         isOpen={createOpen}
-        onClose={() => {
-          setCreateOpen(false);
-          setCreateForm(EMPTY_FORM);
-        }}
-        title="Create KPI"
+        onClose={() => setCreateOpen(false)}
+        title="New KPI"
         size="lg"
         footer={
           <>
-            <button
-              onClick={() => {
-                setCreateOpen(false);
-                setCreateForm(EMPTY_FORM);
-              }}
-              className="btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreate}
-              disabled={creating || !createForm.name.trim()}
-              className="btn-primary"
-            >
+            <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="primary" onClick={handleCreate} disabled={creating || !createForm.name.trim()}>
               {creating ? 'Creating…' : 'Create KPI'}
-            </button>
+            </Button>
           </>
         }
       >
-        {/* Start-from-a-template chips — prefill name/metric/unit/description,
-            leaving thresholds for the user. Create-only. */}
         <div className="mb-5">
-          <p className="text-[12px] font-medium text-fg-muted">Start from a template</p>
-          <p className="mt-0.5 text-[11px] text-fg-faint">
-            Pick one to prefill the fields, then set your own thresholds.
-          </p>
+          <p className="text-[12px] font-medium text-fg-secondary">Start from a common KPI</p>
+          <p className="mt-0.5 text-[12px] text-fg-muted">This fills in the fields. You set the thresholds.</p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             {KPI_TEMPLATES.map((tpl) => {
-              const active =
-                createForm.metric === tpl.metric &&
-                createForm.name === tpl.name &&
-                createForm.unit === tpl.unit;
+              const active = createForm.metric === tpl.metric && createForm.name === tpl.name;
               return (
                 <button
                   key={tpl.label}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     setCreateForm((f) => ({
                       ...f,
                       name: tpl.name,
                       metric: tpl.metric,
                       unit: tpl.unit,
-                      description: tpl.description,
+                      description: METRIC_META[tpl.metric].description,
                     }))
                   }
                   className={clsx(
-                    'rounded-full border px-3 py-1 text-[12px] font-medium transition-colors',
+                    'rounded-full border px-3 py-1 text-[12.5px] transition-colors',
                     active
-                      ? 'border-accent bg-accent/10 text-accent'
-                      : 'border-line bg-surface-2 text-fg-muted hover:border-accent/40 hover:bg-tint hover:text-fg',
+                      ? 'border-ink bg-ink font-medium text-ink-fg'
+                      : 'border-line-strong bg-surface-2 text-fg-secondary hover:bg-surface-3 hover:text-fg',
                   )}
                 >
                   {tpl.label}
@@ -1175,125 +930,25 @@ export default function KpisPage() {
             })}
           </div>
         </div>
-
         <KpiForm form={createForm} onChange={setCreateForm} mode="create" />
       </Modal>
 
-      {/* ── Edit Modal ───────────────────────────────────────────────────── */}
       <Modal
         isOpen={editKpi !== null}
         onClose={() => setEditKpi(null)}
-        title={`Edit — ${editKpi?.name ?? ''}`}
+        title="Edit KPI"
         size="lg"
         footer={
           <>
-            <button onClick={() => setEditKpi(null)} className="btn-secondary">
-              Cancel
-            </button>
-            <button
-              onClick={handleEdit}
-              disabled={editing || !editForm.name.trim()}
-              className="btn-primary"
-            >
+            <Button onClick={() => setEditKpi(null)}>Cancel</Button>
+            <Button variant="primary" onClick={handleEdit} disabled={editing || !editForm.name.trim()}>
               {editing ? 'Saving…' : 'Save changes'}
-            </button>
+            </Button>
           </>
         }
       >
-        {/* Edit only exposes fields allowed by KPIUpdate on the backend */}
-        <div className="space-y-4">
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">Name</label>
-            <input
-              type="text"
-              value={editForm.name}
-              onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
-              className="input mt-1.5"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
-              Description{' '}
-              <span className="font-normal text-fg-faint">(optional)</span>
-            </label>
-            <textarea
-              value={editForm.description}
-              onChange={(e) =>
-                setEditForm((f) => ({ ...f, description: e.target.value }))
-              }
-              rows={2}
-              className="input mt-1.5 resize-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted">
-              Unit{' '}
-              <span className="font-normal text-fg-faint">(optional)</span>
-            </label>
-            <input
-              type="text"
-              value={editForm.unit}
-              onChange={(e) => setEditForm((f) => ({ ...f, unit: e.target.value }))}
-              placeholder="s"
-              className="input mt-1.5 w-32"
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[12px] font-medium text-fg-muted">
-                Target
-              </label>
-              <input
-                type="number"
-                value={editForm.target_value}
-                onChange={(e) =>
-                  setEditForm((f) => ({ ...f, target_value: e.target.value }))
-                }
-                placeholder="—"
-                className="input mt-1.5"
-                step="any"
-              />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-fg-muted flex items-center gap-1">
-                <span className="inline-block h-2 w-2 rounded-full bg-warning" />
-                Warning ≥
-              </label>
-              <input
-                type="number"
-                value={editForm.warning_threshold}
-                onChange={(e) =>
-                  setEditForm((f) => ({ ...f, warning_threshold: e.target.value }))
-                }
-                placeholder="—"
-                className="input mt-1.5"
-                step="any"
-              />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-fg-muted flex items-center gap-1">
-                <span className="inline-block h-2 w-2 rounded-full bg-danger" />
-                Critical ≥
-              </label>
-              <input
-                type="number"
-                value={editForm.critical_threshold}
-                onChange={(e) =>
-                  setEditForm((f) => ({ ...f, critical_threshold: e.target.value }))
-                }
-                placeholder="—"
-                className="input mt-1.5"
-                step="any"
-              />
-            </div>
-          </div>
-          <div className="rounded-lg border border-line bg-surface-1 px-4 py-3 text-[11px] text-fg-faint">
-            Metric (<span className="font-mono">{METRIC_LABELS[editKpi?.metric ?? 'case_count']}</span>)
-            and expression cannot be changed after creation.
-          </div>
-        </div>
+        <KpiForm form={editForm} onChange={setEditForm} mode="edit" />
       </Modal>
-    </div>
+    </Page>
   );
 }
