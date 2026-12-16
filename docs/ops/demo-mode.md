@@ -63,6 +63,10 @@ loads the five example logs, then `demo_showcase.seed_showcase` adds:
 - Initiatives: 4 with a trend in `scope.history`.
 - Dashboards: 2, governance entries: 4 with history, capabilities: 10,
   log versions: 2, scheduled report: 1, paused so it never emails.
+- Templates: 2 saved templates from the Sepsis and P2P logs.
+- OCPM: the container OCEL flattened once per object type (7 hidden logs).
+  The flatten POST stays blocked; `GET /ocel/{id}/flattened` lists these so
+  the page opens them read-only.
 
 In DEMO_MODE the periodic rule and alert jobs skip the demo's projects.
 `SEED_SAMPLE_DATA_ON_FIRST_BOOT` installs get the logs without this content.
