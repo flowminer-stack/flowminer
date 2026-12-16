@@ -229,11 +229,24 @@ def _clear_log_caches(event_log_id) -> None:
         logger.debug("model cache clear failed for %s: %s", event_log_id, e)
 
 
+async def log_stats(file_path: str, mapping: dict) -> dict:
+    """Case, event and activity counts for a log file under a mapping.
+    Raises ValueError when the mapping doesn't fit the file."""
+    from app.services.ingestion import IngestionService
+
+    return await IngestionService().apply_column_mapping(file_path, mapping)
+
+
+def _set_stats(event_log: EventLog, stats: dict) -> None:
+    event_log.total_cases = stats["total_cases"]
+    event_log.total_events = stats["total_events"]
+    event_log.total_activities = stats["total_activities"]
+    event_log.activities_list = stats["activities_list"]
+
+
 async def compute_stats(event_log: EventLog) -> None:
     """Fill the log's counts from its file and mapping. Raises ValueError when
     the mapping doesn't fit the file."""
-    from app.services.ingestion import IngestionService
-
     mapping = {
         "case_id_column": event_log.case_id_column,
         "activity_column": event_log.activity_column,
@@ -241,11 +254,7 @@ async def compute_stats(event_log: EventLog) -> None:
         "resource_column": event_log.resource_column,
         "cost_column": event_log.cost_column,
     }
-    stats = await IngestionService().apply_column_mapping(event_log.file_path, mapping)
-    event_log.total_cases = stats["total_cases"]
-    event_log.total_events = stats["total_events"]
-    event_log.total_activities = stats["total_activities"]
-    event_log.activities_list = stats["activities_list"]
+    _set_stats(event_log, await log_stats(event_log.file_path, mapping))
 
 
 def _is_empty_result(err: Exception) -> bool:
@@ -278,6 +287,7 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
     await stage("connecting")
 
     fetched_path: str | None = None
+    old_path: str | None = None
     try:
         service = connector_service(connector)
         config = await checked_config(connector, service)
@@ -334,11 +344,33 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
             await asyncio.to_thread(_write_parquet, merged, target)
             log_rows = int(len(merged))
             _remove_file(fetched_path)
-            new_path = target
+            fetched_path = target
         else:
-            new_path = fetched_path
             log_rows = int(len(new_rows))
-        fetched_path = None  # owned by the log now
+        # ``fetched_path`` is the log's new file from here on. It stays this
+        # run's to clean up until the final commit points the log at it; the
+        # old file is only removed after that commit, so a failure anywhere
+        # before it leaves the log on its old, intact file.
+        new_path = fetched_path
+
+        # Counts come from the new file before the log row changes, so the
+        # progress commits below never publish a half-swapped log.
+        await stage("computing_stats")
+        total = int(len(new_rows))
+        verb = f"Added {total:,} new rows" if incremental else f"Synced {total:,} rows"
+        stats = None
+        if is_complete(mapping):
+            try:
+                stats = await log_stats(new_path, mapping)
+                message = (
+                    f"{verb}. The log has {stats['total_cases']:,} cases and "
+                    f"{stats['total_events']:,} events."
+                )
+            except (ValueError, KeyError) as e:
+                stats = {"total_cases": 0, "total_events": 0, "total_activities": 0, "activities_list": []}
+                message = f"{verb}, but the column mapping doesn't fit the data: {e}"
+        else:
+            message = f"{verb}. Map the case, activity and timestamp columns to see the process."
 
         if event_log is None:
             event_log = EventLog(
@@ -355,34 +387,17 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         event_log.error_message = None
         for key in ("case_id_column", "activity_column", "timestamp_column", "resource_column", "cost_column"):
             setattr(event_log, key, mapping.get(key))
+        if stats is not None:
+            _set_stats(event_log, stats)
+        else:
+            event_log.total_cases = event_log.total_activities = 0
+            event_log.total_events = log_rows
         # Write the log row first: nothing tells the unit of work that the
         # connector row points at it, and Postgres checks the foreign key.
         await db.flush()
         connector.event_log_id = event_log.id
         run.event_log_id = event_log.id
-        await db.flush()
-        if old_path and old_path != new_path:
-            _remove_file(old_path, keep=new_path)
-        _clear_log_caches(event_log.id)
-
-        await stage("computing_stats")
-        total = int(len(new_rows))
-        verb = f"Added {total:,} new rows" if incremental else f"Synced {total:,} rows"
-        if is_complete(mapping):
-            try:
-                await compute_stats(event_log)
-                run.message = (
-                    f"{verb}. The log has {event_log.total_cases:,} cases and "
-                    f"{event_log.total_events:,} events."
-                )
-            except (ValueError, KeyError) as e:
-                event_log.total_cases = event_log.total_events = event_log.total_activities = 0
-                event_log.activities_list = []
-                run.message = f"{verb}, but the column mapping doesn't fit the data: {e}"
-        else:
-            event_log.total_cases = event_log.total_activities = 0
-            event_log.total_events = log_rows
-            run.message = f"{verb}. Map the case, activity and timestamp columns to see the process."
+        run.message = message
 
         now = _now()
         connector.status = ConnectorStatus.active
@@ -393,9 +408,13 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         run.stage = "done"
         run.finished_at = now
         await db.commit()
+        fetched_path = None  # the log owns it now
+        if old_path and old_path != new_path:
+            _remove_file(old_path, keep=new_path)
+        _clear_log_caches(event_log.id)
     except Exception as e:
         await db.rollback()
-        _remove_file(fetched_path)
+        _remove_file(fetched_path, keep=old_path)
         if isinstance(e, SyncRefused):
             shown = f"Sync refused: {e}"
         elif isinstance(e, (ValueError, ConnectionError)):
