@@ -15,7 +15,7 @@
 # new digests, and Makefile's LOCK_PYTHON follows the Python version.
 
 # ─── Stage 1: builder ──────────────────────────────────────────────
-FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS builder
+FROM python:3.15.3-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -69,7 +69,7 @@ RUN cd rust_accel \
 
 
 # ─── Stage 2: runtime ──────────────────────────────────────────────
-FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS runtime
+FROM python:3.15.3-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS runtime
 
 # Image version — threaded from the build context (release.yml passes
 # --build-arg VERSION=<tag>). Surfaced as FLOWMINER_VERSION so the app
