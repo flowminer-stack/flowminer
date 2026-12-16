@@ -1,7 +1,7 @@
 // End-to-end smoke test: the client path through the real UI.
 //
 // Registers a user, creates a project, uploads running-example.csv through
-// the project's Upload button, maps the columns, starts mining, opens the
+// the project's Upload log button, maps the columns, starts mining, opens the
 // process map, and creates and opens a dashboard from the "Process overview"
 // template. Fails on any step that doesn't happen, on any 5xx from /api, and
 // on any error-boundary screen.
@@ -79,33 +79,43 @@ try {
 
   await step(page, 'create-project', async () => {
     await page.goto(`${BASE}/projects?tours=off`);
-    await page.getByRole('button', { name: 'New Project', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByPlaceholder('e.g., Order-to-Cash Process').fill('E2E smoke project');
-    await dialog.getByRole('button', { name: 'Create Project' }).click();
+    // A new user sees two New project buttons (page header and empty state).
+    // Both open the same dialog.
+    await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'New project' });
+    await dialog.getByLabel('Project name').fill('E2E smoke project');
+    await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
     await page.waitForURL(/\/projects\/[0-9a-f-]{36}/);
     projectId = page.url().match(/projects\/([0-9a-f-]{36})/)[1];
   });
 
   await step(page, 'upload', async () => {
-    await page.getByRole('button', { name: 'Upload Log' }).click();
+    // The project header's upload button opens the upload page.
+    await page.getByRole('button', { name: 'Upload log', exact: true }).click();
     await page.waitForURL(/\/upload\//);
+    await page.getByRole('heading', { name: 'Upload a file' }).waitFor();
     await page.locator('input[type=file]').first().setInputFiles(CSV);
     await page.getByRole('button', { name: 'Upload File' }).click();
-    await page.getByRole('heading', { name: 'Map Your Event Log Columns' }).waitFor();
+    await page.getByRole('heading', { name: 'Tell us what each column means' }).waitFor();
   });
 
   await step(page, 'map-columns', async () => {
-    // The three required selects, in page order: case id, activity, timestamp.
-    // Set them explicitly so the test doesn't depend on auto-detection.
-    const selects = page.locator('main select');
-    await selects.nth(0).selectOption('case:concept:name');
-    await selects.nth(1).selectOption('Activity');
-    await selects.nth(2).selectOption('time:timestamp');
+    // Set the three required roles explicitly so the test doesn't depend on
+    // the mapper's guesses. Each role's <select> is labelled by its role name.
+    const mapping = page.getByRole('region', { name: 'Column mapping' });
+    const pick = async (role, column) => {
+      const select = mapping.getByLabel(role, { exact: true });
+      await select.selectOption(column);
+      const got = await select.inputValue();
+      if (got !== column) throw new Error(`${role} is mapped to ${got}, not ${column}`);
+    };
+    await pick('Case ID', 'case:concept:name');
+    await pick('Activity', 'Activity');
+    await pick('Timestamp', 'time:timestamp');
   });
 
   await step(page, 'start-mining', async () => {
-    await page.getByRole('button', { name: 'Start Mining' }).click();
+    await page.getByRole('button', { name: 'Build the event log' }).click();
     await page.waitForURL(/\/(mission-control|process)\/[0-9a-f-]{36}/);
     logId = page.url().match(/\/([0-9a-f-]{36})/)[1];
     await noErrorBoundary(page);
@@ -113,40 +123,50 @@ try {
 
   await step(page, 'process-map', async () => {
     await page.goto(`${BASE}/process/${logId}?tours=off`);
-    await page.getByRole('heading', { name: 'Process Summary' }).waitFor();
+    // The log header names the log and carries the log's view tabs.
+    await page.getByRole('heading', { level: 1, name: /running-example/ }).waitFor();
+    await page.getByRole('navigation', { name: 'Log views' }).waitFor();
     await page.locator('canvas').first().waitFor();
     await noErrorBoundary(page);
   });
 
   await step(page, 'dashboard-from-template', async () => {
-    // Stats are computed by the worker. Reload until the log shows its 6 cases.
-    const deadline = Date.now() + STEP_TIMEOUT;
+    // Stats are computed by the worker. The dialog lists ready logs only and
+    // polls while one is processing; reopen it until the log shows its 6 cases.
+    const deadline = Date.now() + 2 * STEP_TIMEOUT;
+    let dialog;
     let radio;
     for (;;) {
       await page.goto(`${BASE}/dashboards?tours=off`);
       await page.getByRole('button', { name: /^Process overview/ }).click();
-      // The dialog loads the ready logs once, when it opens. Until the worker
-      // has marked the upload ready it says the project has no logs.
-      const dialog = page.getByRole('dialog');
-      await dialog.getByRole('radio').or(dialog.getByText(/has no event logs yet/).first()).first().waitFor();
+      dialog = page.getByRole('dialog', { name: /Process overview/ });
       radio = dialog.getByRole('radio', { name: /6 cases/ });
-      if (await radio.count()) break;
-      if (Date.now() > deadline) throw new Error('log never showed 6 cases in the template dialog');
-      await page.waitForTimeout(2000);
+      try {
+        await radio.first().waitFor({ timeout: 15_000 });
+        break;
+      } catch {
+        if (Date.now() > deadline) throw new Error('log never showed 6 cases in the template dialog');
+      }
     }
     await radio.first().check();
-    await page.getByRole('dialog').getByRole('button', { name: 'Create dashboard' }).click();
+    await dialog.getByRole('button', { name: 'Create dashboard' }).click();
     await page.waitForURL(/\/dashboards\/[0-9a-f-]{36}/);
   });
 
   await step(page, 'dashboard-renders', async () => {
-    // Wait for the widget data calls to settle, then look for real content.
-    await page.waitForLoadState('networkidle');
-    await noErrorBoundary(page);
-    const text = await page.locator('main').innerText();
-    if (!/register request|decide|check ticket/i.test(text)) {
+    // Widgets fetch their data after the page settles, so wait for a running
+    // example activity to appear in the page rather than taking one snapshot.
+    // Only visible text counts: hidden filter menus list activity names too.
+    const activity = page
+      .locator('main')
+      .getByText(/register request|decide|check ticket/i)
+      .filter({ visible: true });
+    try {
+      await activity.first().waitFor({ timeout: STEP_TIMEOUT });
+    } catch {
       throw new Error('dashboard shows none of the running example activities');
     }
+    await noErrorBoundary(page);
   });
 } catch {
   exitCode = 1;
