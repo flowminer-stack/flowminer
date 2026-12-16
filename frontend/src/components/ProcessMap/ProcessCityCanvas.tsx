@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import { Minus, Plus, RotateCcw, RotateCw } from 'lucide-react';
 import type { ProcessNode, ProcessEdge } from '@/types/mining';
 import type { BottleneckResponse, ProcessFilter } from '@/types';
 import { mining } from '@/api/client';
@@ -7,19 +8,21 @@ import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { simplifyGraph } from '@/utils/simplifyGraph';
 import { formatDuration, formatNumber } from '@/utils/format';
 import { Button, ButtonLink, Pill, SegmentedControl } from '@/components/ui';
-import { VizHeader } from '@/components/MapViz/VizHeader';
 import { TOKEN, mix } from '@/components/MapViz/vizColor';
+import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
 
 /* ── Process city ──────────────────────────────────────────────────────────
  *
- * Every activity is a building on an isometric grid. Height is the average
- * wait before the activity (log scale) or how often it runs. Streets are the
- * busiest paths between activities.
+ * Every activity is a building on a grid. Height is the average wait before
+ * the activity (log scale) or how often it runs. Streets are the busiest
+ * paths between activities.
  *
- * This used to be a three.js scene. It is now plain SVG and HTML: a few
- * dozen small elements, no GPU context and no animation loop, so a large log
- * such as BPIC 2019 can't freeze the tab. Logs with more than MAX_BUILDINGS
- * activities show the busiest ones and say so.
+ * The city is a small 3D model drawn in SVG with its own projection: drag to
+ * turn it around the vertical axis and tilt it, scroll or use the buttons to
+ * zoom, arrow keys do the same from the keyboard. Each frame projects about
+ * 8 corners per building and sorts the buildings back to front, which is
+ * cheap enough for the size guard below (120 buildings), so there is no GPU
+ * context and no render loop running while nothing moves.
  */
 
 type Metric = 'duration' | 'frequency';
@@ -27,25 +30,21 @@ type Flag = 'crit' | 'med' | 'few' | 'low';
 
 /** Size guard. Past this many activities the city shows the busiest ones. */
 const MAX_BUILDINGS = 120;
+/** Footprint side of a building, in grid units. */
+const FOOT = 0.46;
+/** Tallest building, in grid units. */
+const MAX_TOWER = 3.4;
+const STAGE_H = 560;
 
-// Isometric grid: one step along a column or a row moves W across and H down.
-const W = 48;
-const H = 28;
-// Half-width and half-depth of a building's footprint diamond.
-const A = 18;
-const B = 10.5;
-const MAX_TOWER = 144;
-const PAD_X = 40;
-const PAD_TOP = 70;
-const PAD_BOTTOM = 40;
+const DEFAULT_VIEW = { azimuth: Math.PI / 4, elevation: 0.62, zoom: 1 };
+const MIN_ELEV = 0.25;
+const MAX_ELEV = 1.35;
 
 interface Placed {
   node: ProcessNode;
-  col: number;
-  row: number;
-  /** Footprint centre in stage pixels. */
+  /** World position of the footprint centre. */
   x: number;
-  y: number;
+  z: number;
 }
 
 /** BFS rank from the start activities. Cycle safe; unreachable go last. */
@@ -85,8 +84,9 @@ function ranks(nodes: ProcessNode[], edges: ProcessEdge[]): Map<string, number> 
 
 /**
  * Columns follow process progress (BFS rank), rows hold the activities of one
- * rank, busiest in the middle. A rank with more activities than fit in the
- * row budget wraps into extra columns so the city stays roughly square.
+ * rank, busiest in the middle. A rank with more activities than the row
+ * budget wraps into extra columns so the city stays roughly square. World
+ * coordinates are centred on the origin, one grid step per unit.
  */
 function layout(nodes: ProcessNode[], edges: ProcessEdge[]) {
   const rank = ranks(nodes, edges);
@@ -104,40 +104,49 @@ function layout(nodes: ProcessNode[], edges: ProcessEdge[]) {
     const cols = Math.ceil(arr.length / maxRows);
     for (let c = 0; c < cols; c++) {
       const chunk = arr.slice(c * maxRows, (c + 1) * maxRows);
-      // Busiest in the middle row, the rest alternating outwards.
       const order: ProcessNode[] = [];
       chunk.forEach((n, i) => (i % 2 === 0 ? order.push(n) : order.unshift(n)));
       const offset = (maxRows - order.length) / 2;
-      order.forEach((n, i) => placed.push({ node: n, col: col + c, row: offset + i, x: 0, y: 0 }));
+      order.forEach((n, i) => placed.push({ node: n, x: col + c, z: offset + i }));
     }
     col += cols;
   }
-  const maxCol = Math.max(0, col - 1);
-  const maxRow = maxRows - 1;
-  // Project to the stage. x0 puts the left-most corner (col 0, last row) at PAD_X.
-  const x0 = PAD_X + A + (maxRow + 0.7) * W;
-  const y0 = PAD_TOP + MAX_TOWER + B + 0.7 * 2 * H;
-  const project = (c: number, r: number) => ({ x: x0 + (c - r) * W, y: y0 + (c + r) * H });
-  for (const p of placed) Object.assign(p, project(p.col, p.row));
-  const g = 0.7;
-  const corners = [project(-g, -g), project(maxCol + g, -g), project(maxCol + g, maxRow + g), project(-g, maxRow + g)];
-  const width = Math.round(project(maxCol + g, -g).x + A + PAD_X);
-  const height = Math.round(project(maxCol + g, maxRow + g).y + PAD_BOTTOM);
-  return { placed, corners, width, height };
+  const cx = (col - 1) / 2;
+  const cz = (maxRows - 1) / 2;
+  for (const p of placed) {
+    p.x -= cx;
+    p.z -= cz;
+  }
+  const half = { x: (col - 1) / 2 + 0.7, z: (maxRows - 1) / 2 + 0.7 };
+  return { placed, half };
 }
 
-interface Faces {
-  top: string;
-  left: string;
-  right: string;
+interface View {
+  azimuth: number;
+  elevation: number;
+  zoom: number;
 }
 
-function faces(base: string, topPct = 45): Faces {
-  return { top: mix(base, topPct, TOKEN.surface2), left: base, right: mix(base, 78, 'black') };
+/**
+ * Orthographic camera. The ground turns by the azimuth, then tilts by the
+ * elevation: at 90 degrees you look straight down, near 0 from the side.
+ * Returns screen x, y and a depth (larger is nearer the viewer).
+ */
+function makeProjector(view: View, scale: number, ox: number, oy: number) {
+  const ca = Math.cos(view.azimuth);
+  const sa = Math.sin(view.azimuth);
+  const se = Math.sin(view.elevation);
+  const ce = Math.cos(view.elevation);
+  const s = scale * view.zoom;
+  return (x: number, y: number, z: number) => {
+    const rx = x * ca - z * sa;
+    const rz = x * sa + z * ca;
+    return { sx: ox + rx * s, sy: oy + rz * se * s - y * ce * s, depth: rz };
+  };
 }
 
-const FLAT: Faces = { top: TOKEN.surface2, left: TOKEN.lineStrong, right: mix(TOKEN.fgFaint, 45, TOKEN.surface2) };
-const FEW: Faces = { top: TOKEN.surface0, left: mix(TOKEN.lineStrong, 85, TOKEN.surface2), right: mix(TOKEN.fgFaint, 30, TOKEN.surface2) };
+/** Light comes from a fixed direction in the world, so faces shade as the city turns. */
+const LIGHT = { x: -0.55, z: -0.8 };
 
 const FLAG_LABEL: Record<Flag, string> = {
   crit: 'Critical bottleneck',
@@ -157,14 +166,33 @@ interface ProcessCityCanvasProps {
   eventLogId?: string;
   /** Defaults to the active filter chips. */
   filters?: ProcessFilter;
+  /** Toolbar and side column of the process page's view frame. */
+  slots?: ViewSlots;
 }
 
-export default function ProcessCityCanvas({ nodes: allNodes, edges: allEdges, maxStreets = 60, eventLogId: logIdProp }: ProcessCityCanvasProps) {
+export default function ProcessCityCanvas({
+  nodes: allNodes,
+  edges: allEdges,
+  maxStreets = 60,
+  eventLogId: logIdProp,
+  slots,
+}: ProcessCityCanvasProps) {
   const params = useParams<{ eventLogId: string }>();
   const eventLogId = logIdProp ?? params.eventLogId ?? '';
   const [, setSearchParams] = useSearchParams();
   const [metric, setMetric] = useState<Metric>('duration');
   const [selId, setSelId] = useState<string | null>(null);
+  const [view, setView] = useState<View>(DEFAULT_VIEW);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageW, setStageW] = useState(800);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setStageW(Math.max(280, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Bottleneck flags colour the buildings. The same numbers as the
   // Performance tab, so "Critical" here means critical there.
@@ -214,29 +242,28 @@ export default function ProcessCityCanvas({ nodes: allNodes, edges: allEdges, ma
   const value = (n: ProcessNode) => (dur ? info.get(n.id)?.wait ?? 0 : n.frequency);
   const towerHeight = (n: ProcessNode) =>
     dur
-      ? 6 + (MAX_TOWER * Math.log10(1 + value(n))) / Math.log10(1 + maxWait)
-      : 6 + (MAX_TOWER * n.frequency) / maxFreq;
+      ? 0.12 + (MAX_TOWER * Math.log10(1 + value(n))) / Math.log10(1 + maxWait)
+      : 0.12 + (MAX_TOWER * n.frequency) / maxFreq;
 
   const freqHi = Math.round(maxFreq * 0.6);
   const freqLo = Math.round(maxFreq * 0.2);
-  const colours = (n: ProcessNode): Faces => {
+  const baseColour = (n: ProcessNode): string => {
     if (dur) {
       const f = info.get(n.id)?.flag ?? 'low';
-      if (f === 'crit') return faces(TOKEN.accent, 55);
-      if (f === 'med') return faces(mix(TOKEN.accent, 50, TOKEN.surface2), 40);
-      if (f === 'few') return FEW;
-      return FLAT;
+      if (f === 'crit') return TOKEN.accent;
+      if (f === 'med') return mix(TOKEN.accent, 50, TOKEN.surface2);
+      if (f === 'few') return mix(TOKEN.lineStrong, 70, TOKEN.surface2);
+      return TOKEN.lineStrong;
     }
-    if (n.frequency > freqHi) return faces(TOKEN.info, 45);
-    if (n.frequency > freqLo) return faces(mix(TOKEN.info, 60, TOKEN.surface2), 45);
-    return faces(mix(TOKEN.info, 30, TOKEN.surface2), 40);
+    if (n.frequency > freqHi) return TOKEN.info;
+    if (n.frequency > freqLo) return mix(TOKEN.info, 60, TOKEN.surface2);
+    return mix(TOKEN.info, 30, TOKEN.surface2);
   };
 
   // Activities with too few measured waits rank last when picking the
   // default selection and the labels, so a rare outlier doesn't lead.
   const rankValue = (n: ProcessNode) => (dur && info.get(n.id)?.flag === 'few' ? -1 : value(n));
 
-  // Default selection: the tallest building.
   const defaultSel = useMemo(() => {
     let best: ProcessNode | null = null;
     for (const n of nodes) if (!best || rankValue(n) > rankValue(best)) best = n;
@@ -260,14 +287,148 @@ export default function ProcessCityCanvas({ nodes: allNodes, edges: allEdges, ma
     return { inN: list(inN), outN: list(outN) };
   }, [streets, sel, nodes]);
 
+  // ── Camera controls ────────────────────────────────────────────────────
+  const clampView = useCallback(
+    (v: View): View => ({
+      azimuth: v.azimuth,
+      elevation: Math.max(MIN_ELEV, Math.min(MAX_ELEV, v.elevation)),
+      zoom: Math.max(0.5, Math.min(3, v.zoom)),
+    }),
+    [],
+  );
+  const nudge = useCallback(
+    (d: Partial<View>) =>
+      setView((v) =>
+        clampView({
+          azimuth: v.azimuth + (d.azimuth ?? 0),
+          elevation: v.elevation + (d.elevation ?? 0),
+          zoom: v.zoom * (d.zoom ?? 1),
+        }),
+      ),
+    [clampView],
+  );
+
+  const drag = useRef<{ x: number; y: number; moved: boolean; id: number } | null>(null);
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    drag.current = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 4) return;
+    if (!d.moved) {
+      d.moved = true;
+      (e.currentTarget as HTMLDivElement).setPointerCapture(d.id);
+    }
+    d.x = e.clientX;
+    d.y = e.clientY;
+    nudge({ azimuth: dx * 0.008, elevation: dy * 0.006 });
+  };
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.moved) {
+      (e.currentTarget as HTMLDivElement).releasePointerCapture(d.id);
+      // Swallow the click that ends a drag, so it doesn't select a building.
+      const stop = (ev: Event) => {
+        ev.stopPropagation();
+        window.removeEventListener('click', stop, true);
+      };
+      window.addEventListener('click', stop, true);
+      setTimeout(() => window.removeEventListener('click', stop, true), 0);
+    }
+  };
+  const onWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && Math.abs(e.deltaY) < 1) return;
+    nudge({ zoom: e.deltaY < 0 ? 1.1 : 1 / 1.1 });
+  };
+  // React attaches wheel listeners as passive; stop the page scrolling while
+  // the pointer zooms the city.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const block = (ev: globalThis.WheelEvent) => ev.preventDefault();
+    el.addEventListener('wheel', block, { passive: false });
+    return () => el.removeEventListener('wheel', block);
+  }, []);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: { azimuth: -0.15 }, ArrowRight: { azimuth: 0.15 }, ArrowUp: { elevation: 0.08 }, ArrowDown: { elevation: -0.08 } }[
+      e.key
+    ];
+    if (step) {
+      e.preventDefault();
+      nudge(step);
+    } else if (e.key === '+' || e.key === '=') nudge({ zoom: 1.15 });
+    else if (e.key === '-') nudge({ zoom: 1 / 1.15 });
+    else if (e.key === '0') setView(DEFAULT_VIEW);
+  };
+
   if (!city) {
     return <p className="py-16 text-center text-[13px] text-fg-muted">No activities to build a city from.</p>;
   }
 
+  // ── Project the scene ─────────────────────────────────────────────────
+  // Fit the city's footprint and tallest tower into the stage at zoom 1, for
+  // any angle: the ground diagonal bounds the turned footprint.
+  const diag = Math.hypot(city.half.x, city.half.z);
+  const fitW = (stageW - 60) / (2 * diag);
+  const fitH = (STAGE_H - 70) / (2 * diag * Math.sin(view.elevation) + MAX_TOWER * Math.cos(view.elevation) + 0.5);
+  const scale = Math.max(8, Math.min(fitW, fitH, 90));
+  const oy = STAGE_H / 2 + (MAX_TOWER * Math.cos(view.elevation) * scale * view.zoom) / 2 + 10;
+  const P = makeProjector(view, scale, stageW / 2, oy);
+
+  const ground = [
+    P(-city.half.x, 0, -city.half.z),
+    P(city.half.x, 0, -city.half.z),
+    P(city.half.x, 0, city.half.z),
+    P(-city.half.x, 0, city.half.z),
+  ];
   const byId = new Map(city.placed.map((p) => [p.node.id, p]));
   const maxStreetFreq = Math.max(1, ...streets.map((e) => e.frequency));
-  // Painter's order: back to front.
-  const towers = [...city.placed].sort((p, q) => p.col + p.row - (q.col + q.row) || p.col - p.row - (q.col - q.row));
+
+  const h2 = FOOT / 2;
+  const buildings = city.placed
+    .map((p) => {
+      const h = towerHeight(p.node);
+      const corners = [
+        [p.x - h2, p.z - h2],
+        [p.x + h2, p.z - h2],
+        [p.x + h2, p.z + h2],
+        [p.x - h2, p.z + h2],
+      ];
+      const base = corners.map(([x, z]) => P(x, 0, z));
+      const top = corners.map(([x, z]) => P(x, h, z));
+      const colour = baseColour(p.node);
+      // Side faces: edge i runs from corner i to i+1; its outward normal in
+      // world space. A face is visible when the normal points at the viewer
+      // (positive depth after turning).
+      const normals = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ];
+      const ca = Math.cos(view.azimuth);
+      const sa = Math.sin(view.azimuth);
+      const sides = normals
+        .map(([nx, nz], i) => {
+          const facing = nx * sa + nz * ca; // depth component of the turned normal
+          if (facing <= 0.001) return null;
+          const j = (i + 1) % 4;
+          const lit = Math.max(0, -(nx * LIGHT.x + nz * LIGHT.z));
+          const fill = mix(colour, 62 + lit * 38, 'black');
+          return { pts: [base[i], base[j], top[j], top[i]], fill };
+        })
+        .filter((f): f is { pts: typeof base; fill: string } => f !== null);
+      const centre = P(p.x, 0, p.z);
+      const roof = P(p.x, h, p.z);
+      return { p, h, top, sides, colour, depth: centre.depth, roof };
+    })
+    .sort((a, b) => a.depth - b.depth || a.p.x - b.p.x);
+
   const labelled = new Set(
     [...nodes]
       .sort((a, b) => rankValue(b) - rankValue(a))
@@ -305,138 +466,146 @@ export default function ProcessCityCanvas({ nodes: allNodes, edges: allEdges, ma
       },
       { replace: true },
     );
+  const pts = (list: { sx: number; sy: number }[]) => list.map((q) => `${q.sx.toFixed(1)},${q.sy.toFixed(1)}`).join(' ');
+  const degrees = Math.round((((view.azimuth * 180) / Math.PI) % 360 + 360) % 360);
 
   return (
-    <div className="flex flex-col gap-4">
-      <VizHeader
-        title="Process city"
-        description={
-          dur
-            ? 'Every activity is a building. Taller means cases wait longer before it; streets are the busiest paths.'
-            : 'Every activity is a building. Taller means it runs more often; streets are the busiest paths.'
-        }
-        actions={
-          <>
-            <span className="text-[13px] text-fg-secondary">Height by</span>
-            <SegmentedControl
-              label="Height by"
-              variant="muted"
-              value={metric}
-              onChange={setMetric}
-              options={[
-                { value: 'duration', label: 'Wait time' },
-                { value: 'frequency', label: 'Frequency' },
-              ]}
-            />
-            <Button size="sm" onClick={openMap}>
-              Flat map
-            </Button>
-          </>
-        }
-      />
+    <>
+      <InSlot slots={slots} name="toolbar">
+        <span className="text-[13px] text-fg-secondary">Height by</span>
+        <SegmentedControl
+          label="Height by"
+          variant="muted"
+          value={metric}
+          onChange={setMetric}
+          options={[
+            { value: 'duration', label: 'Wait time' },
+            { value: 'frequency', label: 'Frequency' },
+          ]}
+        />
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button size="sm" iconOnly aria-label="Turn left" title="Turn left (left arrow)" icon={<RotateCcw size={15} />} onClick={() => nudge({ azimuth: -Math.PI / 8 })} />
+          <Button size="sm" iconOnly aria-label="Turn right" title="Turn right (right arrow)" icon={<RotateCw size={15} />} onClick={() => nudge({ azimuth: Math.PI / 8 })} />
+          <Button size="sm" iconOnly aria-label="Zoom out" icon={<Minus size={15} />} onClick={() => nudge({ zoom: 1 / 1.2 })} />
+          <Button size="sm" iconOnly aria-label="Zoom in" icon={<Plus size={15} />} onClick={() => nudge({ zoom: 1.2 })} />
+          <Button size="sm" onClick={() => setView(DEFAULT_VIEW)} className="px-2.5">
+            Reset view
+          </Button>
+          <Button size="sm" onClick={openMap} className="px-2.5">
+            Flat map
+          </Button>
+        </div>
+      </InSlot>
 
-      <div className="flex flex-wrap items-stretch gap-3.5">
-        <section
-          aria-label="Process city"
-          className="flex min-w-0 flex-[1_1_560px] flex-col overflow-hidden rounded-xl border border-line bg-surface-2"
+      <section aria-label="Process city" className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={stageRef}
+          role="application"
+          aria-roledescription="3D city"
+          aria-label={`Process city, turned ${degrees} degrees. Drag or use the arrow keys to turn and tilt, plus and minus to zoom, 0 to reset.`}
+          tabIndex={0}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => (drag.current = null)}
+          onWheel={onWheel}
+          onKeyDown={onKeyDown}
+          className="relative flex-1 cursor-grab touch-none select-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent active:cursor-grabbing"
+          style={{ minHeight: STAGE_H }}
         >
-          <div className="flex-1 overflow-auto">
-            <div className="relative mx-auto" style={{ width: city.width, height: city.height }}>
-              <svg
-                width={city.width}
-                height={city.height}
-                viewBox={`0 0 ${city.width} ${city.height}`}
-                aria-hidden
-                className="absolute inset-0"
-              >
-                <polygon
-                  points={city.corners.map((c) => `${c.x},${c.y}`).join(' ')}
-                  style={{ fill: TOKEN.surface3, stroke: TOKEN.line }}
+          <svg width={stageW} height={STAGE_H} viewBox={`0 0 ${stageW} ${STAGE_H}`} className="absolute left-0 top-0">
+            <polygon points={pts(ground)} style={{ fill: TOKEN.surface3, stroke: TOKEN.line }} />
+            {streets.map((e) => {
+              const a = byId.get(e.source);
+              const b = byId.get(e.target);
+              if (!a || !b || a === b) return null;
+              const on = e.source === sel || e.target === sel;
+              const pa = P(a.x, 0, a.z);
+              const pb = P(b.x, 0, b.z);
+              return (
+                <line
+                  key={`${e.source}->${e.target}`}
+                  x1={pa.sx}
+                  y1={pa.sy}
+                  x2={pb.sx}
+                  y2={pb.sy}
+                  strokeLinecap="round"
+                  strokeWidth={Math.max(1.5, Math.min(7, 1.5 + (e.frequency / maxStreetFreq) * 5.5))}
+                  style={{ stroke: on ? mix(TOKEN.accent, 55, 'transparent') : mix(TOKEN.fg, 14, 'transparent') }}
                 />
-                {streets.map((e) => {
-                  const a = byId.get(e.source);
-                  const b = byId.get(e.target);
-                  if (!a || !b || a === b) return null;
-                  const on = e.source === sel || e.target === sel;
-                  return (
-                    <line
-                      key={`${e.source}->${e.target}`}
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
-                      strokeLinecap="round"
-                      strokeWidth={Math.max(1.5, Math.min(7, 1.5 + (e.frequency / maxStreetFreq) * 5.5))}
-                      style={{ stroke: on ? mix(TOKEN.accent, 55, 'transparent') : mix(TOKEN.fg, 14, 'transparent') }}
-                    />
-                  );
-                })}
-              </svg>
-
-              {towers.map((p) => {
-                const n = p.node;
-                const h = towerHeight(n);
-                const c = colours(n);
-                const on = n.id === sel;
-                const boxH = Math.round(2 * B + h);
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => setSelId(n.id)}
-                    aria-pressed={on}
-                    aria-label={`${n.label}, ${dur ? `average wait ${metricText(n)}` : `${formatNumber(n.frequency)} runs`}`}
-                    title={n.label}
-                    className="absolute p-0 leading-[0] transition-[filter] duration-150 hover:brightness-105"
-                    style={{ left: p.x - A, top: Math.round(p.y - B - h) }}
-                  >
-                    <svg width={2 * A} height={boxH} viewBox={`0 0 ${2 * A} ${boxH}`} aria-hidden className="block overflow-visible">
-                      <polygon points={`0,${B} ${A},${2 * B} ${A},${2 * B + h} 0,${B + h}`} style={{ fill: c.left }} />
-                      <polygon points={`${A},${2 * B} ${2 * A},${B} ${2 * A},${B + h} ${A},${2 * B + h}`} style={{ fill: c.right }} />
-                      <polygon
-                        points={`${A},0 ${2 * A},${B} ${A},${2 * B} 0,${B}`}
-                        strokeWidth={2}
-                        style={{ fill: c.top, stroke: on ? TOKEN.fg : 'none' }}
-                      />
-                    </svg>
-                  </button>
-                );
-              })}
-
-              {towers
-                .filter((p) => labelled.has(p.node.id))
-                .map((p) => (
-                  <span
-                    key={`label-${p.node.id}`}
-                    className={`pointer-events-none absolute flex -translate-x-1/2 -translate-y-full flex-col items-center gap-px whitespace-nowrap rounded-[7px] bg-surface-2/95 px-2 py-1 shadow-sm ${
-                      p.node.id === sel ? 'outline outline-[1.5px] outline-fg' : ''
-                    }`}
-                    style={{ left: p.x, top: Math.round(p.y - B - towerHeight(p.node) - 8) }}
-                  >
-                    <span className="text-[12px] font-semibold text-fg">{p.node.label}</span>
-                    <span className="font-mono text-[11px] text-fg-secondary">{metricText(p.node)}</span>
-                  </span>
-                ))}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-line-divider px-3.5 py-2.5 text-[12px] text-fg-secondary">
-            {legend.map((g) => (
-              <span key={g.label} className="flex items-center gap-1.5">
-                <span aria-hidden className="h-3 w-3 rounded-[3px]" style={{ background: g.colour }} />
-                {g.label}
+              );
+            })}
+            {buildings.map((b) => {
+              const n = b.p.node;
+              const on = n.id === sel;
+              return (
+                <g
+                  key={n.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={on}
+                  aria-label={`${n.label}, ${dur ? `average wait ${metricText(n)}` : `${formatNumber(n.frequency)} runs`}`}
+                  onClick={() => setSelId(n.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelId(n.id);
+                    }
+                  }}
+                  className="cursor-pointer outline-none [&:focus-visible>polygon:last-child]:stroke-accent"
+                >
+                  <title>{n.label}</title>
+                  {b.sides.map((f, i) => (
+                    <polygon key={i} points={pts(f.pts)} style={{ fill: f.fill }} />
+                  ))}
+                  <polygon
+                    points={pts(b.top)}
+                    strokeWidth={2}
+                    strokeLinejoin="round"
+                    style={{ fill: mix(b.colour, 55, TOKEN.surface2), stroke: on ? TOKEN.fg : 'none' }}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+          {buildings
+            .filter((b) => labelled.has(b.p.node.id))
+            .map((b) => (
+              <span
+                key={`label-${b.p.node.id}`}
+                className={`pointer-events-none absolute flex -translate-x-1/2 -translate-y-full flex-col items-center gap-px whitespace-nowrap rounded-[7px] bg-surface-2/95 px-2 py-1 shadow-sm ${
+                  b.p.node.id === sel ? 'z-[2] outline outline-[1.5px] outline-fg' : 'z-[1]'
+                }`}
+                style={{ left: b.roof.sx, top: b.roof.sy - 10 }}
+              >
+                <span className="text-[12px] font-semibold text-fg">{b.p.node.label}</span>
+                <span className="font-mono text-[11px] text-fg-secondary">{metricText(b.p.node)}</span>
               </span>
             ))}
-            <span className="ml-auto text-fg-muted">
-              {dur ? 'Height uses a log scale, so minutes and months both fit.' : 'Height is proportional to runs.'}
-              {trimmed > 0 && ` Showing the ${MAX_BUILDINGS} busiest of ${formatNumber(allNodes.length)} activities.`}
+          <span className="pointer-events-none absolute bottom-2.5 left-3 text-[11.5px] text-fg-muted">
+            Drag to turn, scroll to zoom. Arrow keys work too.
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-line-divider px-3.5 py-2.5 text-[12px] text-fg-secondary">
+          {legend.map((g) => (
+            <span key={g.label} className="flex items-center gap-1.5">
+              <span aria-hidden className="h-3 w-3 rounded-[3px]" style={{ background: g.colour }} />
+              {g.label}
             </span>
-          </div>
-        </section>
+          ))}
+          <span className="ml-auto text-fg-muted">
+            {dur ? 'Height uses a log scale, so minutes and months both fit.' : 'Height is proportional to runs.'}
+            {trimmed > 0 && ` Showing the ${MAX_BUILDINGS} busiest of ${formatNumber(allNodes.length)} activities.`}
+          </span>
+        </div>
+      </section>
 
-        {selNode && (
+      {selNode && (
+        <InSlot slots={slots} name="aside">
           <aside
             aria-label="Selected building"
-            className="flex min-w-[260px] flex-[0_1_300px] flex-col gap-3.5 rounded-xl border border-line bg-surface-2 p-[18px]"
+            className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-2 p-[18px] xl:min-h-full"
           >
             <div className="flex flex-col gap-1.5">
               <span className="text-[12px] text-fg-muted">Selected</span>
@@ -477,9 +646,9 @@ export default function ProcessCityCanvas({ nodes: allNodes, edges: allEdges, ma
               )}
             </div>
           </aside>
-        )}
-      </div>
-    </div>
+        </InSlot>
+      )}
+    </>
   );
 }
 
