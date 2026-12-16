@@ -413,7 +413,9 @@ def compare_process(engine, df: pd.DataFrame,
     split_value_b: str,
 ) -> dict:
     """
-    Compare two subsets of the event log split by an attribute column.
+    Compare two groups of cases split by an attribute column. A case is in
+    group A when any of its events has ``split_value_a``, and likewise for B,
+    so a case can be in both groups.
 
     Runs DFG discovery on each subset, merges nodes and edges, and
     computes frequency diffs. Edge status is one of: added, removed,
@@ -425,8 +427,16 @@ def compare_process(engine, df: pd.DataFrame,
     if split_attribute not in df.columns:
         raise ValueError(f"Column '{split_attribute}' not found in event log")
 
-    df_a = df[df[split_attribute].astype(str) == split_value_a]
-    df_b = df[df[split_attribute].astype(str) == split_value_b]
+    # Split cases, not events (A-303). A group holds every case with at least
+    # one event where the attribute has the value, with all of that case's
+    # events. Filtering events instead left one event per case when the
+    # attribute sat on the first event only (a case attribute such as
+    # sepsis "diagnose"), so each group had no edges and no duration.
+    values = df[split_attribute].astype(str)
+    cases_a = df.loc[values == split_value_a, CASE_COL].unique()
+    cases_b = df.loc[values == split_value_b, CASE_COL].unique()
+    df_a = df[df[CASE_COL].isin(cases_a)]
+    df_b = df[df[CASE_COL].isin(cases_b)]
 
     def _group_stats(sub_df: pd.DataFrame) -> dict:
         if sub_df.empty:

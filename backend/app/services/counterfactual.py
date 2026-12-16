@@ -185,6 +185,30 @@ def _net_to_reference_dict(net, initial_marking, final_marking) -> dict:
     }
 
 
+# Inductive Miner infrequent: directly-follows behaviour seen in fewer than
+# this share of the cases at a split is left out of the reference model.
+DEFAULT_NOISE_THRESHOLD = 0.2
+
+
+def _discover_filtered_model(df: pd.DataFrame, noise_threshold: float) -> dict:
+    """A reference model that leaves out rare behaviour.
+
+    The plain Inductive Miner guarantees that every trace of the log fits
+    the model it mines, so scoring the log's own cases against it always
+    gave fitness 1.0 and the counterfactual never suggested an edit (A-311).
+    """
+    import pm4py
+
+    net, im, fm = pm4py.discover_petri_net_inductive(
+        df,
+        noise_threshold=noise_threshold,
+        case_id_key=CASE_COL,
+        activity_key=ACTIVITY_COL,
+        timestamp_key=TIMESTAMP_COL,
+    )
+    return _net_to_reference_dict(net, im, fm)
+
+
 def generate_counterfactual(
     df: pd.DataFrame,
     case_id: str,
@@ -192,12 +216,17 @@ def generate_counterfactual(
     max_generations: int = 20,
     population_size: int = 32,
     random_seed: int = 42,
+    noise_threshold: float = DEFAULT_NOISE_THRESHOLD,
 ) -> dict[str, Any]:
     """Generate a minimum-edit counterfactual for a non-conformant case.
 
+    Without a ``reference_model`` the case is checked against a model of
+    the log's usual behaviour: the Inductive Miner with infrequent
+    behaviour (below ``noise_threshold``) filtered out.
+
     Returns a dict with the original trace, the repaired trace, the
-    edit log, the fitness before/after, and the mined temporal
-    constraints that bounded the search.
+    edit log, the fitness before/after, the reference model used and the
+    mined temporal constraints that bounded the search.
     """
     rng = random.Random(random_seed)
     random.seed(random_seed)
@@ -234,16 +263,31 @@ def generate_counterfactual(
     # which is what the counterfactual search actually needs, and collapses
     # ~700 redundant discoveries down to one.
     prebuilt_model = reference_model
+    reference_info: dict[str, Any] = {"kind": "supplied"}
     if prebuilt_model is None:
         try:
-            _net, _im, _fm = svc._discover_reference_model(df)
-            prebuilt_model = _net_to_reference_dict(_net, _im, _fm)
-        except Exception:
-            # If up-front discovery fails, fall back to the per-call path so
-            # the explainer still returns something rather than erroring.
-            prebuilt_model = None
+            prebuilt_model = _discover_filtered_model(df, noise_threshold)
+            reference_info = {
+                "kind": "inductive_miner_infrequent",
+                "noise_threshold": noise_threshold,
+                "description": (
+                    "Mined from this log with behaviour seen in fewer than "
+                    f"{noise_threshold:.0%} of cases at a choice left out."
+                ),
+            }
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Could not mine a reference model: {e}"}
+
+    # Many candidates repeat across generations; score each trace once.
+    fitness_cache: dict[tuple[str, ...], float] = {}
 
     def _fitness(trace: list[str]) -> float:
+        key = tuple(trace)
+        if key not in fitness_cache:
+            fitness_cache[key] = _fitness_uncached(trace)
+        return fitness_cache[key]
+
+    def _fitness_uncached(trace: list[str]) -> float:
         if not trace:
             return 0.0
         rows = []
@@ -273,7 +317,8 @@ def generate_counterfactual(
             "final_fitness": initial_fitness,
             "edit_distance": 0,
             "constraints_used": sorted([f"{a} ≺ {b}" for a, b in constraints])[:30],
-            "note": "Case is already conformant — nothing to fix.",
+            "reference_model": reference_info,
+            "note": "The case already fits the reference model; nothing to fix.",
         }
 
     # Seed population with the original + small random perturbations
@@ -323,6 +368,7 @@ def generate_counterfactual(
         "final_fitness": round(best_fit, 4),
         "edit_distance": int(best_dist),
         "constraints_used": sorted([f"{a} ≺ {b}" for a, b in constraints])[:30],
+        "reference_model": reference_info,
         "generations_run": max_generations,
         "method": "temporally_constrained_ga",
         "inspired_by": "Buliga, Di Francescomarino, Ghidini, Montali, Ronzani — AAAI 2025",

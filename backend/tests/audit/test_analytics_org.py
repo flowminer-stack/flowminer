@@ -78,7 +78,13 @@ async def test_sna_matches_pm4py_on_planted_log(audit, network_type, fn):
     df, _ = syn.handover_log()
     lid = await audit.add_log(df, name="handover.csv")
     body = await audit.get(f"/mining/sna/{lid}", network_type=network_type)
-    ref = fn(_pm4py_frame(df)).connections
+    frame = _pm4py_frame(df)
+    ref = fn(frame).connections
+    if network_type == "working_together":
+        # pm4py divides shared cases by the number of events; FlowMiner
+        # reports the share of cases (A-010), so rescale the reference.
+        scale = len(frame) / frame["case:concept:name"].nunique()
+        ref = {k: v * scale for k, v in ref.items()}
     got = _matrix_to_dict(body)
     assert set(got) == {k for k, v in ref.items() if v}
     for k, v in ref.items():
@@ -93,10 +99,13 @@ async def test_sna_matches_pm4py_on_planted_log(audit, network_type, fn):
 async def test_sna_subcontracting_on_running_example(audit):
     lid = await audit.add_running_example()
     body = await audit.get(f"/mining/sna/{lid}", network_type="subcontracting")
+    ref = pm4py.discover_subcontracting_network(_pm4py_frame(running_example_df())).connections
     # Hand check: case 6 runs Mike, Ellen, Mike, Sara, Mike, so Mike hands
-    # work to Ellen once and to Sara once, out of 6 cases. No other case has
-    # an A, B, A run. pm4py drops Mike -> Sara (see the reason above).
+    # work to Ellen and gets it back, then to Sara and gets it back: two
+    # runs, each 1 of 6 cases. pm4py counts only Mike's first run (A-010),
+    # so it agrees on Mike -> Ellen and misses Mike -> Sara.
     assert _matrix_to_dict(body) == pytest.approx({("Mike", "Ellen"): 1 / 6, ("Mike", "Sara"): 1 / 6})
+    assert {k: v for k, v in ref.items() if v} == pytest.approx({("Mike", "Ellen"): 1 / 6})
 
 
 async def test_sna_rejects_unknown_network_type(audit):
@@ -105,7 +114,6 @@ async def test_sna_rejects_unknown_network_type(audit):
     await audit.get(f"/mining/sna/{lid}", expect=400, network_type="nope")
 
 
-@pytest.mark.xfail(strict=True, reason="A-310: /sna handover counts alice->alice as a handover, /social-network does not")
 async def test_handover_definition_is_consistent_between_views(audit):
     df, exp = gt.self_handover_log()
     lid = await audit.add_log(df, name="selfhand.csv")
@@ -120,7 +128,6 @@ async def test_handover_definition_is_consistent_between_views(audit):
 # ─── Org roles ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-302: org-roles is always empty; pm4py 2.7 returns Role objects, the parser expects tuples")
 async def test_org_roles_match_pm4py(audit):
     df, _ = syn.handover_log()
     lid = await audit.add_log(df, name="handover.csv")
@@ -138,7 +145,6 @@ async def test_org_roles_match_pm4py(audit):
 # ─── Four eyes ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-301: four-eyes reports the compliant cases as violating (pm4py keep_violations=False)")
 async def test_four_eyes_finds_planted_violations(audit):
     df, exp = syn.four_eyes_log()
     lid = await audit.add_log(df, name="foureyes.csv")
@@ -149,7 +155,6 @@ async def test_four_eyes_finds_planted_violations(audit):
     assert got == exp["violating_resources"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-301: four-eyes reports all 6 running-example cases as violating; none are")
 async def test_four_eyes_running_example_has_no_violations(audit):
     # Hand check: "register request" is done by Pete, Mike or Ellen and
     # "decide" always by Sara, so nobody does both in any case.
@@ -160,13 +165,13 @@ async def test_four_eyes_running_example_has_no_violations(audit):
     assert body["violations"] == []
 
 
-async def test_four_eyes_counts_are_internally_inconsistent(audit):
-    """Documents A-301 as it behaves today: the count and the list disagree."""
+async def test_four_eyes_count_matches_the_list(audit):
+    """Before the A-301 fix the count was 7 (the compliant cases) while the
+    list was empty. The count must be the number of cases in the list."""
     df, _ = syn.four_eyes_log()
     lid = await audit.add_log(df, name="foureyes.csv")
     body = await audit.post(f"/mining/four-eyes/{lid}", {"activity1": "Request", "activity2": "Approve"})
-    assert body["violating_cases"] == 7  # the 7 compliant cases
-    assert body["violations"] == []      # while the list of violations is empty
+    assert body["violating_cases"] == len({v["case_id"] for v in body["violations"]}) == 3
 
 
 # ─── Staff assignment ────────────────────────────────────────────────────────
@@ -210,7 +215,6 @@ async def test_root_cause_finds_planted_case_attribute(audit):
     assert south["case_count"] == exp["n_per_group"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-315: root cause skips the mapped resource column though the page says it correlates resource")
 async def test_root_cause_considers_resource(audit):
     df, exp = gt.resource_effect_log()
     lid = await audit.add_log(df, name="resource-effect.csv")
@@ -239,8 +243,9 @@ async def test_causal_dag_recovers_planted_edge(audit):
 
 
 async def test_counterfactual_on_running_example_never_edits(audit):
-    """The reference model is mined from the same log with the plain
-    inductive miner, which fits every trace, so no case ever needs an edit."""
+    """The reference model leaves out behaviour below 20% at a choice
+    (A-311). Every running-example case is still common enough to fit it,
+    so no case needs an edit."""
     lid = await audit.add_running_example()
     for case in ["1", "2", "3", "4", "5", "6"]:
         body = await audit.get(f"/mining/counterfactual/{lid}", case_id=case)
@@ -248,7 +253,6 @@ async def test_counterfactual_on_running_example_never_edits(audit):
         assert body["edit_distance"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="A-311: counterfactual is a no-op; the self-discovered reference model accepts every trace")
 async def test_counterfactual_repairs_rare_deviation(audit):
     df, exp = gt.rare_deviation_log()
     lid = await audit.add_log(df, name="deviation.csv")
@@ -296,7 +300,6 @@ async def test_compare_edges_reference_node_ids(audit):
         assert e["source"] in node_ids and e["target"] in node_ids, e
 
 
-@pytest.mark.xfail(strict=True, reason="A-303: compare splits events, not cases; a first-event case attribute leaves one event per case")
 async def test_compare_by_case_attribute_on_first_event(audit):
     df, exp = gt.first_event_attribute_log()
     lid = await audit.add_log(df, name="region.csv")
@@ -305,7 +308,10 @@ async def test_compare_by_case_attribute_on_first_event(audit):
         "split_value_a": "south", "split_value_b": "north",
     })
     assert body["stats_a"]["total_events"] == 3 * exp["n_per_group"]
-    assert {(e["source"], e["target"]) for e in body["edges"]} == exp["edges"]
+    # Edge ids are lower-cased DFG ids until A-305 is fixed (its own test
+    # checks them), so compare case-insensitively; this test is the split.
+    lower = {(a.lower(), b.lower()) for a, b in exp["edges"]}
+    assert {(e["source"].lower(), e["target"].lower()) for e in body["edges"]} == lower
     assert body["stats_a"]["avg_duration"] == pytest.approx(exp["south_seconds"])
 
 
@@ -355,6 +361,10 @@ async def test_features_match_pm4py(audit):
     assert sorted(body["columns"]) == sorted(str(c) for c in ref.columns)
     for got_row, (_, ref_row) in zip(body["rows"], ref.iterrows()):
         for col in ref.columns:
+            if col == "cost:total":
+                # pm4py keeps the last event's cost; FlowMiner reports the
+                # case total under that name (A-313, checked below).
+                continue
             v = ref_row[col]
             if pd.isna(v):
                 assert got_row[str(col)] is None
@@ -363,7 +373,6 @@ async def test_features_match_pm4py(audit):
                 assert float(got_row[str(col)]) == pytest.approx(float(v)), col
 
 
-@pytest.mark.xfail(strict=True, reason="A-313: feature export returns numeric features as strings ('5.0')")
 async def test_features_are_numbers(audit):
     df, _ = syn.cost_log()
     lid = await audit.add_log(df, name="cost.csv", cost="cost")
@@ -371,7 +380,6 @@ async def test_features_are_numbers(audit):
     assert all(isinstance(v, (int, float)) for row in body["rows"] for v in row.values() if v is not None)
 
 
-@pytest.mark.xfail(strict=True, reason="A-313: the 'cost:total' feature is the last event's cost, not the case total")
 async def test_features_cost_total_is_case_total(audit):
     df, exp = syn.cost_log()
     lid = await audit.add_log(df, name="cost.csv", cost="cost")
@@ -398,7 +406,6 @@ async def test_decision_rules_find_split_when_branches_rejoin(audit):
     assert dmn.status_code == 200 and "amount" in dmn.text and "<definitions" in dmn.text
 
 
-@pytest.mark.xfail(strict=True, reason="A-312: decision rules learn which predecessor led to a join, so an XOR split that never rejoins yields no rule")
 async def test_decision_rules_find_split_without_rejoin(audit):
     df, exp = gt.decision_log(rejoin=False)
     lid = await audit.add_log(df, name="decision.csv")

@@ -116,6 +116,16 @@ export default function CausalMapPage() {
   const [error, setError] = useState<string | null>(null);
   const [topK, setTopK] = useState(20);
   const [threshold, setThreshold] = useState(0.1);
+  // Seconds since the current request started, so a long fit shows it is
+  // still working instead of a bare spinner (U-033).
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!loading) return;
+    setElapsed(0);
+    const started = Date.now();
+    const id = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [loading]);
 
   // Debounced fetch — DirectLiNGAM is expensive; don't refire mid-drag.
   useEffect(() => {
@@ -232,7 +242,13 @@ export default function CausalMapPage() {
   }, []);
 
   if (loading && !data) {
-    return <LoadingSpinner size="lg" text="Inferring causal dependencies…" fullPage />;
+    return (
+      <LoadingSpinner
+        size="lg"
+        text={`Fitting DirectLiNGAM on up to 5,000 cases… ${elapsed}s. This usually takes under a minute.`}
+        fullPage
+      />
+    );
   }
   if (error) {
     return <ErrorState message={error} onRetry={() => window.location.reload()} />;
@@ -249,15 +265,15 @@ export default function CausalMapPage() {
         title="Causal Influence Map"
         icon={Workflow}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
-        description="What actually causes slowdowns — not just what follows what. A red arrow means the source activity makes the target slower; a green ⊣ means it speeds it up. Thicker = stronger effect. Click an activity to see what's dragging it."
+        description="Which activities' time tends to drive the time of others, not just what follows what. A red arrow means more time at the source goes with more time at the target; a green ⊣ means less. Thicker = stronger. Click an activity to see what may be dragging it."
         subtitle={eventLog?.name ?? 'Event Log'}
       />
 
       <FeatureGuide
         storageKey="causal-map"
         icon={Workflow}
-        title="Causation, not just correlation"
-        lead="Other views show what correlates with slow cases; this uses causal discovery (DirectLiNGAM) to estimate what actually drives what — which activities cause others to speed up (green) or slow down (red), with arrow thickness for effect strength."
+        title="Likely drivers, not just correlation"
+        lead="Other views show what correlates with slow cases; this uses causal discovery (DirectLiNGAM) to estimate which activities' time drives the time of others, slowing them (red) or speeding them up (green), with arrow thickness for effect strength. The estimate holds only if the effects are linear, the noise is not bell-shaped and no hidden factor drives two activities at once."
         steps={[
           { label: 'Read the arrows', detail: 'direction is cause to effect; red slows, green speeds up' },
           { label: 'Tune sensitivity', detail: 'the top-links and minimum-strength sliders filter weak edges' },
@@ -285,7 +301,12 @@ export default function CausalMapPage() {
           <span className="ml-auto flex items-center gap-1.5 rounded-md border border-line bg-surface-1 px-2 py-1 text-[10px] text-fg-muted">
             <Info size={11} />
             {METHOD_LABEL[data.method] ?? data.method}
-            {data.sample_size != null && <> · {data.sample_size} cases</>}
+            {data.sample_size != null && (
+              <>
+                {' '}· {data.sample_size.toLocaleString()} cases
+                {data.sampled && data.total_cases ? ` (random sample of ${data.total_cases.toLocaleString()})` : ''}
+              </>
+            )}
           </span>
         )}
       </div>

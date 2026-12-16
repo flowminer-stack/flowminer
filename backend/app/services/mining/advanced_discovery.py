@@ -142,43 +142,59 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     Unlike KMeans which partitions into a fixed number of groups,
     DBSCAN finds naturally-shaped clusters and flags outliers as
     noise. Better for irregular behavioural distributions.
+
+    Memory (A-017): cases with the same activity profile are the same
+    point, so DBSCAN runs on the distinct points with each one weighted by
+    how many cases share it. That gives the same labels as clustering every
+    case, without the neighbour lists that took an 8 GiB backend down on
+    BPIC2019 (251k cases, a few thousand distinct profiles). When there are
+    more than ``_MAX_CASES_FOR_ML`` distinct points, a seeded sample of
+    cases is clustered and the response says so.
     """
     import numpy as np
     from sklearn.cluster import DBSCAN
     from sklearn.decomposition import PCA
 
-    # One-hot encode the (case, activity) presence matrix
-    sorted_df = df.sort_values(TIMESTAMP_COL)
-    cases = list(sorted_df[CASE_COL].unique())
-    activities = sorted(sorted_df[ACTIVITY_COL].unique().tolist())
-    act_to_idx = {a: i for i, a in enumerate(activities)}
-
-    if not cases or len(activities) < 2:
+    cases_all = pd.unique(df[CASE_COL])
+    activities = sorted(df[ACTIVITY_COL].unique().tolist())
+    if len(cases_all) == 0 or len(activities) < 2:
         return {"clusters": [], "noise_cases": 0, "method": "dbscan"}
 
-    # (case x activity) occurrence-count matrix via a single groupby pivot.
-    # The previous per-case `sorted_df[sorted_df[CASE]==case_id]` scan was
-    # O(cases x events) — ~400B ops on a 251k-case log; this is one O(events) pass.
+    # (case x activity) occurrence counts, one row per case, rows normalised
+    # so long cases don't dominate.
     counts = (
-        sorted_df.groupby([CASE_COL, ACTIVITY_COL]).size()
+        df.groupby([CASE_COL, ACTIVITY_COL]).size()
         .unstack(fill_value=0)
-        .reindex(index=cases, columns=activities, fill_value=0)
+        .reindex(index=cases_all, columns=activities, fill_value=0)
     )
     X = counts.to_numpy(dtype=float)
-
-    # Normalize rows (so long cases don't dominate)
     row_sums = X.sum(axis=1, keepdims=True)
     row_sums[row_sums == 0] = 1
     X = X / row_sums
 
-    # PCA-reduce to min(10, len(activities))
+    # Deduplicate the profiles before PCA: PCA adds float noise in the
+    # near-zero components, so identical cases would no longer match after.
+    cases = cases_all
+    unique_x, inverse, weights = np.unique(X, axis=0, return_inverse=True, return_counts=True)
+    sampled = False
+    if len(unique_x) > _MAX_CASES_FOR_ML:
+        rng = np.random.default_rng(42)
+        pick = np.sort(rng.choice(len(cases_all), size=_MAX_CASES_FOR_ML, replace=False))
+        cases = cases_all[pick]
+        unique_x, inverse, weights = np.unique(X[pick], axis=0, return_inverse=True, return_counts=True)
+        sampled = True
+    inverse = np.asarray(inverse).reshape(-1)
+
+    # PCA is fitted on every case, so the projection is the one the full
+    # log gives; only the distinct profiles are projected and clustered.
     n_components = min(10, X.shape[1], X.shape[0])
     if n_components < 2:
-        pca_out = X
+        unique_pts = unique_x
     else:
-        pca_out = PCA(n_components=n_components).fit_transform(X)
+        unique_pts = PCA(n_components=n_components, random_state=0).fit(X).transform(unique_x)
 
-    labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(pca_out)
+    point_labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(unique_pts, sample_weight=weights)
+    labels = point_labels[inverse]
 
     clusters_by_label: dict[int, list[str]] = {}
     for case_id, label in zip(cases, labels):
@@ -199,7 +215,10 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     return {
         "clusters": clusters,
         "noise_cases": noise_count,
-        "total_cases": len(cases),
+        "total_cases": int(len(cases_all)),
+        "clustered_cases": int(len(cases)),
+        "distinct_profiles": int(len(unique_pts)),
+        "sampled": sampled,
         "method": "dbscan",
         "parameters": {"eps": eps, "min_samples": min_samples},
     }
@@ -243,52 +262,88 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
     }
 
 
-def discover_decision_rules(df: pd.DataFrame) -> dict:
-    """Decision mining — find which case attributes predict branch choices.
+_CASE_ENDS = "(case ends)"
 
-    For every activity that appears after more than one distinct
-    predecessor, train a decision tree on the case attributes to
-    predict which predecessor the case came from. Rules are serialized
-    as a readable text block.
-    """
+
+def _fit_rule(X_frame: pd.DataFrame, y: np.ndarray, attr_cols: list[str]):
+    """A depth-3 decision tree on the attributes, as text plus its scores."""
     from sklearn.tree import DecisionTreeClassifier, export_text
 
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    sorted_df["prev_activity"] = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].shift(1)
+    X_frame = X_frame.copy()
+    for col in X_frame.columns:
+        if not pd.api.types.is_numeric_dtype(X_frame[col]):
+            X_frame[col] = X_frame[col].astype(str).astype("category").cat.codes
+    X = X_frame.fillna(-1).to_numpy()
+    tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=max(5, len(y) // 20), random_state=0)
+    tree.fit(X, y)
+    text = export_text(tree, feature_names=attr_cols, max_depth=3)
+    importances = [
+        {"feature": attr_cols[i], "importance": round(float(v), 3)}
+        for i, v in sorted(enumerate(tree.feature_importances_), key=lambda p: -p[1]) if v > 0
+    ][:5]
+    return text, float(tree.score(X, y)), importances
 
-    skip_cols = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL, "prev_activity"}
+
+def discover_decision_rules(df: pd.DataFrame) -> dict:
+    """Decision mining: which attributes predict the path a case takes.
+
+    Two kinds of rule:
+    - ``split``: at an activity followed by more than one next activity (or
+      by the end of the case), a tree on the attributes of that event
+      predicts which branch is taken. This is the decision itself. Before,
+      only joins were mined, so an XOR split whose branches never met again
+      gave no rule (A-312).
+    - ``join``: at an activity reached from more than one predecessor, a
+      tree predicts which predecessor the case came from.
+    Rules are serialised as readable text blocks.
+    """
+    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable").copy()
+    by_case = sorted_df.groupby(CASE_COL, sort=False)[ACTIVITY_COL]
+    sorted_df["prev_activity"] = by_case.shift(1)
+    sorted_df["next_activity"] = by_case.shift(-1)
+
+    skip_cols = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL, "prev_activity", "next_activity"}
     attr_cols = [c for c in df.columns if c not in skip_cols and df[c].nunique() > 1]
     if not attr_cols:
         return {"rules": [], "reason": "no usable case attributes"}
 
     rules: list[dict] = []
+
+    for activity, grp in sorted_df.groupby(ACTIVITY_COL):
+        outcomes = grp["next_activity"].fillna(_CASE_ENDS).astype(str)
+        branches = outcomes.unique()
+        if len(branches) < 2 or len(grp) < 20:
+            continue
+        try:
+            text, acc, importances = _fit_rule(grp[attr_cols], outcomes.to_numpy(), attr_cols)
+        except Exception:
+            continue
+        rules.append({
+            "kind": "split",
+            "activity": str(activity),
+            "successors": sorted(str(b) for b in branches),
+            "predecessors": [],
+            "rule_text": text,
+            "training_accuracy": round(acc, 3),
+            "feature_importances": importances,
+            "sample_count": int(len(grp)),
+        })
+
     for activity, grp in sorted_df.dropna(subset=["prev_activity"]).groupby(ACTIVITY_COL):
         preds = grp["prev_activity"].unique()
         if len(preds) < 2 or len(grp) < 20:
             continue
         try:
-            X_frame = grp[attr_cols].copy()
-            for col in X_frame.columns:
-                if not pd.api.types.is_numeric_dtype(X_frame[col]):
-                    X_frame[col] = X_frame[col].astype(str).astype("category").cat.codes
-            X = X_frame.fillna(-1).to_numpy()
-            y = grp["prev_activity"].to_numpy()
-            tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=max(5, len(grp) // 20))
-            tree.fit(X, y)
-            text = export_text(tree, feature_names=attr_cols, max_depth=3)
-            acc = float(tree.score(X, y))
+            text, acc, importances = _fit_rule(grp[attr_cols], grp["prev_activity"].astype(str).to_numpy(), attr_cols)
         except Exception:
             continue
-
         rules.append({
+            "kind": "join",
             "activity": str(activity),
             "predecessors": [str(p) for p in preds],
             "rule_text": text,
             "training_accuracy": round(acc, 3),
-            "feature_importances": [
-                {"feature": attr_cols[i], "importance": round(float(v), 3)}
-                for i, v in enumerate(tree.feature_importances_) if v > 0
-            ][:5],
+            "feature_importances": importances,
             "sample_count": int(len(grp)),
         })
 
@@ -464,23 +519,34 @@ def get_features(df: pd.DataFrame) -> dict:
         activity_key=ACTIVITY_COL,
         case_id_key=CASE_COL,
         timestamp_key=TIMESTAMP_COL,
+        include_case_id=True,
     )
+    case_ids = features_df.pop(CASE_COL) if CASE_COL in features_df.columns else None
+
+    # pm4py keeps the LAST event's value of a numeric event attribute, so
+    # "cost:total" was the last event's cost. Name and meaning should agree:
+    # it is now the case's total (A-313).
+    if COST_COL in features_df.columns and COST_COL in df.columns and case_ids is not None:
+        totals = pd.to_numeric(df[COST_COL], errors="coerce").groupby(df[CASE_COL].astype(str)).sum(min_count=1)
+        features_df[COST_COL] = case_ids.astype(str).map(totals).to_numpy()
 
     columns = features_df.columns.tolist()
     total_cases = len(features_df)
 
-    # Convert to JSON-serialisable dicts; replace NaN with None
+    # Convert to JSON-serialisable dicts; replace NaN with None. numpy
+    # scalars (pm4py returns float32) are numbers, not strings (A-313).
     rows = []
-    for _, row in features_df.iterrows():
+    for row in features_df.itertuples(index=False, name=None):
         row_dict = {}
-        for col in columns:
-            val = row[col]
+        for col, val in zip(columns, row):
             if pd.isna(val):
-                row_dict[col] = None
-            elif isinstance(val, (int, float)):
-                row_dict[col] = float(val)
+                row_dict[str(col)] = None
+            elif isinstance(val, (bool, np.bool_)):
+                row_dict[str(col)] = bool(val)
+            elif isinstance(val, (int, float, np.number)):
+                row_dict[str(col)] = float(val)
             else:
-                row_dict[col] = str(val)
+                row_dict[str(col)] = str(val)
         rows.append(row_dict)
 
     return {

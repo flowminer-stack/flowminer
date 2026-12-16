@@ -102,7 +102,8 @@ class RootCauseFactor(BaseModel):
     attribute: str = Field(..., description="Attribute name")
     value: str = Field(..., description="Attribute value")
     impact: str = Field(
-        ..., description="Impact level: low, medium, high, critical"
+        ...,
+        description="negative: these cases take longer than the rest; positive: shorter; neutral",
     )
     avg_duration_affected: float = Field(
         ..., description="Average duration for affected cases in seconds"
@@ -112,6 +113,10 @@ class RootCauseFactor(BaseModel):
     )
     case_count: int = Field(
         ..., description="Number of cases with this attribute value"
+    )
+    p_value: float | None = Field(
+        default=None,
+        description="Two-sided Mann-Whitney U p-value for the duration difference",
     )
 
 

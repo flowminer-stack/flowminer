@@ -60,7 +60,11 @@ logger = logging.getLogger(__name__)
 # scores are out-of-sample and consistent with the reported AUC/MAE. These are
 # plain ``{f"{case_id}::{prefix_length}": float}`` dicts that round-trip in the
 # pickled payload like any other field; old (v2) caches are invalidated.
-CACHE_VERSION = 3
+#
+# v4: payloads carry one model per case fold (``fold_models``, ``case_fold``)
+# instead of out-of-fold prediction maps, and train on full traces as well as
+# prefixes; next-activity has a "(case ends)" class.
+CACHE_VERSION = 4
 
 # Prefer joblib (numpy-aware, smaller/faster for sklearn) but never hard-fail
 # the import if it isn't present — fall back to stdlib pickle.

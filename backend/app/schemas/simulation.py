@@ -30,8 +30,11 @@ class SimulationRequest(BaseModel):
     num_traces: int = Field(
         default=500,
         ge=1,
-        le=5000,
-        description="Number of synthetic traces to generate via Petri net playout",
+        le=10000,
+        description=(
+            "Most cases to replay. The log's own cases are replayed, a random "
+            "sample of this size when the log has more."
+        ),
     )
     modifications: list[SimulationModification] = Field(
         default=[],
@@ -51,19 +54,32 @@ class SimulationStats(BaseModel):
     avg_events_per_case: float = Field(..., description="Average events per case")
     activities: list[dict] = Field(
         default=[],
-        description="Per-activity stats: [{name, frequency, avg_duration}]",
+        description=(
+            "Per-activity stats: [{name, frequency, avg_duration}]. avg_duration is "
+            "the mean seconds from the activity's event to the next event in the case."
+        ),
     )
 
 
 class SimulationResponse(BaseModel):
-    original: SimulationStats
-    simulated: SimulationStats
+    original: SimulationStats = Field(
+        ..., description="The replayed cases without modifications (the baseline)"
+    )
+    simulated: SimulationStats = Field(
+        ..., description="The same cases with the modifications applied"
+    )
     improvement: dict = Field(
         ...,
         description=(
-            "Comparison metrics: {avg_duration_change_pct, "
-            "case_count_change, activities_removed}"
+            "Comparison metrics: {avg_duration_change_pct, avg_duration_change_pct_low, "
+            "avg_duration_change_pct_high (a 90% bootstrap interval over the replayed "
+            "cases), case_count_change, activities_removed}"
         ),
+    )
+    log_cases: int = Field(0, description="Cases in the whole log")
+    simulated_cases: int = Field(0, description="Cases replayed (the baseline's case count)")
+    sampled: bool = Field(
+        False, description="True when the replayed cases are a random sample of the log"
     )
 
 
@@ -104,8 +120,26 @@ class DESSummary(BaseModel):
     resource_utilization: dict[str, float]
 
 
+class DESObserved(BaseModel):
+    """The log's own outcome, in the units of DESSummary."""
+    avg_case_duration_s: float
+    p50: float
+    p90: float
+    p95: float
+    throughput_cases_per_day: float
+
+
 class DESSimulationResponse(BaseModel):
-    summary: DESSummary
-    baseline: DESSummary
-    delta: dict[str, float]
+    summary: DESSummary = Field(..., description="The scenario, averaged over the replications")
+    baseline: DESSummary = Field(
+        ..., description="No changes, with the same random draws as the scenario"
+    )
+    delta: dict[str, float] = Field(..., description="Scenario against baseline, in percent")
+    delta_range: dict[str, list[float]] = Field(
+        default={},
+        description="Lowest and highest per-replication delta, in percent",
+    )
+    observed: DESObserved | None = Field(
+        default=None, description="The same measures computed from the event log"
+    )
     runs: int

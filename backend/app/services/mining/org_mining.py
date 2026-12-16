@@ -109,63 +109,111 @@ def get_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     # Rust fast path
     rs_result = _rs_sna(df, network_type)
     if rs_result is not None:
-        return rs_result
+        return _drop_self_handovers(rs_result)
 
-    import pm4py
-    try:
-        if network_type == "handover":
+    if network_type == "working_together":
+        connections = _working_together_shares(df)
+    elif network_type == "subcontracting":
+        connections = _subcontracting_rates(df)
+    elif network_type == "handover":
+        import pm4py
+        try:
             sna = pm4py.discover_handover_of_work_network(
                 df,
                 resource_key=RESOURCE_COL,
                 timestamp_key=TIMESTAMP_COL,
                 case_id_key=CASE_COL,
             )
-        elif network_type == "working_together":
-            sna = pm4py.discover_working_together_network(
-                df,
-                resource_key=RESOURCE_COL,
-                timestamp_key=TIMESTAMP_COL,
-                case_id_key=CASE_COL,
-            )
-        elif network_type == "subcontracting":
-            sna = pm4py.discover_subcontracting_network(
-                df,
-                resource_key=RESOURCE_COL,
-                timestamp_key=TIMESTAMP_COL,
-                case_id_key=CASE_COL,
-            )
-        else:
-            raise ValueError(f"Unknown network_type: {network_type}")
-    except Exception:
-        return {"resources": [], "matrix": [], "network_type": network_type}
-
-    # pm4py ≥ 2.7 returns an SNA object with `connections: Dict[(src,dst), float]`
-    # and an `is_directed` flag. Older versions returned a DataFrame. Handle both.
-    if hasattr(sna, "connections"):
-        connections = sna.connections or {}
-        resource_set: set[str] = set()
-        for src, dst in connections.keys():
-            resource_set.add(str(src))
-            resource_set.add(str(dst))
-        resources = sorted(resource_set)
-        index = {r: i for i, r in enumerate(resources)}
-        n = len(resources)
-        matrix = [[0.0] * n for _ in range(n)]
-        for (src, dst), weight in connections.items():
-            i, j = index[str(src)], index[str(dst)]
-            try:
-                matrix[i][j] = float(weight)
-            except (TypeError, ValueError):
-                matrix[i][j] = 0.0
+        except Exception:
+            return {"resources": [], "matrix": [], "network_type": network_type}
+        connections = dict(getattr(sna, "connections", None) or {})
     else:
-        # Legacy DataFrame path
-        resources = [str(r) for r in sna.index.tolist()]
-        matrix = [
-            [float(v) if v is not None and not pd.isna(v) else 0.0 for v in row]
-            for row in sna.values.tolist()
-        ]
+        raise ValueError(f"Unknown network_type: {network_type}")
 
-    return {"resources": resources, "matrix": matrix, "network_type": network_type}
+    resource_set: set[str] = set()
+    for src, dst in connections.keys():
+        resource_set.add(str(src))
+        resource_set.add(str(dst))
+    resources = sorted(resource_set)
+    index = {r: i for i, r in enumerate(resources)}
+    n = len(resources)
+    matrix = [[0.0] * n for _ in range(n)]
+    for (src, dst), weight in connections.items():
+        try:
+            matrix[index[str(src)]][index[str(dst)]] = float(weight)
+        except (TypeError, ValueError):
+            matrix[index[str(src)]][index[str(dst)]] = 0.0
+
+    return _drop_self_handovers(
+        {"resources": resources, "matrix": matrix, "network_type": network_type}
+    )
+
+
+def _resource_events(df: pd.DataFrame) -> pd.DataFrame:
+    """Case, resource and time, stable-sorted by case and time, without
+    events that have no resource."""
+    d = df[[CASE_COL, RESOURCE_COL, TIMESTAMP_COL]].dropna(subset=[RESOURCE_COL])
+    d = d.assign(**{RESOURCE_COL: d[RESOURCE_COL].astype(str)})
+    return d.sort_values([CASE_COL, TIMESTAMP_COL], kind="mergesort")
+
+
+def _working_together_shares(df: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """Share of cases in which both resources worked.
+
+    pm4py divides the shared-case count by the number of EVENTS, a unit
+    nobody reads correctly. This divides by the number of cases.
+    """
+    n_cases = int(df[CASE_COL].nunique())
+    pairs = _resource_events(df)[[CASE_COL, RESOURCE_COL]].drop_duplicates()
+    if n_cases == 0 or pairs.empty:
+        return {}
+    joined = pairs.merge(pairs, on=CASE_COL, suffixes=("_a", "_b"))
+    joined = joined[joined[f"{RESOURCE_COL}_a"] != joined[f"{RESOURCE_COL}_b"]]
+    counts = joined.groupby([f"{RESOURCE_COL}_a", f"{RESOURCE_COL}_b"]).size()
+    return {(a, b): c / n_cases for (a, b), c in counts.items()}
+
+
+def _subcontracting_rates(df: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """A -> B -> A runs per case: how often resource A handed work to B and
+    got it straight back, divided by the number of cases.
+
+    pm4py counts only the first such run of each resource in the whole log
+    (its ``sum_i_to_j`` entry is filled once), so a second Mike -> Sara ->
+    Mike went uncounted. Every run counts here, as on the Rust path.
+    """
+    n_cases = int(df[CASE_COL].nunique())
+    d = _resource_events(df)
+    if n_cases == 0 or len(d) < 3:
+        return {}
+    case = d[CASE_COL].to_numpy()
+    res = d[RESOURCE_COL].to_numpy()
+    same_case = (case[:-2] == case[1:-1]) & (case[1:-1] == case[2:])
+    a, b, back = res[:-2], res[1:-1], res[2:]
+    hit = same_case & (a == back) & (a != b)
+    if not hit.any():
+        return {}
+    counts = pd.Series(1, index=pd.MultiIndex.from_arrays([a[hit], b[hit]])).groupby(level=[0, 1]).sum()
+    return {(x, y): c / n_cases for (x, y), c in counts.items()}
+
+
+def _drop_self_handovers(result: dict) -> dict:
+    """One handover definition for every view (A-310).
+
+    pm4py's handover-of-work matrix counts two consecutive steps by the same
+    person (alice -> alice) as a handover. ``get_social_network`` does not,
+    so the two views disagreed on which pairs were handovers. Work that stays
+    with one person is not handed over, so the diagonal is cleared here, on
+    both the Rust and the pm4py path. The other cells keep pm4py's meaning:
+    the share of all consecutive steps in which work passed from the row
+    resource to the column resource.
+    """
+    if result.get("network_type") != "handover":
+        return result
+    matrix = [list(row) for row in result.get("matrix", [])]
+    for i, row in enumerate(matrix):
+        if i < len(row):
+            row[i] = 0.0
+    return {**result, "matrix": matrix}
 
 
 def get_org_roles(df: pd.DataFrame) -> dict:
@@ -192,17 +240,24 @@ def get_org_roles(df: pd.DataFrame) -> dict:
             case_id_key=CASE_COL,
         )
     except Exception:
+        logger.warning("Organizational role discovery failed", exc_info=True)
         return {"roles": []}
 
     roles = []
     for item in roles_raw:
-        # pm4py returns list of (set_of_activities, set_of_resources)
-        if isinstance(item, (tuple, list)) and len(item) == 2:
+        # pm4py 2.7 returns Role objects (activities, originator_importance);
+        # older releases returned (activities, resources) pairs. Reading only
+        # the pairs dropped every role (A-302).
+        if hasattr(item, "activities") and hasattr(item, "originator_importance"):
+            acts, res = item.activities, item.originator_importance
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
             acts, res = item
-            roles.append({
-                "activities": sorted(str(a) for a in acts),
-                "resources": sorted(str(r) for r in res),
-            })
+        else:
+            continue
+        roles.append({
+            "activities": sorted(str(a) for a in acts),
+            "resources": sorted(str(r) for r in res),
+        })
 
     return {"roles": roles}
 
@@ -261,55 +316,48 @@ def check_four_eyes(df: pd.DataFrame, activity1: str, activity2: str
     Find cases that violate the four-eyes principle: cases where the same
     resource performs both activity1 and activity2.
 
+    Each case's resources for the two activities are intersected directly.
+    ``pm4py.filter_four_eyes_principle`` is not used: with its default
+    ``keep_violations=False`` it returns the compliant cases, which this
+    function used to report as the violations (A-301). When both names are
+    the same activity, a violation is one resource doing it twice in a case.
+
     Returns:
         dict with keys: violations (list of {case_id, resource}),
         total_cases (int), violating_cases (int)
     """
-    import pm4py
-
-    if RESOURCE_COL not in df.columns:
-        total_cases = int(df[CASE_COL].nunique())
-        return {
-            "violations": [],
-            "total_cases": total_cases,
-            "violating_cases": 0,
-        }
-
     total_cases = int(df[CASE_COL].nunique())
+    empty = {"violations": [], "total_cases": total_cases, "violating_cases": 0}
+    if RESOURCE_COL not in df.columns:
+        return empty
 
-    try:
-        filtered = pm4py.filter_four_eyes_principle(
-            df,
-            activity1,
-            activity2,
-            activity_key=ACTIVITY_COL,
-            resource_key=RESOURCE_COL,
-            case_id_key=CASE_COL,
+    events = df.loc[
+        df[ACTIVITY_COL].isin([activity1, activity2]) & df[RESOURCE_COL].notna(),
+        [CASE_COL, ACTIVITY_COL, RESOURCE_COL],
+    ]
+    if events.empty:
+        return empty
+    events = events.assign(
+        **{CASE_COL: events[CASE_COL].astype(str), RESOURCE_COL: events[RESOURCE_COL].astype(str)}
+    )
+
+    if activity1 == activity2:
+        counts = events.groupby([CASE_COL, RESOURCE_COL], sort=True).size()
+        both = counts[counts > 1].reset_index()[[CASE_COL, RESOURCE_COL]]
+    else:
+        pairs = events[[CASE_COL, RESOURCE_COL]]
+        first = pairs[events[ACTIVITY_COL] == activity1].drop_duplicates()
+        second = pairs[events[ACTIVITY_COL] == activity2].drop_duplicates()
+        both = first.merge(second, on=[CASE_COL, RESOURCE_COL]).sort_values(
+            [CASE_COL, RESOURCE_COL], kind="stable"
         )
-    except Exception:
-        return {
-            "violations": [],
-            "total_cases": total_cases,
-            "violating_cases": 0,
-        }
 
-    violations = []
-    if not filtered.empty:
-        for case_id, group in filtered.groupby(CASE_COL, sort=False):
-            # Collect resources that appear in both activities for this case
-            res_a = set(
-                group[group[ACTIVITY_COL] == activity1][RESOURCE_COL]
-                .dropna().astype(str)
-            )
-            res_b = set(
-                group[group[ACTIVITY_COL] == activity2][RESOURCE_COL]
-                .dropna().astype(str)
-            )
-            for res in res_a & res_b:
-                violations.append({"case_id": str(case_id), "resource": res})
-
+    violations = [
+        {"case_id": case_id, "resource": resource}
+        for case_id, resource in zip(both[CASE_COL], both[RESOURCE_COL])
+    ]
     return {
         "violations": violations,
         "total_cases": total_cases,
-        "violating_cases": int(filtered[CASE_COL].nunique()) if not filtered.empty else 0,
+        "violating_cases": int(both[CASE_COL].nunique()),
     }

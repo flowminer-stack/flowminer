@@ -94,7 +94,6 @@ async def test_insights_planted_rework_batch_and_wait(audit):
     assert wait[0]["metric_value"] == exp["slowest_edge_seconds"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-204: four-eyes insight counts compliant cases as violations (pm4py filter keeps compliant cases)")
 async def test_insights_four_eyes_counts_violations(audit):
     df, exp = syn.four_eyes_log()
     lid = await audit.add_log(df, name="4e.csv")
@@ -103,7 +102,6 @@ async def test_insights_four_eyes_counts_violations(audit):
     assert comp and comp[0]["metric_value"] == len(exp["violating_cases"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-204: insights reports 24 of 24 four-eyes violations on a log with none")
 async def test_insights_no_four_eyes_claim_without_violations(audit):
     df, _ = syn.batching_log()  # Submit by "clerk", Approve by "batcher" or "solo"
     lid = await audit.add_log(df, name="batch.csv")

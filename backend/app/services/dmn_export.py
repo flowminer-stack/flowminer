@@ -299,7 +299,11 @@ def _append_decision(
         f"{{{DMN_NS}}}decision",
         attrib={
             "id": decision_id,
-            "name": f"Predecessor of {activity}",
+            "name": (
+                f"Next activity after {activity}"
+                if entry.get("kind") == "split"
+                else f"Predecessor of {activity}"
+            ),
         },
     )
 

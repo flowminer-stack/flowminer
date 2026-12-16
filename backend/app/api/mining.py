@@ -588,6 +588,10 @@ async def get_counterfactual(
     max_generations: int = Query(20, ge=5, le=100),
     population_size: int = Query(32, ge=8, le=128),
     filters: ProcessFilter | None = Depends(process_filter_query),
+    noise_threshold: float = Query(
+        0.2, ge=0.0, le=1.0,
+        description="Reference model: leave out behaviour seen in fewer than this share of cases at a choice.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -595,7 +599,8 @@ async def get_counterfactual(
 
     Runs a small genetic algorithm (insert/delete/swap/replace) to
     find the minimum-edit rewrite of the case's trace that becomes
-    conformant against the discovered reference model, while
+    conformant against a reference model of the log's usual behaviour
+    (Inductive Miner with rare behaviour filtered out), while
     respecting mined *"A must precede B"* temporal constraints.
 
     Inspired by Buliga et al. (AAAI 2025, arXiv:2503.01792) — the
@@ -615,6 +620,8 @@ async def get_counterfactual(
             None,
             max_generations,
             population_size,
+            42,
+            noise_threshold,
         )
     except Exception as e:
         logger.error("Counterfactual generation failed: %s", e, exc_info=True)
@@ -636,11 +643,13 @@ async def get_causal_dag(
 ):
     """Discover a causal DAG of activity dwell-time dependencies.
 
-    Implements Fournier et al. (KI 2025, arXiv:2310.14975) — runs
+    Implements Fournier et al. (KI 2025, arXiv:2310.14975): runs
     DirectLiNGAM over per-case activity durations to infer a DAG of
-    *true* cause-effect dependencies between activities. Each edge has
-    a standardized weight: positive means the source activity slows
-    down the target; negative means it speeds it up.
+    likely dependencies between activities. The edges are hypotheses:
+    DirectLiNGAM assumes linear effects, non-Gaussian noise and no hidden
+    common cause. Each edge has a standardized weight: positive means the
+    source activity's time goes with more time at the target. Above 5,000
+    cases a seeded sample is used (``sampled`` in the response).
 
     Unlike the control-flow DFG (which only shows "what happens after
     what") this answers *"why"* — if adding a step to an upstream
@@ -678,7 +687,7 @@ async def get_root_causes(
 ):
     """Run root cause analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "root_cause", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "root_cause_v2", _filter_cache_params(filters))
     if cached is not None:
         return RootCauseResponse(**cached)
 
@@ -693,7 +702,7 @@ async def get_root_causes(
             detail=f"Root cause analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "root_cause", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "root_cause_v2", result, _filter_cache_params(filters))
     return RootCauseResponse(**result)
 
 
@@ -1141,20 +1150,20 @@ async def simulate_process(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Run a what-if process simulation on an event log.
+    Run a what-if simulation by replaying the log's own cases.
 
-    Discovers a Petri net from the original log using the Inductive Miner,
-    generates a synthetic baseline via Petri net playout, applies the requested
-    modifications (duration scaling, activity removal, frequency adjustment), and
-    returns side-by-side statistics for the original and simulated logs together
-    with improvement metrics.
+    Takes the log's cases (a random sample of ``num_traces`` when the log has
+    more), applies the modifications (duration scaling, activity removal,
+    frequency adjustment) to a copy and compares it with the same cases
+    unmodified. The response says how many cases were replayed and whether
+    they are a sample.
     """
     cache_params = {
         "num_traces": body.num_traces,
         "modifications": [m.model_dump() for m in body.modifications],
     }
     await _assert_event_log_access(body.event_log_id, db, current_user)
-    cached = _get_cached(body.event_log_id, "simulate", cache_params)
+    cached = _get_cached(body.event_log_id, "simulate_v2", cache_params)
     if cached is not None:
         return SimulationResponse(**cached)
 
@@ -1178,7 +1187,7 @@ async def simulate_process(
             detail=f"Process simulation failed: {str(e)}",
         )
 
-    _set_cached(body.event_log_id, "simulate", result, cache_params)
+    _set_cached(body.event_log_id, "simulate_v2", result, cache_params)
     return SimulationResponse(**result)
 
 
@@ -1190,73 +1199,28 @@ async def simulate_monte_carlo(
     current_user: User = Depends(get_current_active_user),
 ):
     """Run the simulation ``iterations`` times and return mean + percentile
-    bands for the key KPIs. Used by the frontend to render confidence
-    intervals on the simulation page.
+    bands for the key KPIs.
 
-    Each iteration perturbs the duration scaling and rework rate slightly
-    (normal noise with sigma=0.08) so you get a meaningful spread even
-    when the input spec is deterministic.
+    Each iteration multiplies every duration_scale factor by a normal draw
+    (sigma 0.08) and replays a different sample of cases when the log has
+    more than ``num_traces``. The generator is seeded, so the same request
+    gives the same bands.
     """
-    import random
-    import statistics
+    from app.services.mining.simulation import run_monte_carlo
 
     await _assert_event_log_access(body.event_log_id, db, current_user)
     event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
 
-    base_mods = [m.model_dump() for m in body.modifications]
-    samples = {
-        "avg_case_duration_seconds": [],
-        "rework_rate": [],
-        "variant_count": [],
-        "case_count": [],
-    }
-
-    for i in range(iterations):
-        jittered = []
-        for m in base_mods:
-            mj = dict(m)
-            if mj.get("type") == "duration_scale" and "value" in mj:
-                try:
-                    mj["value"] = float(mj["value"]) * random.gauss(1.0, 0.08)
-                except Exception:
-                    pass
-            jittered.append(mj)
-
-        try:
-            run = await _run_in_thread(
-                mining_engine.run_simulation,
-                df=df,
-                modifications=jittered,
-                num_traces=body.num_traces,
-            )
-        except Exception as e:
-            logger.warning("monte-carlo iteration %s failed: %s", i, e)
-            continue
-
-        sim = run.get("simulated") or {}
-        samples["avg_case_duration_seconds"].append(float(sim.get("avg_case_duration_seconds", 0)))
-        samples["rework_rate"].append(float(sim.get("rework_rate", 0)))
-        samples["variant_count"].append(int(sim.get("variant_count", 0)))
-        samples["case_count"].append(int(sim.get("case_count", 0)))
-
-    def _band(xs: list[float]) -> dict:
-        if not xs:
-            return {"mean": 0, "p05": 0, "p50": 0, "p95": 0, "stdev": 0, "n": 0}
-        xs_sorted = sorted(xs)
-        return {
-            "mean": statistics.mean(xs),
-            "p05": xs_sorted[max(0, int(0.05 * len(xs_sorted)))],
-            "p50": statistics.median(xs_sorted),
-            "p95": xs_sorted[min(len(xs_sorted) - 1, int(0.95 * len(xs_sorted)))],
-            "stdev": statistics.stdev(xs) if len(xs) > 1 else 0.0,
-            "n": len(xs),
-        }
-
-    return {
-        "iterations_attempted": iterations,
-        "iterations_succeeded": len(samples["avg_case_duration_seconds"]),
-        "bands": {k: _band(v) for k, v in samples.items()},
-    }
+    try:
+        return await _run_in_thread(
+            run_monte_carlo,
+            df=df,
+            modifications=[m.model_dump() for m in body.modifications],
+            num_traces=body.num_traces,
+            iterations=iterations,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.get("/simulate/des-params/{event_log_id}")
@@ -1598,7 +1562,7 @@ async def get_org_roles(
     is mapped.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "org_roles", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "org_roles_v2", _filter_cache_params(filters))
     if cached is not None:
         return OrgRolesResponse(**cached)
 
@@ -1613,7 +1577,7 @@ async def get_org_roles(
             detail=f"Organizational roles failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "org_roles", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "org_roles_v2", result, _filter_cache_params(filters))
     return OrgRolesResponse(**result)
 
 
@@ -1633,8 +1597,15 @@ async def get_sna(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Compute a Social Network Analysis matrix between resources.
-    Supported network types: handover, working_together, subcontracting.
+    Compute a Social Network Analysis matrix between resources (row -> column).
+
+    - handover: share of all consecutive steps in a case where work passed
+      from the row resource to the column resource; steps that stay with one
+      person are not handovers.
+    - working_together: share of cases in which both resources worked.
+    - subcontracting: A -> B -> A runs per case, where the row resource
+      handed work to the column resource and got it straight back.
+
     Returns an empty matrix if no resource column is mapped.
     """
     if network_type not in ("handover", "working_together", "subcontracting"):
@@ -1645,7 +1616,7 @@ async def get_sna(
 
     cache_params = {"network_type": network_type}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "sna", _filter_cache_params(filters, cache_params))
+    cached = _get_cached(event_log_id, "sna_v2", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return SNAResponse(**cached)
 
@@ -1664,7 +1635,7 @@ async def get_sna(
             detail=f"SNA failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "sna", result, _filter_cache_params(filters, cache_params))
+    _set_cached(event_log_id, "sna_v2", result, _filter_cache_params(filters, cache_params))
     return SNAResponse(**result)
 
 
@@ -1810,7 +1781,7 @@ async def check_four_eyes(
     """
     cache_params = {"activity1": body.activity1, "activity2": body.activity2}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "four_eyes", _filter_cache_params(filters, cache_params))
+    cached = _get_cached(event_log_id, "four_eyes_v2", _filter_cache_params(filters, cache_params))
     if cached is not None:
         return FourEyesResponse(**cached)
 
@@ -1825,7 +1796,7 @@ async def check_four_eyes(
             detail=f"Four-eyes check failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "four_eyes", result, _filter_cache_params(filters, cache_params))
+    _set_cached(event_log_id, "four_eyes_v2", result, _filter_cache_params(filters, cache_params))
     return FourEyesResponse(**result)
 
 
@@ -1882,7 +1853,7 @@ async def get_features(
     case count.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "features", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "features_v2", _filter_cache_params(filters))
     if cached is not None:
         return FeatureExportResponse(**cached)
 
@@ -1897,7 +1868,7 @@ async def get_features(
             detail=f"Feature extraction failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "features", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "features_v2", result, _filter_cache_params(filters))
     return FeatureExportResponse(**result)
 
 
@@ -2121,7 +2092,7 @@ async def predict_remaining_time(
 ):
     """Predict remaining time for each case based on prefix analysis."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_remaining_time")
+    cached = _get_cached(event_log_id, "predict_remaining_time_v2")
     if cached is not None:
         return cached
 
@@ -2129,7 +2100,7 @@ async def predict_remaining_time(
     # predict_remaining_time trains a model synchronously; run it in the
     # threadpool so it doesn't block the event loop during the fit+predict.
     result = await _run_in_thread(predictive_service.predict_remaining_time, df)
-    _set_cached(event_log_id, "predict_remaining_time", result)
+    _set_cached(event_log_id, "predict_remaining_time_v2", result)
     return result
 
 
@@ -2143,13 +2114,13 @@ async def predict_outcome(
     """Predict case outcome (fast/slow) with risk scoring."""
     cache_params = {"sla_threshold": sla_threshold}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_outcome", cache_params)
+    cached = _get_cached(event_log_id, "predict_outcome_v2", cache_params)
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
     result = await _run_in_thread(predictive_service.predict_outcome, df, sla_threshold)
-    _set_cached(event_log_id, "predict_outcome", result, cache_params)
+    _set_cached(event_log_id, "predict_outcome_v2", result, cache_params)
     return result
 
 
@@ -2241,13 +2212,13 @@ async def predict_next_activity(
 ):
     """Predict the next activity for each running case (top-3 with probabilities)."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_next_activity")
+    cached = _get_cached(event_log_id, "predict_next_activity_v2")
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
     result = await _run_in_thread(predictive_service.predict_next_activity, df)
-    _set_cached(event_log_id, "predict_next_activity", result)
+    _set_cached(event_log_id, "predict_next_activity_v2", result)
     return result
 
 
@@ -2268,7 +2239,7 @@ async def predict_suffix(
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     cache_params = {"max_suffix_length": max_suffix_length}
-    cached = _get_cached(event_log_id, "predict_suffix", cache_params)
+    cached = _get_cached(event_log_id, "predict_suffix_v2", cache_params)
     if cached is not None:
         return cached
 
@@ -2276,7 +2247,7 @@ async def predict_suffix(
     result = await _run_in_thread(
         predictive_service.predict_suffix, df, max_suffix_length,
     )
-    _set_cached(event_log_id, "predict_suffix", result, cache_params)
+    _set_cached(event_log_id, "predict_suffix_v2", result, cache_params)
     return result
 
 
@@ -2297,10 +2268,15 @@ class CaseAtRisk(BaseModel):
     case_id: str
     prefix_length: int
     last_activity: str
-    elapsed_seconds: float
+    elapsed_seconds: float = Field(..., description="Seconds from the case's first event to as_of")
+    waiting_since_last_event_seconds: float | None = Field(
+        default=None, description="Seconds from the case's last event before as_of to as_of"
+    )
     breach_probability: float = Field(..., description="P(case finishes over SLA)")
     risk_label: str
-    predicted_remaining_seconds: float | None = None
+    predicted_remaining_seconds: float | None = Field(
+        default=None, description="Predicted seconds left after as_of"
+    )
     predicted_total_seconds: float | None = None
     predicted_finish_over_sla: bool | None = None
     top_next_activities: list[NextActivityPrediction] = Field(default_factory=list)
@@ -2311,6 +2287,18 @@ class CasesAtRiskResponse(BaseModel):
     sla_hours: float
     sla_seconds: float
     risk_threshold: float
+    as_of: str | None = Field(
+        default=None,
+        description="The cutoff used as 'now': cases open at this moment were scored",
+    )
+    as_of_source: str = Field(
+        default="default",
+        description="'request' when the caller gave as_of, 'default' when the service picked it",
+    )
+    log_start: str | None = Field(default=None, description="First event in the log")
+    log_end: str | None = Field(default=None, description="Last event in the log")
+    open_cases: int = Field(default=0, description="Cases open at as_of (all scored)")
+    reason: str | None = Field(default=None, description="Why no case was scored, if none was")
     count: int
     cases_at_risk: list[CaseAtRisk] = Field(default_factory=list)
 
@@ -2326,6 +2314,7 @@ class ExplainResponse(BaseModel):
     reason: str | None = None
     case_id: str | None = None
     kind: str | None = None
+    as_of: str | None = Field(default=None, description="Cutoff the case was taken at")
     prefix_length: int | None = None
     current_activity: str | None = None
     base_value: float | None = Field(
@@ -2362,9 +2351,9 @@ async def predict_cases_at_risk(
         default=None,
         description=(
             "ISO datetime cutoff defining 'now'. Only cases open at this moment "
-            "(started but not finished) are scored, on their truncated in-progress "
-            "prefix. Defaults to the ~0.6 quantile of case end times so a meaningful "
-            "subset of a fully-historical log is still in-flight."
+            "(started but not finished) are scored, on every event they had by then. "
+            "Defaults to the ~0.6 quantile of case end times so part of a historical "
+            "log is still in flight; the response returns the cutoff used."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -2390,13 +2379,13 @@ async def predict_cases_at_risk(
         "risk_threshold": risk_threshold,
         "as_of": as_of.isoformat() if as_of is not None else None,
     }
-    cached = _get_cached(event_log_id, "predict_cases_at_risk", cache_params)
+    cached = _get_cached(event_log_id, "predict_cases_at_risk_v2", cache_params)
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-    at_risk = await _run_in_thread(
-        predictive_service.score_cases_for_alarm,
+    scored = await _run_in_thread(
+        predictive_service.score_open_cases,
         df,
         sla_seconds,
         risk_threshold,
@@ -2408,10 +2397,16 @@ async def predict_cases_at_risk(
         "sla_hours": sla_hours,
         "sla_seconds": sla_seconds,
         "risk_threshold": risk_threshold,
-        "count": len(at_risk),
-        "cases_at_risk": at_risk,
+        "as_of": scored["as_of"],
+        "as_of_source": scored["as_of_source"],
+        "log_start": scored["log_start"],
+        "log_end": scored["log_end"],
+        "open_cases": scored["open_cases"],
+        "reason": scored["reason"],
+        "count": len(scored["cases"]),
+        "cases_at_risk": scored["cases"],
     }
-    _set_cached(event_log_id, "predict_cases_at_risk", result, cache_params)
+    _set_cached(event_log_id, "predict_cases_at_risk_v2", result, cache_params)
     return result
 
 
@@ -2422,19 +2417,26 @@ async def predict_explain(
     kind: str = Query("outcome", description="Which model to explain: outcome | remaining_time | next_activity."),
     top_n: int = Query(8, ge=1, le=50, description="Number of top signed feature contributions to return."),
     sla_threshold: float | None = Query(default=None, description="SLA threshold in seconds for the outcome model (defaults to median)."),
+    as_of: datetime | None = Query(
+        default=None,
+        description="Take the case as it was at this cutoff. Defaults to the same cutoff as cases-at-risk.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Explain a single case's prediction via SHAP feature attributions.
 
-    Returns the top-N signed feature contributions for the case's current
-    prefix. When SHAP isn't installed (or the model/case can't be resolved)
-    the service returns ``{"available": false, "reason": ...}`` and we pass
-    that through unchanged.
+    Returns the top-N signed feature contributions for the case as it was at
+    ``as_of`` (the cases-at-risk cutoff by default), on the same model that
+    scored it in the list. When SHAP isn't installed (or the model/case
+    can't be resolved) the service returns ``{"available": false, ...}``.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cache_params = {"case_id": case_id, "kind": kind, "top_n": top_n, "sla_threshold": sla_threshold}
-    cached = _get_cached(event_log_id, "predict_explain", cache_params)
+    cache_params = {
+        "case_id": case_id, "kind": kind, "top_n": top_n, "sla_threshold": sla_threshold,
+        "as_of": as_of.isoformat() if as_of is not None else None,
+    }
+    cached = _get_cached(event_log_id, "predict_explain_v2", cache_params)
     if cached is not None:
         return cached
 
@@ -2447,8 +2449,9 @@ async def predict_explain(
         top_n,
         sla_threshold,
         str(event_log_id),
+        as_of,
     )
-    _set_cached(event_log_id, "predict_explain", result, cache_params)
+    _set_cached(event_log_id, "predict_explain_v2", result, cache_params)
     return result
 
 
@@ -2535,12 +2538,12 @@ async def decision_rules(
 ):
     """Decision mining: tree-based rules for each branching point."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "decision_rules", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "decision_rules_v2", _filter_cache_params(filters))
     if cached is not None:
         return cached
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
     result = await _run_in_thread(mining_engine.discover_decision_rules, df)
-    _set_cached(event_log_id, "decision_rules", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "decision_rules_v2", result, _filter_cache_params(filters))
     return result
 
 
@@ -2563,7 +2566,7 @@ async def decision_rules_dmn(
     await _assert_event_log_access(event_log_id, db, current_user)
 
     # Reuse cached decision-rules result if available
-    cached = _get_cached(event_log_id, "decision_rules", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "decision_rules_v2", _filter_cache_params(filters))
     if cached is not None:
         rules = cached
         # Fetch log name separately (cheap)
@@ -2574,7 +2577,7 @@ async def decision_rules_dmn(
         event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
         log_name = event_log.name
         rules = await _run_in_thread(mining_engine.discover_decision_rules, df)
-        _set_cached(event_log_id, "decision_rules", rules, _filter_cache_params(filters))
+        _set_cached(event_log_id, "decision_rules_v2", rules, _filter_cache_params(filters))
 
     xml_content = decision_rules_to_dmn(rules, log_name)
 

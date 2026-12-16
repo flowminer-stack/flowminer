@@ -9,6 +9,7 @@ export interface SimulationModification {
 export interface SimulationActivityStats {
   name: string;
   frequency: number;
+  /** Mean seconds from this activity's event to the next event in the case. */
   avg_duration: number;
 }
 
@@ -22,13 +23,23 @@ export interface SimulationStats {
 }
 
 export interface SimulationResponse {
+  /** The replayed cases without modifications (the baseline). */
   original: SimulationStats;
+  /** The same cases with the modifications applied. */
   simulated: SimulationStats;
   improvement: {
     avg_duration_change_pct: number;
+    /** 90% bootstrap interval for the change, over the replayed cases. */
+    avg_duration_change_pct_low?: number;
+    avg_duration_change_pct_high?: number;
     case_count_change: number;
     activities_removed: string[];
   };
+  /** Cases in the whole log. */
+  log_cases?: number;
+  /** Cases replayed (a random sample when `sampled`). */
+  simulated_cases?: number;
+  sampled?: boolean;
 }
 
 // ─── Discrete-Event Simulation (DES) ─────────────────────────────────────────
@@ -41,8 +52,10 @@ export interface DESActivityDuration {
 }
 
 export interface DESResourcePool {
+  /** Defaults to the most steps the pool held at once in the log. */
   capacity: number;
   cases_handled: number;
+  observed_concurrency?: number;
 }
 
 export interface DESParameters {
@@ -50,6 +63,7 @@ export interface DESParameters {
     kind: 'exponential' | 'empirical';
     lambda: number;
     mean_inter_arrival_s: number;
+    samples?: number[];
   };
   activity_durations: Record<string, DESActivityDuration>;
   gateway_probabilities: Record<string, Record<string, number>>;
@@ -58,6 +72,10 @@ export interface DESParameters {
   act_resource_map: Record<string, string | null>;
   start_activities: string[];
   sink_activities: string[];
+  start_distribution?: Record<string, number>;
+  end_probabilities?: Record<string, number>;
+  edge_durations?: Record<string, Record<string, number[]>>;
+  observed?: DESObserved;
   total_cases_observed: number;
 }
 
@@ -79,9 +97,22 @@ export interface DESSummary {
   resource_utilization: Record<string, number>;
 }
 
+/** The log's own outcome, in the units of DESSummary. */
+export interface DESObserved {
+  avg_case_duration_s: number;
+  p50: number;
+  p90: number;
+  p95: number;
+  throughput_cases_per_day: number;
+}
+
 export interface DESSimulationResult {
   summary: DESSummary;
+  /** No changes, with the same random draws as the scenario. */
   baseline: DESSummary;
   delta: Record<string, number>;
+  /** Lowest and highest per-replication delta, in percent. */
+  delta_range?: Record<string, [number, number]>;
+  observed?: DESObserved | null;
   runs: number;
 }

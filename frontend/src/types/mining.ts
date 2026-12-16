@@ -294,6 +294,8 @@ export interface RootCauseFactor {
   avg_duration_affected: number;
   avg_duration_normal: number;
   case_count: number;
+  /** Two-sided Mann-Whitney U p-value for the duration difference. */
+  p_value?: number | null;
 }
 
 export interface Correlation {
@@ -347,5 +349,9 @@ export interface CausalDagResponse {
   nodes: string[];
   edges: CausalDagEdge[];
   method: string;
+  /** Cases the model was fitted on. */
   sample_size?: number;
+  /** Cases in the log; above 5,000 a seeded sample is used. */
+  total_cases?: number;
+  sampled?: boolean;
 }

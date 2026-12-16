@@ -11,6 +11,8 @@ interface RiskExplanationCardProps {
   caseId: string;
   /** SLA threshold in seconds — forwarded to the explain endpoint. */
   slaThreshold?: number;
+  /** The cutoff the list scored the case at, so the card explains the same number. */
+  asOf?: string;
   /** Number of feature contributions to request. */
   topN?: number;
   onClose: () => void;
@@ -34,6 +36,7 @@ export default function RiskExplanationCard({
   eventLogId,
   caseId,
   slaThreshold,
+  asOf,
   topN = 8,
   onClose,
 }: RiskExplanationCardProps) {
@@ -46,7 +49,7 @@ export default function RiskExplanationCard({
     setLoading(true);
     setError(null);
     predictive
-      .explainCase(eventLogId, caseId, { kind: 'outcome', topN, slaThreshold })
+      .explainCase(eventLogId, caseId, { kind: 'outcome', topN, slaThreshold, asOf })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -63,7 +66,7 @@ export default function RiskExplanationCard({
     return () => {
       cancelled = true;
     };
-  }, [eventLogId, caseId, topN, slaThreshold]);
+  }, [eventLogId, caseId, topN, slaThreshold, asOf]);
 
   const contributions = data?.top_contributions ?? [];
   const maxAbs = Math.max(

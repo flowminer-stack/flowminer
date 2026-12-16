@@ -23,6 +23,9 @@ import type {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+// The API's limit for num_traces (SimulationRequest.num_traces, le=10000).
+const MAX_TRACES = 10000;
+
 export default function SimulationPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
@@ -43,7 +46,17 @@ export default function SimulationPage() {
     kindParam === 'des' ? 'des' : 'montecarlo',
   );
 
+  // Default to every case in the log (up to the API's 10,000) so the
+  // replay covers the whole log unless the user asks for a sample.
   const [numTraces, setNumTraces] = useState(500);
+  const caseCount = eventLog?.total_cases ?? 0;
+  const defaultedRef = useRef(false);
+  useEffect(() => {
+    if (!defaultedRef.current && caseCount > 0) {
+      defaultedRef.current = true;
+      setNumTraces(Math.min(caseCount, MAX_TRACES));
+    }
+  }, [caseCount]);
   const [modifications, setModifications] = useState<SimulationModification[]>([]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<SimulationResponse | null>(null);
@@ -125,7 +138,7 @@ export default function SimulationPage() {
           )}
         >
           <FlaskConical size={13} />
-          Monte Carlo
+          What-if replay
         </button>
         <button
           onClick={() => setActiveTab('des')}
@@ -160,17 +173,23 @@ export default function SimulationPage() {
             {/* Traces input */}
             <div className="card p-4">
               <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                Number of Traces
+                Cases to replay
               </label>
               <input
                 type="number"
                 min={1}
-                max={10000}
+                max={MAX_TRACES}
                 value={numTraces}
-                onChange={(e) => setNumTraces(Math.max(1, parseInt(e.target.value) || 500))}
+                onChange={(e) => setNumTraces(Math.min(MAX_TRACES, Math.max(1, parseInt(e.target.value) || 500)))}
                 className="input"
               />
-              <p className="mt-1.5 text-[11px] text-fg-faint">Simulated traces to generate (1–10,000)</p>
+              <p className="mt-1.5 text-[11px] text-fg-faint">
+                The simulation replays the log&apos;s own cases with your changes and compares them with the same
+                cases unchanged.
+                {caseCount > 0 && numTraces < caseCount
+                  ? ` A random sample of ${numTraces.toLocaleString()} of the ${caseCount.toLocaleString()} cases is replayed.`
+                  : ' Up to 10,000 cases.'}
+              </p>
             </div>
 
             {/* Modifications */}
@@ -236,7 +255,7 @@ export default function SimulationPage() {
                 <div className="text-center">
                   <RefreshCw size={28} className="mx-auto mb-3 animate-spin text-accent" />
                   <p className="text-[13px] font-medium text-fg-secondary">Running simulation…</p>
-                  <p className="mt-1 text-[11px] text-fg-muted">Generating {numTraces.toLocaleString()} traces</p>
+                  <p className="mt-1 text-[11px] text-fg-muted">Replaying up to {numTraces.toLocaleString()} cases</p>
                 </div>
               </div>
             )}
