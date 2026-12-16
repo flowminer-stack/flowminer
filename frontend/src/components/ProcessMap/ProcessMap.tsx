@@ -227,6 +227,14 @@ export function getCyStyles(isDark: boolean): any[] {
       },
     },
     {
+      // Activities the model runs in parallel: the edge is a real hand-off
+      // in the log, but the model sets no order between the two.
+      selector: 'edge.parallel',
+      style: {
+        'line-style': 'dashed',
+      },
+    },
+    {
       selector: 'edge:selected',
       style: {
         'line-color': selectColor,
@@ -419,7 +427,7 @@ function getFilteredElements(
       if (color) data.color = color;
     }
 
-    return { data };
+    return edge.relation === 'parallel' ? { data, classes: 'parallel' } : { data };
   });
 
   return { cyNodes, cyEdges, visibleNodeCount: visibleNodes.length, visibleEdgeCount: connectedEdges.length };

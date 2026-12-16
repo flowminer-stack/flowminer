@@ -6,29 +6,38 @@ import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
 
+// Fallback descriptions, keyed by the backend's template names. The backend
+// also sends a narrative per rule, which takes precedence.
 const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
-  response: 'If A occurs, B must eventually follow',
-  precedence: 'B can only occur if A occurred before',
-  succession: 'A and B must both occur, A before B',
-  co_existence: 'If A occurs, B must also occur (and vice versa)',
-  not_co_existence: 'A and B cannot both occur in the same case',
-  responded_existence: 'If A occurs, B must also occur',
-  chain_response: 'B must immediately follow A',
-  chain_precedence: 'A must immediately precede B',
-  alternate_response: 'A cannot recur until B has occurred',
-  alternate_precedence: 'B cannot recur until A has occurred',
-  exactly_one: 'A occurs exactly once',
-  init: 'A must be the first activity',
-  end: 'A must be the last activity',
+  Existence: 'A occurs at least once',
+  Absence: 'A never occurs',
+  ExactlyOne: 'A occurs exactly once',
+  Init: 'A is the first activity',
+  End: 'A is the last activity',
+  RespondedExistence: 'If A occurs, B also occurs',
+  Response: 'If A occurs, B eventually follows',
+  Precedence: 'B only occurs after A has occurred',
+  Succession: 'Every A is followed by B, and every B comes after an A',
+  AlternateResponse: 'Each A is followed by B before the next A',
+  AlternatePrecedence: 'Each B comes after an A that follows the previous B',
+  AlternateSuccession: 'A and B alternate',
+  ChainResponse: 'A is immediately followed by B',
+  ChainPrecedence: 'B is immediately preceded by A',
+  ChainSuccession: 'A and B only occur as a direct pair',
+  CoExistence: 'A and B occur together or not at all',
+  NotCoExistence: 'A and B never occur in the same case',
+  Choice: 'A or B occurs in every case',
+  ExclusiveChoice: 'Exactly one of A and B occurs in every case',
 };
 
+// "NotCoExistence" -> "Not co existence", "ChainResponse" -> "Chain response".
 function templateLabel(template: string): string {
-  return template.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const words = template.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function templateDesc(template: string): string {
-  const key = template.toLowerCase();
-  return TEMPLATE_DESCRIPTIONS[key] ?? template;
+  return TEMPLATE_DESCRIPTIONS[template] ?? templateLabel(template);
 }
 
 function supportColor(support: number): string {
@@ -63,9 +72,18 @@ export default function DeclareRules({ eventLogId }: Props) {
 
   return (
     <div className="space-y-3">
-      <p className="mb-3 text-[11px] text-fg-muted">Formal process rules with confidence levels. Rules describe behavioral patterns like precedence, response, and co-existence.</p>
+      <p className="mb-3 text-[11px] text-fg-muted">
+        Process rules mined from the log. Support is the share of all cases where the rule applies and holds.
+        Confidence is the share of cases where the rule applies (A occurs, or B for precedence rules) in which it holds.
+      </p>
       <div className="flex items-center justify-between">
-        <p className="text-[11px] text-fg-faint">{sorted.length} rule{sorted.length !== 1 ? 's' : ''} discovered, sorted by support.</p>
+        <p className="text-[11px] text-fg-faint">
+          {sorted.length} rule{sorted.length !== 1 ? 's' : ''}
+          {data.total_cases != null ? ` from ${data.total_cases.toLocaleString()} cases` : ''}, sorted by support.
+          {data.support_threshold != null && data.support_threshold > 0
+            ? ` Rules below ${Math.round(data.support_threshold * 100)}% support are hidden.`
+            : ''}
+        </p>
         <input
           type="text"
           placeholder="Search rules…"

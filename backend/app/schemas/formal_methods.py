@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 
 
 class LogSkeletonResponse(BaseModel):
-    constraints: dict
+    constraints: dict = Field(
+        ...,
+        description=(
+            "pm4py log-skeleton relations. equivalence, always_after, always_before, "
+            "never_together and directly_follows are lists of [a, b] pairs. "
+            "always_after [a, b]: whenever a occurs, b occurs later. "
+            "always_before [a, b]: whenever a occurs, b occurred earlier. "
+            "activ_freq maps each activity to the per-case occurrence counts seen."
+        ),
+    )
 
 
 # --- DECLARE ---
@@ -22,13 +31,22 @@ class DeclareRule(BaseModel):
     template: str
     activity_a: str
     activity_b: str | None = None
-    support: float
-    confidence: float | None = None
+    support: float = Field(
+        ..., description="Cases where the rule applies and holds, over all cases (0-1)",
+    )
+    confidence: float | None = Field(
+        default=None,
+        description="Cases where the rule applies and holds, over the cases where it applies (0-1)",
+    )
     narrative: str | None = None
 
 
 class DeclareResponse(BaseModel):
     rules: list[DeclareRule]
+    total_cases: int | None = Field(default=None, description="Cases the rules were mined from")
+    support_threshold: float | None = Field(
+        default=None, description="Rules with support below this value were left out",
+    )
 
 
 # --- SLA-aware Timed-Declare conformance ---

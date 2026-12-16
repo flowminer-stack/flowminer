@@ -29,7 +29,7 @@ export default function ComplianceMatrix({
       .catch((e) => {
         setError(
           e?.response?.data?.detail ??
-            'Failed to compute matrix — check segment column',
+            'Failed to compute the matrix. Check the segment column.',
         );
         setData(null);
       })
@@ -53,8 +53,9 @@ export default function ComplianceMatrix({
         <h3 className="text-[13px] font-semibold text-fg">Compliance matrix</h3>
       </div>
       <p className="text-[11px] text-fg-muted">
-        Rule pass-rate per segment — cells show what fraction of cases in that
-        segment honour each rule. Red = concentrated non-compliance.
+        Rule pass rate per segment. Each cell shows the share of the segment's cases
+        that meet the rule; red marks concentrated non-compliance. A case belongs to
+        the segment of its first non-empty value in the chosen column.
       </p>
       <div className="mt-3 flex items-center gap-2 text-[11px]">
         <label className="text-fg-muted">Segment by column</label>
@@ -71,6 +72,19 @@ export default function ComplianceMatrix({
       ) : error ? (
         <p className="mt-4 text-[11px] text-danger">{error}</p>
       ) : data && data.segments.length > 0 ? (
+        <>
+        {((data.total_segments ?? 0) > data.segments.length || (data.cases_without_segment ?? 0) > 0) && (
+          <p className="mt-3 text-[11px] text-fg-faint">
+            {(data.total_segments ?? 0) > data.segments.length
+              ? `Showing the ${data.segments.length} largest of ${data.total_segments} segments. `
+              : ''}
+            {(data.cases_without_segment ?? 0) > 0
+              ? data.cases_without_segment === 1
+                ? '1 case has no value in this column and is not counted.'
+                : `${data.cases_without_segment!.toLocaleString()} cases have no value in this column and are not counted.`
+              : ''}
+          </p>
+        )}
         <div className="mt-4 overflow-auto rounded-lg border border-line">
           <table className="min-w-full text-[11px]">
             <thead>
@@ -113,6 +127,7 @@ export default function ComplianceMatrix({
             </tbody>
           </table>
         </div>
+        </>
       ) : (
         <p className="mt-4 text-[11px] text-fg-muted">No data for this segment.</p>
       )}

@@ -65,11 +65,25 @@ export interface CaseCluster { cluster_id: number; case_count: number; avg_durat
 export interface ClusterResponse { clusters: CaseCluster[]; }
 
 // Log Skeleton
-export interface LogSkeletonResponse { constraints: Record<string, unknown>; }
+// Relations are [a, b] pairs (pm4py semantics): always_after [a, b] means b
+// occurs later whenever a occurs; always_before [a, b] means b occurred
+// earlier. activ_freq maps an activity to its per-case occurrence counts.
+export interface LogSkeletonResponse {
+  constraints: {
+    equivalence?: Array<[string, string]>;
+    always_after?: Array<[string, string]>;
+    always_before?: Array<[string, string]>;
+    never_together?: Array<[string, string]>;
+    directly_follows?: Array<[string, string]>;
+    activ_freq?: Record<string, number[]>;
+  };
+}
 
 // DECLARE
 export interface DeclareRule { template: string; activity_a: string; activity_b: string | null; support: number; confidence?: number | null; narrative?: string | null; }
-export interface DeclareResponse { rules: DeclareRule[]; }
+// support: cases where the rule applies and holds, over all cases (0-1).
+// confidence: the same cases over the cases where the rule applies (0-1).
+export interface DeclareResponse { rules: DeclareRule[]; total_cases?: number; support_threshold?: number; }
 
 // Four-Eyes
 export interface FourEyesResponse { violations: Array<{ case_id: string; resource: string }>; total_cases: number; violating_cases: number; }
@@ -274,10 +288,14 @@ export interface CohortSignificanceResponse {
   }>;
 }
 
+// Each case belongs to the segment named by its first non-empty value of
+// the segment column. The 12 largest segments are returned.
 export interface ComplianceMatrixResponse {
   segments: string[];
   rules: string[];
   cells: Array<{ rule: string; segment: string; pass_rate: number; cases: number }>;
+  total_segments?: number;
+  cases_without_segment?: number;
 }
 
 export interface InterAppGraphResponse {

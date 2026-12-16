@@ -759,7 +759,11 @@ export default function ProcessViewPage() {
                               value={noiseThreshold}
                               onChange={(e) => setNoiseThreshold(parseFloat(e.target.value))}
                               className="flex-1 accent-accent cursor-pointer"
-                              title={`Noise filter threshold: ${(noiseThreshold * 100).toFixed(0)}% — filters infrequent edges from the model`}
+                              title={
+                                algorithm === 'heuristic'
+                                  ? `Noise filter: hide edges below ${(noiseThreshold * 100).toFixed(0)}% of the busiest edge (0% hides nothing)`
+                                  : `Noise filter: ${(noiseThreshold * 100).toFixed(0)}% (Inductive Miner infrequent variant). Filters infrequent behaviour from the model`
+                              }
                             />
                             <span className="w-8 text-[10px] tabular-nums text-fg-faint">{(noiseThreshold * 100).toFixed(0)}%</span>
                           </div>
@@ -873,8 +877,9 @@ export default function ProcessViewPage() {
 
               {/* Actions */}
               <div className="flex items-center gap-1.5">
-                {/* Path search (bpmn-q) — structural query on the DFG.
-                    e.g. "Approve -> Pay", "Approve -> ?", "Pay -> <end>".
+                {/* Path search (bpmn-q), a structural query on the log's
+                    directly-follows relation. e.g. "Approve -> Pay",
+                    "Approve -> ?", "Pay -> <end>" (cases ending with Pay).
                     Results render in the right side panel. */}
                 <div className="flex items-center gap-1 rounded-lg border border-line bg-surface-1 pl-2 pr-1 py-0.5">
                   <Search size={11} className="shrink-0 text-fg-faint" />
@@ -883,7 +888,7 @@ export default function ProcessViewPage() {
                     onChange={(e) => setPathQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') runPathSearch(); }}
                     placeholder="A -> B"
-                    title="Find paths: A -> B, A -> ? (any next), A -> <end>"
+                    title="Find paths: A -> B (A directly followed by B), A -> ? (anything after A), A -> <end> (cases that end with A)"
                     className="w-24 bg-transparent text-[11px] text-fg placeholder:text-fg-faint focus:outline-none"
                   />
                   <button
@@ -1094,8 +1099,14 @@ export default function ProcessViewPage() {
               ) : pathResults ? (
                 <>
                   <p className="mt-1 text-[11px] text-fg-muted">
-                    {pathResults.matches.length} matching transition{pathResults.matches.length === 1 ? '' : 's'} ·{' '}
-                    {pathResults.matches.reduce((s, m) => s + m.count, 0).toLocaleString()} occurrences
+                    {pathResults.matches.length === 1 && pathResults.matches[0].target === '<end>' ? (
+                      `${pathResults.matches[0].count.toLocaleString()} case${pathResults.matches[0].count === 1 ? '' : 's'} end with ${pathResults.matches[0].source}`
+                    ) : (
+                      <>
+                        {pathResults.matches.length} matching transition{pathResults.matches.length === 1 ? '' : 's'} ·{' '}
+                        {pathResults.matches.reduce((s, m) => s + m.count, 0).toLocaleString()} occurrences
+                      </>
+                    )}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {pathResults.matches
@@ -1387,6 +1398,13 @@ export default function ProcessViewPage() {
                         ...(Array.isArray((discovery.statistics as Record<string, unknown>)?.concurrent_pairs) && ((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length > 0
                           ? [{ label: 'Parallel pairs', value: `${((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length} detected` }]
                           : []),
+                        ...(typeof (discovery.statistics as Record<string, unknown>)?.concurrency_check === 'string' &&
+                        ((discovery.statistics as Record<string, unknown>).concurrency_check as string).startsWith('not checked')
+                          ? [{ label: 'Parallel pairs', value: 'not checked' }]
+                          : []),
+                        ...(Array.isArray((discovery.statistics as Record<string, unknown>)?.model_only_edges) && ((discovery.statistics as Record<string, unknown>).model_only_edges as unknown[]).length > 0
+                          ? [{ label: 'Model paths never seen', value: ((discovery.statistics as Record<string, unknown>).model_only_edges as unknown[]).length }]
+                          : []),
                       ].map((row) => (
                         <div key={row.label} className="flex items-center justify-between">
                           <span className="text-[11px] text-fg-muted">{row.label}</span>
@@ -1398,6 +1416,15 @@ export default function ProcessViewPage() {
                         </div>
                       ))}
                       <div className="border-t border-line pt-2 mt-2">
+                        {discovery.edges.some((e) => e.relation === 'parallel') && (
+                          <p className="mb-1 text-[11px] text-fg-faint">Dashed edges join activities the model runs in parallel.</p>
+                        )}
+                        {typeof (discovery.statistics as Record<string, unknown>)?.concurrency_check === 'string' &&
+                          ((discovery.statistics as Record<string, unknown>).concurrency_check as string).startsWith('not checked') && (
+                          <p className="mb-1 text-[11px] text-fg-faint">
+                            Parallel activities are not marked: {((discovery.statistics as Record<string, unknown>).concurrency_check as string).replace(/^not checked: /, '')}.
+                          </p>
+                        )}
                         <p className="text-[11px] text-fg-faint">Click a node to inspect it.</p>
                       </div>
 

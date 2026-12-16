@@ -207,7 +207,6 @@ async def test_alpha_and_inductive_nets_match_pm4py(audit):
             assert real[(a, b)] == f, (alg, a, b)
 
 
-@pytest.mark.xfail(strict=True, reason="A-105: model-based maps draw edges the log never contains, with frequency 1")
 @pytest.mark.asyncio
 async def test_inductive_map_does_not_invent_frequencies(audit):
     # A, then optional B, then optional C, then D. The model allows A -> D,
@@ -221,7 +220,6 @@ async def test_inductive_map_does_not_invent_frequencies(audit):
     assert invented == {}
 
 
-@pytest.mark.xfail(strict=True, reason="A-106: model-based maps drop the most frequent concurrent transition without marking parallelism")
 @pytest.mark.asyncio
 async def test_inductive_map_keeps_or_marks_concurrent_transitions(audit):
     log_id = await audit.add_running_example()
@@ -244,7 +242,6 @@ async def test_heuristic_with_explicit_zero_noise_keeps_every_activity(audit):
     assert {n["label"] for n in body["nodes"]} == {t.label for t in net.transitions if t.label}
 
 
-@pytest.mark.xfail(strict=True, reason="A-103: 'Heuristic Miner' at noise 0% still applies a hidden 20% edge cutoff")
 @pytest.mark.asyncio
 async def test_heuristic_default_matches_noise_zero(audit):
     """The UI sends no parameters when its noise slider shows 0%. The backend
@@ -256,7 +253,6 @@ async def test_heuristic_default_matches_noise_zero(audit):
     assert "examine thoroughly" in labels
 
 
-@pytest.mark.xfail(strict=True, reason="A-104: heuristic statistics count edges and activities before the noise cutoff")
 @pytest.mark.asyncio
 async def test_heuristic_statistics_match_returned_graph(audit):
     log_id = await audit.add_running_example()
@@ -494,7 +490,6 @@ async def test_bpmn_q_direct_and_any_successor(audit):
     }
 
 
-@pytest.mark.xfail(strict=True, reason="A-120: 'A -> <end>' matches A -> X where X ends some other case")
 @pytest.mark.asyncio
 async def test_bpmn_q_end_pattern(audit):
     # A is never the last activity, and in no case is A's successor the last

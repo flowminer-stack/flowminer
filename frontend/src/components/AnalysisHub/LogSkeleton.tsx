@@ -6,14 +6,25 @@ import { useAnalysisData } from '@/hooks/useAnalysisData';
 
 interface Props { eventLogId: string; }
 
-// Maps constraint key → human-readable template
-const CONSTRAINT_LABELS: Record<string, { label: string; template: (a: string, b?: string) => string; color: string }> = {
-  always_before: { label: 'Always Before', template: (a, b) => `"${a}" always before "${b}"`, color: 'bg-accent/8 text-accent border-accent/20' },
-  always_after: { label: 'Always After', template: (a, b) => `"${a}" always after "${b}"`, color: 'bg-success/8 text-success border-success/20' },
-  never_together: { label: 'Never Together', template: (a, b) => `"${a}" never together with "${b}"`, color: 'bg-danger/8 text-danger border-danger/20' },
-  equivalence: { label: 'Equivalence', template: (a, b) => `"${a}" equivalent to "${b}"`, color: 'bg-accent/8 text-accent border-accent/20' },
-  always_required: { label: 'Always Required', template: (a) => `"${a}" is always present`, color: 'bg-warning/8 text-warning border-warning/20' },
+// Maps constraint key to a readable sentence. Pairs follow pm4py's log
+// skeleton: always_after [a, b] means b occurs later whenever a occurs, and
+// always_before [a, b] means b occurred earlier whenever a occurs.
+const CONSTRAINT_LABELS: Record<string, { label: string; template: (a: string, b: string) => string; color: string }> = {
+  always_after: { label: 'Always after', template: (a, b) => `"${a}" is always followed later by "${b}"`, color: 'bg-success/8 text-success border-success/20' },
+  always_before: { label: 'Always before', template: (a, b) => `"${a}" is always preceded by "${b}"`, color: 'bg-accent/8 text-accent border-accent/20' },
+  directly_follows: { label: 'Directly follows', template: (a, b) => `"${a}" is always directly followed by "${b}"`, color: 'bg-accent/8 text-accent border-accent/20' },
+  never_together: { label: 'Never together', template: (a, b) => `"${a}" never occurs in the same case as "${b}"`, color: 'bg-danger/8 text-danger border-danger/20' },
+  equivalence: { label: 'Equivalence', template: (a, b) => `When "${a}" occurs, "${b}" occurs the same number of times`, color: 'bg-accent/8 text-accent border-accent/20' },
 };
+
+// Relations where [a, b] and [b, a] say the same thing: show each pair once.
+const SYMMETRIC = new Set(['never_together']);
+
+function formatCounts(counts: number[]): string {
+  const sorted = [...counts].sort((x, y) => x - y);
+  if (sorted.length === 1) return `${sorted[0]}`;
+  return `${sorted.slice(0, -1).join(', ')} or ${sorted[sorted.length - 1]}`;
+}
 
 function parseConstraints(constraints: Record<string, unknown>) {
   const groups: Array<{ key: string; label: string; color: string; rows: string[] }> = [];
@@ -22,28 +33,30 @@ function parseConstraints(constraints: Record<string, unknown>) {
     const meta = CONSTRAINT_LABELS[key];
     const rows: string[] = [];
 
+    if (key === 'activ_freq' && typeof val === 'object' && val !== null && !Array.isArray(val)) {
+      for (const [act, counts] of Object.entries(val as Record<string, unknown>)) {
+        if (!Array.isArray(counts) || counts.length === 0) continue;
+        rows.push(`"${act}" occurs ${formatCounts(counts.map(Number))} times per case`);
+      }
+      if (rows.length > 0) {
+        groups.push({ key, label: 'Occurrences per case', color: 'bg-warning/8 text-warning border-warning/20', rows });
+      }
+      continue;
+    }
+
     if (Array.isArray(val)) {
       for (const item of val) {
-        if (Array.isArray(item) && item.length >= 2) {
-          const [a, b] = item.map(String);
-          rows.push(meta ? meta.template(a, b) : `${a} — ${b}`);
-        } else if (typeof item === 'string') {
-          rows.push(meta ? meta.template(item) : item);
-        }
-      }
-    } else if (typeof val === 'object' && val !== null) {
-      for (const [a, bSet] of Object.entries(val as Record<string, unknown>)) {
-        const targets = Array.isArray(bSet) ? bSet : [bSet];
-        for (const b of targets) {
-          rows.push(meta ? meta.template(a, String(b)) : `${a} — ${b}`);
-        }
+        if (!Array.isArray(item) || item.length < 2) continue;
+        const [a, b] = item.map(String);
+        if (SYMMETRIC.has(key) && a > b) continue;
+        rows.push(meta ? meta.template(a, b) : `${a}, ${b}`);
       }
     }
 
     if (rows.length > 0) {
       groups.push({
         key,
-        label: meta?.label ?? key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        label: meta?.label ?? key.replace(/_/g, ' '),
         color: meta?.color ?? 'bg-tint text-fg-muted border-line',
         rows,
       });
@@ -85,7 +98,7 @@ export default function LogSkeleton({ eventLogId }: Props) {
 
   return (
     <div className="space-y-3">
-      <p className="mb-3 text-[11px] text-fg-muted">Declarative constraints discovered from the data — rules like 'A always happens before B' or 'C and D never occur together'.</p>
+      <p className="mb-3 text-[11px] text-fg-muted">Constraints that hold in every case of the log, such as "A is always followed later by B" or "C never occurs in the same case as D".</p>
       <p className="text-[11px] text-fg-faint">{groups.reduce((s, g) => s + g.rows.length, 0)} constraints across {groups.length} relation types.</p>
       {groups.map((g) => (
         <div key={g.key} className={`overflow-hidden rounded-lg border ${g.color}`}>

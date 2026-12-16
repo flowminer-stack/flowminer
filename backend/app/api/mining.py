@@ -2580,9 +2580,12 @@ async def ltl_check(
     Supported operators (subset): ``a BEFORE b``, ``a AFTER b``,
     ``a AND b``, ``a OR b``, ``NOT a``, ``a ALWAYS_WITH b``,
     ``a NEVER_WITH b``, ``a EXACTLY_ONCE``, ``a AT_LEAST_ONCE``.
-    Nested expressions via parentheses. This is a minimal evaluator
-    tailored to the common patterns — for full LTL-f use the log
-    skeleton endpoint as a pre-check.
+    Operators are whole words in any letter case; AND binds tighter than
+    OR and parentheses group. Quote a name that contains an operator word
+    or a parenthesis: ``"Pay and close" BEFORE Archive``. A malformed
+    formula returns 400, and ``unknown_activities`` lists names that do
+    not occur in the log. This is a minimal evaluator for common
+    patterns, not full LTL-f.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)

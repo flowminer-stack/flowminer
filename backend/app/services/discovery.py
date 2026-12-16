@@ -51,6 +51,128 @@ def _assign_performance_color(value: float, p25: float, p75: float) -> str:
         return COLOR_SLOW
 
 
+def _carries_intervals(df: pd.DataFrame, start_col: str) -> bool:
+    """True when the start column differs from the completion time somewhere.
+
+    A start column that equals the timestamp everywhere (which is what
+    pm4py writes when it adds one) carries no interval information.
+    """
+    try:
+        start = df[start_col]
+        return bool((start.notna() & (start != df[TIMESTAMP_COL])).any())
+    except (TypeError, ValueError):
+        return False
+
+
+# Reachable markings explored before giving up on exact concurrency.
+_MAX_MARKINGS = 2_000
+
+
+def _structural_concurrency(net, initial_marking) -> dict:
+    """Concurrency relation from the net's structure alone.
+
+    Kovalyov and Esparza's fixpoint ("A polynomial algorithm to compute the
+    concurrency relation of free-choice Signal Transition Graphs", 1996):
+    the output places of one transition are concurrent, places marked
+    together initially are concurrent, and a node concurrent with every
+    input place of a transition is concurrent with that transition and its
+    output places. Exact for live and bounded free-choice nets, which
+    covers every Inductive Miner model, and polynomial in the net size.
+
+    Returns {transition: set of transitions that can run in parallel}.
+    """
+    conc: dict = defaultdict(set)
+
+    def add(x, y) -> bool:
+        if x is y or y in conc[x]:
+            return False
+        conc[x].add(y)
+        conc[y].add(x)
+        return True
+
+    marked = list(initial_marking.keys()) if initial_marking else []
+    for i, p in enumerate(marked):
+        for q in marked[i + 1:]:
+            add(p, q)
+    pre = {t: [a.source for a in t.in_arcs] for t in net.transitions}
+    post = {t: [a.target for a in t.out_arcs] for t in net.transitions}
+    for t in net.transitions:
+        outs = post[t]
+        for i, p in enumerate(outs):
+            for q in outs[i + 1:]:
+                add(p, q)
+
+    changed = True
+    while changed:
+        changed = False
+        for t in net.transitions:
+            if not pre[t]:
+                continue
+            candidates = set.intersection(*(conc[p] for p in pre[t]))
+            for x in candidates:
+                changed |= add(x, t)
+                for q in post[t]:
+                    changed |= add(x, q)
+
+    transitions = set(net.transitions)
+    return {t: {u for u in conc[t] if u in transitions} for t in net.transitions}
+
+
+def _reachable_concurrency(net, initial_marking, max_markings: int = _MAX_MARKINGS):
+    """Exact concurrency relation from the reachable markings.
+
+    Two transitions are concurrent when some reachable marking holds enough
+    tokens to enable both at once. Returns None when the net has more than
+    ``max_markings`` reachable markings (or is unbounded).
+    """
+    from collections import Counter, deque
+
+    transitions = list(net.transitions)
+    pre = {t: Counter(a.source for a in t.in_arcs) for t in transitions}
+    post = {t: Counter(a.target for a in t.out_arcs) for t in transitions}
+    start = frozenset((p, n) for p, n in initial_marking.items() if n > 0)
+    seen = {start}
+    queue = deque([start])
+    conc: dict = defaultdict(set)
+    while queue:
+        marking = dict(queue.popleft())
+        enabled = [t for t in transitions if all(marking.get(p, 0) >= n for p, n in pre[t].items())]
+        for i, t in enumerate(enabled):
+            for u in enabled[i + 1:]:
+                if u in conc[t]:
+                    continue
+                if all(marking.get(p, 0) >= n for p, n in (pre[t] + pre[u]).items()):
+                    conc[t].add(u)
+                    conc[u].add(t)
+        for t in enabled:
+            nxt = Counter(marking)
+            nxt.subtract(pre[t])
+            nxt.update(post[t])
+            key = frozenset((p, n) for p, n in nxt.items() if n > 0)
+            if key not in seen:
+                if len(seen) >= max_markings:
+                    return None
+                seen.add(key)
+                queue.append(key)
+    return {t: conc.get(t, set()) for t in transitions}
+
+
+def _concurrent_transitions(net, initial_marking, block_structured: bool) -> tuple[dict | None, str]:
+    """Which transitions can run in parallel, and how that was decided.
+
+    Inductive Miner nets are block-structured and sound, so the structural
+    relation is exact. Alpha and heuristics nets can be unsound, where the
+    structural relation over-approximates, so they get an exact search of
+    the reachable markings, skipped when the net has too many of them.
+    """
+    if block_structured:
+        return _structural_concurrency(net, initial_marking), "net structure"
+    conc = _reachable_concurrency(net, initial_marking)
+    if conc is None:
+        return None, f"not checked: the model has over {_MAX_MARKINGS:,} reachable states or is unbounded"
+    return conc, "reachable markings"
+
+
 class DiscoveryService:
 
     def _compute_activity_durations(self, df: pd.DataFrame) -> dict:
@@ -135,7 +257,7 @@ class DiscoveryService:
             })
         return nodes
 
-    def _build_edges(self, dfg_dict, edge_durations, p25, p75):
+    def _build_edges(self, dfg_dict, edge_durations, p25, p75, relations=None):
         edges = []
         for (source, target), freq in sorted(dfg_dict.items(), key=lambda x: x[1], reverse=True):
             edge_dur = edge_durations.get((source, target), {})
@@ -151,6 +273,8 @@ class DiscoveryService:
                 "median_duration": edge_dur.get("median"),
                 "performance_color": color,
             })
+            if relations is not None:
+                edges[-1]["relation"] = relations[(source, target)]
         return edges
 
     def _edge_percentiles(self, edge_durations):
@@ -194,7 +318,7 @@ class DiscoveryService:
 
         try:
             net, im, fm = pm4py.discover_petri_net_alpha(df, **PM4PY_KEYS)
-            return self._petri_net_to_dict(net, im, fm, df)
+            return self._petri_net_to_dict(net, im, fm, df, block_structured=False)
         except Exception as e:
             logger.error(f"Error in Alpha Miner discovery: {e}", exc_info=True)
             raise
@@ -261,7 +385,7 @@ class DiscoveryService:
 
         try:
             net, im, fm = pm4py.discover_petri_net_heuristics(df, **PM4PY_KEYS)
-            return self._petri_net_to_dict(net, im, fm, df)
+            return self._petri_net_to_dict(net, im, fm, df, block_structured=False)
         except Exception as e:
             logger.error(f"Error in Heuristic Miner discovery: {e}", exc_info=True)
             raise
@@ -287,7 +411,7 @@ class DiscoveryService:
                     net, im, fm = rs_net
                 else:
                     net, im, fm = pm4py.discover_petri_net_inductive(df, **PM4PY_KEYS)
-            result = self._petri_net_to_dict(net, im, fm, df)
+            result = self._petri_net_to_dict(net, im, fm, df, block_structured=True)
             if noise_threshold > 0:
                 result.setdefault("statistics", {})["noise_threshold"] = noise_threshold
             return result
@@ -373,7 +497,7 @@ class DiscoveryService:
         # ── Detect start-timestamp column ────────────────────────────────────
         start_col = None
         for candidate in ("start_timestamp", "time:start"):
-            if candidate in df.columns:
+            if candidate in df.columns and _carries_intervals(df, candidate):
                 start_col = candidate
                 break
 
@@ -507,33 +631,57 @@ class DiscoveryService:
         """
         try:
             net, im, fm = self._heuristic_net(df, dependency_threshold=max(threshold, 0.5))
-            result = self._petri_net_to_dict(net, im, fm, df)
+            result = self._petri_net_to_dict(net, im, fm, df, block_structured=False)
         except Exception as e:
             logger.error(f"Split-Miner approximation failed: {e}", exc_info=True)
             raise
 
         # Post-filter: drop edges below threshold fraction of max, prune nodes
         edges = result.get("edges", [])
-        if edges:
+        if edges and threshold > 0:
             max_freq = max(e.get("frequency", 0) for e in edges) or 1
             cutoff = max_freq * threshold
-            filtered_edges = [e for e in edges if e.get("frequency", 0) >= cutoff]
-            used_nodes = {e["source"] for e in filtered_edges} | {e["target"] for e in filtered_edges}
-            result["edges"] = filtered_edges
+            edges = [e for e in edges if e.get("frequency", 0) >= cutoff]
+            used_nodes = {e["source"] for e in edges} | {e["target"] for e in edges}
+            result["edges"] = edges
             result["nodes"] = [n for n in result.get("nodes", []) if n.get("id") in used_nodes]
-            result.setdefault("statistics", {})["algorithm"] = "split_miner_approx"
-            result["statistics"]["threshold"] = threshold
-            result["statistics"]["has_start_timestamps"] = False
-            result["statistics"]["concurrent_pairs"] = []
+
+        # Statistics describe the graph that is returned, after the cutoff.
+        stats = result.setdefault("statistics", {})
+        kept_labels = {n["label"] for n in result.get("nodes", [])}
+        kept_ids = {n["id"] for n in result.get("nodes", [])}
+        stats["algorithm"] = "split_miner_approx"
+        stats["threshold"] = threshold
+        stats["has_start_timestamps"] = False
+        stats["total_activities"] = len(result.get("nodes", []))
+        stats["total_edges"] = len(result.get("edges", []))
+        stats["start_activities"] = [a for a in stats.get("start_activities", []) if a in kept_labels]
+        stats["end_activities"] = [a for a in stats.get("end_activities", []) if a in kept_labels]
+        stats["concurrent_pairs"] = [
+            p for p in stats.get("concurrent_pairs", []) if set(p) <= kept_labels
+        ]
+        for node in result.get("nodes", []):
+            if node.get("concurrent_with"):
+                node["concurrent_with"] = [c for c in node["concurrent_with"] if c in kept_ids]
 
         return result
 
     def discover(self, df: pd.DataFrame, algorithm: str = "dfg", parameters: dict = None) -> dict:
         parameters = parameters or {}
+        # pm4py adds helper columns such as start_timestamp to the frames it
+        # is given, and this frame is usually the shared cached log. Once an
+        # Alpha map had run, the Heuristic and Split Miner maps found that
+        # column, took the start-time path and labelled every edge "choice".
+        # A shallow copy shares the data but has its own column set.
+        df = df.copy(deep=False)
         dispatchers = {
             "dfg": lambda d: self.discover_dfg(d),
             "alpha": lambda d: self.discover_alpha(d),
-            "heuristic": lambda d: self.discover_split_miner(d, parameters=parameters),
+            # The noise slider sends no threshold at 0%, so "heuristic"
+            # defaults to no cutoff. "split_miner" keeps its 20% default.
+            "heuristic": lambda d: self.discover_split_miner(
+                d, parameters={"threshold": 0.0, **parameters}
+            ),
             "inductive": lambda d: self.discover_inductive(d, parameters=parameters),
             "split_miner": lambda d: self.discover_split_miner(d, parameters=parameters),
         }
@@ -543,12 +691,21 @@ class DiscoveryService:
 
         return dispatchers[algorithm](df)
 
-    def _petri_net_to_dict(self, net, initial_marking, final_marking, df: pd.DataFrame) -> dict:
+    def _petri_net_to_dict(
+        self, net, initial_marking, final_marking, df: pd.DataFrame, block_structured: bool = False,
+    ) -> dict:
         """
-        Convert a Petri net to a clean activity-only graph.
-        Derives valid activity→activity connections from the Petri net structure
-        by traversing through places (and silent/tau transitions), then uses
-        the actual DFG frequencies for the edges that the model permits.
+        Convert a Petri net to an activity-only graph.
+
+        Edges are directly-follows pairs that the model allows and the log
+        contains, drawn with their real log frequency:
+          - ``relation: "sequence"``: B can follow A through places and
+            silent transitions.
+          - ``relation: "parallel"``: the model runs A and B concurrently,
+            so either order is allowed. Nodes list their concurrent
+            partners in ``concurrent_with``.
+        Pairs the model allows but the log never contains are not drawn;
+        ``statistics.model_only_edges`` lists them.
         """
         activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
         activity_durations = self._compute_activity_durations(df)
@@ -609,16 +766,27 @@ class DiscoveryService:
             for target_label in reachable:
                 model_edges.add((source_label, target_label))
 
-        # Build the filtered DFG: only edges the model permits, with real frequencies
+        # Activities the model runs in parallel: either order is allowed, but
+        # no place connects them, so the walk above never finds the edge.
+        concurrent, concurrency_check = _concurrent_transitions(net, initial_marking, block_structured)
+        parallel_pairs: set[tuple[str, str]] = set()
+        for t in labeled_transitions:
+            for u in (concurrent or {}).get(t, ()):
+                if u.label is not None and u.label != t.label:
+                    parallel_pairs.add((t.label, u.label))
+
+        # Draw only pairs the log contains, with their real frequency. Pairs
+        # the model allows but the log never shows used to be drawn with a
+        # made-up frequency of 1.
         filtered_dfg = {}
-        for (source, target) in model_edges:
-            freq = full_dfg.get((source, target), 0)
+        relation = {}
+        # Sorted so edges with equal frequency come back in a stable order.
+        for pair in sorted(model_edges | parallel_pairs):
+            freq = full_dfg.get(pair, 0)
             if freq > 0:
-                filtered_dfg[(source, target)] = freq
-            else:
-                # The model says this edge is valid but it has 0 frequency in data
-                # (can happen with generalized models). Include with freq=1 as structural edge.
-                filtered_dfg[(source, target)] = 1
+                filtered_dfg[pair] = freq
+                relation[pair] = "sequence" if pair in model_edges else "parallel"
+        model_only_edges = sorted([a, b] for (a, b) in model_edges if full_dfg.get((a, b), 0) == 0)
 
         # Activities present in the model
         model_activities = {t.label for t in labeled_transitions}
@@ -626,8 +794,14 @@ class DiscoveryService:
             a: c for a, c in activity_counts.items() if a in model_activities
         }
 
+        concurrent_with: dict[str, set[str]] = defaultdict(set)
+        for a, b in parallel_pairs:
+            concurrent_with[a].add(b)
+
         nodes = self._build_nodes(df, model_activity_counts, activity_durations, start_acts, end_acts)
-        edges = self._build_edges(filtered_dfg, edge_durations, p25, p75)
+        for node in nodes:
+            node["concurrent_with"] = sorted(_sanitize_id(b) for b in concurrent_with.get(node["label"], ()))
+        edges = self._build_edges(filtered_dfg, edge_durations, p25, p75, relations=relation)
 
         statistics = {
             "total_cases": int(df[CASE_COL].nunique()),
@@ -638,6 +812,9 @@ class DiscoveryService:
             "end_activities": [a for a in end_acts if a in model_activities],
             "petri_net_transitions": len(net.transitions),
             "petri_net_places": len(net.places),
+            "concurrent_pairs": sorted([a, b] for (a, b) in parallel_pairs if a < b),
+            "concurrency_check": concurrency_check,
+            "model_only_edges": model_only_edges,
         }
 
         return {"nodes": nodes, "edges": edges, "statistics": statistics}

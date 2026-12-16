@@ -203,7 +203,6 @@ async def test_stochastic_conformance_perfect_match(audit):
     assert body["log_variants_count"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="A-113: stochastic 'EMD' ranks variants alphabetically, so renaming an activity changes the score")
 @pytest.mark.asyncio
 async def test_stochastic_emd_does_not_depend_on_activity_names(audit):
     # Same structure twice: half the cases follow the model, a quarter skip
@@ -262,7 +261,6 @@ async def test_log_skeleton_direction_semantics(audit):
             assert trace.index("decide") < trace.index("pay compensation")
 
 
-@pytest.mark.xfail(strict=True, reason="A-114: log skeleton pairs come back as Python tuple strings, which the UI renders with 'undefined'")
 @pytest.mark.asyncio
 async def test_log_skeleton_pairs_are_json_arrays(audit):
     log_id = await audit.add_running_example()
@@ -286,7 +284,6 @@ async def test_declare_custom_templates_on_planted_log(audit):
     assert by_key[("ExactlyOne", "Approve", None)]["support"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-116: DECLARE mixes in pm4py rules whose 'support' is a case count (6.0 shows as 600%)")
 @pytest.mark.asyncio
 async def test_declare_supports_are_ratios(audit):
     log_id = await audit.add_running_example()
@@ -295,7 +292,6 @@ async def test_declare_supports_are_ratios(audit):
     assert all(r["confidence"] is None or 0.0 <= r["confidence"] <= 1.0 for r in rules)
 
 
-@pytest.mark.xfail(strict=True, reason="A-116: DECLARE returns the same rule twice under 'Response' and 'response' with different supports")
 @pytest.mark.asyncio
 async def test_declare_has_one_rule_per_template_and_pair(audit):
     log_id = await audit.add_running_example()
@@ -304,7 +300,6 @@ async def test_declare_has_one_rule_per_template_and_pair(audit):
     assert len(keys) == len(set(keys))
 
 
-@pytest.mark.xfail(strict=True, reason="A-117: Precedence and Succession are only computed for alphabetically ordered pairs")
 @pytest.mark.asyncio
 async def test_declare_precedence_in_both_directions(audit):
     df, _ = syn.four_eyes_log()  # Request -> Approve -> Pay in every case
@@ -320,7 +315,6 @@ async def test_declare_precedence_in_both_directions(audit):
 # ─── DCR ─────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="A-118: DCR compares event-pair counts with trace counts, so it reports false conditions")
 @pytest.mark.asyncio
 async def test_dcr_condition_false_positive(audit):
     # c1 has two A before B; c2 has B with no A. "B requires A" is false.
@@ -331,7 +325,6 @@ async def test_dcr_condition_false_positive(audit):
     assert not any(c["trigger"] == "B" and c["condition"] == "A" for c in body["conditions"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-118: DCR misses true conditions when activities repeat")
 @pytest.mark.asyncio
 async def test_dcr_condition_missing_when_activities_repeat(audit):
     log_id = await audit.add_running_example()
@@ -368,7 +361,6 @@ async def test_ltl_bare_activity_presence(audit):
     assert (await ltl(audit, log_id, "Refund"))["compliance_rate"] == 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-119: the LTL tokenizer swallows operators into activity names, so every operator scores 0%")
 @pytest.mark.asyncio
 async def test_ltl_operators(audit):
     df, _ = syn.four_eyes_log()  # Request -> Approve -> Pay, 10 cases
@@ -378,7 +370,6 @@ async def test_ltl_operators(audit):
     assert (await ltl(audit, log_id, "Request OR Refund"))["compliance_rate"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-119: activity names starting with 'or', 'and' or 'not' are split into operator tokens")
 @pytest.mark.asyncio
 async def test_ltl_activity_starting_with_operator_word(audit):
     df = _trace_log({"c1": ["Order", "Ship"], "c2": ["Order", "Ship"]})
@@ -471,7 +462,6 @@ async def test_compliance_matrix_planted(audit):
     assert cells[("Completes within 30 days", "south")]["cases"] == 10
 
 
-@pytest.mark.xfail(strict=True, reason="A-121: compliance matrix returns no cells when the segment column is numeric")
 @pytest.mark.asyncio
 async def test_compliance_matrix_numeric_segment(audit):
     df, _ = syn.rework_log()
@@ -481,7 +471,6 @@ async def test_compliance_matrix_numeric_segment(audit):
     assert {c["segment"] for c in body["cells"]} == {"1", "2"}
 
 
-@pytest.mark.xfail(strict=True, reason="A-121: segments come from event values but cases are assigned by their first event, so listed segments have no cells")
 @pytest.mark.asyncio
 async def test_compliance_matrix_every_listed_segment_has_cells(audit):
     log_id = await audit.add_running_example()
@@ -489,7 +478,6 @@ async def test_compliance_matrix_every_listed_segment_has_cells(audit):
     assert {c["segment"] for c in body["cells"]} == set(body["segments"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-122: 'No self-loop rework' fails any repeated activity, not just self-loops")
 @pytest.mark.asyncio
 async def test_compliance_matrix_self_loop_rule_label(audit):
     df = _trace_log({"c1": "ABA", "c2": "AB"})  # c1 repeats A, but never A -> A
