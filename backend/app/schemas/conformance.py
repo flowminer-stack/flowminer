@@ -75,6 +75,14 @@ class ConformanceResponse(BaseModel):
         ),
     )
     model: str | None = Field(default=None, description="The model_source in a sentence")
+    model_name: str | None = Field(
+        default=None,
+        description="Name of the reference model (the uploaded file name); null for a discovered model",
+    )
+    model_format: str | None = Field(
+        default=None,
+        description="bpmn or pnml for an uploaded model, recipe or json otherwise; null for a discovered model",
+    )
     jsd: float | None = Field(
         default=None, description="jsd only: Jensen-Shannon distance between log and model paths"
     )
@@ -93,6 +101,70 @@ class AlignmentJobResponse(BaseModel):
     result: ConformanceResponse | None = Field(
         default=None, description="The alignment result once status is done"
     )
+
+
+# --- Reference models (uploaded BPMN or PNML, or a recipe's model) ---
+
+
+class ReferenceModelNode(BaseModel):
+    activity: str
+    is_start: bool = Field(..., description="The model can start with this activity")
+    is_end: bool = Field(..., description="The model can end with this activity")
+    log_count: int = Field(0, description="Events of this activity in the log")
+
+
+class ReferenceModelEdge(BaseModel):
+    source: str
+    target: str
+    log_count: int = Field(
+        0, description="Times the log has target directly after source in a case; 0 means the log never does"
+    )
+
+
+class ReferenceModelGraph(BaseModel):
+    nodes: list[ReferenceModelNode]
+    edges: list[ReferenceModelEdge] = Field(
+        ..., description="Activity pairs the model allows directly after each other (silent steps skipped)"
+    )
+    log_only_edges: list[ReferenceModelEdge] = Field(
+        default_factory=list,
+        description="Directly-follows pairs in the log that the model has no edge for, most frequent first (50 at most)",
+    )
+    truncated: bool = Field(
+        False, description="The model has more reachable states than were explored, so edges may be missing"
+    )
+
+
+class ActivityCaseMismatch(BaseModel):
+    model: str = Field(..., description="Activity name in the model")
+    log: str = Field(..., description="Log activity with the same name in another letter case")
+
+
+class ReferenceModelInfo(BaseModel):
+    """The reference model stored with an event log, if any."""
+
+    stored: bool = Field(..., description="True when the log has a stored reference model")
+    max_upload_bytes: int = Field(..., description="Largest BPMN or PNML file the upload accepts")
+    name: str | None = Field(default=None, description="Uploaded file name, or 'Process recipe model'")
+    format: str | None = Field(default=None, description="bpmn, pnml or recipe")
+    source: str | None = Field(default=None, description="upload or recipe")
+    uploaded_at: str | None = None
+    uploaded_by: str | None = None
+    activities: list[str] = Field(default_factory=list, description="Activities (visible transitions) in the model")
+    visible_transitions: int = 0
+    silent_transitions: int = Field(0, description="Transitions with no activity (gateways, skips)")
+    places: int = 0
+    matched_activities: int | None = Field(default=None, description="Model activities that occur in the log")
+    model_activities_not_in_log: list[str] = Field(
+        default_factory=list, description="Model activities the log never records; names must match exactly"
+    )
+    log_activities_not_in_model: list[str] = Field(
+        default_factory=list, description="Log activities the model doesn't have; each occurrence is a deviation"
+    )
+    case_mismatches: list[ActivityCaseMismatch] = Field(
+        default_factory=list, description="Names that differ only in letter case between model and log"
+    )
+    graph: ReferenceModelGraph | None = None
 
 
 # --- Root Cause Analysis ---
@@ -217,3 +289,9 @@ class StochasticConformanceResponse(BaseModel):
         ...,
         description="Number of traces sampled from the model during stochastic playout",
     )
+    model_source: Literal["reference_model", "discovered_from_log"] | None = Field(
+        default=None, description="What the log was compared with, as on GET /mining/conformance"
+    )
+    model: str | None = Field(default=None, description="The model_source in a sentence")
+    model_name: str | None = Field(default=None, description="Name of the reference model, if one was used")
+    model_format: str | None = Field(default=None, description="bpmn, pnml, recipe or json")

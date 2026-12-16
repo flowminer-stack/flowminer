@@ -20,7 +20,7 @@ import os
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,7 +77,7 @@ from app.schemas.mining import (
 )
 from app.api.deps import _user_can_access_project, get_current_active_user
 from app.models import Project
-from app.schemas.conformance import AlignmentJobResponse
+from app.schemas.conformance import AlignmentJobResponse, ReferenceModelInfo
 from app.services.mining_engine import mining_engine
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
 
@@ -108,6 +108,7 @@ from app.api._conformance_deps import (  # noqa: E402
     conformance_result,
     normalize_method,
     parse_reference_model,
+    resolve_reference,
     with_model,
 )
 
@@ -332,6 +333,16 @@ async def get_queue_mining(
     return QueueMiningResponse(**result)
 
 
+_MODEL_QUERY_DESCRIPTION = (
+    "Which model to check against. 'auto' (the default): the reference model stored "
+    "with the log when there is one, otherwise a model the Inductive Miner discovers "
+    "from the log. 'reference': the stored model (404 without one). 'discovered': a "
+    "model discovered from the log, even when one is stored. A 'reference_model' JSON "
+    "parameter overrides all three. The response's model_source, model and model_name "
+    "say which model was used."
+)
+
+
 @router.get("/conformance/{event_log_id}", response_model=ConformanceResponse)
 async def check_conformance(
     event_log_id: UUID,
@@ -339,6 +350,7 @@ async def check_conformance(
         default=None,
         description="Optional reference model as JSON string",
     ),
+    model: str = Query(default="auto", description=_MODEL_QUERY_DESCRIPTION),
     method: str = Query(
         default="auto",
         description=(
@@ -352,30 +364,27 @@ async def check_conformance(
             "what the log was checked against."
         ),
     ),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Run conformance checking on the event log. Optionally provide a reference
-    model as a JSON query parameter. If not provided, one is auto-discovered.
+    Run conformance checking on the event log, or on the cases ``filters``
+    keeps. The model is the one ``model`` picks (see its description); a
+    model discovered from the log is discovered from the filtered cases.
     """
-    ref_model_dict = parse_reference_model(reference_model)
+    parse_reference_model(reference_model)
     normalize_method(method)
 
     await _assert_event_log_access(event_log_id, db, current_user)
 
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    # When the caller did not supply an explicit reference model, prefer one
-    # persisted alongside the log (e.g. attached by a vertical recipe at build
-    # time). Falls through to auto-discovery if no sidecar exists.
-    if ref_model_dict is None:
-        from app.services.log_builder_recipes import read_reference_model_sidecar
-
-        ref_model_dict = read_reference_model_sidecar(event_log.file_path)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    ref_model_dict, stored = resolve_reference(event_log, model, reference_model)
 
     try:
-        result = await conformance_result(event_log_id, df, ref_model_dict, method)
+        result = await conformance_result(
+            event_log_id, df, ref_model_dict, method, filters=filters, stored=stored
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -390,12 +399,15 @@ async def check_conformance(
 async def _alignment_job_context(
     event_log_id: UUID,
     reference_model: str | None,
+    model: str,
+    filters: ProcessFilter | None,
     db: AsyncSession,
     user: User,
-) -> tuple[EventLog, dict | None, str]:
-    """(event log, reference model, scoped result hash) for the alignment
-    job routes. Does not load the log's data, so polling stays cheap."""
-    ref_model_dict = parse_reference_model(reference_model)
+) -> tuple[EventLog, dict | None, dict | None, str]:
+    """(event log, reference model, stored model, scoped result hash) for
+    the alignment job routes. Does not load the log's data, so polling stays
+    cheap."""
+    parse_reference_model(reference_model)
     await _assert_event_log_access(event_log_id, db, user)
     event_log = (
         await db.execute(select(EventLog).where(EventLog.id == event_log_id))
@@ -405,11 +417,8 @@ async def _alignment_job_context(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Alignment needs a standard event log with its case, activity and timestamp columns mapped.",
         )
-    if ref_model_dict is None:
-        from app.services.log_builder_recipes import read_reference_model_sidecar
-
-        ref_model_dict = read_reference_model_sidecar(event_log.file_path)
-    return event_log, ref_model_dict, alignment_params_hash(ref_model_dict)
+    ref_model_dict, stored = resolve_reference(event_log, model, reference_model)
+    return event_log, ref_model_dict, stored, alignment_params_hash(ref_model_dict, filters)
 
 
 def _alignment_unavailable_message(event_log: EventLog) -> str | None:
@@ -424,18 +433,24 @@ def _alignment_unavailable_message(event_log: EventLog) -> str | None:
 
 
 def _alignment_job_response(
-    event_log: EventLog, ref_model_dict: dict | None, params_hash: str
+    event_log: EventLog,
+    ref_model_dict: dict | None,
+    stored: dict | None,
+    params_hash: str,
+    filters: ProcessFilter | None = None,
 ) -> AlignmentJobResponse:
     from app.services import conformance_jobs
 
     record = conformance_jobs.get_job(str(event_log.id), params_hash)
     view = conformance_jobs.public_view(record)
-    cached = cached_alignment(event_log.id, ref_model_dict)
+    cached = cached_alignment(event_log.id, ref_model_dict, filters)
     if cached is not None:
         view["method"] = cached.get("method") or view["method"]
         view["error"] = None
         return AlignmentJobResponse(
-            status="done", result=ConformanceResponse(**with_model(cached, ref_model_dict)), **view
+            status="done",
+            result=ConformanceResponse(**with_model(cached, ref_model_dict, stored)),
+            **view,
         )
     message = _alignment_unavailable_message(event_log)
     if message:
@@ -451,42 +466,50 @@ def _alignment_job_response(
 async def get_alignment_job(
     event_log_id: UUID,
     reference_model: str | None = Query(default=None, description="Optional reference model as JSON string"),
+    model: str = Query(default="auto", description=_MODEL_QUERY_DESCRIPTION),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """State of the background alignment for this log, with the result once
-    it is done. Cheap to poll: it reads the job record and the result cache."""
-    event_log, ref_model_dict, params_hash = await _alignment_job_context(
-        event_log_id, reference_model, db, current_user
+    """State of the background alignment for this log (and these filters),
+    with the result once it is done. Cheap to poll: it reads the job record
+    and the result cache."""
+    event_log, ref_model_dict, stored, params_hash = await _alignment_job_context(
+        event_log_id, reference_model, model, filters, db, current_user
     )
-    return _alignment_job_response(event_log, ref_model_dict, params_hash)
+    return _alignment_job_response(event_log, ref_model_dict, stored, params_hash, filters)
 
 
 @router.post("/conformance/{event_log_id}/alignment", response_model=AlignmentJobResponse)
 async def start_alignment_job(
     event_log_id: UUID,
     reference_model: str | None = Query(default=None, description="Optional reference model as JSON string"),
+    model: str = Query(default="auto", description=_MODEL_QUERY_DESCRIPTION),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Start alignment-based conformance in the background worker.
 
     Alignment is exact where token replay approximates, but it can take many
-    minutes. At most one job runs per log and result scope: a second call
-    while one is queued or running returns that job. A finished result is
-    returned as is; it is cleared when the log's column mapping changes.
+    minutes. At most one job runs per log and result scope (model, filters
+    and role): a second call while one is queued or running returns that
+    job. A finished result is returned as is; it is cleared when the log's
+    column mapping or reference model changes.
     """
     from app.services import conformance_jobs
     from app.services.conformance import alignment_method_for
 
-    event_log, ref_model_dict, params_hash = await _alignment_job_context(
-        event_log_id, reference_model, db, current_user
+    event_log, ref_model_dict, stored, params_hash = await _alignment_job_context(
+        event_log_id, reference_model, model, filters, db, current_user
     )
-    current = _alignment_job_response(event_log, ref_model_dict, params_hash)
+    current = _alignment_job_response(event_log, ref_model_dict, stored, params_hash, filters)
     if current.status == "unavailable":
         raise HTTPException(status_code=422, detail=current.message)
     if current.status in ("done", "queued", "running"):
         return current
+
+    filters_json = filters.model_dump(mode="json", exclude_none=True) if filters else None
 
     def _dispatch(job_id: str) -> None:
         from app.workers import conformance_tasks
@@ -497,6 +520,7 @@ async def start_alignment_job(
             params_hash=params_hash,
             job_id=job_id,
             reference_model=ref_model_dict,
+            filters=filters_json,
         )
 
     method = alignment_method_for(int(event_log.total_events or 0)) or "alignment"
@@ -504,7 +528,7 @@ async def start_alignment_job(
     await _run_in_thread(
         conformance_jobs.start_job, str(event_log_id), params_hash, method, _dispatch
     )
-    return _alignment_job_response(event_log, ref_model_dict, params_hash)
+    return _alignment_job_response(event_log, ref_model_dict, stored, params_hash, filters)
 
 
 @router.get(
@@ -517,6 +541,8 @@ async def check_stochastic_conformance(
         default=None,
         description="Optional reference model as JSON string",
     ),
+    model: str = Query(default="auto", description=_MODEL_QUERY_DESCRIPTION),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -537,32 +563,18 @@ async def check_stochastic_conformance(
         severity_breakdown   – minor / moderate / severe variant counts
         log_variants_count   – distinct variants in the log
         model_traces_sampled – traces sampled from the model
+        model_source, model, model_name – the model used, as on GET /conformance
     """
-    ref_model_dict = None
-    if reference_model:
-        try:
-            ref_model_dict = json.loads(reference_model)
-        except json.JSONDecodeError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="reference_model must be a valid JSON string",
-            )
-
+    parse_reference_model(reference_model)
     await _assert_event_log_access(event_log_id, db, current_user)
 
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+    ref_model_dict, stored = resolve_reference(_event_log, model, reference_model)
 
-    # Prefer a recipe-attached reference model when none was passed (see the
-    # non-stochastic conformance endpoint for the rationale).
-    if ref_model_dict is None:
-        from app.services.log_builder_recipes import read_reference_model_sidecar
-
-        ref_model_dict = read_reference_model_sidecar(_event_log.file_path)
-
-    cache_params = {"reference_model": ref_model_dict}
+    cache_params = _filter_cache_params(filters, {"reference_model": ref_model_dict})
     cached = _get_cached(event_log_id, "conformance_stochastic", cache_params)
     if cached is not None:
-        return StochasticConformanceResponse(**cached)
+        return StochasticConformanceResponse(**with_model(cached, ref_model_dict, stored))
 
     try:
         result = await _run_in_thread(
@@ -578,7 +590,109 @@ async def check_stochastic_conformance(
         )
 
     _set_cached(event_log_id, "conformance_stochastic", result, cache_params)
-    return StochasticConformanceResponse(**result)
+    return StochasticConformanceResponse(**with_model(result, ref_model_dict, stored))
+
+
+# ---------------------------------------------------------------------------
+# Reference model: the BPMN or PNML model a log is checked against (R-009)
+# ---------------------------------------------------------------------------
+
+
+async def _reference_model_log(event_log_id: UUID, db: AsyncSession, user: User) -> EventLog:
+    await _assert_event_log_access(event_log_id, db, user)
+    event_log = (
+        await db.execute(select(EventLog).where(EventLog.id == event_log_id))
+    ).scalar_one()
+    if event_log.log_type == "ocel" or not event_log.case_id_column or not event_log.file_path:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reference models apply to standard event logs with their case, activity and timestamp columns mapped.",
+        )
+    return event_log
+
+
+async def _reference_model_info(event_log: EventLog, db: AsyncSession, user: User) -> ReferenceModelInfo:
+    from app.services import reference_models
+
+    model = reference_models.stored_model(event_log.file_path)
+    if model is None:
+        return ReferenceModelInfo(**reference_models.reference_model_info(None))
+    _log, df = await _load_event_log_and_df(event_log.id, db, user)
+    info = await _run_in_thread(reference_models.reference_model_info, model, df)
+    return ReferenceModelInfo(**info)
+
+
+@router.get("/reference-model/{event_log_id}", response_model=ReferenceModelInfo)
+async def get_reference_model(
+    event_log_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The reference model stored with this log, if any: its name and
+    format, its activities, which of them the log never records (names must
+    match exactly), and a graph of the activities the model allows after
+    each other, with how often the log takes each step."""
+    event_log = await _reference_model_log(event_log_id, db, current_user)
+    return await _reference_model_info(event_log, db, current_user)
+
+
+@router.put("/reference-model/{event_log_id}", response_model=ReferenceModelInfo)
+async def upload_reference_model(
+    event_log_id: UUID,
+    file: UploadFile = File(..., description="BPMN 2.0 (.bpmn) or PNML (.pnml) file, 5 MB at most"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Store a BPMN or PNML model as this log's reference model.
+
+    Replaces any model stored before, including one a process recipe
+    attached. From then on conformance (the page, the dashboard widget, the
+    PDF and the MCP tool) checks the log against it. The file is parsed with
+    every XML entity and network feature off; PNML is read without pm4py.
+    A model that can't be used answers 422 with the reason.
+    """
+    from app.services import reference_models
+
+    event_log = await _reference_model_log(event_log_id, db, current_user)
+
+    limit = reference_models.MAX_MODEL_BYTES
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"The model file is larger than {limit // (1024 * 1024)} MB.",
+        )
+    try:
+        model = await _run_in_thread(
+            reference_models.import_model,
+            file.filename,
+            data,
+            uploaded_by=getattr(current_user, "email", None),
+        )
+    except reference_models.ModelImportError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
+
+    await _run_in_thread(reference_models.store_model, event_log.file_path, model)
+    # Cached conformance results and widgets were computed against the old model.
+    _clear_cache_for_event_log(event_log_id)
+    return await _reference_model_info(event_log, db, current_user)
+
+
+@router.delete("/reference-model/{event_log_id}", response_model=ReferenceModelInfo)
+async def delete_reference_model(
+    event_log_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Remove the reference model stored with this log. Conformance then
+    checks the log against a model discovered from it again."""
+    from app.services import reference_models
+
+    event_log = await _reference_model_log(event_log_id, db, current_user)
+    if not reference_models.delete_model(event_log.file_path):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This log has no stored reference model.")
+    _clear_cache_for_event_log(event_log_id)
+    return ReferenceModelInfo(**reference_models.reference_model_info(None))
 
 
 @router.get("/counterfactual/{event_log_id}")

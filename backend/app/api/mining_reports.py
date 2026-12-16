@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import User
 from app.api.deps import get_current_active_user
-from app.schemas.mining import ReportResponse
+from app.schemas.mining import ProcessFilter, ReportResponse
 from app.services.mining_engine import mining_engine
 from app.api._mining_deps import (
     _assert_event_log_access,
@@ -37,8 +37,9 @@ from app.api._mining_deps import (
     _load_event_log_and_df,
     _run_in_thread,
     _set_cached,
+    process_filter_query,
 )
-from app.api._conformance_deps import conformance_result, normalize_method
+from app.api._conformance_deps import conformance_result, normalize_method, resolve_reference
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,15 @@ async def conformance_pdf(
             "and answers 409 without one."
         ),
     ),
+    model: str = Query(
+        default="auto",
+        description=(
+            "Which model to check against, as on GET /mining/conformance: 'auto' "
+            "(the stored reference model, else one discovered from the log), "
+            "'reference' or 'discovered'."
+        ),
+    ),
+    filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -91,16 +101,16 @@ async def conformance_pdf(
     normalize_method(method)
 
     await _assert_event_log_access(event_log_id, db, current_user)
-    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
+    event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
-    # Same model and result as the conformance page: the reference model
-    # stored with the log wins over discovery. Alignment is never computed
-    # here (see app.api._conformance_deps).
-    from app.services.log_builder_recipes import read_reference_model_sidecar
-
-    reference_model = read_reference_model_sidecar(event_log.file_path)
+    # Same model and result as the conformance page (app.api._conformance_deps):
+    # the reference model stored with the log wins over discovery unless
+    # ``model`` says otherwise. Alignment of a large log is never computed here.
+    reference_model, stored = resolve_reference(event_log, model, None)
     try:
-        result = await conformance_result(event_log_id, df, reference_model, method)
+        result = await conformance_result(
+            event_log_id, df, reference_model, method, filters=filters, stored=stored
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -165,6 +175,17 @@ async def conformance_pdf(
             body,
         )
     )
+    story.append(
+        Paragraph(f"Model: {xml_escape(result.get('model') or '')}", body)
+    )
+    if filters is not None:
+        story.append(
+            Paragraph(
+                f"Filtered: the numbers cover the {result.get('total_cases') or 0:,} cases "
+                "that match the filters active when the report was made.",
+                body,
+            )
+        )
     story.append(Spacer(1, 6))
 
     # Summary metrics table — big, easy to scan
