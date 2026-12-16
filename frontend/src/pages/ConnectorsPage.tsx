@@ -1,371 +1,152 @@
-import { useEffect, useState } from 'react';
-import {
-  Plus,
-  Plug,
-  Database,
-  FileText,
-  Globe,
-  Github,
-  RefreshCw,
-  Trash2,
-  Play,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  Sparkles,
-} from 'lucide-react';
-import { format } from 'date-fns';
-import clsx from 'clsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Sparkles } from 'lucide-react';
 import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
 import type { Connector, Project } from '@/types';
-import { apiErrorMessage } from '@/utils/apiError';
+import { Button, EmptyState, Page, PageHeader } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import Modal from '@/components/common/Modal';
-import { confirmDialog } from '@/components/common/ConfirmDialog';
-import PageHeader from '@/components/common/PageHeader';
-import ConnectorForm from '@/components/Connectors/ConnectorForm';
 import ExtractionCopilot from '@/components/Connectors/ExtractionCopilot';
 import BiExportCard from '@/components/BI/BiExportCard';
+import { SourceCard } from '@/components/Connectors/SourceCard';
+import { useRegistry } from '@/components/Connectors/flow/useFlowData';
 import { useCanWrite, useUIStore } from '@/store';
+import { describeApiError } from '@/utils/apiError';
 
-const typeIcons: Record<string, React.ElementType> = {
-  postgresql: Database,
-  mysql: Database,
-  sqlserver: Database,
-  csv_watch: FileText,
-  api_endpoint: Globe,
-  jira: Globe,
-  github: Github,
-  odoo: Database,
-  zendesk: Globe,
-};
-
-const typeLabels: Record<string, string> = {
-  postgresql: 'PostgreSQL',
-  mysql: 'MySQL',
-  sqlserver: 'SQL Server',
-  csv_watch: 'CSV Watch',
-  api_endpoint: 'REST API',
-  jira: 'Jira',
-  github: 'GitHub',
-  odoo: 'Odoo',
-  zendesk: 'Zendesk',
-};
-
-const statusConfig = {
-  active: {
-    label: 'Active',
-    color: 'badge-emerald',
-    icon: CheckCircle2,
-  },
-  inactive: {
-    label: 'Inactive',
-    color: 'badge-slate',
-    icon: AlertCircle,
-  },
-  error: {
-    label: 'Error',
-    color: 'badge-rose',
-    icon: XCircle,
-  },
-};
+// Every connected source across projects, grouped by project. Sources are set
+// up from inside a project (Data, then "Connect a system"); this page is for
+// admins who want the whole picture, plus BI export and the extraction copilot.
 
 export default function ConnectorsPage() {
-  // Connectors are analyst work: create, test, sync and delete all need it.
   const canWrite = useCanWrite();
-  const addNotification = useUIStore((s) => s.addNotification);
-
-  const [connectorList, setConnectorList] = useState<Connector[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showCopilot, setShowCopilot] = useState(false);
-  // The API requires a project for every connector. The wizard offers these,
-  // starting with the one the user worked in last.
-  const [projectList, setProjectList] = useState<Project[]>([]);
+  const navigate = useNavigate();
+  const location = useLocation();
   const lastProjectId = useUIStore((s) => s.lastProjectId);
+  const { registry } = useRegistry();
+  const [list, setList] = useState<Connector[] | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [target, setTarget] = useState('');
+  const [showCopilot, setShowCopilot] = useState(false);
 
   useEffect(() => {
-    loadConnectors();
+    connectorsApi
+      .list()
+      .then(setList)
+      .catch((e) => setError(describeApiError(e, 'Could not load the sources.').message));
     projectsApi
       .list()
-      .then(setProjectList)
-      .catch(() => {
-        // The wizard shows its own "no projects" note.
-      });
-  }, []);
+      .then((ps) => {
+        setProjects(ps);
+        setTarget((t) => t || (ps.find((p) => p.id === lastProjectId)?.id ?? ps[0]?.id ?? ''));
+      })
+      .catch(() => undefined);
+  }, [lastProjectId]);
 
-  // `silent` refreshes the list without swapping the page for a spinner, which
-  // would unmount an open wizard.
-  const loadConnectors = async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const list = await connectorsApi.list();
-      setConnectorList(list);
-    } catch {
-      addNotification({
-        type: 'error',
-        title: 'Failed to load connectors',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Scroll to the BI card when linked from a project's data page.
+  useEffect(() => {
+    if (location.hash !== '#bi-export') return;
+    const t = window.setTimeout(() => document.getElementById('bi-export')?.scrollIntoView({ behavior: 'smooth' }), 300);
+    return () => window.clearTimeout(t);
+  }, [location.hash, list]);
 
-  const handleSync = async (id: string) => {
-    try {
-      const result = await connectorsApi.sync(id);
-      addNotification({
-        type: result.success ? 'success' : 'error',
-        title: result.success ? 'Sync started' : 'Sync failed',
-        message: result.message,
-      });
-    } catch {
-      addNotification({ type: 'error', title: 'Sync failed' });
-    }
-  };
+  const update = useCallback((c: Connector) => setList((l) => (l ?? []).map((x) => (x.id === c.id ? c : x))), []);
+  const removed = useCallback((id: string) => setList((l) => (l ?? []).filter((x) => x.id !== id)), []);
 
-  const handleTest = async (id: string) => {
-    try {
-      const result = await connectorsApi.test(id);
-      addNotification({
-        type: result.success ? 'success' : 'error',
-        title: result.success ? 'Connection successful' : 'Connection failed',
-        message: result.message,
-      });
-    } catch {
-      addNotification({ type: 'error', title: 'Connection test failed' });
-    }
-  };
+  const byProject = useMemo(() => {
+    const names = new Map(projects.map((p) => [p.id, p.name]));
+    const groups = new Map<string, Connector[]>();
+    for (const c of list ?? []) groups.set(c.project_id, [...(groups.get(c.project_id) ?? []), c]);
+    return [...groups.entries()]
+      .map(([id, cs]) => ({ id, name: names.get(id) ?? 'Project', items: cs }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [list, projects]);
 
-  const handleDelete = async (id: string, name: string) => {
-    const ok = await confirmDialog({
-      title: `Delete connector "${name}"?`,
-      message: 'Scheduled syncs stop immediately. Event logs already imported are kept.',
-      confirmLabel: 'Delete connector',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await connectorsApi.delete(id);
-      setConnectorList((prev) => prev.filter((c) => c.id !== id));
-      addNotification({ type: 'success', title: 'Connector deleted' });
-    } catch {
-      addNotification({
-        type: 'error',
-        title: 'Failed to delete connector',
-      });
-    }
-  };
-
-  // Resolves with the saved connector so the wizard can offer the connection
-  // test. Rejects with the API error so the wizard shows the server's reason
-  // (a refused host, a CSV path outside the project folder) and stays open.
-  const handleCreateConnector = async (data: any): Promise<Connector> => {
-    try {
-      const created = await connectorsApi.create({
-        project_id: data.project_id,
-        name: data.name,
-        connector_type: data.type,
-        config: data.config,
-        schedule: data.schedule,
-      });
-      await loadConnectors(true);
-      addNotification({
-        type: 'success',
-        title: 'Connector created',
-        message: `Connector "${data.name}" has been created successfully.`,
-      });
-      return created;
-    } catch (err) {
-      addNotification({
-        type: 'error',
-        title: 'Failed to create connector',
-        message: apiErrorMessage(err, 'The server refused the connector.'),
-      });
-      throw err;
-    }
-  };
-
-  if (loading) {
-    return <LoadingSpinner size="lg" text="Loading connectors..." fullPage />;
-  }
+  const attention = (list ?? []).filter((c) => c.sync_status === 'failing').length;
 
   return (
-    <div>
+    <Page width="narrow" gap="md">
       <PageHeader
         title="Connectors"
-        icon={Plug}
-        description="Connect external data sources to import event logs automatically"
+        subtitle={
+          list
+            ? `${list.length} ${list.length === 1 ? 'source' : 'sources'} across ${byProject.length} ${byProject.length === 1 ? 'project' : 'projects'}${attention ? ` · ${attention} ${attention === 1 ? 'needs' : 'need'} attention` : ''}`
+            : undefined
+        }
         actions={
-          <div className="flex items-center gap-2">
-            <button
-              className="btn-ghost flex items-center gap-1.5"
-              onClick={() => setShowCopilot(true)}
-              title="Open the AI copilot to generate event-log extraction SQL"
-            >
-              <Sparkles size={16} />
-              Extraction Copilot
-            </button>
-            {canWrite && (
-              <button
-                className="btn-primary"
-                onClick={() => setShowCreateModal(true)}
+          <>
+            <Button variant="secondary" size="lg" icon={<Sparkles size={15} />} onClick={() => setShowCopilot(true)}>
+              Extraction copilot
+            </Button>
+            {canWrite && projects.length > 0 && (
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (target) navigate(`/projects/${target}/connect`);
+                }}
               >
-                <Plus size={18} />
-                New Connector
-              </button>
+                <label htmlFor="conn-project" className="sr-only">
+                  Project to connect a system to
+                </label>
+                <select
+                  id="conn-project"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  className="h-[38px] max-w-[200px] rounded-[9px] border border-line-strong bg-surface-2 px-2.5 text-[14px] text-fg"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <Button type="submit" variant="primary" size="lg">
+                  Connect a system
+                </Button>
+              </form>
             )}
-          </div>
+          </>
         }
       />
 
-      {connectorList.length === 0 ? (
-        <div className="mt-16 flex flex-col items-center">
-          <div className="rounded-full bg-tint p-4">
-            <Plug size={32} className="text-fg-faint" />
-          </div>
-          <h3 className="mt-4 text-[13px] font-semibold text-fg">
-            No connectors configured
-          </h3>
-          <p className="mt-1 max-w-md text-center text-[12px] text-fg-muted">
-            Connect to databases, file watchers, or API endpoints to
-            automatically import event data.
-          </p>
-          {canWrite && (
-            <button
-              className="btn-primary mt-6"
-              onClick={() => setShowCreateModal(true)}
-            >
-              <Plus size={18} />
-              Add Connector
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="mt-6 space-y-3">
-          {connectorList.map((connector) => {
-            const TypeIcon =
-              typeIcons[connector.connector_type] ?? Plug;
-            const status = statusConfig[connector.status];
-            const StatusIcon = status.icon;
+      {error && <EmptyState title="Could not load the sources" description={error} />}
+      {!list && !error && <LoadingSpinner text="Loading sources…" />}
 
-            return (
-              <div key={connector.id} className="card p-5 transition-all">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-4">
-                    <div className="rounded-lg bg-tint p-2.5">
-                      <TypeIcon size={20} className="text-fg-muted" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-[13px] font-semibold text-fg">
-                          {connector.name}
-                        </h3>
-                        <span className={clsx('badge', status.color)}>
-                          <StatusIcon size={12} className="mr-1" />
-                          {status.label}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[12px] text-fg-muted">
-                        {typeLabels[connector.connector_type] ??
-                          connector.connector_type}
-                        {connector.schedule && (
-                          <span className="ml-2 text-fg-faint">
-                            | Schedule: {connector.schedule}
-                          </span>
-                        )}
-                      </p>
-                      {connector.error_message && (
-                        <p className="mt-1 text-[12px] text-danger">
-                          {connector.error_message}
-                        </p>
-                      )}
-                      <div className="mt-2 flex items-center gap-4 text-[11px] text-fg-faint">
-                        {connector.last_sync && (
-                          <div className="flex items-center gap-1">
-                            <Clock size={12} />
-                            <span>
-                              Last sync:{' '}
-                              {format(
-                                new Date(connector.last_sync),
-                                'MMM d, h:mm a',
-                              )}
-                            </span>
-                          </div>
-                        )}
-                        <span>
-                          Created{' '}
-                          {format(
-                            new Date(connector.created_at),
-                            'MMM d, yyyy',
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {canWrite && (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => handleTest(connector.id)}
-                      className="btn-ghost p-1.5"
-                      title="Test connection"
-                    >
-                      <Play size={14} />
-                    </button>
-                    <button
-                      onClick={() => handleSync(connector.id)}
-                      className="btn-ghost p-1.5"
-                      title="Sync now"
-                    >
-                      <RefreshCw size={14} />
-                    </button>
-                    <button
-                      onClick={() =>
-                        handleDelete(connector.id, connector.name)
-                      }
-                      className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
-                      title="Delete connector"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+      {list && list.length === 0 && (
+        <EmptyState
+          title="No sources yet"
+          description="Connect a system from inside a project: open it, go to Data, then Connect a system."
+          action={
+            projects[0] ? (
+              <Link to={`/projects/${target || projects[0].id}/data`} className="text-[14px] font-medium text-fg underline underline-offset-2">
+                Open a project's data
+              </Link>
+            ) : undefined
+          }
+        />
       )}
 
-      {/* Connect external BI tools (Power BI / Tableau) to the BI export API */}
-      <div className="mt-8">
+      {byProject.map((g) => (
+        <section key={g.id} aria-labelledby={`p-${g.id}`} className="flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id={`p-${g.id}`} className="m-0 text-[16px] font-semibold">
+              {g.name}
+            </h2>
+            <Link to={`/projects/${g.id}/data`} className="text-[13px] text-fg-secondary no-underline hover:text-accent-strong">
+              Project data →
+            </Link>
+          </div>
+          {g.items.map((c) => (
+            <SourceCard key={c.id} connector={c} entry={registry?.find((r) => r.id === c.connector_type)} onChange={update} onDeleted={removed} />
+          ))}
+        </section>
+      ))}
+
+      <div id="bi-export" className="scroll-mt-6 pt-4">
         <BiExportCard />
       </div>
 
-      {/* Create Connector Modal */}
-      <Modal
-        isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        size="xl"
-        // 15+ fields across a 3-step wizard — a stray outside click must not
-        // destroy the user's input. Esc / X still close.
-        disableBackdropClose
-      >
-        <ConnectorForm
-          projects={projectList}
-          defaultProjectId={projectList.find((p) => p.id === lastProjectId)?.id ?? projectList[0]?.id}
-          onSave={handleCreateConnector}
-          onCancel={() => setShowCreateModal(false)}
-        />
-      </Modal>
-
-      {/* Extraction Copilot Modal */}
-      <ExtractionCopilot
-        isOpen={showCopilot}
-        onClose={() => setShowCopilot(false)}
-      />
-    </div>
+      <ExtractionCopilot isOpen={showCopilot} onClose={() => setShowCopilot(false)} />
+    </Page>
   );
 }

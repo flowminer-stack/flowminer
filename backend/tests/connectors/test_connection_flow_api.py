@@ -413,3 +413,33 @@ async def test_registry_groups_types_for_the_chooser(client, make_user):
     assert "api_token" in entries["jira"]["auth_fields"]
     groups = [e["group"] for e in r.json()]
     assert groups == sorted(groups, key=["process_history", "business_system", "database", "generic"].index)
+
+
+# ─── Project delete ──────────────────────────────────────────────────────────
+
+
+async def test_deleting_a_project_deletes_its_connectors_and_runs(client, make_user, source_db, test_engine):
+    import uuid
+
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.connector import Connector, ConnectorSyncRun
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid)
+    run = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert run["status"] == "succeeded"
+
+    r = await client.delete(f"/api/v1/projects/{pid}", headers=auth_header(token))
+    assert r.status_code == 200, r.text
+
+    cid = uuid.UUID(c["id"])
+    async with AsyncSession(test_engine) as s:
+        assert (await s.execute(select(func.count()).select_from(Connector).where(
+            Connector.id == cid))).scalar() == 0
+        assert (await s.execute(select(func.count()).select_from(ConnectorSyncRun).where(
+            ConnectorSyncRun.connector_id == cid))).scalar() == 0
+    r = await client.get(f"/api/v1/connectors/{c['id']}", headers=auth_header(token))
+    assert r.status_code == 404

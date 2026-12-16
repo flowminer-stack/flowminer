@@ -1,24 +1,35 @@
 import api from './http';
 import type {
   Connector,
+  ConnectorCreate,
   ConnectorRegistryEntry,
   ConnectorSchemaResponse,
+  ConnectorUpdate,
+  DiscoverResult,
+  PreviewResult,
+  SyncRun,
+  TestConfigResult,
+  UnsavedConfig,
 } from '@/types';
 
 // ─── Connectors ──────────────────────────────────────────────────────────────
+// See docs/api/connectors-v2.md for the shapes.
+
+// A sync runs inside the request when there is no worker, so it gets more
+// time than the default.
+const SYNC_TIMEOUT_MS = 10 * 60 * 1000;
 
 export const connectors = {
   list: async (projectId?: string): Promise<Connector[]> => {
-    const params = projectId ? `?project_id=${projectId}` : '';
-    const response = await api.get<Connector[]>(`/connectors${params}`);
+    const response = await api.get<Connector[]>('/connectors', {
+      params: projectId ? { project_id: projectId } : undefined,
+    });
     return response.data;
   },
 
-  // The API requires project_id and refuses a config it cannot accept with a
-  // 422 whose `detail` explains why (see apiErrorMessage).
-  create: async (
-    data: Partial<Connector> & { project_id: string },
-  ): Promise<Connector> => {
+  // The API refuses a config it cannot accept with a 422 whose `detail`
+  // explains why (see apiErrorMessage). The schedule is off unless sent.
+  create: async (data: ConnectorCreate): Promise<Connector> => {
     const response = await api.post<Connector>('/connectors', data);
     return response.data;
   },
@@ -28,11 +39,10 @@ export const connectors = {
     return response.data;
   },
 
-  update: async (
-    id: string,
-    data: Partial<Connector>,
-  ): Promise<Connector> => {
-    const response = await api.put<Connector>(`/connectors/${id}`, data);
+  /** PATCH: only the fields sent change. Config is merged into the stored
+   *  one, and a secret left out or sent masked keeps its stored value. */
+  update: async (id: string, data: ConnectorUpdate): Promise<Connector> => {
+    const response = await api.patch<Connector>(`/connectors/${id}`, data);
     return response.data;
   },
 
@@ -40,39 +50,61 @@ export const connectors = {
     await api.delete(`/connectors/${id}`);
   },
 
-  test: async (
-    id: string,
-  ): Promise<{ success: boolean; message: string }> => {
-    const response = await api.post<{ success: boolean; message: string }>(
-      `/connectors/${id}/test`,
-    );
+  /** Runs the setup checks on a saved connector and sets its status. */
+  test: async (id: string): Promise<TestConfigResult> => {
+    const response = await api.post<TestConfigResult>(`/connectors/${id}/test`);
     return response.data;
   },
 
-  sync: async (id: string): Promise<{ success: boolean; message: string }> => {
-    const response = await api.post<{ success: boolean; message: string }>(
-      `/connectors/${id}/sync`,
-    );
+  /** Runs the setup checks on a config without saving it. */
+  testConfig: async (body: UnsavedConfig): Promise<TestConfigResult> => {
+    const response = await api.post<TestConfigResult>('/connectors/test-config', body);
     return response.data;
   },
 
-  // Introspect the connector's data source for column-mapping dropdowns.
-  // Never 500s — failures come back as columns:[] with `error` populated;
-  // treat an empty `columns` array as "fall back to free text".
+  /** Lists tables. A source that can't be read answers 200 with `error` set. */
+  discover: async (body: UnsavedConfig): Promise<DiscoverResult> => {
+    const response = await api.post<DiscoverResult>('/connectors/discover', body);
+    return response.data;
+  },
+
+  /** Up to 20 rows of a table or query, plus guessed column roles. */
+  preview: async (
+    body: UnsavedConfig & { table?: string | null; query?: string | null; limit?: number },
+  ): Promise<PreviewResult> => {
+    const response = await api.post<PreviewResult>('/connectors/preview', body, {
+      timeout: SYNC_TIMEOUT_MS,
+    });
+    return response.data;
+  },
+
+  /** Starts a sync and returns the run: queued (202) with a worker, or
+   *  finished (200) when it ran in the request. */
+  sync: async (id: string): Promise<SyncRun> => {
+    const response = await api.post<SyncRun>(`/connectors/${id}/sync`, undefined, {
+      timeout: SYNC_TIMEOUT_MS,
+    });
+    return response.data;
+  },
+
+  getRun: async (id: string, runId: string): Promise<SyncRun> => {
+    const response = await api.get<SyncRun>(`/connectors/${id}/sync-runs/${runId}`);
+    return response.data;
+  },
+
+  listRuns: async (id: string, limit = 10): Promise<SyncRun[]> => {
+    const response = await api.get<SyncRun[]>(`/connectors/${id}/sync-runs`, { params: { limit } });
+    return response.data;
+  },
+
   getSchema: async (id: string): Promise<ConnectorSchemaResponse> => {
-    const response = await api.get<ConnectorSchemaResponse>(
-      `/connectors/${id}/schema`,
-    );
+    const response = await api.get<ConnectorSchemaResponse>(`/connectors/${id}/schema`);
     return response.data;
   },
 
-  // Backend-driven catalogue of connector types + their config JSON Schema.
-  // Drives the type picker so adding a connector on the backend surfaces in the
-  // UI with no frontend edit. Best-effort: callers fall back to the static list.
+  // Catalogue of connector types, their groups, templates and config schema.
   getRegistry: async (): Promise<ConnectorRegistryEntry[]> => {
-    const response = await api.get<ConnectorRegistryEntry[]>(
-      '/connectors/registry',
-    );
+    const response = await api.get<ConnectorRegistryEntry[]>('/connectors/registry');
     return response.data;
   },
 };
