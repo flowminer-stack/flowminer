@@ -1,6 +1,4 @@
 import React from 'react';
-import clsx from 'clsx';
-import { AlertTriangle } from 'lucide-react';
 import HintTooltip from '@/components/common/Tooltip';
 
 export interface ComplexityScoreBadgeProps {
@@ -17,7 +15,7 @@ function computeScore(nodes: number, edges: number, gateways: number): number {
 }
 
 const TOOLTIP_TEXT =
-  'Comprehensibility score (0-100) derived from activity count, edge density, and gateway count. Process models above ~30 activities, ~50 edges, or ~10 gateways become substantially harder to read (Reijers, Mendling — process model comprehensibility research).';
+  'Comprehensibility score (0-100) derived from activity count, edge density, and gateway count. Process models above ~30 activities, ~50 edges, or ~10 gateways become harder to read (Reijers and Mendling, process model comprehensibility research). Lower the detail level to simplify the map.';
 
 const ComplexityScoreBadge: React.FC<ComplexityScoreBadgeProps> = ({
   activityCount,
@@ -27,23 +25,14 @@ const ComplexityScoreBadge: React.FC<ComplexityScoreBadgeProps> = ({
   // If gatewayCount is not provided, skip gateway penalty (treat as 0)
   const gateways = gatewayCount ?? 0;
   const score = computeScore(activityCount, edgeCount, gateways);
+  // An empty map has nothing to read, so it gets no grade.
+  if (activityCount === 0) return null;
 
-  const colorClasses =
-    score >= 70
-      ? 'text-success bg-success/10 border-success/30'
-      : score >= 40
-        ? 'text-warning bg-warning/10 border-warning/30'
-        : 'text-danger bg-danger/10 border-danger/30';
-
+  // A neutral chip. Grading the user's own map in red on a normal log reads as
+  // an error. The tooltip says what would raise the number (U-072).
   return (
     <HintTooltip text={TOOLTIP_TEXT}>
-      <span
-        className={clsx(
-          'inline-flex items-center gap-1 rounded-full border px-2 py-1',
-          colorClasses,
-        )}
-      >
-        {score < 40 && <AlertTriangle size={11} className="shrink-0" />}
+      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-tint px-2 py-1 text-fg-secondary">
         <span className="text-[11px] font-semibold tabular-nums">
           Readability {score}/100
         </span>

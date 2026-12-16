@@ -47,6 +47,8 @@ export default function CreateDashboardDialog({
   const [nameTouched, setNameTouched] = useState(false);
   const [description, setDescription] = useState('');
   const [scope, setScope] = useState('');
+  // Set once the user picks a scope, so a late-loading list never overrides them.
+  const [scopeTouched, setScopeTouched] = useState(false);
   const [eventLogId, setEventLogId] = useState('');
   const [sources, setSources] = useState<DataSourceLog[] | null>(null);
   const [sourcesError, setSourcesError] = useState(false);
@@ -61,6 +63,7 @@ export default function CreateDashboardDialog({
     setNameTouched(false);
     setDescription('');
     setScope(defaultProjectId ?? projects[0]?.id ?? ALL_PROJECTS);
+    setScopeTouched(false);
     setEventLogId('');
     setError(null);
     setSaving(false);
@@ -79,6 +82,15 @@ export default function CreateDashboardDialog({
   useEffect(() => {
     if (isOpen && !scope && projects[0]) setScope(defaultProjectId ?? projects[0].id);
   }, [isOpen, scope, projects, defaultProjectId]);
+
+  // With no current project, start on the first project that has a log a
+  // template can read, not on whichever project was created last (U-013).
+  useEffect(() => {
+    if (!isOpen || scopeTouched || defaultProjectId || !sources) return;
+    const usableProjects = new Set(sources.filter((s) => s.log_type !== 'ocel').map((s) => s.project_id));
+    const first = projects.find((p) => usableProjects.has(p.id));
+    if (first) setScope(first.id);
+  }, [isOpen, scopeTouched, defaultProjectId, sources, projects]);
 
   const scopedSources = useMemo(() => {
     const usable = (sources ?? []).filter((s) => s.log_type !== 'ocel');
@@ -129,6 +141,20 @@ export default function CreateDashboardDialog({
     setEventLogId(scopedSources.length === 1 ? scopedSources[0].id : '');
   }, [template, scopedSources, eventLogId]);
 
+  // A project whose only logs are object-centric has nothing a template reads.
+  const onlyOcel =
+    scope !== ALL_PROJECTS &&
+    !!sources &&
+    scopedSources.length === 0 &&
+    sources.some((s) => s.project_id === scope && s.log_type === 'ocel');
+  const noLogsMessage = processingInScope
+    ? 'An uploaded log is still processing. It appears here when it is ready.'
+    : scope === ALL_PROJECTS
+      ? 'There are no event logs to build from yet.'
+      : onlyOcel
+        ? "This project only has object-centric logs, which templates don't support yet. Pick another project."
+        : 'This project has no event logs yet. Upload one or pick another project.';
+
   const effectiveName = nameTouched ? name : template?.name ?? '';
 
   const blocker = (() => {
@@ -136,10 +162,7 @@ export default function CreateDashboardDialog({
     if (!scope) return 'Pick a project.';
     if (template && !eventLogId) {
       if (sources && scopedSources.length === 0) {
-        if (processingInScope) return 'An uploaded log is still processing. It appears here when it is ready.';
-        return scope === ALL_PROJECTS
-          ? 'There are no event logs to build from yet.'
-          : 'This project has no event logs yet. Upload one or pick another project.';
+        return noLogsMessage;
       }
       return 'Pick the event log the widgets read.';
     }
@@ -191,7 +214,7 @@ export default function CreateDashboardDialog({
               <ArrowLeft size={15} />
               Templates
             </button>
-            {blocker && (
+            {blocker && blocker !== noLogsMessage && (
               <p className="min-w-0 text-right text-[12px] text-fg-muted" role="status">
                 {blocker}
               </p>
@@ -242,7 +265,12 @@ export default function CreateDashboardDialog({
                 : 'Widgets read logs from this project. Project members can open it.'
             }
           >
-            <select id="cd-scope" value={scope} onChange={(e) => setScope(e.target.value)} className="select">
+            <select id="cd-scope" value={scope} onChange={(e) => {
+                setScope(e.target.value);
+                setScopeTouched(true);
+              }}
+              className="select"
+            >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -263,11 +291,7 @@ export default function CreateDashboardDialog({
                   sources={scopedSources}
                   value={eventLogId}
                   onChange={(id) => setEventLogId(id)}
-                  emptyHint={
-                    scope === ALL_PROJECTS
-                      ? 'No event logs you can read yet.'
-                      : 'This project has no event logs yet.'
-                  }
+                  emptyHint={noLogsMessage}
                   className="max-h-56 overflow-y-auto pr-1"
                 />
               )}

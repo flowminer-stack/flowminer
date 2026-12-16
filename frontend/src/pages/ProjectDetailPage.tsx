@@ -283,6 +283,9 @@ export default function ProjectDetailPage() {
     .reduce((sum, el) => sum + el.total_cases, 0);
   const totalActivities = readyLogs.reduce((sum, el) => sum + el.total_activities, 0);
   const lastIngested = lastIngestedAt(readyLogs);
+  // A project with no logs leads with one call to action. The stat tiles and the
+  // analysis tools have nothing to show until a log is in (U-041).
+  const emptyProject = !logsLoading && eventLogs.length === 0;
 
   return (
     <div>
@@ -303,7 +306,7 @@ export default function ProjectDetailPage() {
                 <Target size={14} />
                 Initiatives
               </button>
-              <UploadButton label="Upload Log" projectId={projectId!} />
+              <UploadButton label="Upload log" projectId={projectId!} />
             </div>
           }
         />
@@ -311,6 +314,7 @@ export default function ProjectDetailPage() {
       </div>
 
       {/* Stats — three actually-useful tiles (dropped redundant "Event Logs" count) */}
+      {!emptyProject && (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-7">
         <div className="stat-card col-span-1">
           <div className="stat-icon bg-accent/10">
@@ -342,8 +346,10 @@ export default function ProjectDetailPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Project tools — grouped by purpose */}
+      {!emptyProject && (
       <div className="mb-7">
         <h2 className="section-heading mb-3">Analyze</h2>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -358,11 +364,12 @@ export default function ProjectDetailPage() {
           ))}
         </div>
       </div>
+      )}
 
       {/* Event logs */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="section-heading">Event logs</h2>
+          {!emptyProject && <h2 className="section-heading">Event logs</h2>}
           {eventLogs.length > 0 && <UploadButton label="Upload new" projectId={projectId!} size="sm" />}
         </div>
 
@@ -386,15 +393,25 @@ export default function ProjectDetailPage() {
               <Upload size={20} />
             </div>
             <h3 className="empty-state-title">
-              {demoMode ? 'No demo logs loaded yet' : 'No event logs yet'}
+              {demoMode ? 'No demo logs loaded yet' : 'Add your first event log'}
             </h3>
             <p className="empty-state-desc">
               {demoMode
                 ? 'Demo data is resetting. Refresh in a moment.'
-                : 'Upload your first event log to start discovering processes.'}
+                : 'Upload a file, connect a system, or start from the sample data. Analyses appear once a log is in.'}
             </p>
-            <div className="mt-5">
-              <UploadButton label="Upload Event Log" projectId={projectId!} />
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              <UploadButton label="Upload event log" projectId={projectId!} />
+              {!demoMode && (
+                <>
+                  <button onClick={() => navigate('/connectors')} className="btn-secondary">
+                    Connect a system
+                  </button>
+                  <button onClick={() => navigate('/projects?seed=1')} className="btn-secondary">
+                    Use sample data
+                  </button>
+                </>
+              )}
             </div>
 
             {!demoMode && (

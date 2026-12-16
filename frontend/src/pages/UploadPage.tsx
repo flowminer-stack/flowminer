@@ -205,7 +205,7 @@ export default function UploadPage() {
       const acts = new Set(rows.map((r) => r[mapperResult.activity])).size;
       addNotification({
         type: 'success',
-        title: 'Event log ready 🎉',
+        title: 'Event log ready',
         message: rows.length
           ? `~${cases} cases · ${acts} activities (from sample) — opening your process map.`
           : 'Opening your process map…',
@@ -377,8 +377,8 @@ export default function UploadPage() {
               Select your event log file
             </h2>
             <p className="mt-1 text-[12px] text-fg-muted">
-              Drop a CSV, XES, Excel, Parquet, or OCEL file — we’ll auto-detect
-              your columns and let you adjust them before mining.
+              Drop a CSV, XES, Excel, Parquet, or OCEL file. FlowMiner detects
+              your columns and lets you adjust them before mining.
             </p>
             <div className="mt-4">
               <FileUpload

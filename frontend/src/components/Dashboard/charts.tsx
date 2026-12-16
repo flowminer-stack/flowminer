@@ -162,27 +162,25 @@ export function Sparkline({
 }) {
   const values = points.map((p) => p.value);
   const finite = values.filter((v): v is number => v != null && Number.isFinite(v));
-  if (finite.length < 2) return null;
+  // A line through fewer than four values is a stroke, not a trend (U-038).
+  if (finite.length < 4) return null;
   const min = Math.min(...finite);
   const max = Math.max(...finite);
   const range = max - min || 1;
   const W = 100;
   const H = 28;
   const step = values.length > 1 ? W / (values.length - 1) : W;
-  // Split the line at null buckets instead of drawing through them.
+  // Join the values on either side of an empty bucket into one line, so a
+  // small log with a few empty buckets does not break into fragments.
   const segments: string[] = [];
-  let current: string[] = [];
+  const line: string[] = [];
   values.forEach((v, i) => {
-    if (v == null || !Number.isFinite(v)) {
-      if (current.length) segments.push(current.join(' '));
-      current = [];
-      return;
-    }
+    if (v == null || !Number.isFinite(v)) return;
     const x = i * step;
     const y = H - 2 - ((v - min) / range) * (H - 4);
-    current.push(`${x.toFixed(2)},${y.toFixed(2)}`);
+    line.push(`${x.toFixed(2)},${y.toFixed(2)}`);
   });
-  if (current.length) segments.push(current.join(' '));
+  segments.push(line.join(' '));
   const lastIdx = values.length - 1 - [...values].reverse().findIndex((v) => v != null);
   const last = values[lastIdx];
   const lastY = last == null ? null : H - 2 - ((last - min) / range) * (H - 4);

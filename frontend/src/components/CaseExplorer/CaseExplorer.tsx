@@ -24,7 +24,9 @@ import type { CaseInfo, CaseDetailResponse } from '@/types';
 
 function formatTimestamp(ts: string): string {
   try {
-    return format(parseISO(ts), 'MMM d, HH:mm');
+    // The year is always shown. A log can span several years, and "Oct 12"
+    // alone does not say which one.
+    return format(parseISO(ts), 'MMM d, yyyy, HH:mm');
   } catch {
     return ts;
   }
@@ -295,9 +297,9 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
       },
       {
         accessorKey: 'start_activity',
-        header: 'Start',
+        header: 'First activity',
         cell: ({ getValue }) => (
-          <span className="inline-block max-w-[110px] truncate rounded-md bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
+          <span className="inline-block max-w-[140px] truncate rounded-md bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary" title={String(getValue())}>
             {String(getValue())}
           </span>
         ),
@@ -305,9 +307,9 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
       },
       {
         accessorKey: 'end_activity',
-        header: 'End',
+        header: 'Last activity',
         cell: ({ getValue }) => (
-          <span className="inline-block max-w-[110px] truncate rounded-md bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+          <span className="inline-block max-w-[140px] truncate rounded-md bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary" title={String(getValue())}>
             {String(getValue())}
           </span>
         ),
@@ -317,7 +319,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
         accessorKey: 'variant',
         header: 'Variant',
         cell: ({ getValue }) => (
-          <span className="inline-block max-w-[120px] truncate text-[11px] text-fg-muted" title={String(getValue())}>
+          <span className="block max-w-[26rem] truncate text-[11px] text-fg-muted" title={String(getValue())}>
             {String(getValue())}
           </span>
         ),
