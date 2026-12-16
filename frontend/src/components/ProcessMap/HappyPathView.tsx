@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { ArrowDown, GitBranch } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowLeft, ArrowRight, GitBranch, X } from 'lucide-react';
+import clsx from 'clsx';
 import { mining } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, formatNumber } from '@/utils/format';
 import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import EmptyState from '@/components/common/EmptyState';
+import { EmptyState, SegmentedControl } from '@/components/ui';
+import { VizHeader } from '@/components/MapViz/VizHeader';
 
 interface HappyPathViewProps {
   eventLogId: string;
@@ -13,19 +15,63 @@ interface HappyPathViewProps {
   filters?: ProcessFilter;
 }
 
+/** Most columns drawn per variant row. Longer variants end in "+N more". */
+const MAX_STEPS = 12;
+const COMPARE = ['1', '3', '5', '7'] as const;
+type Compare = (typeof COMPARE)[number];
+
+const storageKey = (id: string) => `flowminer-happy-path::${id}`;
+
+function loadCustom(id: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(storageKey(id));
+    const v = raw ? JSON.parse(raw) : null;
+    return Array.isArray(v) && v.every((x) => typeof x === 'string') ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * HappyPathView renders the top process variants as a set of linear
- * "trains" running top-to-bottom. Each train is one variant; each stop is
- * an activity. The first variant is usually the overwhelmingly-dominant
- * path (the "happy path") — subsequent trains show the major deviations
- * without the visual noise of a full DFG.
+ * Draft a reference path from the steps most cases share: every activity
+ * that occurs in at least half of the cases, in its average position.
+ */
+function draftPath(variants: Variant[], totalCases: number): string[] {
+  const stats = new Map<string, { cases: number; pos: number }>();
+  for (const v of variants) {
+    const seen = new Set<string>();
+    v.activities.forEach((a, i) => {
+      const s = stats.get(a) ?? { cases: 0, pos: 0 };
+      if (!seen.has(a)) {
+        s.cases += v.frequency;
+        s.pos += (i / Math.max(1, v.activities.length - 1)) * v.frequency;
+        seen.add(a);
+      }
+      stats.set(a, s);
+    });
+  }
+  const total = totalCases || variants.reduce((n, v) => n + v.frequency, 0);
+  return [...stats.entries()]
+    .filter(([, s]) => s.cases >= total * 0.5)
+    .sort((a, b) => a[1].pos / a[1].cases - b[1].pos / b[1].cases)
+    .map(([a]) => a);
+}
+
+/**
+ * Happy path: the route cases should take (the most common variant, or a path
+ * the user sets), and where the top variants leave it. Steps line up by
+ * position; a step that matches the reference at that position is dark, a
+ * detour is outlined.
  */
 export default function HappyPathView({ eventLogId, filters }: HappyPathViewProps) {
   const fKey = filters ? JSON.stringify(filters) : '';
   const [data, setData] = useState<VariantResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [limit, setLimit] = useState(3);
+  const [compare, setCompare] = useState<Compare>('3');
+  const [custom, setCustom] = useState<string[] | null>(() => loadCustom(eventLogId));
+  const [useCustom, setUseCustom] = useState(() => loadCustom(eventLogId) !== null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (!eventLogId) return;
@@ -40,154 +86,279 @@ export default function HappyPathView({ eventLogId, filters }: HappyPathViewProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventLogId, fKey]);
 
+  useEffect(() => {
+    const saved = loadCustom(eventLogId);
+    setCustom(saved);
+    setUseCustom(saved !== null);
+  }, [eventLogId]);
+
+  const variants = useMemo(() => data?.variants ?? [], [data]);
+  const totalCases = data?.total_cases ?? variants.reduce((n, v) => n + v.frequency, 0);
+  const activities = useMemo(() => {
+    const s = new Set<string>();
+    variants.forEach((v) => v.activities.forEach((a) => s.add(a)));
+    return [...s].sort((a, b) => a.localeCompare(b));
+  }, [variants]);
+
+  const saveCustom = (path: string[]) => {
+    setCustom(path);
+    try {
+      localStorage.setItem(storageKey(eventLogId), JSON.stringify(path));
+    } catch {
+      /* storage full or blocked: keep it for this session */
+    }
+  };
+
+  const chooseCustom = () => {
+    setUseCustom(true);
+    if (!custom) saveCustom(draftPath(variants, totalCases));
+  };
+
   if (loading)
     return (
-      <div className="flex h-full items-center justify-center">
-        <LoadingSpinner size="lg" text="Computing happy path…" />
+      <div className="flex h-full min-h-[300px] items-center justify-center">
+        <LoadingSpinner size="lg" text="Finding the happy path…" />
       </div>
     );
   if (error)
     return (
-      <div className="flex h-full items-center justify-center">
+      <div className="flex h-full min-h-[300px] items-center justify-center">
         <ErrorState message={error} />
       </div>
     );
-
-  const variants = data?.variants ?? [];
   if (variants.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <EmptyState
-          icon={GitBranch}
-          title="No variants found"
-          description="Upload an event log with case and activity data to see happy paths."
-        />
-      </div>
+      <EmptyState
+        icon={GitBranch}
+        title="No variants found"
+        description="This log has no cases with activities yet, so there is no path to compare."
+      />
     );
   }
 
-  const shown = variants.slice(0, limit);
-  const totalCases = data?.total_cases ?? 0;
+  const top = variants[0];
+  const reference = useCustom && custom ? custom : top.activities;
+  const n = Number(compare);
+  const shown = variants.slice(0, n);
   const coveredCases = shown.reduce((s, v) => s + v.frequency, 0);
-  const coveragePct = totalCases > 0 ? (coveredCases / totalCases) * 100 : 0;
+  const coverage = totalCases > 0 ? (coveredCases / totalCases) * 100 : 0;
+  const steps = Math.min(MAX_STEPS, Math.max(...shown.map((v) => v.activities.length), reference.length));
+
+  // A short top variant is a poor yardstick: warn when it has well under the
+  // case-weighted average number of steps.
+  const avgLen = variants.reduce((s, v) => s + v.activities.length * v.frequency, 0) / Math.max(1, variants.reduce((s, v) => s + v.frequency, 0));
+  const shortTop = top.activities.length < avgLen * 0.6;
+
+  const move = (i: number, d: -1 | 1) => {
+    if (!custom) return;
+    const j = i + d;
+    if (j < 0 || j >= custom.length) return;
+    const next = [...custom];
+    [next[i], next[j]] = [next[j], next[i]];
+    saveCustom(next);
+  };
 
   return (
-    <div className="h-full overflow-y-auto p-6">
-      {/* Summary banner */}
-      <div className="mx-auto mb-6 max-w-5xl rounded-xl border border-line bg-surface-2 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-[14px] font-semibold text-fg">Happy path & top deviations</h2>
-            <p className="mt-0.5 text-[12px] text-fg-muted">
-              The top {shown.length} of {variants.length} variants cover{' '}
-              <span className="font-semibold text-fg">{coveragePct.toFixed(1)}%</span> of{' '}
-              {totalCases.toLocaleString()} cases.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-fg-muted">Show top</span>
-            <div className="flex rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5">
-              {[1, 3, 5, 10].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setLimit(n)}
-                  className={
-                    limit === n
-                      ? 'rounded-md bg-surface-2 px-2.5 py-1 text-[11px] font-semibold text-fg shadow-xs'
-                      : 'rounded-md px-2.5 py-1 text-[11px] font-semibold text-fg-muted hover:text-fg'
-                  }
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+    // The process view mounts this in a fixed-height box, so it scrolls itself.
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+      <VizHeader
+        title="Happy path"
+        description="The route cases should take, and where the common variants leave it."
+        actions={
+          <>
+            <span className="text-[13px] text-fg-secondary">Compare top</span>
+            <SegmentedControl
+              label="Number of variants"
+              variant="muted"
+              value={compare}
+              onChange={setCompare}
+              options={COMPARE.map((c) => ({ value: c, label: c }))}
+            />
+          </>
+        }
+      />
 
-      {/* Variant trains */}
-      <div className="mx-auto grid max-w-6xl gap-6 sm:grid-cols-2 lg:grid-cols-3">
-        {shown.map((variant, idx) => (
-          <VariantTrain
-            key={variant.id ?? idx}
-            variant={variant}
-            rank={idx + 1}
-            isHappyPath={idx === 0}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function VariantTrain({
-  variant,
-  rank,
-  isHappyPath,
-}: {
-  variant: Variant;
-  rank: number;
-  isHappyPath: boolean;
-}) {
-  return (
-    <div className="rounded-xl border border-line bg-surface-2 p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span
-            className={
-              isHappyPath
-                ? 'flex h-6 w-6 items-center justify-center rounded-full bg-success/15 text-[11px] font-bold text-success'
-                : 'flex h-6 w-6 items-center justify-center rounded-full bg-tint text-[11px] font-bold text-fg-muted'
-            }
+      {shortTop && !useCustom && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border border-warning/30 bg-warning/10 px-4 py-3 text-warning">
+          <AlertTriangle size={16} aria-hidden className="shrink-0" />
+          <span className="flex-[1_1_460px] text-[13px] leading-normal">
+            The most common variant stops after {top.activities[top.activities.length - 1]}:{' '}
+            {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} cases.
+            A typical case has about {Math.round(avgLen)} steps, so set the path you expect instead.
+          </span>
+          <button
+            type="button"
+            onClick={chooseCustom}
+            className="h-[30px] rounded-[7px] border border-warning/40 bg-surface-2 px-3 text-[12px] font-medium text-warning hover:bg-surface-3"
           >
-            {rank}
-          </span>
-          <p className="text-[12px] font-semibold text-fg">
-            {isHappyPath ? 'Happy path' : `Variant ${rank}`}
-          </p>
+            Set your own path
+          </button>
         </div>
-        <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent tabular-nums">
-          {variant.percentage.toFixed(1)}%
-        </span>
-      </div>
+      )}
 
-      <div className="mb-3 flex items-center gap-3 text-[11px] text-fg-muted">
-        <span>
-          <span className="font-semibold text-fg">{variant.frequency.toLocaleString()}</span> cases
-        </span>
-        {variant.avg_duration != null && (
-          <span>
-            avg{' '}
-            <span className="font-semibold text-fg">{formatDuration(variant.avg_duration)}</span>
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-col items-center gap-1.5">
-        {variant.activities.map((activity, i) => {
-          const isStart = i === 0;
-          const isEnd = i === variant.activities.length - 1;
-          return (
-            <div key={i} className="flex w-full flex-col items-center">
-              <div
-                className={
-                  'w-full rounded-lg border px-3 py-2 text-center text-[11px] font-medium ' +
-                  (isStart
-                    ? 'border-success/30 bg-success/5 text-success'
-                    : isEnd
-                      ? 'border-danger/30 bg-danger/5 text-danger'
-                      : 'border-line bg-surface-1 text-fg-secondary')
-                }
+      <section aria-labelledby="ref-h" className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-2 px-5 py-[18px]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h3 id="ref-h" className="text-[15px] font-semibold text-fg">
+            Reference path
+          </h3>
+          <div role="radiogroup" aria-label="Reference path" className="inline-flex gap-0.5 rounded-[9px] bg-tint p-[3px]">
+            {[
+              { on: !useCustom, label: 'Most common variant', pick: () => setUseCustom(false) },
+              { on: useCustom, label: 'Your own', pick: chooseCustom },
+            ].map((o) => (
+              <button
+                key={o.label}
+                type="button"
+                role="radio"
+                aria-checked={o.on}
+                onClick={o.pick}
+                className={clsx(
+                  'h-[30px] rounded-[7px] px-3 text-[13px]',
+                  o.on ? 'bg-surface-2 font-medium text-fg shadow-card' : 'text-fg-secondary hover:text-fg',
+                )}
               >
-                {activity}
-              </div>
-              {i < variant.activities.length - 1 && (
-                <ArrowDown size={12} className="my-0.5 text-fg-faint" />
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <ol className="flex flex-wrap items-center gap-1.5" aria-label="Reference steps">
+          {reference.map((a, i) => (
+            <li key={`${a}-${i}`} className="flex items-center gap-1.5">
+              <span className="flex h-[34px] items-center gap-1 rounded-lg bg-ink pl-3 pr-1.5 text-[13px] font-medium text-ink-fg">
+                <span className={useCustom ? '' : 'pr-1.5'}>{a}</span>
+                {useCustom && (
+                  <span className="flex items-center">
+                    <button type="button" aria-label={`Move ${a} earlier`} disabled={i === 0} onClick={() => move(i, -1)} className="rounded p-0.5 opacity-70 hover:opacity-100 disabled:opacity-25">
+                      <ArrowLeft size={12} aria-hidden />
+                    </button>
+                    <button type="button" aria-label={`Move ${a} later`} disabled={i === reference.length - 1} onClick={() => move(i, 1)} className="rounded p-0.5 opacity-70 hover:opacity-100 disabled:opacity-25">
+                      <ArrowRight size={12} aria-hidden />
+                    </button>
+                    <button type="button" aria-label={`Remove ${a}`} onClick={() => saveCustom(reference.filter((_, k) => k !== i))} className="rounded p-0.5 opacity-70 hover:opacity-100">
+                      <X size={12} aria-hidden />
+                    </button>
+                  </span>
+                )}
+              </span>
+              {i < reference.length - 1 && (
+                <span aria-hidden className="text-[14px] text-fg-faint">
+                  →
+                </span>
               )}
-            </div>
-          );
-        })}
-      </div>
+            </li>
+          ))}
+          {useCustom &&
+            (adding ? (
+              <li>
+                <select
+                  autoFocus
+                  aria-label="Add a step"
+                  defaultValue=""
+                  onBlur={() => setAdding(false)}
+                  onChange={(e) => {
+                    if (e.target.value) saveCustom([...reference, e.target.value]);
+                    setAdding(false);
+                  }}
+                  className="input h-[34px] text-[13px]"
+                >
+                  <option value="" disabled>
+                    Pick an activity
+                  </option>
+                  {activities.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </li>
+            ) : (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setAdding(true)}
+                  className="h-[34px] rounded-lg border border-dashed border-fg-faint/60 px-3 text-[13px] text-fg-secondary hover:text-fg"
+                >
+                  + Step
+                </button>
+              </li>
+            ))}
+        </ol>
+        <span className="text-[12px] text-fg-muted">
+          {useCustom
+            ? 'Your path, drafted from the steps most cases share. Reorder or remove steps with the arrows; it is saved in this browser.'
+            : 'Picked automatically: variant 1, the single most frequent path.'}
+        </span>
+      </section>
+
+      <section aria-labelledby="dv-h" className="overflow-hidden rounded-xl border border-line bg-surface-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 pb-3 pt-4">
+          <div className="flex flex-col gap-0.5">
+            <h3 id="dv-h" className="text-[15px] font-semibold text-fg">
+              Where variants leave it
+            </h3>
+            <span className="text-[12px] text-fg-muted">
+              Steps line up by position. Dark = on the reference path, outlined = a detour.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+            <span className="text-fg-secondary">Covered</span>
+            <span aria-hidden className="h-2 w-[140px] overflow-hidden rounded-[3px] bg-tint">
+              <span className="block h-2 bg-ink" style={{ width: `${Math.max(2, Math.min(100, coverage))}%` }} />
+            </span>
+            <span className="font-mono font-medium text-fg">{coverage.toFixed(1)}%</span>
+            <span className="text-fg-muted">of {formatNumber(totalCases)} cases</span>
+          </div>
+        </div>
+        <div className="overflow-x-auto px-5 pb-4">
+          <div className="flex flex-col" style={{ minWidth: 200 + steps * 110 }}>
+            {shown.map((v, idx) => {
+              const extra = v.activities.length - steps;
+              return (
+                <div
+                  key={v.id ?? idx}
+                  className="grid items-center gap-1.5 border-t border-line-divider py-2.5"
+                  style={{ gridTemplateColumns: `110px repeat(${steps}, minmax(0, 1fr)) 90px` }}
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[13px] font-semibold text-fg">Variant {idx + 1}</span>
+                    <span className="text-[12px] text-fg-muted">{formatNumber(v.frequency)} cases</span>
+                  </span>
+                  {Array.from({ length: steps }, (_, j) => {
+                    const a = v.activities[j];
+                    if (!a) return <span key={j} className="h-[30px]" />;
+                    if (j === steps - 1 && extra > 0)
+                      return (
+                        <span key={j} className="flex h-[30px] items-center justify-center rounded-[7px] bg-tint px-1.5 text-[12px] text-fg-secondary">
+                          +{extra + 1} more
+                        </span>
+                      );
+                    const on = reference[j] === a;
+                    return (
+                      <span
+                        key={j}
+                        title={on ? `${a}, on the reference path` : `${a}, a detour`}
+                        className={clsx(
+                          'flex h-[30px] items-center justify-center truncate rounded-[7px] px-1.5 text-[12px]',
+                          on
+                            ? 'bg-ink font-medium text-ink-fg'
+                            : 'border-[1.5px] border-accent/50 bg-surface-2 text-accent-strong',
+                        )}
+                      >
+                        <span className="truncate">{a}</span>
+                      </span>
+                    );
+                  })}
+                  <span className="text-right font-mono text-[12px] text-fg-secondary">
+                    {v.avg_duration != null ? formatDuration(v.avg_duration) : 'n/a'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
