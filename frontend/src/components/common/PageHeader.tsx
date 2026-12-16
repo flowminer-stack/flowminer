@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, type LucideIcon } from 'lucide-react';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { usePageHeader } from '@/components/ui/usePageHeader';
 
 interface PageHeaderProps {
   title: string;
@@ -35,6 +36,7 @@ export default function PageHeader({
   children,
   filterScope = 'ignored',
 }: PageHeaderProps) {
+  usePageHeader();
   const navigate = useNavigate();
   const { eventLogId } = useParams<{ eventLogId?: string }>();
 
@@ -66,7 +68,7 @@ export default function PageHeader({
             <h1 className="page-title">{title}</h1>
           </div>
           {description && (
-            <p className="mt-1.5 text-[13px] text-fg-muted max-w-3xl leading-relaxed">{description}</p>
+            <p className="mt-1.5 max-w-3xl text-[14px] leading-relaxed text-fg-secondary">{description}</p>
           )}
           {subtitle && (
             <p className="mt-1 text-[12px] text-fg-muted">{subtitle}</p>

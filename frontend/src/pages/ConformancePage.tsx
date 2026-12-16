@@ -288,7 +288,6 @@ export default function ConformancePage() {
       <PageHeader
         title="Conformance checking"
         icon={ShieldCheck}
-        backTo={-1}
         filterScope="applied"
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
         subtitle={`${eventLog?.name ?? 'Event Log'}: ${

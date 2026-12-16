@@ -17,6 +17,7 @@ import ForgotPasswordPage from '@/pages/ForgotPasswordPage';
 import ResetPasswordPage from '@/pages/ResetPasswordPage';
 import VerifyEmailPage from '@/pages/VerifyEmailPage';
 
+import LogFrame from '@/components/Layout/LogFrame';
 const ProjectsPage = lazy(() => import('@/pages/ProjectsPage'));
 const ProjectDetailPage = lazy(() => import('@/pages/ProjectDetailPage'));
 const ProjectPickerPage = lazy(() => import('@/pages/ProjectPickerPage'));
@@ -280,17 +281,25 @@ export default function App() {
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
             <Route path="/upload/:projectId" element={<UploadPage />} />
-            <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
-            <Route path="/variants/:eventLogId" element={<VariantsPage />} />
-            <Route path="/bottlenecks/:eventLogId" element={<BottlenecksPage />} />
+            {/* Log pages with the shared log header and tab bar
+                (components/Layout/LogFrame). The process view fills the
+                viewport, so it gets its own fixed-height frame. */}
+            <Route element={<LogFrame fill />}>
+              <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
+            </Route>
+            <Route element={<LogFrame />}>
+              <Route path="/variants/:eventLogId" element={<VariantsPage />} />
+              <Route path="/bottlenecks/:eventLogId" element={<BottlenecksPage />} />
+              <Route path="/rework/:eventLogId" element={<ReworkPage />} />
+              <Route path="/root-cause/:eventLogId" element={<RootCausePage />} />
+              <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
+              <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
+            </Route>
             <Route path="/drift/:eventLogId" element={<DriftPage />} />
-            <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
-            <Route path="/root-cause/:eventLogId" element={<RootCausePage />} />
             <Route path="/dashboards" element={<DashboardsPage />} />
             <Route path="/dashboards/:dashboardId" element={<DashboardViewPage />} />
             <Route path="/dotted-chart/:eventLogId" element={<DottedChartPage />} />
             <Route path="/social-network/:eventLogId" element={<SocialNetworkPage />} />
-            <Route path="/rework/:eventLogId" element={<ReworkPage />} />
             <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
             <Route path="/compare-logs/:eventLogId" element={<LogComparisonPage />} />
             <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
@@ -309,7 +318,6 @@ export default function App() {
             <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
             <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
             <Route path="/health/:eventLogId" element={<ProcessHealthPage />} />
-            <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
             <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
             <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
             <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />

@@ -65,7 +65,6 @@ export default function RootCausePage() {
         filterScope="applied"
         title="Root cause analysis"
         icon={Search}
-        backTo={-1}
         description="Attributes that correlate with longer or shorter case durations. Significant correlations suggest factors affecting performance."
         subtitle={`${eventLog?.name ?? 'Event Log'} — identifying factors affecting process performance`}
       />

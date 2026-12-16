@@ -27,7 +27,7 @@ export const TOURS: Tour[] = [
       {
         selector: 'aside nav',
         title: 'Welcome to FlowMiner',
-        body: `Explore projects, dashboards, alerts, connectors, and analysis tools from this sidebar. Press ${PALETTE_SHORTCUT_LABEL} to search anywhere or "?" to see shortcuts.`,
+        body: `Projects, dashboards, alerts and your recent logs live in this sidebar. Settings and connectors are at the bottom. Press ${PALETTE_SHORTCUT_LABEL} to search anywhere or "?" to see shortcuts.`,
       },
       {
         selector: 'aside nav a[href="/projects"]',
@@ -40,7 +40,7 @@ export const TOURS: Tour[] = [
         body: 'A summary across your projects, with Mission control, the task inbox and AI-written briefings one click away.',
       },
       {
-        selector: 'aside nav a[href="/alerts"]',
+        selector: 'aside nav a[href="/inbox"]',
         title: 'Turn findings into alerts',
         body: 'Thresholds on any metric trigger email, webhook, Slack, or Teams notifications. Pair with Initiatives to track fixes through to completion.',
       },
