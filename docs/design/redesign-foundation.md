@@ -233,11 +233,20 @@ with a white active segment (map toolbar, viz pages). Sizes are `md` 30px and
 
 **Table** wraps a `<table className="fm-table">` in a sideways scroller. Rows
 get 1px rules, a 12px muted header and hover. Use `<th scope="row">` for the
-name cell and the `num` class string for number cells.
+name cell and the `num` class string for number cells. When the box is
+narrower than `minWidth`, a fade on the right edge shows there is more, and
+the first column stays in view if it takes less than half the box
+(`pinFirst={false}` turns that off). Use `Table` rather than a bare
+`fm-table` so narrow screens get both.
 `<Table minWidth={660}><thead>...</thead><tbody><tr><th scope="row">...</th><td className={num}>1,050</td></tr></tbody></Table>`
 
 **SectionTabs** is link navigation between sibling views. `underline` is the
-log tab bar style and `pills` the sub-view row.
+log tab bar style and `pills` the sub-view row. The underline bar scrolls
+sideways on narrow screens, with a fade on the cut-off side, and scrolls the
+current tab into view.
+
+**ScrollFade** and `useScrollEdges(ref)` are the fades Table and SectionTabs
+use, for any other sideways scroller.
 `<SectionTabs label="Case views" variant="pills" active="all" tabs={[...]} />`
 
 **FilterBar** is the scope bar under the log tabs: funnel, "Scope", your

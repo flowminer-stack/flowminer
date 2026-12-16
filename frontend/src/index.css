@@ -353,6 +353,20 @@
   .fm-table tr > :last-child {
     @apply pr-5;
   }
+  /* A table that scrolls sideways keeps its first column in view (Table
+     adds .fm-table-pin only while it overflows). Rows get the card colour at
+     zero specificity, so a row's own bg-* class still wins, and the pinned
+     cell inherits whatever the row has. A 1px rule marks its edge. */
+  .fm-table-pin :where(thead tr, tbody tr) {
+    background-color: rgb(var(--c-s2));
+  }
+  .fm-table-pin tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: inherit;
+    box-shadow: inset -1px 0 0 rgb(var(--c-divider));
+  }
 
   /* ─── Breadcrumb (back navigation) ─────────────────────────────────── */
   .breadcrumb {

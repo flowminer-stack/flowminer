@@ -8,7 +8,7 @@ import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { mining, isFilteredToZero } from '@/api/client';
 import { formatDuration } from '@/utils/format';
 import { useFilterStore } from '@/store/filterStore';
-import { Button, ButtonLink, Pill } from '@/components/ui';
+import { Button, ButtonLink, Pill, Table } from '@/components/ui';
 import {
   RankedListDetail,
   RowSelectButton,
@@ -375,8 +375,8 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
     );
   } else {
     body = (
-      <div className="overflow-x-auto">
-        <table className="fm-table min-w-[640px]">
+      <div>
+        <Table minWidth={640}>
           <thead>
             <tr>
               {sortHeader('case', 'Case', 'left')}
@@ -414,7 +414,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
               );
             })}
           </tbody>
-        </table>
+        </Table>
         {visible.length > limit && (
           <div className="flex justify-center border-t border-line-divider py-3">
             <Button size="sm" onClick={() => setLimit((n) => n + PAGE)}>

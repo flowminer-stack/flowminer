@@ -1,6 +1,7 @@
-import { type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
+import { ScrollFade, useScrollEdges } from './ScrollFade';
 
 export interface SectionTab {
   /** Stable key, also what `active` matches. */
@@ -35,41 +36,13 @@ export interface SectionTabsProps {
  *   <SectionTabs label="Case views" variant="pills" active="all"
  *     tabs={[{ id: 'all', label: 'All cases', to: '?tab=cases' }, { id: 'risk', label: 'At risk', to: `/cases-at-risk/${id}` }]} />
  */
-export function SectionTabs({ tabs, active, label, variant = 'underline', className }: SectionTabsProps) {
-  if (variant === 'pills') {
-    return (
-      <nav aria-label={label} className={clsx('flex flex-wrap gap-1.5', className)}>
-        {tabs.map((t) => {
-          const current = t.id === active;
-          return (
-            <Link
-              key={t.id}
-              to={t.to}
-              aria-current={current ? 'page' : undefined}
-              className={clsx(
-                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] transition-colors',
-                current
-                  ? 'bg-ink font-medium text-ink-fg'
-                  : 'border border-line-strong bg-surface-2 text-fg-secondary hover:text-fg',
-              )}
-            >
-              {t.icon}
-              {t.label}
-              {t.badge}
-            </Link>
-          );
-        })}
-      </nav>
-    );
-  }
+export function SectionTabs(props: SectionTabsProps) {
+  return props.variant === 'pills' ? <PillTabs {...props} /> : <UnderlineTabs {...props} />;
+}
 
+function PillTabs({ tabs, active, label, className }: SectionTabsProps) {
   return (
-    <nav
-      aria-label={label}
-      // The baseline is an inset shadow, not a border, so the 2px underline of
-      // the current tab can sit on it without overflowing the scroll area.
-      className={clsx('no-scrollbar flex items-end gap-1 overflow-x-auto shadow-[inset_0_-1px_0_rgb(var(--c-line))]', className)}
-    >
+    <nav aria-label={label} className={clsx('flex flex-wrap gap-1.5', className)}>
       {tabs.map((t) => {
         const current = t.id === active;
         return (
@@ -78,23 +51,76 @@ export function SectionTabs({ tabs, active, label, variant = 'underline', classN
             to={t.to}
             aria-current={current ? 'page' : undefined}
             className={clsx(
-              'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 transition-colors',
-              t.alignEnd ? 'ml-auto text-[13px]' : 'text-[14px]',
+              'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] transition-colors',
               current
-                ? 'border-ink font-medium text-fg'
-                : 'border-transparent text-fg-secondary hover:text-fg',
+                ? 'bg-ink font-medium text-ink-fg'
+                : 'border border-line-strong bg-surface-2 text-fg-secondary hover:text-fg',
             )}
           >
-            {t.icon && (
-              <span aria-hidden className="flex">
-                {t.icon}
-              </span>
-            )}
+            {t.icon}
             {t.label}
             {t.badge}
           </Link>
         );
       })}
     </nav>
+  );
+}
+
+/**
+ * The log tab bar. On a narrow screen it scrolls sideways: a fade on the
+ * cut-off side says there are more tabs, and the current tab is scrolled
+ * into view.
+ */
+function UnderlineTabs({ tabs, active, label, className }: SectionTabsProps) {
+  const scroller = useRef<HTMLElement>(null);
+  const edges = useScrollEdges(scroller);
+  useEffect(() => {
+    const nav = scroller.current;
+    const cur = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !cur) return;
+    const left = cur.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft || left + cur.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+      nav.scrollLeft = left - 16;
+    }
+  }, [active]);
+  return (
+    <div className="relative">
+      <nav
+        ref={scroller}
+        aria-label={label}
+        // The baseline is an inset shadow, not a border, so the 2px underline of
+        // the current tab can sit on it without overflowing the scroll area.
+        className={clsx(
+          'no-scrollbar flex items-end gap-1 overflow-x-auto shadow-[inset_0_-1px_0_rgb(var(--c-line))]',
+          className,
+        )}
+      >
+        {tabs.map((t) => {
+          const current = t.id === active;
+          return (
+            <Link
+              key={t.id}
+              to={t.to}
+              aria-current={current ? 'page' : undefined}
+              className={clsx(
+                'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 transition-colors',
+                t.alignEnd ? 'ml-auto text-[13px]' : 'text-[14px]',
+                current ? 'border-ink font-medium text-fg' : 'border-transparent text-fg-secondary hover:text-fg',
+              )}
+            >
+              {t.icon && (
+                <span aria-hidden className="flex">
+                  {t.icon}
+                </span>
+              )}
+              {t.label}
+              {t.badge}
+            </Link>
+          );
+        })}
+      </nav>
+      <ScrollFade left={edges.left} right={edges.right} tone="page" className="bottom-px" />
+    </div>
   );
 }
