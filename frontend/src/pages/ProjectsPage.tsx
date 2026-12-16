@@ -1,81 +1,74 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Plus,
-  FolderKanban,
-  Calendar,
-  FileText,
-  MoreVertical,
-  Trash2,
-  Pencil,
-  FlaskConical,
-  ArrowRight,
-  Search,
-  X,
-  DollarSign,
-  Layers,
-  Boxes,
-  Filter as FilterIcon,
   Download,
-  Upload,
+  FlaskConical,
+  FolderKanban,
+  Lock,
+  MoreHorizontal,
+  Plus,
+  Search,
   Sparkles,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
-import type { Project, ProjectExportManifest } from '@/types';
 import { format } from 'date-fns';
+import type { Project, ProjectExportManifest } from '@/types';
 import { useProjectsStore, useUIStore, useAuthStore, useCanWrite, useCanDeleteProject } from '@/store';
 import Modal from '@/components/common/Modal';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import PageHeader from '@/components/common/PageHeader';
 import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client';
 import OnboardingWizard from '@/components/Onboarding/OnboardingWizard';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { markOnboardingStep } from '@/utils/onboarding';
+import { Button, ButtonLink, Card, Dot, EmptyState, Page, PageHeader, Pill, Table, num } from '@/components/ui';
+import { MenuButton } from '@/components/Project/MenuButton';
+import {
+  healthBand,
+  plural,
+  readSlaDays,
+  useWorkspaceMetrics,
+  weightedHealth,
+} from '@/components/Project/workspaceMetrics';
+import type { OverviewLogMetrics } from '@/types/dashboardData';
 
 // ─── Filters ──────────────────────────────────────────────────────────────
 
-type FilterKey = 'all' | 'has_cost' | 'has_logs' | 'has_ocel' | 'empty';
+// The keys stay as they were so links from the Overview (?filter=has_cost)
+// keep working.
+type FilterKey = 'all' | 'has_logs' | 'has_cost' | 'has_ocel' | 'empty';
 
 interface FilterDef {
   key: FilterKey;
   label: string;
-  icon: typeof FolderKanban;
   description: string;
   matches: (p: Project) => boolean;
 }
 
 const FILTERS: FilterDef[] = [
-  {
-    key: 'all',
-    label: 'All projects',
-    icon: Layers,
-    description: 'Every project you can see',
-    matches: () => true,
-  },
+  { key: 'all', label: 'All', description: 'Every project you can see', matches: () => true },
   {
     key: 'has_logs',
-    label: 'With event logs',
-    icon: FileText,
+    label: 'With logs',
     description: 'At least one uploaded event log',
     matches: (p) => (p.event_log_count ?? 0) > 0,
   },
   {
     key: 'has_cost',
     label: 'Cost-tracked',
-    icon: DollarSign,
     description: 'At least one log with a mapped cost column',
     matches: (p) => (p.cost_log_count ?? 0) > 0,
   },
   {
     key: 'has_ocel',
-    label: 'OCEL',
-    icon: Boxes,
+    label: 'Object-centric',
     description: 'At least one object-centric event log',
     matches: (p) => (p.ocel_log_count ?? 0) > 0,
   },
   {
     key: 'empty',
     label: 'Empty',
-    icon: FolderKanban,
     description: 'Projects with no event logs yet',
     matches: (p) => (p.event_log_count ?? 0) === 0,
   },
@@ -85,11 +78,13 @@ function isFilterKey(v: string | null): v is FilterKey {
   return !!v && FILTERS.some((f) => f.key === v);
 }
 
+const TIP_KEY = 'flowminer-projects-tip-dismissed';
+const ONBOARDING_KEY = 'flowminer-onboarding-minimized';
+
 export default function ProjectsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { projects, loading, fetchProjects, createProject, deleteProject } =
-    useProjectsStore();
+  const { projects, loading, fetchProjects, createProject, deleteProject } = useProjectsStore();
   const demoMode = useAuthStore((s) => s.demoMode);
   // Viewers (and the demo user, who is one) can't create or delete.
   const canWrite = useCanWrite();
@@ -101,11 +96,31 @@ export default function ProjectsPage() {
   const [newProjectDescription, setNewProjectDescription] = useState('');
   const [creating, setCreating] = useState(false);
   const [seedingLoading, setSeedingLoading] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const [tipDismissed, setTipDismissed] = useState(() => {
+    try {
+      return !!localStorage.getItem(TIP_KEY);
+    } catch {
+      return false;
+    }
+  });
+
+  // Cases and health per project come from the same per-log metrics the
+  // Overview uses, grouped by project.
+  const hasLogs = projects.some((p) => (p.event_log_count ?? 0) > 0);
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(readSlaDays(), hasLogs);
+  const logsByProject = useMemo(() => {
+    const m = new Map<string, OverviewLogMetrics[]>();
+    for (const l of metrics?.logs ?? []) {
+      const list = m.get(l.project_id) ?? [];
+      list.push(l);
+      m.set(l.project_id, list);
+    }
+    return m;
+  }, [metrics]);
 
   // Active filter lives in the URL so deep-links from Overview / Initiatives
   // can drop the user straight into a filtered view.
@@ -114,38 +129,23 @@ export default function ProjectsPage() {
 
   const setActiveFilter = (key: FilterKey) => {
     const next = new URLSearchParams(searchParams);
-    if (key === 'all') {
-      next.delete('filter');
-    } else {
-      next.set('filter', key);
-    }
+    if (key === 'all') next.delete('filter');
+    else next.set('filter', key);
     setSearchParams(next, { replace: true });
   };
 
-  // Apply both the search query and the active filter.
   const filteredProjects = useMemo(() => {
     const def = FILTERS.find((f) => f.key === activeFilter) ?? FILTERS[0];
     let out = projects.filter(def.matches);
     const q = searchQuery.trim().toLowerCase();
     if (q) {
-      out = out.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          (p.description || '').toLowerCase().includes(q),
-      );
+      out = out.filter((p) => p.name.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q));
     }
     return out;
   }, [projects, searchQuery, activeFilter]);
 
-  // Pre-compute per-filter counts so the chips show the match count.
   const filterCounts = useMemo(() => {
-    const counts: Record<FilterKey, number> = {
-      all: projects.length,
-      has_logs: 0,
-      has_cost: 0,
-      has_ocel: 0,
-      empty: 0,
-    };
+    const counts: Record<FilterKey, number> = { all: projects.length, has_logs: 0, has_cost: 0, has_ocel: 0, empty: 0 };
     for (const p of projects) {
       for (const f of FILTERS) {
         if (f.key !== 'all' && f.matches(p)) counts[f.key]++;
@@ -153,12 +153,12 @@ export default function ProjectsPage() {
     }
     return counts;
   }, [projects]);
+
   // Onboarding visibility is tri-state: null = automatic (open only while the
-  // workspace is empty — once projects exist it stops burying them below the
-  // fold), true/false = the user's explicit choice via dismiss / "Getting
-  // started". An explicit minimize persists across sessions.
+  // workspace is empty), true/false = the user's explicit choice through
+  // dismiss or "Getting started". An explicit minimize persists.
   const [onboardingChoice, setOnboardingChoice] = useState<boolean | null>(() =>
-    localStorage.getItem('flowminer-onboarding-minimized') ? false : null,
+    localStorage.getItem(ONBOARDING_KEY) ? false : null,
   );
   const onboardingHandled = useRef(false);
   // Where to go after the create dialog saves. null means the project page.
@@ -187,6 +187,18 @@ export default function ProjectsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  const openCreate = (thenUpload = false) => {
+    afterCreateRef.current = thenUpload ? 'upload' : null;
+    setCreateModalOpen(true);
+  };
+
+  const closeCreate = () => {
+    afterCreateRef.current = null;
+    setCreateModalOpen(false);
+    setNewProjectName('');
+    setNewProjectDescription('');
+  };
+
   const handleCreate = async () => {
     if (!newProjectName.trim()) return;
     setCreating(true);
@@ -198,11 +210,7 @@ export default function ProjectsPage() {
       setCreateModalOpen(false);
       setNewProjectName('');
       setNewProjectDescription('');
-      addNotification({
-        type: 'success',
-        title: 'Project created',
-        message: `"${project.name}" is ready.`,
-      });
+      addNotification({ type: 'success', title: 'Project created', message: `"${project.name}" is ready.` });
       const goUpload = afterCreateRef.current === 'upload';
       afterCreateRef.current = null;
       navigate(goUpload ? `/upload/${project.id}` : `/projects/${project.id}`);
@@ -219,13 +227,8 @@ export default function ProjectsPage() {
       const project = await projectsApi.seedSample();
       markOnboardingStep('sample');
       await fetchProjects();
-      addNotification({
-        type: 'success',
-        title: 'Sample project loaded',
-        message: `"${project.name}" is ready to explore.`,
-      });
-      // Land the user on a rendered process map — not an empty-feeling project
-      // page — so the very first thing they see is a mined process.
+      addNotification({ type: 'success', title: 'Sample project loaded', message: `"${project.name}" is ready to explore.` });
+      // Land on a mined process map rather than an empty-feeling project page.
       try {
         const logs = await eventLogsApi.list(project.id);
         const ready = logs.find((l) => l.status === 'ready') ?? logs[0];
@@ -258,12 +261,11 @@ export default function ProjectsPage() {
     } catch {
       addNotification({ type: 'error', title: 'Failed to delete project' });
     }
-    setOpenMenuId(null);
   };
 
-  // Anti-lock-in: download the full project manifest (metadata, dashboards,
-  // alerts, KPIs, initiatives, action rules). Event-log files are referenced
-  // by checksum, not embedded — they are re-uploaded after import.
+  // Download the project manifest (metadata, dashboards, alerts, KPIs,
+  // initiatives, action rules). Event-log files are referenced by checksum,
+  // not embedded, and are re-uploaded after import.
   const handleExport = async (projectId: string, projectName: string) => {
     setExportingId(projectId);
     try {
@@ -271,17 +273,15 @@ export default function ProjectsPage() {
       addNotification({
         type: 'success',
         title: 'Project exported',
-        message: 'Manifest downloaded. Event-log files are referenced by checksum — re-upload them after import.',
+        message: 'Manifest downloaded. Event-log files are referenced by checksum, so re-upload them after import.',
       });
     } catch {
       addNotification({ type: 'error', title: 'Failed to export project' });
     } finally {
       setExportingId(null);
-      setOpenMenuId(null);
     }
   };
 
-  // Import a previously exported manifest into a brand-new project.
   const handleImportFile = async (file: File) => {
     setImporting(true);
     try {
@@ -304,9 +304,8 @@ export default function ProjectsPage() {
         type: 'success',
         title: 'Project imported',
         message:
-          `Restored ${counts.event_logs} log${counts.event_logs !== 1 ? 's' : ''}, ` +
-          `${counts.dashboards} dashboard${counts.dashboards !== 1 ? 's' : ''}, ` +
-          `${counts.alerts} alert${counts.alerts !== 1 ? 's' : ''}. ${result.notice}`,
+          `Restored ${plural(counts.event_logs, 'log')}, ${plural(counts.dashboards, 'dashboard')}, ` +
+          `${plural(counts.alerts, 'alert')}. ${result.notice}`,
       });
       navigate(`/projects/${result.project_id}`);
     } catch {
@@ -321,80 +320,112 @@ export default function ProjectsPage() {
   }
 
   const showOnboarding = onboardingChoice ?? projects.length === 0;
+  const totalLogs = projects.reduce((s, p) => s + (p.event_log_count ?? 0), 0);
+  const totalOcel = projects.reduce((s, p) => s + (p.ocel_log_count ?? 0), 0);
+  const starter = projects.find((p) => /running example/i.test(p.name) && (p.event_log_count ?? 0) > 0);
+  const showTip = !!starter && !tipDismissed && !showOnboarding;
+
+  const dismissTip = () => {
+    setTipDismissed(true);
+    try {
+      localStorage.setItem(TIP_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const toggleOnboarding = () => {
+    if (showOnboarding) {
+      setOnboardingChoice(false);
+      localStorage.setItem(ONBOARDING_KEY, '1');
+    } else {
+      setOnboardingChoice(true);
+      localStorage.removeItem(ONBOARDING_KEY);
+    }
+  };
+
+  const lockedTitle = 'Off in the demo. Self-host FlowMiner to add your own data.';
+
+  const headerActions = (
+    <>
+      {canWrite ? (
+        <MenuButton
+          label="Upload a log"
+          align="right"
+          heading="Upload to which project?"
+          items={[
+            ...projects.map((p) => ({
+              key: p.id,
+              label: p.name,
+              onSelect: () => navigate(`/upload/${p.id}`),
+            })),
+            { key: '__new', label: 'A new project…', icon: <Plus size={14} />, onSelect: () => openCreate(true) },
+          ]}
+        />
+      ) : demoMode ? (
+        <Button size="lg" disabled title={lockedTitle} icon={<Lock size={14} />}>
+          Upload a log
+        </Button>
+      ) : null}
+      {canWrite ? (
+        <Button variant="primary" size="lg" onClick={() => openCreate(false)}>
+          New project
+        </Button>
+      ) : demoMode ? (
+        <Button variant="primary" size="lg" disabled title={lockedTitle}>
+          New project
+        </Button>
+      ) : null}
+      <MenuButton
+        iconOnly
+        ariaLabel="More project actions"
+        icon={<MoreHorizontal size={16} />}
+        variant="ghost"
+        items={[
+          {
+            key: 'guide',
+            label: showOnboarding ? 'Hide getting started' : 'Getting started',
+            icon: <Sparkles size={14} />,
+            onSelect: toggleOnboarding,
+          },
+          ...(canWrite
+            ? [
+                {
+                  key: 'sample',
+                  label: seedingLoading ? 'Loading sample data…' : 'Load sample data',
+                  hint: 'A ready-made project to explore',
+                  icon: <FlaskConical size={14} />,
+                  disabled: seedingLoading,
+                  onSelect: () => void handleSeedSample(),
+                },
+                {
+                  key: 'import',
+                  label: importing ? 'Importing…' : 'Import a project',
+                  hint: 'From an exported .flowminer.json file',
+                  icon: <Upload size={14} />,
+                  disabled: importing,
+                  onSelect: () => importInputRef.current?.click(),
+                },
+              ]
+            : []),
+        ]}
+      />
+    </>
+  );
 
   return (
-    <div>
-      {showOnboarding ? (
-        <div className="mb-6">
-          <OnboardingWizard
-            onDismiss={() => {
-              setOnboardingChoice(false);
-              localStorage.setItem('flowminer-onboarding-minimized', '1');
-            }}
-            onNavigate={(path) => navigate(path)}
-          />
-        </div>
-      ) : (
-        <button
-          onClick={() => {
-            setOnboardingChoice(true);
-            localStorage.removeItem('flowminer-onboarding-minimized');
-          }}
-          className="mb-6 inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-3 py-1.5 text-[12px] font-medium text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
-        >
-          <Sparkles size={13} className="text-accent" />
-          Getting started
-        </button>
-      )}
+    <Page gap="md">
+      <PageHeader
+        title="Projects"
+        subtitle={
+          <>
+            {plural(projects.length, 'project')} · {plural(totalLogs, 'event log')}
+            {totalOcel > 0 && <>, {totalOcel === 1 ? '1 of them' : `${totalOcel} of them`} object-centric</>}
+          </>
+        }
+        actions={headerActions}
+      />
 
-      {/* Page header */}
-      <div className="mb-6">
-        <PageHeader
-          title="Projects"
-          icon={FolderKanban}
-          description="Manage your process mining projects"
-          actions={
-            !canWrite ? null : (
-              <>
-                <button
-                  onClick={() => importInputRef.current?.click()}
-                  disabled={importing}
-                  className="btn-secondary"
-                  title="Import a project from an exported .flowminer.json manifest"
-                >
-                  {importing ? (
-                    <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
-                  ) : (
-                    <Upload size={14} />
-                  )}
-                  Import
-                </button>
-                <button
-                  onClick={handleSeedSample}
-                  disabled={seedingLoading}
-                  className="btn-secondary"
-                >
-                  {seedingLoading ? (
-                    <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
-                  ) : (
-                    <FlaskConical size={14} />
-                  )}
-                  Sample Data
-                </button>
-                <button
-                  onClick={() => setCreateModalOpen(true)}
-                  className="btn-primary"
-                >
-                  <Plus size={15} />
-                  New Project
-                </button>
-              </>
-            )
-          }
-        />
-      </div>
-
-      {/* Hidden file input for project import */}
       <input
         ref={importInputRef}
         type="file"
@@ -408,347 +439,293 @@ export default function ProjectsPage() {
         }}
       />
 
-      {/* Empty state */}
-      {projects.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line p-12 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface-3 text-fg-faint">
-            <FolderKanban size={20} />
-          </div>
-          <p className="mt-3 text-[13px] font-semibold text-fg">
-            {demoMode ? 'No demo projects loaded' : 'No projects yet'}
-          </p>
-          <p className="mx-auto mt-1.5 max-w-md text-[12px] text-fg-muted">
-            {demoMode
-              ? 'The demo seeder should preload three sample logs on boot. If this list is empty, the hourly reset is mid-flight — refresh in a moment.'
-              : canWrite
-                ? 'Create your first project or explore with sample data to get started.'
-                : 'No projects have been shared with you yet. Ask an analyst or admin to add you to a team project.'}
-          </p>
-          {canWrite && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <button onClick={() => setCreateModalOpen(true)} className="btn-primary">
-                <Plus size={15} />
-                Create Project
-              </button>
-              <button
-                onClick={handleSeedSample}
-                disabled={seedingLoading}
-                className="btn-secondary"
-              >
-                {seedingLoading ? (
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
-                ) : (
-                  <FlaskConical size={14} />
-                )}
-                Try with Sample Data
-              </button>
-              <button
-                onClick={() => importInputRef.current?.click()}
-                disabled={importing}
-                className="btn-secondary"
-                title="Import a project from an exported .flowminer.json manifest"
-              >
-                {importing ? (
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
-                ) : (
-                  <Upload size={14} />
-                )}
-                Import Project
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        <>
-          {/* Filter bar — always visible. Chip row + search + result count. */}
-          <div className="mb-5 rounded-xl border border-line bg-surface-2 p-3" style={{ boxShadow: 'var(--shadow-xs)' }}>
-            <div className="flex flex-wrap items-center gap-3">
-              <FilterIcon size={14} className="text-fg-muted ml-1" />
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {FILTERS.map((f) => {
-                  const active = activeFilter === f.key;
-                  const count = filterCounts[f.key];
-                  const disabled = f.key !== 'all' && count === 0;
-                  const Icon = f.icon;
-                  return (
-                    <button
-                      key={f.key}
-                      onClick={() => !disabled && setActiveFilter(f.key)}
-                      disabled={disabled}
-                      title={f.description}
-                      className={
-                        active
-                          ? 'flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-[11px] font-semibold text-accent transition-colors'
-                          : disabled
-                            ? 'flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 text-[11px] font-medium text-fg-ghost cursor-not-allowed'
-                            : 'flex items-center gap-1.5 rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg'
-                      }
-                    >
-                      <Icon size={11} />
-                      {f.label}
-                      <span
-                        className={
-                          active
-                            ? 'rounded-full bg-accent/15 px-1.5 py-0 text-[9px] font-bold tabular-nums'
-                            : 'rounded-full bg-tint px-1.5 py-0 text-[9px] font-bold tabular-nums'
-                        }
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex-1" />
-
-              {/* Search */}
-              <div className="relative w-full max-w-xs sm:w-56">
-                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search projects…"
-                  className="input pl-8 pr-8 py-1.5 text-[12px] w-full"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-faint hover:text-fg"
-                    aria-label="Clear search"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-
-              <span className="text-[11px] text-fg-muted tabular-nums shrink-0">
-                {filteredProjects.length} of {projects.length}
-              </span>
-            </div>
-          </div>
-
-          {filteredProjects.length === 0 && (
-            <div className="rounded-xl border border-dashed border-line p-8 text-center">
-              <Search size={20} className="mx-auto text-fg-ghost" />
-              <p className="mt-2 text-[13px] font-semibold text-fg">
-                No projects match your filters
-              </p>
-              <p className="mt-1 text-[12px] text-fg-muted">
-                {activeFilter !== 'all' && searchQuery
-                  ? `No projects in "${FILTERS.find((f) => f.key === activeFilter)?.label}" match "${searchQuery}".`
-                  : activeFilter !== 'all'
-                    ? `No projects match "${FILTERS.find((f) => f.key === activeFilter)?.label}".`
-                    : `No projects match "${searchQuery}".`}
-              </p>
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                {activeFilter !== 'all' && (
-                  <button onClick={() => setActiveFilter('all')} className="btn-ghost text-[12px]">
-                    Clear filter
-                  </button>
-                )}
-                {searchQuery && (
-                  <button onClick={() => setSearchQuery('')} className="btn-ghost text-[12px]">
-                    Clear search
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredProjects.map((project) => {
-            return (
-              <div
-                key={project.id}
-                className="card-interactive group relative"
-                onClick={() => navigate(`/projects/${project.id}`)}
-              >
-                <div className="p-5">
-                  {/* Header row */}
-                  <div className="flex items-start justify-between">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/10">
-                      <FolderKanban size={16} className="text-accent" />
-                    </div>
-
-                    {/* Context menu — hidden in demo mode since its only
-                        destructive action (Delete) is blocked server-side. */}
-                    <div onClick={(e) => e.stopPropagation()}>
-                      {!demoMode && (
-                        <button
-                          onClick={() => setOpenMenuId(openMenuId === project.id ? null : project.id)}
-                          className="rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
-                          aria-label="Project options"
-                        >
-                          <MoreVertical size={14} />
-                        </button>
-                      )}
-
-                      {openMenuId === project.id && (
-                        <div
-                          className="absolute right-3 top-12 z-10 w-36 rounded-xl border border-line bg-surface-2 py-1 overflow-hidden"
-                          style={{ boxShadow: 'var(--shadow-lg)' }}
-                        >
-                          <button
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              navigate(`/projects/${project.id}`);
-                            }}
-                            className="flex w-full items-center gap-2.5 px-3 py-2 text-[12px] text-fg-muted hover:bg-tint hover:text-fg transition-colors"
-                          >
-                            <Pencil size={12} />
-                            Open
-                          </button>
-                          <button
-                            onClick={() => handleExport(project.id, project.name)}
-                            disabled={exportingId === project.id}
-                            className="flex w-full items-center gap-2.5 px-3 py-2 text-[12px] text-fg-muted hover:bg-tint hover:text-fg transition-colors disabled:opacity-50"
-                          >
-                            {exportingId === project.id ? (
-                              <div className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-line-strong border-t-fg-secondary" />
-                            ) : (
-                              <Download size={12} />
-                            )}
-                            Export
-                          </button>
-                          {canDeleteProject(project) && (
-                            <button
-                              onClick={() => handleDelete(project.id, project.name)}
-                              className="flex w-full items-center gap-2.5 px-3 py-2 text-[12px] text-danger hover:bg-danger/10 transition-colors"
-                            >
-                              <Trash2 size={12} />
-                              Delete
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Title */}
-                  <h3 className="mt-3.5 text-[14px] font-semibold text-fg leading-tight">
-                    {project.name}
-                  </h3>
-                  {project.description && (
-                    <p className="mt-1.5 line-clamp-2 text-[12px] text-fg-muted leading-relaxed">
-                      {project.description}
-                    </p>
-                  )}
-
-                  {/* Footer */}
-                  <div className="mt-4 flex items-center justify-between border-t border-line/60 pt-3.5">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-fg-faint">
-                      <div className="flex items-center gap-1">
-                        <FileText size={11} />
-                        <span>
-                          {project.event_log_count} log{project.event_log_count !== 1 ? 's' : ''}
-                        </span>
-                      </div>
-                      {project.cost_log_count > 0 && (
-                        <div
-                          className="flex items-center gap-1 text-warning"
-                          title={`${project.cost_log_count} log${project.cost_log_count !== 1 ? 's' : ''} with cost data`}
-                        >
-                          <DollarSign size={11} />
-                          <span>{project.cost_log_count}</span>
-                        </div>
-                      )}
-                      {project.ocel_log_count > 0 && (
-                        <div
-                          className="flex items-center gap-1 text-accent"
-                          title={`${project.ocel_log_count} OCEL log${project.ocel_log_count !== 1 ? 's' : ''}`}
-                        >
-                          <Boxes size={11} />
-                          <span>{project.ocel_log_count}</span>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1">
-                        <Calendar size={11} />
-                        <span>{format(new Date(project.created_at), 'MMM d, yyyy')}</span>
-                      </div>
-                    </div>
-                    <ArrowRight
-                      size={13}
-                      className="text-fg-ghost transition-all group-hover:text-fg-muted group-hover:translate-x-0.5"
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        </>
+      {showOnboarding && (
+        <OnboardingWizard onDismiss={toggleOnboarding} onNavigate={(path) => navigate(path)} />
       )}
 
-      {/* Create modal */}
+      {showTip && starter && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 py-3.5 pl-5 pr-4">
+          <p className="min-w-0 flex-[1_1_360px] text-[14px] leading-normal text-fg">
+            <b className="font-semibold">New to process mining?</b> Start with{' '}
+            <b className="font-semibold">Running example</b>: six clean cases you can click through in a few minutes.
+          </p>
+          <ButtonLink to={`/projects/${starter.id}`} variant="ghost" size="sm" className="bg-tint font-medium text-fg">
+            Open it
+          </ButtonLink>
+          <Button variant="ghost" size="sm" iconOnly aria-label="Dismiss" onClick={dismissTip} icon={<X size={16} />} />
+        </div>
+      )}
+
+      {projects.length === 0 ? (
+        <EmptyState
+          icon={FolderKanban}
+          title={demoMode ? 'No demo projects loaded' : 'No projects yet'}
+          description={
+            demoMode
+              ? 'The demo loads its sample logs on start. If this list is empty, the hourly reset is running. Refresh in a moment.'
+              : canWrite
+                ? 'Create your first project, or explore with sample data.'
+                : 'No projects have been shared with you yet. Ask an analyst or admin to add you to a team project.'
+          }
+          action={
+            canWrite ? (
+              <>
+                <Button variant="primary" onClick={() => openCreate(false)}>
+                  New project
+                </Button>
+                <Button onClick={handleSeedSample} disabled={seedingLoading} icon={<FlaskConical size={14} />}>
+                  Try with sample data
+                </Button>
+                <Button onClick={() => importInputRef.current?.click()} disabled={importing} icon={<Upload size={14} />}>
+                  Import a project
+                </Button>
+              </>
+            ) : undefined
+          }
+        />
+      ) : (
+        <Card aria-label="All projects">
+          <div className="flex flex-wrap items-center gap-2.5 border-b border-line-divider px-3.5 py-3">
+            <div role="group" aria-label="Filter projects" className="flex flex-wrap gap-1.5">
+              {FILTERS.map((f) => {
+                const active = activeFilter === f.key;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    aria-pressed={active}
+                    title={f.description}
+                    onClick={() => setActiveFilter(f.key)}
+                    className={
+                      active
+                        ? 'flex h-8 items-center gap-1.5 rounded-full border border-ink bg-ink px-3 text-[13px] font-medium text-ink-fg'
+                        : 'flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface-2 px-3 text-[13px] text-fg-secondary transition-colors hover:text-fg'
+                    }
+                  >
+                    {f.label}
+                    <span className="font-mono text-[12px] opacity-75">{filterCounts[f.key]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <label className="ml-auto flex h-[34px] items-center gap-2 rounded-lg border border-line-strong px-2.5 text-[13px] text-fg-muted focus-within:border-fg-muted">
+              <Search size={14} aria-hidden />
+              <input
+                type="text"
+                aria-label="Search projects"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search projects…"
+                className="w-[170px] border-0 bg-transparent p-0 text-[13px] text-fg outline-none placeholder:text-fg-muted focus:ring-0"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-fg-muted hover:text-fg"
+                  aria-label="Clear search"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+          </div>
+
+          {filteredProjects.length > 0 && (
+            <Table minWidth={760}>
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: '46%' }}>
+                    Project
+                  </th>
+                  <th scope="col" style={{ width: '12%' }}>
+                    Logs
+                  </th>
+                  <th scope="col" style={{ width: '14%' }} className="text-right">
+                    Cases
+                  </th>
+                  <th scope="col" style={{ width: '14%' }}>
+                    Health
+                  </th>
+                  <th scope="col" style={{ width: '14%' }} className="text-right">
+                    Created
+                  </th>
+                  {!demoMode && (
+                    <th scope="col" className="w-12">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProjects.map((p) => {
+                  const logs = logsByProject.get(p.id) ?? [];
+                  const cases = logs.reduce((s, l) => s + l.cases, 0);
+                  const health = weightedHealth(logs);
+                  const band = health !== null ? healthBand(health) : null;
+                  const onlyOcel = (p.event_log_count ?? 0) > 0 && p.ocel_log_count === p.event_log_count;
+                  const pendingMetrics = metricsLoading && !metrics && (p.event_log_count ?? 0) > 0;
+                  return (
+                    <tr key={p.id}>
+                      <th scope="row" className="!py-3.5">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Link
+                            to={`/projects/${p.id}`}
+                            className="text-[14px] font-semibold text-fg hover:text-accent-strong"
+                          >
+                            {p.name}
+                          </Link>
+                          {p.description && (
+                            <span className="line-clamp-2 text-[13px] leading-[1.45] text-fg-secondary">
+                              {p.description}
+                            </span>
+                          )}
+                        </div>
+                      </th>
+                      <td className="!py-3.5">
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="font-mono">{p.event_log_count ?? 0}</span>
+                          {p.ocel_log_count > 0 && (
+                            <Pill tone="info" shape="tag" className="font-medium">
+                              Object-centric
+                            </Pill>
+                          )}
+                        </div>
+                      </td>
+                      <td className={`${num} !py-3.5`}>
+                        {pendingMetrics ? (
+                          <span className="skeleton ml-auto block h-3.5 w-14" aria-label="Loading" />
+                        ) : logs.length > 0 ? (
+                          cases.toLocaleString()
+                        ) : (
+                          <span className="text-fg-muted" title={onlyOcel ? 'Object-centric logs have objects, not cases' : undefined}>
+                            —
+                          </span>
+                        )}
+                      </td>
+                      <td className="!py-3.5">
+                        {pendingMetrics ? (
+                          <span className="skeleton block h-3.5 w-16" aria-label="Loading" />
+                        ) : band && health !== null ? (
+                          <span className="inline-flex items-center gap-1.5 text-[13px] text-fg">
+                            <Dot tone={band.dot} />
+                            <span className="font-mono">{Math.round(health)}</span> · {band.label}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-[13px] text-fg-muted">
+                            <Dot tone="neutral" />
+                            Not scored
+                          </span>
+                        )}
+                      </td>
+                      <td className="!py-3.5 text-right text-fg-secondary">
+                        {format(new Date(p.created_at), 'MMM d, yyyy')}
+                      </td>
+                      {!demoMode && (
+                        <td className="!py-2 text-right">
+                          <MenuButton
+                            iconOnly
+                            size="sm"
+                            variant="ghost"
+                            ariaLabel={`Actions for ${p.name}`}
+                            icon={<MoreHorizontal size={15} />}
+                            items={[
+                              {
+                                key: 'export',
+                                label: exportingId === p.id ? 'Exporting…' : 'Export',
+                                hint: 'Download the project as a .flowminer.json file',
+                                icon: <Download size={14} />,
+                                disabled: exportingId === p.id,
+                                onSelect: () => void handleExport(p.id, p.name),
+                              },
+                              ...(canDeleteProject(p)
+                                ? [
+                                    {
+                                      key: 'delete',
+                                      label: 'Delete',
+                                      icon: <Trash2 size={14} />,
+                                      danger: true,
+                                      onSelect: () => void handleDelete(p.id, p.name),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+
+          {filteredProjects.length === 0 && (
+            <div className="flex flex-col items-center gap-3 px-5 py-7 text-center text-[14px] text-fg-secondary">
+              <p>
+                {searchQuery ? `No projects match "${searchQuery}" in this filter.` : 'No projects match this filter yet.'}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {activeFilter !== 'all' && (
+                  <Button size="sm" variant="ghost" onClick={() => setActiveFilter('all')}>
+                    Show all projects
+                  </Button>
+                )}
+                {searchQuery && (
+                  <Button size="sm" variant="ghost" onClick={() => setSearchQuery('')}>
+                    Clear search
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+
       <Modal
         isOpen={createModalOpen}
-        onClose={() => {
-          afterCreateRef.current = null;
-          setCreateModalOpen(false);
-          setNewProjectName('');
-          setNewProjectDescription('');
-        }}
-        title="Create new project"
+        onClose={closeCreate}
+        title="New project"
         footer={
           <>
-            <button
-              onClick={() => {
-                afterCreateRef.current = null;
-                setCreateModalOpen(false);
-              }}
-              className="btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreate}
-              disabled={creating || !newProjectName.trim()}
-              className="btn-primary"
-            >
-              {creating ? (
-                <>
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-white/30 border-t-white" />
-                  Creating…
-                </>
-              ) : (
-                'Create Project'
-              )}
-            </button>
+            <Button onClick={closeCreate}>Cancel</Button>
+            <Button variant="primary" onClick={handleCreate} disabled={creating || !newProjectName.trim()}>
+              {creating ? 'Creating…' : 'Create project'}
+            </Button>
           </>
         }
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-[12px] font-semibold text-fg-muted mb-1.5">
+            <label htmlFor="new-project-name" className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
               Project name
             </label>
             <input
+              id="new-project-name"
               type="text"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-              placeholder="e.g., Order-to-Cash Process"
+              placeholder="Order to cash"
               className="input"
               autoFocus
             />
           </div>
           <div>
-            <label className="block text-[12px] font-semibold text-fg-muted mb-1.5">
-              Description{' '}
-              <span className="font-normal text-fg-faint">(optional)</span>
+            <label htmlFor="new-project-desc" className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
+              Description <span className="font-normal text-fg-muted">(optional)</span>
             </label>
             <textarea
+              id="new-project-desc"
               value={newProjectDescription}
               onChange={(e) => setNewProjectDescription(e.target.value)}
-              placeholder="Brief description of this project…"
+              placeholder="What process is this, and where does the data come from?"
               rows={3}
               className="input resize-none"
             />
           </div>
         </div>
       </Modal>
-    </div>
+    </Page>
   );
 }

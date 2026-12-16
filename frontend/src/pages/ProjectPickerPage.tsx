@@ -1,15 +1,15 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FolderKanban, ArrowRight, type LucideIcon } from 'lucide-react';
+import { FolderKanban, ChevronRight, type LucideIcon } from 'lucide-react';
 import { useProjectsStore, useUIStore } from '@/store';
-import PageHeader from '@/components/common/PageHeader';
-import EmptyState from '@/components/common/EmptyState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader } from '@/components/ui';
 
 interface ProjectPickerPageProps {
   title: string;
   description: string;
-  icon: LucideIcon;
+  /** Kept for callers; the redesigned header has no icon. */
+  icon?: LucideIcon;
   // Template path where `:projectId` will be replaced, e.g.
   // "/initiatives/:projectId" or "/benchmark/:projectId".
   nextPathTemplate: string;
@@ -18,7 +18,6 @@ interface ProjectPickerPageProps {
 export default function ProjectPickerPage({
   title,
   description,
-  icon,
   nextPathTemplate,
 }: ProjectPickerPageProps) {
   const navigate = useNavigate();
@@ -61,63 +60,48 @@ export default function ProjectPickerPage({
   }
 
   return (
-    <div>
-      <PageHeader title={title} icon={icon} description={description} />
+    <Page gap="md">
+      <PageHeader title={title} subtitle={description} />
 
       {projects.length === 0 ? (
-        <div className="mt-6">
-          <EmptyState
-            icon={FolderKanban}
-            title="No projects yet"
-            description="Create a project first, then come back here to pick one."
-            action={
-              <button onClick={() => navigate('/projects')} className="btn-secondary text-[12px]">
-                Go to Projects
-              </button>
-            }
-          />
-        </div>
+        <EmptyState
+          icon={FolderKanban}
+          title="No projects yet"
+          description="Create a project first, then come back here to pick one."
+          action={<ButtonLink to="/projects">Go to projects</ButtonLink>}
+        />
       ) : (
-        <>
-          <p className="mt-6 text-[11px] font-bold uppercase tracking-widest text-fg-faint">
-            Pick a project
-          </p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Card aria-labelledby="pick-h">
+          <CardHeader id="pick-h" title="Pick a project" subtitle={`${projects.length} you can open`} />
+          <ul>
             {projects.map((project) => (
-              <button
-                key={project.id}
-                onClick={() => go(project.id)}
-                className="card-interactive group relative text-left"
-              >
-                <div className="p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/10">
-                      <FolderKanban size={16} className="text-accent" />
-                    </div>
-                    <ArrowRight
-                      size={14}
-                      className="mt-1 text-fg-ghost transition-all group-hover:translate-x-0.5 group-hover:text-fg-muted"
-                    />
-                  </div>
-                  <h3 className="mt-3.5 text-[14px] font-semibold leading-tight text-fg">
-                    {project.name}
-                  </h3>
-                  {project.description && (
-                    <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-fg-muted">
-                      {project.description}
-                    </p>
-                  )}
-                  <div className="mt-4 flex items-center gap-3 border-t border-line/60 pt-3 text-[11px] text-fg-faint">
-                    <span>
-                      {project.event_log_count} log{project.event_log_count !== 1 ? 's' : ''}
+              <li key={project.id} className="border-b border-line-divider last:border-b-0">
+                <button
+                  type="button"
+                  onClick={() => go(project.id)}
+                  className="group flex w-full items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-row-hover"
+                >
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="text-[14px] font-semibold text-fg group-hover:text-accent-strong">
+                      {project.name}
                     </span>
-                  </div>
-                </div>
-              </button>
+                    {project.description && (
+                      <span className="line-clamp-2 text-[13px] leading-[1.45] text-fg-secondary">
+                        {project.description}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-fg-muted">
+                    <span className="font-mono">{project.event_log_count}</span>{' '}
+                    {project.event_log_count === 1 ? 'log' : 'logs'}
+                  </span>
+                  <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-muted" />
+                </button>
+              </li>
             ))}
-          </div>
-        </>
+          </ul>
+        </Card>
       )}
-    </div>
+    </Page>
   );
 }

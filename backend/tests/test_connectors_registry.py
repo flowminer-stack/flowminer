@@ -101,3 +101,8 @@ def test_api_and_celery_dispatch_share_the_registry():
         Path(__file__).resolve().parents[1] / "app" / "workers" / "tasks.py"
     ).read_text()
     assert "get_connector_class" in tasks_src
+    # Both paths now run the shared sync runner, which resolves the type here.
+    from app.services.connectors import sync_runner
+
+    assert "get_connector_class" in inspect.getsource(sync_runner.connector_service)
+    assert "_run_sync_in_task" in tasks_src

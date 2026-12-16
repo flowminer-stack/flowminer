@@ -27,10 +27,18 @@ logger = logging.getLogger(__name__)
 INTENTIONALLY_UNREGISTERED: frozenset[str] = frozenset({"dynamics365"})
 
 
+# Modules in this package that hold no connector. They import the registry
+# themselves, so loading them during the autoload would be circular.
+_HELPER_MODULES = frozenset({
+    "base", "catalog", "checks", "column_roles", "mapping", "progress",
+    "schedule", "sync_runner",
+})
+
+
 def _autoload() -> None:
     """Import every connector module so its subclass registers."""
     for mod in pkgutil.iter_modules(__path__):
-        if mod.name.startswith("_") or mod.name == "base":
+        if mod.name.startswith("_") or mod.name in _HELPER_MODULES:
             continue
         try:
             importlib.import_module(f"{__name__}.{mod.name}")

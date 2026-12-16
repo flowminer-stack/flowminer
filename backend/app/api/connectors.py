@@ -1,36 +1,40 @@
 """
-Connector management router: CRUD, connection testing, and manual sync.
+Connector management router: CRUD, setup checks, discovery and preview,
+and background syncs with progress.
+
+See docs/api/connectors-v2.md for the request and response shapes.
 """
 
 import asyncio
 import logging
-import os
-import uuid as uuid_mod
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.api.deps import assert_project_access, get_current_active_user
 from app.database import get_db
 from app.models import (
     Connector,
     ConnectorStatus,
+    ConnectorSyncRun,
     ConnectorType,
     EventLog,
-    EventLogStatus,
-    SourceType,
     User,
 )
-from app.api.deps import get_current_active_user, assert_project_access
 from app.services.connectors import get_connector_class
+from app.services.connectors import sync_runner
 from app.services.connectors.base import BaseConnector
+from app.services.connectors.mapping import MAPPING_KEYS, clean_mapping, split_legacy_mapping
+from app.services.connectors.schedule import InvalidSchedule, next_run_at, normalize_schedule
 from app.services.infra.secret_box import (
+    connector_secret_keys,
     contains_ciphertext,
-    decrypt_connector_config,
     encrypt_connector_config,
+    is_masked,
     mask_connector_config,
     merge_connector_config,
 )
@@ -38,6 +42,10 @@ from app.services.infra.secret_box import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+PREVIEW_MAX_ROWS = 20
+# Types whose "query" is SQL, checked as read-only before anything runs.
+_SQL_TYPES = frozenset({"postgresql", "mysql", "sqlserver", "oracle", "snowflake", "bigquery"})
 
 
 def _get_connector_service(connector_type: ConnectorType) -> BaseConnector:
@@ -58,6 +66,17 @@ def _get_connector_service(connector_type: ConnectorType) -> BaseConnector:
     return cls()
 
 
+def _connector_type(value: str) -> ConnectorType:
+    try:
+        return ConnectorType(value)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid connector_type: {value}. "
+            f"Must be one of: {[e.value for e in ConnectorType]}",
+        )
+
+
 async def _checked_config(
     service: BaseConnector, config: dict, project_id, *, at_create: bool
 ) -> dict:
@@ -69,13 +88,17 @@ async def _checked_config(
     )
 
 
-async def _validate_for_save(service: BaseConnector, config: dict, project_id) -> None:
-    """Refuse a config that points somewhere connectors may not reach."""
+def _refuse_ciphertext(config: dict | None) -> None:
     if contains_ciphertext(config):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Config values may not be encrypted tokens; send the plain value.",
         )
+
+
+async def _validate_for_save(service: BaseConnector, config: dict, project_id) -> None:
+    """Refuse a config that points somewhere connectors may not reach."""
+    _refuse_ciphertext(config)
     try:
         await _checked_config(service, config, project_id, at_create=True)
     except ValueError as e:
@@ -88,9 +111,7 @@ async def _runtime_config(service: BaseConnector, connector: Connector) -> dict:
     Rows saved before the checks existed, or a host whose DNS changed since,
     are refused here. Raises ValueError with a message safe to show.
     """
-    ctype = connector.connector_type.value
-    plain = decrypt_connector_config(connector.config, ctype) or {}
-    return await _checked_config(service, plain, connector.project_id, at_create=False)
+    return await sync_runner.checked_config(connector, service)
 
 
 def _upgrade_stored_secrets(connectors) -> bool:
@@ -108,25 +129,58 @@ def _upgrade_stored_secrets(connectors) -> bool:
     return changed
 
 
-# -- Pydantic models for connector create/update (inline since no schema file) --
-from pydantic import BaseModel, Field, model_validator
+def _schedule(value: str | None) -> str | None:
+    try:
+        return normalize_schedule(value)
+    except InvalidSchedule as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+
+
+def _secret_values(config: dict, ctype: str) -> list[str]:
+    keys = connector_secret_keys(config, ctype)
+    return [str(config[k]) for k in keys if isinstance(config.get(k), str) and config.get(k)]
+
+
+async def _load_connector(db: AsyncSession, connector_id: UUID, user: User) -> Connector:
+    connector = (await db.execute(
+        select(Connector).where(Connector.id == connector_id)
+    )).scalar_one_or_none()
+    if connector is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    await assert_project_access(connector.project_id, db, user)
+    return connector
+
+
+# ─── Request and response models ─────────────────────────────────────────────
 
 
 class ConnectorCreate(BaseModel):
     project_id: UUID = Field(..., description="Associated project ID")
     name: str = Field(..., min_length=1, description="Connector name")
-    connector_type: str = Field(..., description="Connector type: postgresql, mysql, sqlserver, csv_watch, api_endpoint")
+    connector_type: str = Field(..., description="Connector type id, see GET /connectors/registry")
     config: dict = Field(default={}, description="Connector-specific configuration")
-    column_mapping: dict = Field(default={}, description="Column mapping for the data source")
-    schedule: str | None = Field(default=None, description="Cron schedule for auto-sync")
+    column_mapping: dict = Field(default={}, description="case_id_column, activity_column, ...")
+    schedule: str | None = Field(default=None, description="off (default), hourly, daily, weekly, 30m or cron")
 
 
 class ConnectorUpdate(BaseModel):
-    name: str | None = Field(default=None, description="Updated connector name")
-    config: dict | None = Field(default=None, description="Updated configuration")
-    column_mapping: dict | None = Field(default=None, description="Updated column mapping")
-    schedule: str | None = Field(default=None, description="Updated cron schedule")
-    status: str | None = Field(default=None, description="Updated status")
+    name: str | None = Field(default=None, min_length=1)
+    config: dict | None = Field(
+        default=None,
+        description="Merged into the stored config. A secret that is left out or sent "
+        "back masked keeps its stored value; a key sent as null is removed.",
+    )
+    column_mapping: dict | None = None
+    schedule: str | None = Field(default=None, description="Send null or \"off\" to clear it")
+    status: str | None = None
+
+
+class EventLogSummary(BaseModel):
+    id: UUID
+    name: str
+    total_cases: int | None = 0
+    total_events: int | None = 0
+    total_activities: int | None = 0
 
 
 class ConnectorResponse(BaseModel):
@@ -141,19 +195,144 @@ class ConnectorResponse(BaseModel):
     status: str
     error_message: str | None = None
     created_by: UUID
-    created_at: datetime
+    created_at: datetime | None = None
+    # Sources list
+    sync_status: str = "never_synced"  # healthy | failing | syncing | never_synced
+    last_sync_at: datetime | None = None
+    next_sync_at: datetime | None = None
+    last_error: str | None = None
+    event_log_id: UUID | None = None
+    event_log: EventLogSummary | None = None
+    current_run: dict | None = None
 
     class Config:
         from_attributes = True
 
-    @model_validator(mode="after")
-    def _mask_secrets(self) -> "ConnectorResponse":
-        # Secret values never leave the server, encrypted or not. The UI gets
-        # "***" (plus the last four characters of long values) and sends that
-        # back unchanged to keep the stored secret (see merge_connector_config).
-        ctype = getattr(self.connector_type, "value", self.connector_type)
-        self.config = mask_connector_config(self.config, str(ctype))
-        return self
+
+def _connector_out(connector: Connector, event_log: EventLog | None = None,
+                   run: ConnectorSyncRun | None = None) -> ConnectorResponse:
+    """The API view of a connector. Secrets are masked, never decrypted:
+    the UI gets "***" (plus the last four characters of long values) and
+    sends that back unchanged to keep the stored secret."""
+    ctype = connector.connector_type.value
+    if run is not None:
+        sync_status = "syncing"
+    elif connector.status == ConnectorStatus.error:
+        sync_status = "failing"
+    elif connector.last_sync is not None:
+        sync_status = "healthy"
+    else:
+        sync_status = "never_synced"
+    next_at = None
+    if connector.status != ConnectorStatus.error:
+        next_at = next_run_at(connector.schedule, connector.last_sync, datetime.now(timezone.utc))
+    return ConnectorResponse(
+        id=connector.id,
+        project_id=connector.project_id,
+        name=connector.name,
+        connector_type=ctype,
+        config=mask_connector_config(connector.config, ctype),
+        column_mapping=connector.column_mapping or {},
+        schedule=connector.schedule,
+        last_sync=connector.last_sync,
+        status=connector.status.value if connector.status else "inactive",
+        error_message=connector.error_message,
+        created_by=connector.created_by,
+        created_at=connector.created_at,
+        sync_status=sync_status,
+        last_sync_at=connector.last_sync,
+        next_sync_at=next_at,
+        last_error=connector.error_message if connector.status == ConnectorStatus.error else None,
+        event_log_id=event_log.id if event_log else None,
+        event_log=EventLogSummary(
+            id=event_log.id, name=event_log.name, total_cases=event_log.total_cases or 0,
+            total_events=event_log.total_events or 0, total_activities=event_log.total_activities or 0,
+        ) if event_log else None,
+        current_run=sync_runner.run_payload(run) if run is not None else None,
+    )
+
+
+async def _connectors_out(db: AsyncSession, connectors: list[Connector]) -> list[ConnectorResponse]:
+    ids = [c.id for c in connectors]
+    log_ids = [c.event_log_id for c in connectors if c.event_log_id]
+    logs = {}
+    if log_ids:
+        rows = (await db.execute(select(EventLog).where(EventLog.id.in_(log_ids)))).scalars().all()
+        logs = {log.id: log for log in rows}
+    runs: dict = {}
+    if ids:
+        rows = (await db.execute(
+            select(ConnectorSyncRun)
+            .where(ConnectorSyncRun.connector_id.in_(ids), ConnectorSyncRun.status.in_(sync_runner.ACTIVE))
+            .order_by(ConnectorSyncRun.created_at.desc())
+        )).scalars().all()
+        now = datetime.now(timezone.utc)
+        for run in rows:
+            started = sync_runner._aware(run.started_at or run.created_at)
+            if started and now - started > sync_runner.STALE_AFTER:
+                continue
+            runs.setdefault(run.connector_id, run)
+    return [_connector_out(c, logs.get(c.event_log_id), runs.get(c.id)) for c in connectors]
+
+
+class UnsavedConfig(BaseModel):
+    """A config that may not be saved yet. With ``connector_id`` the stored
+    connector's secrets fill in any secret left out or sent masked, so an edit
+    form can test without asking for the password again."""
+
+    project_id: UUID
+    connector_type: str
+    config: dict = Field(default_factory=dict)
+    connector_id: UUID | None = None
+
+
+class PreviewRequest(UnsavedConfig):
+    table: str | None = None
+    query: str | None = None
+    limit: int = Field(default=PREVIEW_MAX_ROWS, ge=1, le=PREVIEW_MAX_ROWS)
+
+    @field_validator("query")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) and v.strip() else None
+
+
+async def _resolve_unsaved(body: UnsavedConfig, db: AsyncSession, user: User):
+    """Check access and return ``(service, ctype, plain config)``."""
+    await assert_project_access(body.project_id, db, user)
+    ct = _connector_type(body.connector_type)
+    service = _get_connector_service(ct)
+    _refuse_ciphertext(body.config)
+    config, _ = split_legacy_mapping(body.config)
+    if body.connector_id is not None:
+        stored = await _load_connector(db, body.connector_id, user)
+        if stored.project_id != body.project_id or stored.connector_type != ct:
+            raise HTTPException(status_code=422, detail="connector_id belongs to another project or type")
+        config = _merge_config(stored, config)
+    else:
+        # Nothing stored to fall back to: a masked value is not a secret.
+        secret = connector_secret_keys(config, ct.value)
+        config = {k: v for k, v in config.items() if not (k in secret and is_masked(v))}
+    if ct.value in ("postgresql", "mysql", "sqlserver", "oracle") and not config.get("dialect"):
+        config["dialect"] = ct.value
+    return service, ct, config
+
+
+def _merge_config(connector: Connector, incoming: dict) -> dict:
+    """PATCH semantics for config: start from the stored plain config, apply
+    the incoming keys, drop keys sent as null. A secret left out or sent
+    masked keeps its stored value."""
+    ctype = connector.connector_type.value
+    from app.services.infra.secret_box import decrypt_connector_config
+
+    stored_plain = decrypt_connector_config(connector.config or {}, ctype) or {}
+    stored_plain, _ = split_legacy_mapping(stored_plain)
+    merged_secrets = merge_connector_config(connector.config, incoming, ctype)
+    out = {**stored_plain, **merged_secrets}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+# ─── List, create, registry ──────────────────────────────────────────────────
 
 
 @router.get("", response_model=list[ConnectorResponse])
@@ -164,7 +343,8 @@ async def list_connectors(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List connectors, optionally filtered by project ID."""
+    """List connectors with what the sources list shows: sync status, last
+    and next sync, last error, and the event log each one keeps."""
     if project_id is not None:
         await assert_project_access(project_id, db, current_user)
     query = select(Connector)
@@ -183,11 +363,10 @@ async def list_connectors(
             query = query.where(Connector.project_id.in_(accessible))
     query = query.order_by(Connector.created_at.desc()).limit(limit).offset(offset)
 
-    result = await db.execute(query)
-    connectors = result.scalars().all()
+    connectors = list((await db.execute(query)).scalars().all())
     if _upgrade_stored_secrets(connectors):
         await db.commit()
-    return connectors
+    return await _connectors_out(db, connectors)
 
 
 @router.post("", response_model=ConnectorResponse, status_code=status.HTTP_201_CREATED)
@@ -196,49 +375,49 @@ async def create_connector(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a new data source connector."""
+    """Create a connector. No schedule unless one is asked for."""
     await assert_project_access(body.project_id, db, current_user)
-    try:
-        ct = ConnectorType(body.connector_type)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid connector_type: {body.connector_type}. "
-            f"Must be one of: {[e.value for e in ConnectorType]}",
-        )
-
-    await _validate_for_save(_get_connector_service(ct), body.config, body.project_id)
+    ct = _connector_type(body.connector_type)
+    # Mapping keys sent inside config (older UI) move to column_mapping.
+    config, legacy = split_legacy_mapping(body.config)
+    mapping = {**legacy, **clean_mapping(body.column_mapping)}
+    await _validate_for_save(_get_connector_service(ct), config, body.project_id)
 
     connector = Connector(
         project_id=body.project_id,
         name=body.name,
         connector_type=ct,
-        config=encrypt_connector_config(body.config, ct.value),
-        column_mapping=body.column_mapping,
-        schedule=body.schedule,
+        config=encrypt_connector_config(config, ct.value),
+        column_mapping=mapping,
+        schedule=_schedule(body.schedule),
         status=ConnectorStatus.inactive,
         created_by=current_user.id,
     )
     db.add(connector)
     await db.commit()
     await db.refresh(connector)
-    return connector
+    return _connector_out(connector)
 
 
 @router.get("/registry")
 async def list_connector_registry(
     current_user: User = Depends(get_current_active_user),
 ):
-    """Declarative metadata + JSON-Schema config for every connector type.
-
-    The frontend builds the connector picker and (for simple connectors) the
-    setup form from this, so the type list and config fields come from one
-    backend source of truth instead of being hand-maintained in the UI.
+    """Metadata and JSON-Schema config for every connector type, with the
+    chooser's grouping, auth fields, process template and pick step.
 
     Defined BEFORE the ``/{connector_id}`` route so "registry" is not parsed
     as a connector UUID.
     """
     from app.services.connectors import connector_registry
+    from app.services.connectors.catalog import (
+        GROUP_ORDER,
+        GROUPS,
+        NEEDS_PICK,
+        TYPES,
+        auth_fields,
+        template_for,
+    )
     from app.services.connectors.config_schemas import get_config_model
 
     entries: list[dict] = []
@@ -249,20 +428,152 @@ async def list_connector_registry(
         # per variant id, all sharing the same config schema.
         variants = meta.variants or {meta.id: meta.label}
         for vid, vlabel in variants.items():
+            group, label, description = TYPES.get(vid, ("generic", vlabel, ""))
+            service = get_connector_class(vid)()
             entries.append(
                 {
                     "id": vid,
-                    "label": vlabel,
+                    "label": label,
+                    "description": description,
                     "category": meta.category,
+                    "group": group,
+                    "group_label": GROUPS[group]["label"],
+                    "history": "full" if group == "process_history" else (
+                        "current" if group == "business_system" else None),
+                    "needs_pick": vid in NEEDS_PICK,
+                    "template": template_for(vid, service),
+                    "auth_fields": auth_fields(get_config_model(vid)),
                     "mapping_mode": meta.mapping_mode,
+                    "default_mapping": service.get_default_column_mapping({}) or None,
                     "supports_incremental": meta.supports_incremental,
                     "supports_write_back": meta.supports_write_back,
                     "write_back_label": meta.write_back_label,
                     "config_schema": schema,
                 }
             )
-    entries.sort(key=lambda e: (e["category"], e["label"]))
+    entries.sort(key=lambda e: (GROUP_ORDER.index(e["group"]), e["label"]))
     return entries
+
+
+# ─── Setup flow on an unsaved config ─────────────────────────────────────────
+
+
+@router.post("/test-config")
+async def test_connector_config(
+    body: UnsavedConfig,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Run the setup checks on a config without saving it: reach the server,
+    sign in, read permission, sample rows. Secret values are never echoed."""
+    from app.services.connectors.checks import run_checks
+
+    service, ct, config = await _resolve_unsaved(body, db, current_user)
+    result = await run_checks(
+        service, config, project_id=body.project_id, secrets=_secret_values(config, ct.value)
+    )
+    result.pop("tables", None)
+    return result
+
+
+@router.post("/discover")
+async def discover_tables(
+    body: UnsavedConfig,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """List the tables or objects a config can read, with row estimates
+    where they are cheap to get. When the source can't be read the list is
+    empty and ``error`` says why, as on GET /{id}/schema."""
+    service, ct, config = await _resolve_unsaved(body, db, current_user)
+    tables: list[dict] = []
+    error = None
+    try:
+        config = await _checked_config(service, config, body.project_id, at_create=False)
+        tables = await service.discover(config)
+    except (ValueError, ConnectionError) as e:
+        error = str(e)
+    except Exception as e:
+        # The exception text can quote the source, so only its type is shown.
+        logger.warning("Connector discovery failed: %s", e)
+        error = f"Couldn't list the data ({type(e).__name__})"
+    return {"connector_type": ct.value, "tables": tables, "error": error}
+
+
+def _json_value(value):
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(value, "isoformat"):
+        return value.isoformat(sep=" ") if isinstance(value, datetime) else value.isoformat()
+    if hasattr(value, "item"):
+        try:
+            return value.item()
+        except Exception:
+            pass
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _preview_payload(df) -> dict:
+    from app.services.connectors.column_roles import infer_column_roles, profile_columns, roles_to_mapping
+
+    kinds = {p["name"]: p["kind"] for p in profile_columns(df)}
+    type_names = {"datetime": "timestamp", "datetime_like": "timestamp", "numeric": "number",
+                  "boolean": "boolean", "text": "text"}
+    columns = [{"name": str(c), "type": type_names.get(kinds.get(str(c)), "text")} for c in df.columns]
+    rows = [[_json_value(v) for v in row] for row in df.itertuples(index=False, name=None)]
+    roles = infer_column_roles(df) if len(df.columns) else {}
+    return {
+        "columns": columns,
+        "rows": rows,
+        "row_count": len(rows),
+        "roles": roles,
+        "suggested_mapping": roles_to_mapping(roles),
+    }
+
+
+@router.post("/preview")
+async def preview_data(
+    body: PreviewRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Up to 20 rows of a table or read-only query, with a guess for which
+    column is the case, activity, timestamp, resource and cost. A query that
+    isn't one SELECT or WITH statement is a 422. When the source can't be
+    read the rows are empty and ``error`` says why."""
+    service, ct, config = await _resolve_unsaved(body, db, current_user)
+    if body.query and ct.value in _SQL_TYPES:
+        from app.services.connectors.database_connector import check_read_only_query
+
+        try:
+            check_read_only_query(body.query)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    base = {"connector_type": ct.value, "table": body.table, "query": body.query}
+    try:
+        config = await _checked_config(service, config, body.project_id, at_create=False)
+        df = await service.preview(config, table=body.table, query=body.query, limit=body.limit)
+    except Exception as e:
+        if isinstance(e, (ValueError, ConnectionError)):
+            error = str(e)
+        else:
+            logger.warning("Connector preview failed: %s", e)
+            error = f"Couldn't read the preview ({type(e).__name__})"
+        return {**base, "columns": [], "rows": [], "row_count": 0, "roles": {},
+                "suggested_mapping": {}, "error": error}
+    return {**base, **_preview_payload(df.head(body.limit)), "error": None}
+
+
+# ─── One connector ───────────────────────────────────────────────────────────
 
 
 @router.get("/{connector_id}", response_model=ConnectorResponse)
@@ -271,21 +582,14 @@ async def get_connector(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Get a connector by ID."""
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
+    """Get a connector by ID. Secrets come back masked."""
+    connector = await _load_connector(db, connector_id, current_user)
     if _upgrade_stored_secrets([connector]):
         await db.commit()
-    return connector
+    return (await _connectors_out(db, [connector]))[0]
 
 
+@router.patch("/{connector_id}", response_model=ConnectorResponse)
 @router.put("/{connector_id}", response_model=ConnectorResponse)
 async def update_connector(
     connector_id: UUID,
@@ -293,36 +597,29 @@ async def update_connector(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Update a connector's configuration."""
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
+    """Update name, config, column mapping, schedule or status. Only the
+    fields sent change."""
+    connector = await _load_connector(db, connector_id, current_user)
+    sent = body.model_fields_set
+    ctype = connector.connector_type.value
 
     if body.name is not None:
         connector.name = body.name
+    mapping_changed = False
     if body.config is not None:
-        ctype = connector.connector_type.value
-        if contains_ciphertext(body.config):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Config values may not be encrypted tokens; send the plain value.",
-            )
-        # Masked secrets sent back by the UI keep their stored values.
-        merged = merge_connector_config(connector.config, body.config, ctype)
-        await _validate_for_save(
-            _get_connector_service(connector.connector_type), merged, connector.project_id
-        )
+        _refuse_ciphertext(body.config)
+        incoming, legacy = split_legacy_mapping(body.config)
+        merged = _merge_config(connector, incoming)
+        await _validate_for_save(_get_connector_service(connector.connector_type), merged, connector.project_id)
         connector.config = encrypt_connector_config(merged, ctype)
-    if body.column_mapping is not None:
-        connector.column_mapping = body.column_mapping
-    if body.schedule is not None:
-        connector.schedule = body.schedule
+        if legacy and "column_mapping" not in sent:
+            connector.column_mapping = {**clean_mapping(connector.column_mapping), **legacy}
+            mapping_changed = True
+    if "column_mapping" in sent:
+        connector.column_mapping = clean_mapping(body.column_mapping)
+        mapping_changed = True
+    if "schedule" in sent:
+        connector.schedule = _schedule(body.schedule)
     if body.status is not None:
         try:
             connector.status = ConnectorStatus(body.status)
@@ -333,9 +630,34 @@ async def update_connector(
                 f"Must be one of: active, inactive, error",
             )
 
+    if mapping_changed and connector.event_log_id:
+        await _apply_mapping_to_log(db, connector)
     await db.commit()
     await db.refresh(connector)
-    return connector
+    return (await _connectors_out(db, [connector]))[0]
+
+
+async def _apply_mapping_to_log(db: AsyncSession, connector: Connector) -> None:
+    """A new mapping applies to the connector's log at once, not only on the
+    next sync."""
+    import os
+
+    from app.services.connectors.mapping import effective_mapping, is_complete
+
+    log = await db.get(EventLog, connector.event_log_id)
+    if log is None:
+        return
+    service = _get_connector_service(connector.connector_type)
+    mapping = effective_mapping(connector.column_mapping, sync_runner.plain_config(connector), service)
+    for key in MAPPING_KEYS:
+        setattr(log, key, mapping.get(key))
+    sync_runner._clear_log_caches(log.id)
+    if is_complete(mapping) and log.file_path and os.path.exists(log.file_path):
+        try:
+            await sync_runner.compute_stats(log)
+            log.error_message = None
+        except (ValueError, KeyError) as e:
+            log.error_message = f"The column mapping doesn't fit the data: {e}"
 
 
 @router.delete("/{connector_id}", status_code=status.HTTP_200_OK)
@@ -344,17 +666,11 @@ async def delete_connector(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Delete a connector."""
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
+    """Delete a connector and its sync history. Its event log stays."""
+    from sqlalchemy import delete
 
+    connector = await _load_connector(db, connector_id, current_user)
+    await db.execute(delete(ConnectorSyncRun).where(ConnectorSyncRun.connector_id == connector.id))
     await db.delete(connector)
     await db.commit()
 
@@ -367,43 +683,31 @@ async def test_connector(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Test the connector's connection to its data source."""
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
+    """Run the setup checks on a saved connector. ``success`` and
+    ``message`` are kept for older clients; ``checks`` has the steps."""
+    from app.services.connectors.checks import run_checks
 
+    connector = await _load_connector(db, connector_id, current_user)
     service = _get_connector_service(connector.connector_type)
+    config = sync_runner.plain_config(connector)
     try:
-        config = await _runtime_config(service, connector)
-        test_result = await service.test_connection(config)
-    except HTTPException:
-        raise
-    except ValueError as e:
-        # Config checks (blocked host, file outside the project) and missing
-        # keys. The message names the problem, not what a remote sent back.
-        test_result = {"success": False, "message": str(e)}
+        result = await run_checks(
+            service, config, project_id=connector.project_id,
+            secrets=_secret_values(config, connector.connector_type.value),
+        )
     except Exception as e:
-        logger.error(f"Connector test failed: {e}", exc_info=True)
-        test_result = {"success": False, "message": f"Test failed ({type(e).__name__})"}
+        logger.error("Connector test failed: %s", e, exc_info=True)
+        result = {"success": False, "message": f"Test failed ({type(e).__name__})", "checks": []}
+    result.pop("tables", None)
 
-    # Update connector status based on test result
-    if test_result.get("success"):
+    if result.get("success"):
         connector.status = ConnectorStatus.active
         connector.error_message = None
     else:
         connector.status = ConnectorStatus.error
-        connector.error_message = test_result.get("message", "Connection test failed")
-
+        connector.error_message = result.get("message") or "Connection test failed"
     await db.commit()
-    await db.refresh(connector)
-
-    return test_result
+    return result
 
 
 @router.get("/{connector_id}/schema")
@@ -413,198 +717,128 @@ async def get_connector_schema(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Introspect the connector's data source and return the available
-    columns/fields so the frontend can offer column-mapping dropdowns
-    instead of free-text inputs.
-
-    The raw shape returned by each connector's ``get_schema()`` varies
-    (some return ``{"tables": [...]}`` with per-table columns, others
-    return flat lists of endpoints/resources/views). This endpoint
-    normalizes a best-effort ``columns`` list of unique column names on
-    top of the raw payload. If the connector lacks introspection or the
-    source is unreachable, it returns an empty result rather than 500.
+    The tables or objects the connector can read (``tables``, with row
+    estimates where cheap) and a flat ``columns`` list of unique column names
+    for mapping dropdowns. If the source is unreachable or the connector
+    can't introspect, the lists are empty and ``error`` says why.
     """
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
+    connector = await _load_connector(db, connector_id, current_user)
 
-    raw: dict = {}
+    tables: list[dict] = []
     error_message: str | None = None
     service = _get_connector_service(connector.connector_type)
     try:
         config = await _runtime_config(service, connector)
-        schema = await service.get_schema(config)
-        if isinstance(schema, dict):
-            raw = schema
-    except HTTPException:
-        raise
+        tables = await service.discover(config)
     except ValueError as e:
         logger.warning(f"Connector schema introspection refused: {e}")
         error_message = str(e)
     except Exception as e:
-        # Introspection is best-effort: a missing client library or an
-        # unreachable source should degrade to an empty result, not 500.
         # The exception text can quote what the source sent, so it stays in
         # the log.
         logger.warning(f"Connector schema introspection failed: {e}")
         error_message = f"Schema introspection failed ({type(e).__name__})"
 
-    # Normalize the varied get_schema() shapes into a flat list of unique
-    # column/field names, preserving order of first appearance.
     columns: list[str] = []
     seen: set[str] = set()
-
-    def _add(name: object) -> None:
-        if isinstance(name, str) and name and name not in seen:
-            seen.add(name)
-            columns.append(name)
-
-    for table in raw.get("tables", []) or []:
-        if isinstance(table, dict):
-            for col in table.get("columns", []) or []:
-                if isinstance(col, dict):
-                    _add(col.get("name"))
-                else:
-                    _add(col)
-    # Connectors that expose endpoint/resource/view catalogs rather than
-    # column lists (Workday, Coupa, Ariba, Oracle Fusion) — surface those
-    # names too so the UI has something to offer.
-    for key in ("columns", "fields", "endpoints", "resources", "views"):
-        for item in raw.get(key, []) or []:
-            if isinstance(item, dict):
-                _add(item.get("name"))
-            else:
-                _add(item)
+    for table in tables:
+        names = [c.get("name") for c in table.get("columns", [])] or [table.get("name")]
+        for name in names:
+            if isinstance(name, str) and name and name not in seen:
+                seen.add(name)
+                columns.append(name)
 
     return {
         "connector_id": str(connector_id),
         "connector_type": connector.connector_type.value,
         "columns": columns,
-        "schema": raw,
+        "tables": tables,
+        "schema": {"tables": tables},
         "error": error_message,
     }
+
+
+# ─── Syncs ───────────────────────────────────────────────────────────────────
+
+
+async def _enqueue(run_id) -> bool:
+    """Hand a run to the interactive worker. False when no worker can take it."""
+    from app.services.infra.celery_dispatch import broker_available
+
+    if not await asyncio.to_thread(broker_available):
+        return False
+    try:
+        from app.workers.tasks import run_connector_sync
+
+        await asyncio.to_thread(run_connector_sync.delay, str(run_id))
+        return True
+    except Exception as e:
+        logger.warning("Could not queue connector sync, running it in the request: %s", e)
+        return False
 
 
 @router.post("/{connector_id}/sync")
 async def sync_connector(
     connector_id: UUID,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """
-    Manually trigger a data sync. Fetches data from the connector's source,
-    creates or updates the associated EventLog.
-    """
-    result = await db.execute(
-        select(Connector).where(Connector.id == connector_id)
-    )
-    connector = result.scalar_one_or_none()
-    if connector is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found"
-        )
-    await assert_project_access(connector.project_id, db, current_user)
-
+    """Start a sync. Returns the run at once (202, status "queued") when a
+    worker takes it; without a worker the sync runs in the request and the
+    finished run comes back (200, status "succeeded" or "failed"). A sync
+    already in progress is returned instead of starting a second one."""
+    connector = await _load_connector(db, connector_id, current_user)
+    service = _get_connector_service(connector.connector_type)
     try:
-        service = _get_connector_service(connector.connector_type)
-    except HTTPException:
-        raise
-
-    # Fetch data from the source. Decrypt the stored config first so
-    # the connector service sees the real credentials — the DB stores
-    # them encrypted when an encryption key is present — and check it again,
-    # so a row saved before the checks existed can't reach a blocked target.
-    from app.services.connectors.incremental import compute_since, next_sync_state
-
-    try:
-        decrypted_config = await _runtime_config(service, connector)
+        await _runtime_config(service, connector)
     except ValueError as e:
         connector.status = ConnectorStatus.error
         connector.error_message = f"Sync refused: {e}"
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    # Incremental connectors get a `since` from persisted sync_state (+ overlap);
-    # non-incremental ones are called without it. Both manual (this) and
-    # scheduled (Celery) sync now share this logic, so they don't diverge.
-    supports_incremental = bool(
-        getattr(service, "meta", None) and service.meta.supports_incremental
-    )
-    since = compute_since(
-        supports_incremental=supports_incremental,
-        sync_state=connector.sync_state,
-        last_sync=connector.last_sync,
-        config=decrypted_config,
-    )
-    fetch_kwargs = {"since": since} if supports_incremental else {}
-    try:
-        file_path = await service.fetch_data(
-            config=decrypted_config,
-            column_mapping=connector.column_mapping,
-            **fetch_kwargs,
-        )
-    except Exception as e:
-        # ValueError messages are the connector's own (bad config, no rows,
-        # blocked host). Anything else may quote a remote server, so only its
-        # type is shown; the log keeps the detail.
-        shown = str(e) if isinstance(e, ValueError) else type(e).__name__
-        connector.status = ConnectorStatus.error
-        connector.error_message = f"Sync failed: {shown}"
-        await db.commit()
-        logger.error(f"Connector sync failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Data sync failed: {shown}",
-        )
 
-    # Create a new EventLog record for the synced data
-    event_log = EventLog(
-        project_id=connector.project_id,
-        name=f"Sync: {connector.name} ({datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')})",
-        file_path=file_path,
-        source_type=SourceType.connector,
-        status=EventLogStatus.ready,
-    )
+    running = await sync_runner.active_run(db, connector.id)
+    if running is not None:
+        response.status_code = status.HTTP_202_ACCEPTED
+        return sync_runner.run_payload(running)
 
-    # Apply column mapping — use connector's default if user didn't specify one
-    col_map = connector.column_mapping
-    if not col_map:
-        col_map = service.get_default_column_mapping(decrypted_config) or {}
-    if col_map:
-        event_log.case_id_column = col_map.get("case_id_column")
-        event_log.activity_column = col_map.get("activity_column")
-        event_log.timestamp_column = col_map.get("timestamp_column")
-        event_log.resource_column = col_map.get("resource_column")
-        event_log.cost_column = col_map.get("cost_column")
+    run = await sync_runner.create_run(db, connector, trigger="manual")
+    if await _enqueue(run.id):
+        response.status_code = status.HTTP_202_ACCEPTED
+        return sync_runner.run_payload(run)
+    run = await sync_runner.run_sync(db, run.id)
+    return sync_runner.run_payload(run)
 
-    db.add(event_log)
 
-    # Update connector status + incremental high-watermark
-    now = datetime.now(timezone.utc)
-    connector.status = ConnectorStatus.active
-    connector.last_sync = now
-    connector.sync_state = next_sync_state(now)
-    connector.error_message = None
+@router.get("/{connector_id}/sync-runs")
+async def list_sync_runs(
+    connector_id: UUID,
+    limit: int = Query(10, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Recent sync runs, newest first."""
+    connector = await _load_connector(db, connector_id, current_user)
+    rows = (await db.execute(
+        select(ConnectorSyncRun)
+        .where(ConnectorSyncRun.connector_id == connector.id)
+        .order_by(ConnectorSyncRun.created_at.desc())
+        .limit(limit)
+    )).scalars().all()
+    return [sync_runner.run_payload(r) for r in rows]
 
-    await db.commit()
-    await db.refresh(event_log)
-    await db.refresh(connector)
 
-    # Trigger stats computation if column mapping is set
-    if event_log.case_id_column:
-        try:
-            from app.workers.tasks import compute_event_log_stats
-            compute_event_log_stats.delay(str(event_log.id))
-        except Exception:
-            pass  # Stats computation is non-critical
-
-    return {
-        "detail": "Sync completed successfully",
-        "connector_id": str(connector_id),
-        "event_log_id": str(event_log.id),
-    }
+@router.get("/{connector_id}/sync-runs/{run_id}")
+async def get_sync_run(
+    connector_id: UUID,
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """One sync run, for polling its stage and row count."""
+    connector = await _load_connector(db, connector_id, current_user)
+    run = await db.get(ConnectorSyncRun, run_id)
+    if run is None or run.connector_id != connector.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync run not found")
+    return sync_runner.run_payload(run)

@@ -11,6 +11,7 @@ import uuid
 import httpx
 import pandas as pd
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import guarded_client, http_error_message
 
@@ -40,6 +41,24 @@ def _extract_by_path(data: dict, path: str):
         if current is None:
             return None
     return current
+
+
+def _config_headers(config: dict) -> dict:
+    """Request headers from config. The form sends them as a JSON string,
+    older configs hold an object; both work (B7)."""
+    raw = config.get("headers")
+    if raw in (None, ""):
+        return {}
+    if isinstance(raw, str):
+        import json
+
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise ValueError("Headers must be a JSON object, for example {\"Accept\": \"application/json\"}.") from None
+    if not isinstance(raw, dict):
+        raise ValueError("Headers must be a JSON object of name and value pairs.")
+    return {str(k): str(v) for k, v in raw.items()}
 
 
 def _build_auth_headers(config: dict) -> dict:
@@ -80,7 +99,7 @@ class ApiConnector(BaseConnector):
         url = config["url"]
         method = config.get("method", "GET").upper()
         # Merge explicit per-request headers with auth headers; auth wins on collision.
-        headers = {**config.get("headers", {}), **_build_auth_headers(config)}
+        headers = {**_config_headers(config), **_build_auth_headers(config)}
         body = config.get("body", None)
         params = dict(extra_params or {})
 
@@ -128,6 +147,7 @@ class ApiConnector(BaseConnector):
                     if not isinstance(page_data, list) or len(page_data) == 0:
                         break
                     records.extend(page_data)
+                    await report_rows(len(records))
                     if len(page_data) < page_size:
                         break
                     offset += page_size
@@ -144,6 +164,7 @@ class ApiConnector(BaseConnector):
                     if not isinstance(page_data, list) or len(page_data) == 0:
                         break
                     records.extend(page_data)
+                    await report_rows(len(records))
                     if len(page_data) < page_size:
                         break
                     page += 1
@@ -161,6 +182,7 @@ class ApiConnector(BaseConnector):
                     if not isinstance(page_data, list) or len(page_data) == 0:
                         break
                     records.extend(page_data)
+                    await report_rows(len(records))
                     cursor = _extract_by_path(body, next_path)
                     if not cursor:
                         break

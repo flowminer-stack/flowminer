@@ -54,6 +54,7 @@ class SAPConnector(BaseConnector):
     meta = ConnectorMeta(id="sap", label="SAP", category="erp", mapping_mode="manual")
     url_fields = ("base_url",)
     host_fields = ("ashost",)
+    object_field = "entity_set"
 
     async def test_connection(self, config: dict) -> dict:
         mode = config.get("mode", "odata")

@@ -7,7 +7,8 @@ Config keys:
     - password: str — ServiceNow password
     - table: str — ServiceNow table (default: "incident")
     - query: str — (optional) ServiceNow encoded query filter
-    - limit: int — Max records (default: 10000)
+    - limit: int — Max records (default: 10000). ``max_records`` is accepted
+      as another name for it.
 """
 
 import base64
@@ -50,6 +51,7 @@ class ServiceNowConnector(BaseConnector):
         write_back_label="Create ServiceNow record",
     )
     url_fields = ("instance_url",)
+    object_field = "table"
 
     async def test_connection(self, config: dict) -> dict:
         try:
@@ -67,7 +69,7 @@ class ServiceNowConnector(BaseConnector):
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         table = _table_name(config.get("table", "incident"))
-        limit = config.get("limit", 10000)
+        limit = config.get("limit") or config.get("max_records") or 10000
         query = config.get("query", "")
 
         params = {

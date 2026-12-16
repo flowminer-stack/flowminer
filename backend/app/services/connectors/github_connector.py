@@ -11,6 +11,7 @@ import uuid
 import httpx
 import pandas as pd
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import guarded_client, http_error_message
 
@@ -86,6 +87,7 @@ class GitHubConnector(BaseConnector):
             page = resp.json()
             if isinstance(page, list):
                 results.extend(page)
+                await report_rows(len(results))
             else:
                 results.append(page)
 

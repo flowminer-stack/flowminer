@@ -29,6 +29,7 @@ class CoupaConnector(BaseConnector):
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("instance_url",)
+    object_field = "resource"
 
     async def test_connection(self, config: dict) -> dict:
         try:
