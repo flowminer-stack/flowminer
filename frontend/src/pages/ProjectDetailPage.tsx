@@ -1,217 +1,154 @@
-import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import {
-  Upload,
-  Activity,
-  GitBranch,
-  AlertTriangle,
-  CheckCircle2,
-  Search,
-  FileText,
-  Clock,
-  BarChart3,
-  CircleDot,
-  Trash2,
-  Target,
-  GitCompareArrows,
-  Wand2,
-  Cpu,
-  ChevronRight,
-  Lock,
-  CalendarRange,
-  TrendingUp,
-  Map as MapIcon,
-} from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowRight, ChevronRight, FolderInput, Lock, Trash2, Upload } from 'lucide-react';
 import { format } from 'date-fns';
-import clsx from 'clsx';
-import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client';
+import { projects as projectsApi, eventLogs as eventLogsApi, mining } from '@/api/client';
 import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWrite } from '@/store';
 import type { Project, EventLog } from '@/types';
 import { Skeleton } from '@/components/common/LoadingSpinner';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { PageError } from '@/components/common/PageStates';
 import { describeApiError } from '@/utils/apiError';
-import PageHeader from '@/components/common/PageHeader';
-import ProjectSubnav from '@/components/Project/ProjectSubnav';
+import { Button, ButtonLink, Card, EmptyState, Page, PageHeader, Pill, type PillTone } from '@/components/ui';
+import ProjectSubnav, { projectSourcesPath } from '@/components/Project/ProjectSubnav';
 import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
+import {
+  formatRate,
+  formatSeconds,
+  healthBand,
+  readSlaDays,
+  useWorkspaceMetrics,
+} from '@/components/Project/workspaceMetrics';
+import {
+  findingPath,
+  findingTag,
+  isPerformanceFinding,
+  rankFindings,
+  useLogInsights,
+  type FindingsState,
+} from '@/components/Project/logFindings';
+import type { OverviewLogMetrics } from '@/types/dashboardData';
 
-const statusConfig = {
-  ready: { label: 'Ready', color: 'badge-emerald', icon: CheckCircle2 },
-  processing: { label: 'Processing', color: 'badge-amber', icon: Clock },
-  error: { label: 'Error', color: 'badge-rose', icon: AlertTriangle },
+const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
+  ready: { label: 'Ready', tone: 'success' },
+  processing: { label: 'Processing', tone: 'warning' },
+  error: { label: 'Error', tone: 'accent' },
 };
 
-// Disabled-in-demo upload button — a consistent, obvious "this is off" state.
-// Upload entry point. Locked only on the public demo (DEMO_MODE=1), where
-// UploadPage refuses uploads and the backend demo guard blocks writes anyway.
-function UploadButton({
-  label,
-  projectId,
-  size = 'md',
-}: {
+const DEMO_PREFIX = /^Demo\s*·\s*/;
+
+/* ── Project tools ──────────────────────────────────────────────────────── */
+
+interface Tool {
   label: string;
-  projectId: string;
-  size?: 'sm' | 'md';
-}) {
-  const navigate = useNavigate();
-  const demoMode = useAuthStore((s) => s.demoMode);
-  const canWrite = useCanWrite();
+  desc: string;
+  to: (id: string) => string;
+}
 
-  if (canWrite) {
-    const go = () => navigate(`/upload/${projectId}`);
-    if (size === 'sm') {
-      return (
-        <button
-          onClick={go}
-          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-1 text-[12px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
-        >
-          <Upload size={11} />
-          {label}
-        </button>
-      );
-    }
-    return (
-      <button onClick={go} className="btn-primary shrink-0">
-        <Upload size={14} />
-        {label}
-      </button>
-    );
-  }
-  // A viewer can't upload: no button at all. The demo keeps its locked
-  // button, which explains that uploads need a self-hosted install.
-  if (!demoMode) return null;
+const ANALYZE_TOOLS: Tool[] = [
+  { label: 'Benchmark', desc: "Compare this project's logs side by side", to: (id) => `/benchmark/${id}` },
+  { label: 'KPIs', desc: 'Set targets and track them over time', to: (id) => `/kpis/${id}` },
+  { label: 'Journey maps', desc: 'Customer or employee journeys across logs', to: (id) => `/journeys/${id}` },
+  { label: 'Task mining', desc: 'Find repeated desktop tasks in recordings', to: (id) => `/task-mining/${id}` },
+];
 
-  if (size === 'sm') {
-    return (
-      <button
-        disabled
-        title="Upload is disabled in demo mode"
-        className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-1 text-[12px] font-medium text-fg-muted cursor-not-allowed"
-      >
-        <Lock size={11} />
-        {label}
-        <span className="rounded bg-tint px-1 py-0 text-[10px] uppercase tracking-wider text-fg-faint">
-          Demo
-        </span>
-      </button>
-    );
-  }
+const DATA_TOOLS: Tool[] = [
+  // Slot for the connector pages: this project's data sources.
+  { label: 'Data sources', desc: 'Systems that keep these logs up to date', to: projectSourcesPath },
+  { label: 'Log builder', desc: 'Join tables into an event log', to: (id) => `/builder/${id}` },
+  { label: 'Scheduled reports', desc: 'Email a report on a schedule', to: (id) => `/scheduled-reports/${id}` },
+];
+
+function ToolLink({ tool, projectId }: { tool: Tool; projectId: string }) {
   return (
-    <button
-      disabled
-      title="Upload is disabled in demo mode"
-      className="btn-secondary shrink-0 cursor-not-allowed"
+    <Link
+      to={tool.to(projectId)}
+      className="group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-3"
     >
-      <Lock size={14} />
-      {label}
-      <span className="ml-1 rounded bg-tint px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-fg-muted">
-        Demo
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-[14px] font-medium text-fg">{tool.label}</span>
+        <span className="text-[12px] text-fg-muted">{tool.desc}</span>
       </span>
-    </button>
+      <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
+    </Link>
   );
 }
 
-// Analyze-first, then Configure. Initiatives is elevated to a header CTA
-// because it spans projects rather than being a per-project tool.
-const analyzeTools = [
-  { label: 'Benchmark', icon: GitCompareArrows, path: (id: string) => `/benchmark/${id}`, desc: 'Compare processes' },
-  { label: 'Task Mining', icon: Cpu, path: (id: string) => `/task-mining/${id}`, desc: 'Discover tasks' },
-  { label: 'KPIs', icon: Target, path: (id: string) => `/kpis/${id}`, desc: 'Track custom KPIs' },
-  { label: 'Journey Maps', icon: MapIcon, path: (id: string) => `/journeys/${id}`, desc: 'Customer/employee journeys' },
-];
-const configureTools = [
-  { label: 'Log Builder', icon: Wand2, path: (id: string) => `/builder/${id}`, desc: 'Build & transform' },
-  { label: 'Scheduled Reports', icon: CalendarRange, path: (id: string) => `/scheduled-reports/${id}`, desc: 'Recurring report emails' },
-];
+function ProjectTools({ projectId }: { projectId: string }) {
+  return (
+    <aside
+      aria-labelledby="tools-h"
+      className="min-w-0 flex-[1_1_300px] rounded-xl border border-line bg-surface-2 px-2 pb-2 pt-4"
+    >
+      <h2 id="tools-h" className="mx-3 mb-1.5 text-[15px] font-semibold text-fg">
+        Project tools
+      </h2>
+      {ANALYZE_TOOLS.map((t) => (
+        <ToolLink key={t.label} tool={t} projectId={projectId} />
+      ))}
+      <div aria-hidden className="mx-3 my-1.5 h-px bg-line-divider" />
+      {DATA_TOOLS.map((t) => (
+        <ToolLink key={t.label} tool={t} projectId={projectId} />
+      ))}
+    </aside>
+  );
+}
 
-// Shell skeleton rendered while the project and event-logs are fetching.
-// Mirrors the real page structure (header → stats → tool-cards → log list)
-// so the layout is committed immediately and content "pops in" rather than
-// the whole page appearing from nothing.
+/* ── Variant counts ─────────────────────────────────────────────────────── */
+
+const variantCache = new Map<string, number>();
+
+/** Number of variants per log. The variants endpoint returns the list too, so
+ * this only asks for logs on screen and remembers the answer. */
+function useVariantCounts(logIds: string[]): Record<string, number | null> {
+  const key = logIds.join(',');
+  const [counts, setCounts] = useState<Record<string, number | null>>({});
+  useEffect(() => {
+    let live = true;
+    const ids = key ? key.split(',') : [];
+    setCounts(Object.fromEntries(ids.map((id) => [id, variantCache.get(id) ?? null])));
+    for (const id of ids) {
+      if (variantCache.has(id)) continue;
+      mining
+        .getVariants(id)
+        .then((r) => {
+          variantCache.set(id, r.total_variants);
+          if (live) setCounts((c) => ({ ...c, [id]: r.total_variants }));
+        })
+        .catch(() => {
+          /* leave the dash */
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return counts;
+}
+
+/* ── Skeleton ───────────────────────────────────────────────────────────── */
+
 function ProjectDetailSkeleton() {
   return (
-    <div>
-      {/* Header skeleton */}
-      <div className="mb-7">
-        <Skeleton className="mb-3 h-3 w-16" />
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-6 w-56 max-w-xs" />
-            <Skeleton className="h-3.5 w-80 max-w-sm" />
-            <Skeleton className="h-3 w-32" />
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <Skeleton className="h-8 w-24 rounded-lg" />
-            <Skeleton className="h-8 w-28 rounded-lg" />
-          </div>
-        </div>
+    <Page gap="md">
+      <div className="space-y-2">
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-7 w-56 max-w-xs" />
+        <Skeleton className="h-3.5 w-[420px] max-w-full" />
       </div>
-
-      {/* Stat cards skeleton */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-7">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="stat-card">
-            <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-5 w-20" />
-              <Skeleton className="h-3 w-24" />
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Tool-cards skeleton — two groups (Analyze + Configure) */}
-      <div className="mb-7">
-        <Skeleton className="mb-3 h-3.5 w-14" />
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3" style={{ boxShadow: 'var(--shadow-xs)' }}>
-              <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-3.5 w-20" />
-                <Skeleton className="h-3 w-28" />
-              </div>
-            </div>
-          ))}
+      <Skeleton className="h-10 w-full" />
+      <div className="flex flex-wrap items-start gap-5">
+        <div className="flex min-w-0 flex-[2_1_560px] flex-col gap-3.5">
+          <Skeleton className="h-[230px] w-full rounded-xl" />
+          <Skeleton className="h-[160px] w-full rounded-xl" />
         </div>
-        <Skeleton className="mb-3 mt-5 h-3.5 w-20" />
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3" style={{ boxShadow: 'var(--shadow-xs)' }}>
-            <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3 w-28" />
-            </div>
-          </div>
-        </div>
+        <Skeleton className="h-[340px] min-w-0 flex-[1_1_300px] rounded-xl" />
       </div>
-
-      {/* Event logs skeleton */}
-      <div>
-        <Skeleton className="mb-3 h-3.5 w-20" />
-        <div className="space-y-2.5">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="card p-4">
-              <div className="flex items-start gap-3.5">
-                <Skeleton className="mt-0.5 h-10 w-10 shrink-0 rounded-xl" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-3.5 w-48 max-w-xs" />
-                  <Skeleton className="h-3 w-72 max-w-sm" />
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+    </Page>
   );
 }
 
-function lastIngestedAt(logs: EventLog[]): Date | null {
-  if (logs.length === 0) return null;
-  const times = logs.map((l) => new Date(l.created_at).getTime());
-  return new Date(Math.max(...times));
-}
+/* ── Page ───────────────────────────────────────────────────────────────── */
 
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -220,6 +157,7 @@ export default function ProjectDetailPage() {
   const { eventLogs, loading: logsLoading, fetchEventLogs, removeEventLog } = useEventLogsStore();
   const setCurrentProject = useProjectsStore((s) => s.setCurrentProject);
   const demoMode = useAuthStore((s) => s.demoMode);
+  const canWrite = useCanWrite();
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [project, setProject] = useState<Project | null>(null);
@@ -236,8 +174,7 @@ export default function ProjectDetailPage() {
         setProject(p);
         setCurrentProject(p);
       } catch (e) {
-        // Stay on the page and say what happened. A bad link used to bounce
-        // to the list with no explanation (U-025).
+        // Stay on the page and say what happened (U-025).
         setLoadError(describeApiError(e, 'Could not load this project.').message);
       } finally {
         setLoading(false);
@@ -245,12 +182,11 @@ export default function ProjectDetailPage() {
     };
     loadProject();
     fetchEventLogs(projectId);
-  }, [projectId, fetchEventLogs, setCurrentProject, addNotification, navigate]);
+  }, [projectId, fetchEventLogs, setCurrentProject]);
 
-  // While any log is processing, poll so the badge updates on its own —
-  // and announce the flip to ready/error instead of leaving the user to
-  // reload the page on a hunch. (eventLogs deliberately not in deps: its
-  // identity changes every poll; the initial statuses are snapshotted.)
+  // While any log is processing, poll so the status updates on its own and
+  // announce the flip to ready or error. (eventLogs is deliberately not in
+  // deps: its identity changes every poll.)
   const hasProcessing = eventLogs.some((el) => el.status === 'processing');
   useEffect(() => {
     if (!projectId || !hasProcessing) return;
@@ -262,14 +198,10 @@ export default function ProjectDetailPage() {
           addNotification({
             type: 'success',
             title: `"${el.name}" is ready`,
-            message: 'Processing finished — open it to explore the process map.',
+            message: 'Processing finished. Open it to explore the process map.',
           });
         } else if (prev.get(el.id) === 'processing' && el.status === 'error') {
-          addNotification({
-            type: 'error',
-            title: `"${el.name}" failed to process`,
-            message: el.error_message ?? undefined,
-          });
+          addNotification({ type: 'error', title: `"${el.name}" failed to process`, message: el.error_message ?? undefined });
         }
         prev.set(el.id, el.status);
       }
@@ -277,360 +209,371 @@ export default function ProjectDetailPage() {
     return () => clearInterval(interval);
   }, [projectId, hasProcessing, fetchEventLogs, addNotification]);
 
+  // The store can still hold another project's logs for a moment.
+  const logs = useMemo(() => eventLogs.filter((l) => l.project_id === projectId), [eventLogs, projectId]);
+  const measurable = useMemo(
+    () => logs.filter((l) => l.status === 'ready' && l.log_type !== 'ocel').map((l) => l.id),
+    [logs],
+  );
+  const slaDays = useMemo(readSlaDays, []);
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(slaDays, measurable.length > 0);
+  const insights = useLogInsights(measurable);
+  const variants = useVariantCounts(measurable);
+
   if (loadError) {
     return <PageError title="Project" backTo="/projects" backLabel="Projects" message={loadError} />;
   }
+  if (loading || !project) return <ProjectDetailSkeleton />;
 
-  if (loading || !project) {
-    return <ProjectDetailSkeleton />;
-  }
+  const isDemo = DEMO_PREFIX.test(project.name);
+  const title = isDemo ? project.name.replace(DEMO_PREFIX, '') : project.name;
+  const created = format(new Date(project.created_at), 'MMM d, yyyy');
+  const emptyProject = !logsLoading && logs.length === 0;
 
-  const readyLogs = eventLogs.filter((el) => el.status === 'ready');
-  // An OCEL log stores its object count in total_cases. Objects aren't
-  // cases, so they stay out of the project's case total.
-  const totalCases = readyLogs
-    .filter((el) => el.log_type !== 'ocel')
-    .reduce((sum, el) => sum + el.total_cases, 0);
-  const totalActivities = readyLogs.reduce((sum, el) => sum + el.total_activities, 0);
-  const lastIngested = lastIngestedAt(readyLogs);
-  // A project with no logs leads with one call to action. The stat tiles and the
-  // analysis tools have nothing to show until a log is in (U-041).
-  const emptyProject = !logsLoading && eventLogs.length === 0;
+  const deleteLog = async (log: EventLog) => {
+    const ok = await confirmDialog({
+      title: `Delete "${log.name}"?`,
+      message: 'All process mining analyses and results derived from this log will be permanently lost.',
+      confirmLabel: 'Delete event log',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await eventLogsApi.delete(log.id);
+      removeEventLog(log.id);
+      addNotification({ type: 'success', title: 'Event log deleted' });
+    } catch {
+      addNotification({ type: 'error', title: 'Failed to delete event log' });
+    }
+  };
+
+  const uploadButton = canWrite ? (
+    <Button variant="primary" size="lg" icon={<Upload size={15} />} onClick={() => navigate(`/upload/${project.id}`)}>
+      Upload log
+    </Button>
+  ) : demoMode ? (
+    // The public demo refuses uploads. Keep the button so people see where it lives.
+    <Button variant="primary" size="lg" disabled title="Upload is off in the demo" icon={<Lock size={14} />}>
+      Upload log
+    </Button>
+  ) : null;
 
   return (
-    <div>
-      {/* Project header */}
-      <div className="mb-7">
-        <PageHeader
-          title={project.name}
-          description={project.description}
-          subtitle={`Created ${format(new Date(project.created_at), 'MMM d, yyyy')}`}
-          backTo="/projects"
-          backLabel="Projects"
-          actions={
-            <div className="flex items-center gap-2">
-              <ProjectTeamControl project={project} onChange={setProject} />
-              <button
-                onClick={() => navigate(`/initiatives/${projectId}`)}
-                className="btn-secondary"
-              >
-                <Target size={14} />
-                Initiatives
-              </button>
-              <UploadButton label="Upload log" projectId={projectId!} />
-            </div>
-          }
-        />
-        <ProjectSubnav projectId={projectId!} active="logs" />
-      </div>
-
-      {/* Stats — three actually-useful tiles (dropped redundant "Event Logs" count) */}
-      {!emptyProject && (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-7">
-        <div className="stat-card col-span-1">
-          <div className="stat-icon bg-accent/10">
-            <BarChart3 size={18} className="text-accent" />
-          </div>
-          <div>
-            <p className="stat-value">{totalCases.toLocaleString()}</p>
-            <p className="stat-label">Total Cases</p>
-          </div>
-        </div>
-        <div className="stat-card col-span-1">
-          <div className="stat-icon bg-success/10">
-            <CircleDot size={18} className="text-success" />
-          </div>
-          <div>
-            <p className="stat-value">{totalActivities.toLocaleString()}</p>
-            <p className="stat-label">Unique Activities</p>
-          </div>
-        </div>
-        <div className="stat-card col-span-1">
-          <div className="stat-icon bg-warning/10">
-            <CalendarRange size={18} className="text-warning" />
-          </div>
-          <div>
-            <p className="stat-value text-[16px]">
-              {lastIngested ? format(lastIngested, 'MMM d, yyyy') : 'No data'}
-            </p>
-            <p className="stat-label">Last ingested</p>
-          </div>
-        </div>
-      </div>
-      )}
-
-      {/* Project tools — grouped by purpose */}
-      {!emptyProject && (
-      <div className="mb-7">
-        <h2 className="section-heading mb-3">Analyze</h2>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {analyzeTools.map((tool) => (
-            <ToolCard key={tool.label} tool={tool} projectId={projectId!} onNavigate={navigate} />
-          ))}
-        </div>
-        <h2 className="section-heading mb-3 mt-5">Configure</h2>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {configureTools.map((tool) => (
-            <ToolCard key={tool.label} tool={tool} projectId={projectId!} onNavigate={navigate} />
-          ))}
-        </div>
-      </div>
-      )}
-
-      {/* Event logs */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          {!emptyProject && <h2 className="section-heading">Event logs</h2>}
-          {eventLogs.length > 0 && <UploadButton label="Upload new" projectId={projectId!} size="sm" />}
-        </div>
-
-        {logsLoading && eventLogs.length === 0 ? (
-          <div className="mt-1 space-y-2.5">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="card p-4">
-                <div className="flex items-start gap-3.5">
-                  <Skeleton className="mt-0.5 h-10 w-10 shrink-0 rounded-xl" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-3.5 w-48 max-w-xs" />
-                    <Skeleton className="h-3 w-72 max-w-sm" />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : eventLogs.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-state-icon">
-              <Upload size={20} />
-            </div>
-            <h3 className="empty-state-title">
-              {demoMode ? 'No demo logs loaded yet' : 'Add your first event log'}
-            </h3>
-            <p className="empty-state-desc">
-              {demoMode
-                ? 'Demo data is resetting. Refresh in a moment.'
-                : 'Upload a file, connect a system, or start from the sample data. Analyses appear once a log is in.'}
-            </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-              <UploadButton label="Upload event log" projectId={projectId!} />
-              {!demoMode && (
-                <>
-                  <button onClick={() => navigate('/connectors')} className="btn-secondary">
-                    Connect a system
-                  </button>
-                  <button onClick={() => navigate('/projects?seed=1')} className="btn-secondary">
-                    Use sample data
-                  </button>
-                </>
-              )}
-            </div>
-
-            {!demoMode && (
-              <div className="mx-auto mt-8 max-w-2xl">
-                <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                  What you'll unlock once a log is in
-                </p>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                  {[
-                    { icon: GitBranch, label: 'Discover', desc: 'Process map, variants & happy paths' },
-                    { icon: AlertTriangle, label: 'Performance', desc: 'Bottlenecks, rework & drift' },
-                    { icon: CheckCircle2, label: 'Conformance', desc: 'Fitness, SLA & rule checks' },
-                    { icon: TrendingUp, label: 'Prediction', desc: 'Cases at risk & automation ROI' },
-                    { icon: BarChart3, label: 'Behavior', desc: 'Dotted chart, clusters & social net' },
-                    { icon: Target, label: 'Value', desc: 'Health score, KPIs & sustainability' },
-                  ].map((c) => (
-                    <div
-                      key={c.label}
-                      className="flex items-start gap-2.5 rounded-lg border border-line bg-surface-1 p-3 text-left"
-                    >
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10">
-                        <c.icon size={14} className="text-accent" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[12px] font-semibold text-fg">{c.label}</p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-fg-muted">{c.desc}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+    <Page gap="md">
+      <PageHeader
+        breadcrumb={[{ label: 'Projects', to: '/projects' }]}
+        title={
+          <span className="flex flex-wrap items-center gap-2.5">
+            {title}
+            {isDemo && (
+              <span className="rounded-full border border-line-strong px-2 py-px text-[12px] font-medium tracking-normal text-fg-secondary">
+                Demo
+              </span>
             )}
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {eventLogs.map((eventLog) => (
-              <EventLogCard
-                key={eventLog.id}
-                eventLog={eventLog}
-                onNavigate={() =>
-                  navigate(
-                    eventLog.log_type === 'ocel'
-                      ? `/ocpm/${eventLog.id}`
-                      : `/process/${eventLog.id}`,
-                  )
-                }
-                onDelete={async () => {
-                  const ok = await confirmDialog({
-                    title: `Delete "${eventLog.name}"?`,
-                    message: 'All process mining analyses and results derived from this log will be permanently lost.',
-                    confirmLabel: 'Delete event log',
-                    danger: true,
-                  });
-                  if (!ok) return;
-                  try {
-                    await eventLogsApi.delete(eventLog.id);
-                    removeEventLog(eventLog.id);
-                    addNotification({ type: 'success', title: 'Event log deleted' });
-                  } catch {
-                    addNotification({ type: 'error', title: 'Failed to delete event log' });
-                  }
-                }}
+          </span>
+        }
+        subtitle={
+          <span className="block max-w-[720px] leading-normal">
+            {project.description ? `${project.description.replace(/\s*\.?\s*$/, '.')} ` : ''}Created {created}.
+          </span>
+        }
+        actions={
+          <>
+            <ProjectTeamControl project={project} onChange={setProject} />
+            <ButtonLink to={`/initiatives/${project.id}`} size="lg">
+              Initiatives
+            </ButtonLink>
+            {uploadButton}
+          </>
+        }
+      />
+
+      <ProjectSubnav projectId={project.id} active="logs" className="" />
+
+      <div className="flex flex-wrap items-start gap-5">
+        <div className="flex min-w-0 flex-[2_1_560px] flex-col gap-3.5">
+          {logsLoading && logs.length === 0 ? (
+            <>
+              <Skeleton className="h-[230px] w-full rounded-xl" />
+              <Skeleton className="h-[160px] w-full rounded-xl" />
+            </>
+          ) : emptyProject ? (
+            <EmptyState
+              icon={Upload}
+              title={demoMode ? 'No demo logs loaded yet' : 'Add your first event log'}
+              description={
+                demoMode
+                  ? 'Demo data is resetting. Refresh in a moment.'
+                  : 'Upload a file, connect a system, or start from the sample data. Analyses appear once a log is in.'
+              }
+              action={
+                canWrite ? (
+                  <>
+                    <Button variant="primary" icon={<Upload size={14} />} onClick={() => navigate(`/upload/${project.id}`)}>
+                      Upload event log
+                    </Button>
+                    <ButtonLink to={projectSourcesPath(project.id)} icon={<FolderInput size={14} />}>
+                      Connect a system
+                    </ButtonLink>
+                    <ButtonLink to="/projects?seed=1">Use sample data</ButtonLink>
+                  </>
+                ) : undefined
+              }
+            />
+          ) : (
+            logs.map((log) => (
+              <LogBlock
+                key={log.id}
+                log={log}
+                metrics={metrics?.logs.find((m) => m.event_log_id === log.id) ?? null}
+                metricsLoading={metricsLoading && !metrics}
+                slaDays={metrics?.sla_days ?? slaDays}
+                variants={variants[log.id] ?? null}
+                insights={insights}
+                onDelete={canWrite ? () => void deleteLog(log) : undefined}
               />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+            ))
+          )}
 
-function ToolCard({
-  tool,
-  projectId,
-  onNavigate,
-}: {
-  tool: { label: string; icon: any; path: (id: string) => string; desc: string };
-  projectId: string;
-  onNavigate: (to: string) => void;
-}) {
-  return (
-    <button
-      onClick={() => onNavigate(tool.path(projectId))}
-      className="group flex items-center gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3 text-left transition-all duration-150 hover:border-line-strong hover:bg-surface-3"
-      style={{ boxShadow: 'var(--shadow-xs)' }}
-    >
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-tint transition-colors group-hover:bg-accent/10">
-        <tool.icon size={16} className="text-fg-muted transition-colors group-hover:text-accent" />
-      </div>
-      <div className="min-w-0">
-        <p className="text-[13px] font-semibold text-fg leading-tight">{tool.label}</p>
-        <p className="text-[12px] text-fg-muted mt-0.5 truncate">{tool.desc}</p>
-      </div>
-    </button>
-  );
-}
-
-function EventLogCard({
-  eventLog,
-  onNavigate,
-  onDelete,
-}: {
-  eventLog: EventLog;
-  onNavigate: () => void;
-  onDelete: () => void;
-}) {
-  const navigate = useNavigate();
-  const canWrite = useCanWrite();
-  const status = statusConfig[eventLog.status];
-  const StatusIcon = status.icon;
-
-  const quickActions =
-    eventLog.status === 'ready' && eventLog.log_type !== 'ocel'
-      ? [
-          // ?tab=map: a button that says "Process Map" must open the 2D map —
-          // never the City tab that large logs otherwise auto-land on.
-          { label: 'Process Map', icon: Activity, path: `/process/${eventLog.id}?tab=map` },
-          { label: 'Variants', icon: GitBranch, path: `/variants/${eventLog.id}` },
-          { label: 'Bottlenecks', icon: AlertTriangle, path: `/bottlenecks/${eventLog.id}` },
-          { label: 'Concept Drift', icon: TrendingUp, path: `/drift/${eventLog.id}` },
-          { label: 'Conformance', icon: CheckCircle2, path: `/conformance/${eventLog.id}` },
-          { label: 'Root Cause', icon: Search, path: `/root-cause/${eventLog.id}` },
-        ]
-      : eventLog.status === 'ready' && eventLog.log_type === 'ocel'
-        ? [{ label: 'Object-Centric View', icon: Activity, path: `/ocpm/${eventLog.id}` }]
-        : [];
-
-  return (
-    <div
-      className="group card cursor-pointer transition-all duration-150 hover:border-line-strong overflow-hidden"
-      style={{ '--tw-shadow': 'var(--shadow-sm)' } as React.CSSProperties}
-      onClick={onNavigate}
-    >
-      <div className="p-4">
-        <div className="flex items-start justify-between gap-3">
-          {/* Left: icon + info + status — all primary info lives on the left */}
-          <div className="flex items-start gap-3.5 min-w-0 flex-1">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-3 mt-0.5">
-              <FileText size={16} className="text-fg-muted" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-[14px] font-semibold text-fg leading-tight truncate">{eventLog.name}</h3>
-                <span className={clsx('badge', status.color)}>
-                  <StatusIcon size={11} />
-                  {status.label}
-                </span>
-                {eventLog.log_type === 'ocel' && (
-                  <span className="badge badge-accent">OCEL</span>
-                )}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-fg-muted">
-                <span>{eventLog.total_events.toLocaleString()} events</span>
-                <span className="text-fg-ghost">·</span>
-                <span>
-                  {eventLog.total_cases.toLocaleString()} {eventLog.log_type === 'ocel' ? 'objects' : 'cases'}
-                </span>
-                <span className="text-fg-ghost">·</span>
-                <span>{eventLog.total_activities} activities</span>
-                <span className="text-fg-ghost">·</span>
-                <span className="text-fg-faint">
-                  {format(new Date(eventLog.created_at), 'MMM d, yyyy')}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: delete only. Single action, single purpose. */}
-          {canWrite && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onDelete(); }}
-              className="rounded-lg p-1.5 text-fg-faint transition-colors hover:bg-danger/10 hover:text-danger shrink-0"
-              title="Delete event log"
-              aria-label="Delete event log"
+          {!emptyProject && canWrite && (
+            <Link
+              to={`/upload/${project.id}`}
+              className="flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed border-line-strong p-[22px] text-center text-[13px] text-fg-secondary transition-colors hover:bg-surface-2"
             >
-              <Trash2 size={14} />
-            </button>
+              <span className="text-[14px] font-medium text-fg">Add another log to this project</span>
+              <span>Drop a CSV, XES or OCEL file, or join tables with the Log builder</span>
+            </Link>
           )}
         </div>
-      </div>
 
-      {/* Quick actions bar */}
-      {quickActions.length > 0 && (
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-t border-line/60 bg-surface-1/50 px-4 py-2.5"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {quickActions.map((action) => (
-            <button
-              key={action.label}
-              onClick={() => navigate(action.path)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-medium text-fg-muted transition-colors hover:bg-surface-3 hover:text-fg"
-            >
-              <action.icon size={12} />
-              {action.label}
-            </button>
-          ))}
-          <div className="ml-auto">
-            <button
-              onClick={onNavigate}
-              className="flex items-center gap-1 text-[12px] font-semibold text-accent hover:text-accent-hover transition-colors"
-            >
-              Open
-              <ChevronRight size={13} />
-            </button>
+        <ProjectTools projectId={project.id} />
+      </div>
+    </Page>
+  );
+}
+
+/* ── One log: summary card and its findings ─────────────────────────────── */
+
+function LogBlock({
+  log,
+  metrics,
+  metricsLoading,
+  slaDays,
+  variants,
+  insights,
+  onDelete,
+}: {
+  log: EventLog;
+  metrics: OverviewLogMetrics | null;
+  metricsLoading: boolean;
+  slaDays: number;
+  variants: number | null;
+  insights: FindingsState;
+  onDelete?: () => void;
+}) {
+  const isOcel = log.log_type === 'ocel';
+  const ready = log.status === 'ready';
+  const status = STATUS[log.status];
+  const openPath = isOcel ? `/ocpm/${log.id}` : `/process/${log.id}`;
+  const findings = insights[log.id];
+  const ranked = Array.isArray(findings) ? rankFindings(findings) : [];
+  const perfCount = ranked.filter(isPerformanceFinding).length;
+  const band = metrics?.health_score != null ? healthBand(metrics.health_score) : null;
+
+  const meta = [
+    `${log.total_events.toLocaleString()} events`,
+    `${log.total_cases.toLocaleString()} ${isOcel ? 'objects' : 'cases'}`,
+    `${log.total_activities.toLocaleString()} activities`,
+    `ingested ${format(new Date(log.created_at), 'MMM d, yyyy')}`,
+  ].join(' · ');
+
+  return (
+    <>
+      <Card aria-label={log.name}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-[18px]">
+          <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h2 className="truncate font-mono text-[17px] font-medium text-fg">{log.name}</h2>
+              <Pill tone={status.tone}>{status.label}</Pill>
+              {isOcel && (
+                <Pill tone="info" shape="tag" className="font-medium">
+                  Object-centric
+                </Pill>
+              )}
+            </div>
+            <span className="text-[13px] text-fg-secondary">{meta}</span>
+            {log.status === 'error' && log.error_message && (
+              <span className="text-[13px] text-accent-strong">{log.error_message}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {onDelete && (
+              <Button
+                variant="ghost"
+                size="lg"
+                iconOnly
+                aria-label={`Delete ${log.name}`}
+                title="Delete event log"
+                onClick={onDelete}
+                icon={<Trash2 size={15} />}
+              />
+            )}
+            {ready && (
+              <ButtonLink to={openPath} variant="primary" size="lg" className="px-4">
+                Open log
+                <ArrowRight size={15} aria-hidden />
+              </ButtonLink>
+            )}
           </div>
         </div>
-      )}
+
+        {ready && !isOcel && (
+          <>
+            <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] border-t border-line-divider">
+              <Metric label="Health" loading={metricsLoading}>
+                {band && metrics?.health_score != null ? (
+                  <span className="flex items-baseline gap-1.5">
+                    <span>{Math.round(metrics.health_score)}</span>
+                    <span className={`text-[12px] font-medium ${band.text}`}>{band.label}</span>
+                  </span>
+                ) : (
+                  '—'
+                )}
+              </Metric>
+              <Metric label="Median cycle" loading={metricsLoading}>
+                {formatSeconds(metrics?.median_cycle_time_s)}
+              </Metric>
+              <Metric label={`Over ${slaDays}-day SLA`} loading={metricsLoading}>
+                {formatRate(metrics?.sla_breach_rate)}
+              </Metric>
+              <Metric label="Rework" loading={metricsLoading}>
+                {formatRate(metrics?.rework_rate)}
+              </Metric>
+              <Metric label="Variants" loading={variants === null && !metrics && metricsLoading} last>
+                {variants !== null ? variants.toLocaleString() : '—'}
+              </Metric>
+            </dl>
+            <nav
+              aria-label={`Jump to a view of ${log.name}`}
+              className="flex flex-wrap items-center gap-2 border-t border-line-divider bg-surface-1 px-5 py-3.5"
+            >
+              <span className="mr-1 text-[12px] text-fg-muted">Jump to</span>
+              <JumpLink to={`/process/${log.id}?tab=map`}>Map</JumpLink>
+              <JumpLink to={`/variants/${log.id}`}>Variants</JumpLink>
+              <JumpLink
+                to={`/bottlenecks/${log.id}`}
+                badge={
+                  perfCount > 0 ? (
+                    <Pill tone="critical" shape="count" aria-label={`${perfCount} findings`}>
+                      {perfCount}
+                    </Pill>
+                  ) : undefined
+                }
+              >
+                Performance
+              </JumpLink>
+              <JumpLink to={`/conformance/${log.id}`}>Conformance</JumpLink>
+              <JumpLink to={`/process/${log.id}?tab=cases`}>Cases</JumpLink>
+              <JumpLink to={`/process/${log.id}?tab=analysis`}>All analyses</JumpLink>
+            </nav>
+          </>
+        )}
+      </Card>
+
+      {ready && !isOcel && <Findings log={log} state={findings} ranked={ranked} />}
+    </>
+  );
+}
+
+function Metric({
+  label,
+  loading,
+  last = false,
+  children,
+}: {
+  label: string;
+  loading: boolean;
+  last?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex flex-col gap-1 px-5 py-3.5 ${last ? '' : 'border-r border-line-divider'}`}>
+      <dt className="text-[12px] text-fg-muted">{label}</dt>
+      <dd className="m-0 text-[22px] font-semibold tabular-nums text-fg">
+        {loading ? <span className="skeleton mt-1 block h-6 w-16" aria-label="Loading" /> : children}
+      </dd>
     </div>
+  );
+}
+
+function JumpLink({ to, badge, children }: { to: string; badge?: ReactNode; children: ReactNode }) {
+  return (
+    <Link
+      to={to}
+      className="flex h-[30px] items-center gap-1.5 rounded-[7px] border border-line-strong bg-surface-2 px-2.5 text-[13px] text-fg transition-colors hover:bg-surface-3"
+    >
+      {children}
+      {badge}
+    </Link>
+  );
+}
+
+function Findings({
+  log,
+  state,
+  ranked,
+}: {
+  log: EventLog;
+  state: FindingsState[string] | undefined;
+  ranked: ReturnType<typeof rankFindings>;
+}) {
+  const headingId = `fd-${log.id}`;
+  const shown = ranked.slice(0, 3);
+  return (
+    <Card aria-labelledby={headingId} className="px-5 pb-1.5 pt-4">
+      <h2 id={headingId} className="mb-1 text-[15px] font-semibold text-fg">
+        Findings in <span className="font-mono font-medium">{log.name}</span>
+      </h2>
+      {state === undefined || state === 'loading' ? (
+        <div className="space-y-3 py-3" aria-label="Loading findings" role="status">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3">
+              <div className="skeleton h-4 w-14" />
+              <div className="skeleton h-3.5 flex-1" />
+            </div>
+          ))}
+        </div>
+      ) : state === 'error' ? (
+        <p className="py-3 text-[13px] text-fg-muted">Findings didn't load. Open the log to run the analyses.</p>
+      ) : shown.length === 0 ? (
+        <p className="py-3 text-[13px] text-fg-muted">Nothing stands out in this log.</p>
+      ) : (
+        <ul>
+          {shown.map((f, i) => {
+            const tag = findingTag(f);
+            return (
+              <li key={`${f.category}-${i}`} className="border-b border-line-divider last:border-b-0">
+                <Link to={findingPath(log.id, f)} className="group flex items-center gap-3 py-3">
+                  <Pill tone={tag.tone} shape="tag">
+                    {tag.label}
+                  </Pill>
+                  <span className="min-w-0 flex-1 text-[14px] text-fg group-hover:text-accent-strong">{f.title}</span>
+                </Link>
+              </li>
+            );
+          })}
+          {ranked.length > shown.length && (
+            <li>
+              <Link
+                to={`/process/${log.id}?tab=analysis`}
+                className="block py-3 text-[13px] font-medium text-fg hover:text-accent-strong"
+              >
+                {ranked.length - shown.length} more {ranked.length - shown.length === 1 ? 'finding' : 'findings'} →
+              </Link>
+            </li>
+          )}
+        </ul>
+      )}
+    </Card>
   );
 }
