@@ -376,3 +376,26 @@ async def test_rework_rate_units_are_labelled(audit):
     assert rest["overall_rework_rate"] == pytest.approx(100 * widget["data"]["rework_rate"])
     schema = (await audit.client.get("/openapi.json")).json()["components"]["schemas"]["ReworkResponse"]
     assert "PERCENT" in schema["properties"]["overall_rework_rate"]["description"]
+
+
+# ─── Python fallbacks keep file order on ties (A-211) ────────────────────────
+
+
+def test_edge_stats_and_rework_fallbacks_keep_file_order_on_ties():
+    """20 events share one timestamp. Every consecutive pair in file order is
+    a direct transition, and no pair out of file order is."""
+    from app.services.ingestion import RESOURCE_COL
+    from app.services.mining.discovery_views import get_edge_stats, get_rework
+    from tests.audit.ground_truth import performance as perf
+
+    raw, exp = perf.tied_timestamps_log()
+    df = raw.rename(columns={"case": CASE_COL, "activity": ACTIVITY_COL,
+                             "timestamp": TIMESTAMP_COL, "resource": RESOURCE_COL})
+    df[TIMESTAMP_COL] = pd.to_datetime(df[TIMESTAMP_COL], utc=True)
+    order = exp["order"]
+    for a, b in zip(order, order[1:]):
+        stats = get_edge_stats(df, a, b)
+        assert stats["frequency"] == 1 and not stats.get("is_eventually_follows"), (a, b)
+    assert get_edge_stats(df, order[2], order[1])["frequency"] == 0
+    rework = get_rework(df)
+    assert rework["cases_with_rework"] == 0 and rework["self_loops"] == []
