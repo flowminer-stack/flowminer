@@ -333,14 +333,20 @@
     @apply w-full border-separate border-spacing-0 text-[13px];
   }
   .fm-table thead th {
-    @apply border-b border-line-divider px-2 py-2.5 text-left text-[12px] font-medium text-fg-muted;
+    @apply border-b border-line-divider px-2 py-2.5 text-[12px] font-medium text-fg-muted;
+  }
+  /* Default alignment with zero specificity, so a text-right on a header
+     (number columns) wins without !important. */
+  :where(.fm-table thead th),
+  :where(.fm-table tbody th) {
+    text-align: left;
   }
   .fm-table tbody th,
   .fm-table tbody td {
     @apply border-b border-line-divider px-2 py-3 align-middle;
   }
   .fm-table tbody th {
-    @apply text-left font-normal;
+    @apply font-normal;
   }
   .fm-table tbody tr:last-child > * {
     @apply border-b-0;

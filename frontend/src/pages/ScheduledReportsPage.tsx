@@ -513,11 +513,11 @@ export default function ScheduledReportsPage() {
   const activeCount = reports.filter((r) => r.is_active).length;
   const totalSends = reports.reduce((sum, r) => sum + r.send_count, 0);
 
-  const lastSent = reports
+  const lastSent: string | undefined = reports
     .map((r) => r.last_sent_at)
     .filter((t): t is string => !!t)
     .sort()
-    .at(-1);
+    .slice(-1)[0];
 
   const logName = (id: string | null) =>
     id ? eventLogs.find((l) => l.id === id)?.name ?? id.slice(0, 8) + '…' : 'No event log';

@@ -915,11 +915,11 @@ export default function ActionRulesPage() {
 
   const enabledCount = rules.filter((r) => r.enabled).length;
   const totalFired = rules.reduce((s, r) => s + (r.trigger_count ?? 0), 0);
-  const lastFired = rules
+  const lastFired: string | undefined = rules
     .map((r) => r.last_triggered_at)
     .filter((t): t is string => !!t)
     .sort()
-    .at(-1);
+    .slice(-1)[0];
 
   const projectPicker = (
     <label className="flex min-w-0 items-center gap-2">
