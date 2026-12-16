@@ -4,15 +4,15 @@ import cytoscape, { Core, EventObject } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { ArrowLeftRight, GitCompareArrows, Maximize2 } from 'lucide-react';
 import clsx from 'clsx';
-import PageHeader from '@/components/common/PageHeader';
 import CyMinimap from '@/components/common/CyMinimap';
-import EmptyState from '@/components/common/EmptyState';
+import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Table, num } from '@/components/ui';
+import { useResolvedColors } from '@/components/viz/echartsViz';
 import { projects as projectsApi } from '@/api/projects';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import { logComparison } from '@/api/logComparison';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import { useUIStore } from '@/store';
 import { FLUID_CY_OPTS, MIN_ZOOMED_FONT_SIZE } from '@/utils/cyFluid';
 import { formatDate, formatDuration, formatNumber } from '@/utils/format';
 import type { EventLog } from '@/types';
@@ -35,12 +35,14 @@ try { cytoscape.use(dagre); } catch { /* already registered */ }
  * logs rarely hold the same number of cases.
  */
 
+// Theme tokens. The map canvas can't read CSS variables, so DiffMap
+// resolves these through useResolvedColors.
 const STATUS_COLOR: Record<ChangeStatus, string> = {
-  added: '#10b981', // emerald
-  removed: '#f43f5e', // rose
-  increased: '#06b6d4', // cyan
-  decreased: '#f59e0b', // amber
-  unchanged: '#a1a1aa', // zinc
+  added: 'rgb(var(--c-success))',
+  removed: 'rgb(var(--c-accent))',
+  increased: 'rgb(var(--c-info))',
+  decreased: 'rgb(var(--c-warning))',
+  unchanged: 'rgb(var(--c-fgf))',
 };
 
 const STATUS_LABEL: Record<ChangeStatus, string> = {
@@ -59,11 +61,14 @@ type ColourMode = 'share' | 'time';
 type TimeClass = 'slower' | 'faster' | 'same' | 'one-log';
 
 const TIME_COLOR: Record<TimeClass, string> = {
-  slower: '#f43f5e',
-  faster: '#10b981',
-  same: '#a1a1aa',
-  'one-log': '#a1a1aa',
+  slower: 'rgb(var(--c-accent))',
+  faster: 'rgb(var(--c-success))',
+  same: 'rgb(var(--c-fgf))',
+  'one-log': 'rgb(var(--c-fgf))',
 };
+
+const STATUS_KEYS = Object.keys(STATUS_COLOR) as ChangeStatus[];
+const TIME_KEYS = Object.keys(TIME_COLOR) as TimeClass[];
 
 const TIME_LABEL: Record<TimeClass, string> = {
   slower: `Slower in B (${TIME_CHANGE * 100}% or more)`,
@@ -166,7 +171,12 @@ function LogSelect({
     return [...m.entries()];
   }, [options]);
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} className="input w-full text-[12px]">
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={placeholder}
+      className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 font-mono text-[13px] text-fg focus:border-ink focus:outline-none"
+    >
       <option value="">{placeholder}</option>
       {groups.map(([project, logs]) => (
         <optgroup key={project} label={project}>
@@ -231,28 +241,32 @@ function KpiTable({ a, b }: { a: LogKpis; b: LogKpis }) {
     },
   ];
   return (
-    <div className="overflow-auto rounded-lg border border-line">
-      <table className="min-w-full text-[12px]">
-        <thead>
-          <tr className="border-b border-line bg-surface-1">
-            <th className="px-3 py-2 text-left font-semibold text-fg-faint">Measure</th>
-            <th className="px-3 py-2 text-right font-semibold text-fg-faint">Log A</th>
-            <th className="px-3 py-2 text-right font-semibold text-fg-faint">Log B</th>
-            <th className="px-3 py-2 text-right font-semibold text-fg-faint">B compared with A</th>
+    <Table minWidth={600}>
+      <thead>
+        <tr>
+          <th scope="col">Measure</th>
+          <th scope="col" className="!text-right">
+            Log A
+          </th>
+          <th scope="col" className="!text-right">
+            Log B
+          </th>
+          <th scope="col" className="!text-right">
+            B against A
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.label}>
+            <th scope="row">{r.label}</th>
+            <td className={clsx(num, 'text-fg-secondary')}>{r.a}</td>
+            <td className={clsx(num, 'text-fg-secondary')}>{r.b}</td>
+            <td className={num}>{r.change}</td>
           </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={r.label} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-              <td className="px-3 py-1.5 text-fg">{r.label}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">{r.a}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">{r.b}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums text-fg">{r.change}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </Table>
   );
 }
 
@@ -260,11 +274,15 @@ function KpiTable({ a, b }: { a: LogKpis; b: LogKpis }) {
 
 type Selection = { kind: 'edge'; edge: ComparedPath } | { kind: 'node'; node: ComparedActivity } | null;
 
-function mapStyles(isDark: boolean): any[] {
-  const nodeBg = isDark ? '#242428' : '#ffffff';
-  const nodeBorder = isDark ? '#3a3a40' : '#d4d7dc';
-  const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
-  const edgeText = isDark ? '#a1a1aa' : '#52525b';
+interface MapPalette {
+  nodeBg: string;
+  nodeBorder: string;
+  nodeText: string;
+  edgeText: string;
+  selected: string;
+}
+
+function mapStyles({ nodeBg, nodeBorder, nodeText, edgeText, selected }: MapPalette): any[] {
   return [
     {
       selector: 'node',
@@ -273,7 +291,7 @@ function mapStyles(isDark: boolean): any[] {
         'text-wrap': 'wrap',
         'text-max-width': '130px',
         'font-size': '10px',
-        'font-family': 'Manrope, system-ui, sans-serif',
+        'font-family': 'Geist, system-ui, sans-serif',
         'font-weight': 500,
         'background-color': nodeBg,
         'border-width': 'data(borderWidth)',
@@ -290,7 +308,7 @@ function mapStyles(isDark: boolean): any[] {
       },
     },
     { selector: 'node.plain', style: { 'border-color': nodeBorder } },
-    { selector: 'node:selected', style: { 'border-color': '#06b6d4', 'border-width': 2.5 } },
+    { selector: 'node:selected', style: { 'border-color': selected, 'border-width': 2.5 } },
     {
       selector: 'edge',
       style: {
@@ -303,7 +321,7 @@ function mapStyles(isDark: boolean): any[] {
         'line-style': 'data(lineStyle)',
         label: 'data(label)',
         'font-size': '9px',
-        'font-family': 'Manrope, system-ui, sans-serif',
+        'font-family': 'Geist Mono, ui-monospace, monospace',
         color: edgeText,
         'text-background-color': nodeBg,
         'text-background-opacity': 0.85,
@@ -327,14 +345,27 @@ function DiffMap({
   mode: ColourMode;
   onSelect: (s: Selection) => void;
 }) {
-  const theme = useUIStore((s) => s.theme);
-  const isDark = theme === 'dark';
+  const resolved = useResolvedColors([
+    'rgb(var(--c-s2))',
+    'rgb(var(--c-lines))',
+    'rgb(var(--c-fg))',
+    'rgb(var(--c-fgm))',
+    'rgb(var(--c-info))',
+    ...STATUS_KEYS.map((k) => STATUS_COLOR[k]),
+    ...TIME_KEYS.map((k) => TIME_COLOR[k]),
+  ]);
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const [cyEpoch, setCyEpoch] = useState(0);
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const [nodeBg, nodeBorder, nodeText, edgeText, selected, ...rest] = resolved;
+    const statusColor = Object.fromEntries(STATUS_KEYS.map((k, i) => [k, rest[i]])) as Record<ChangeStatus, string>;
+    const timeColor = Object.fromEntries(TIME_KEYS.map((k, i) => [k, rest[STATUS_KEYS.length + i]])) as Record<
+      TimeClass,
+      string
+    >;
     const nodeIds = new Map(result.nodes.map((n, i) => [n.label, `n${i}`]));
     const elements = [
       ...result.nodes.map((n, i) => {
@@ -344,7 +375,7 @@ function DiffMap({
             id: `n${i}`,
             label: n.label,
             borderWidth: changed ? 2 : 1,
-            borderColor: STATUS_COLOR[n.status],
+            borderColor: statusColor[n.status],
             borderStyle: n.status === 'removed' ? 'dashed' : 'solid',
             index: i,
           },
@@ -358,7 +389,7 @@ function DiffMap({
           const share = Math.max(e.case_share_a, e.case_share_b);
           const width = 1 + share * 6;
           const tc = timeClass(e);
-          const color = mode === 'share' ? STATUS_COLOR[e.status] : TIME_COLOR[tc];
+          const color = mode === 'share' ? statusColor[e.status] : timeColor[tc];
           const dashed = mode === 'share' ? e.status === 'removed' : tc === 'one-log';
           const label =
             mode === 'share'
@@ -388,7 +419,7 @@ function DiffMap({
     const cy = cytoscape({
       container: containerRef.current,
       elements: elements as any,
-      style: mapStyles(isDark),
+      style: mapStyles({ nodeBg, nodeBorder, nodeText, edgeText, selected }),
       layout: {
         name: 'dagre',
         rankDir: 'LR',
@@ -439,7 +470,7 @@ function DiffMap({
       cy.destroy();
       cyRef.current = null;
     };
-  }, [result, mode, isDark, onSelect]);
+  }, [result, mode, resolved, onSelect]);
 
   const fit = useCallback(() => {
     const cy = cyRef.current;
@@ -447,16 +478,18 @@ function DiffMap({
   }, []);
 
   return (
-    <div className="relative h-[560px] w-full overflow-hidden rounded-lg border border-line bg-surface-2">
+    <div className="relative h-[460px] w-full overflow-hidden rounded-xl border border-line bg-surface-1 sm:h-[560px]">
       <div ref={containerRef} className="h-full w-full" style={{ touchAction: 'none' }} />
       <CyMinimap cyRef={cyRef} cyEpoch={cyEpoch} corner="top-right" />
-      <button
-        onClick={fit}
-        className="absolute bottom-3 right-3 z-10 rounded-md border border-line bg-surface-2/95 p-2 text-fg-muted backdrop-blur-md transition-colors hover:text-fg"
+      <Button
+        iconOnly
+        size="sm"
+        aria-label="Fit to screen"
         title="Fit to screen"
-      >
-        <Maximize2 size={14} />
-      </button>
+        onClick={fit}
+        icon={<Maximize2 size={14} />}
+        className="absolute bottom-3 right-3 z-10"
+      />
     </div>
   );
 }
@@ -464,7 +497,7 @@ function DiffMap({
 function SelectionPanel({ selection }: { selection: Selection }) {
   if (!selection) {
     return (
-      <p className="text-[12px] text-fg-muted">
+      <p className="m-0 text-[13px] text-fg-muted">
         Click a path or an activity on the map to see its numbers in both logs.
       </p>
     );
@@ -491,18 +524,18 @@ function SelectionPanel({ selection }: { selection: Selection }) {
   const status = selection.kind === 'edge' ? selection.edge.status : selection.node.status;
   return (
     <div>
-      <p className="text-[12px] font-semibold text-fg">
+      <p className="m-0 text-[14px] font-semibold text-fg">
         {selection.kind === 'edge' ? `${selection.edge.source} → ${selection.edge.target}` : selection.node.label}
       </p>
-      <p className="mt-0.5 text-[11px]" style={{ color: STATUS_COLOR[status] }}>
+      <p className="m-0 mt-0.5 text-[12px] font-medium" style={{ color: STATUS_COLOR[status] }}>
         {STATUS_LABEL[status]}
         {selection.kind === 'edge' && selection.edge.status !== 'added' && selection.edge.status !== 'removed'
           ? ` (${points(selection.edge.share_diff)} of cases)`
           : ''}
       </p>
-      <table className="mt-2 w-full text-[11px]">
+      <table className="mt-3 w-full text-[12px]">
         <thead>
-          <tr className="text-fg-faint">
+          <tr className="text-fg-muted">
             <th className="py-1 text-left font-medium" />
             <th className="py-1 text-right font-medium">Log A</th>
             <th className="py-1 text-right font-medium">Log B</th>
@@ -510,10 +543,10 @@ function SelectionPanel({ selection }: { selection: Selection }) {
         </thead>
         <tbody>
           {rows.map(([label, a, b]) => (
-            <tr key={label} className="border-t border-line">
-              <td className="py-1 text-fg-muted">{label}</td>
-              <td className="py-1 text-right tabular-nums text-fg">{a}</td>
-              <td className="py-1 text-right tabular-nums text-fg">{b}</td>
+            <tr key={label} className="border-t border-line-divider">
+              <td className="py-1.5 text-fg-muted">{label}</td>
+              <td className="py-1.5 text-right font-mono tabular-nums text-fg">{a}</td>
+              <td className="py-1.5 text-right font-mono tabular-nums text-fg">{b}</td>
             </tr>
           ))}
         </tbody>
@@ -597,206 +630,204 @@ export default function LogComparisonPage() {
   const onSelect = useCallback((s: Selection) => setSelection(s), []);
 
   return (
-    <div>
+    <Page width="narrow" gap="md">
       <PageHeader
+        level="sub"
         title="Compare two logs"
-        icon={GitCompareArrows}
-        backTo={-1}
-        filterScope="none"
-        description="Put two event logs side by side: their numbers, their variants and one map with the paths of both. Paths are compared by the share of cases that take them, because two logs rarely hold the same number of cases."
-        subtitle={eventLog?.name ?? 'Event log'}
+        subtitle="Their numbers, their variants and one map with the paths of both. Paths are compared by share of cases, since two logs rarely hold the same number."
+        breadcrumb={[
+          { label: eventLog?.name ?? 'Event log', to: `/process/${eventLogId}`, mono: true },
+          { label: 'Compare logs', to: '/benchmark' },
+        ]}
       />
 
-      {/* Pickers */}
-      <div className="card mt-5 p-5">
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="min-w-[220px] flex-1">
-            <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">Log A (baseline)</label>
+      <Card aria-labelledby="lc-pick-h">
+        <CardHeader
+          id="lc-pick-h"
+          title="Logs"
+          subtitle="Any two logs you can open, in this project or another. Whole logs are compared, so filter chips don't apply."
+        />
+        <div className="flex flex-wrap items-end gap-3 px-5 py-4">
+          <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
+            <span className="text-[12px] text-fg-muted">Log A, the baseline</span>
             <LogSelect value={eventLogId ?? ''} onChange={setLogA} options={options} placeholder="Choose a log" />
-          </div>
-          <button
-            type="button"
-            onClick={swap}
-            disabled={!logB}
-            className="btn-secondary flex shrink-0 items-center gap-1.5 text-[12px] disabled:opacity-50"
-            title="Swap log A and log B"
-          >
-            <ArrowLeftRight size={13} />
+          </label>
+          <Button onClick={swap} disabled={!logB} icon={<ArrowLeftRight size={14} />} title="Swap log A and log B">
             Swap
-          </button>
-          <div className="min-w-[220px] flex-1">
-            <label className="mb-1.5 block text-[11px] font-medium text-fg-muted">Log B (compared with A)</label>
+          </Button>
+          <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
+            <span className="text-[12px] text-fg-muted">Log B, compared with A</span>
             <LogSelect value={logB} onChange={setLogB} options={options} placeholder="Choose a log to compare" />
-          </div>
+          </label>
         </div>
-        <p className="mt-3 text-[11px] text-fg-faint">
-          Any two logs you can open, in this project or another one. This view compares whole logs, so filter
-          chips don&apos;t apply.
-          {logsLoading ? ' Loading your logs…' : ''}
-          {logsError ? ` ${logsError}` : ''}
-        </p>
-      </div>
+        {(logsLoading || logsError) && (
+          <p className="m-0 border-t border-line-divider px-5 py-2.5 text-[12px] text-fg-muted">
+            {logsLoading ? 'Loading your logs…' : logsError}
+          </p>
+        )}
+      </Card>
 
-      {loading && (
-        <div className="mt-8">
-          <LoadingSpinner size="md" text="Comparing the two logs…" />
-        </div>
-      )}
+      {loading && <LoadingSpinner size="md" text="Comparing the two logs…" />}
 
-      {error && (
-        <div className="mt-5 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-[12px] text-danger">{error}</div>
-      )}
+      {error && <ErrorState message={error} compact />}
 
       {!logB && !loading && (
         <EmptyState
-          className="mt-10"
           icon={GitCompareArrows}
           title="Choose a log to compare"
-          description="Pick log B above. The map, numbers and variants of both logs appear here."
+          description="Pick log B above. The numbers, map and variants of both logs show up here."
         />
       )}
 
       {result && !loading && (
         <>
-          {/* KPIs */}
-          <div className="mt-6">
-            <h2 className="mb-1 text-[14px] font-semibold text-fg">Key numbers</h2>
-            <p className="mb-3 text-[12px] text-fg-muted">
-              Log A is{' '}
-              <Link to={`/process/${result.log_a.id}`} className="text-accent hover:underline">
-                {result.log_a.name}
-              </Link>{' '}
-              ({result.log_a.project_name}). Log B is{' '}
-              <Link to={`/process/${result.log_b.id}`} className="text-accent hover:underline">
-                {result.log_b.name}
-              </Link>{' '}
-              ({result.log_b.project_name}).
-            </p>
+          <Card aria-labelledby="lc-kpi-h">
+            <CardHeader
+              id="lc-kpi-h"
+              title="Key numbers"
+              subtitle={
+                <>
+                  A is{' '}
+                  <Link to={`/process/${result.log_a.id}`} className="font-mono text-fg hover:underline">
+                    {result.log_a.name}
+                  </Link>{' '}
+                  in {result.log_a.project_name}. B is{' '}
+                  <Link to={`/process/${result.log_b.id}`} className="font-mono text-fg hover:underline">
+                    {result.log_b.name}
+                  </Link>{' '}
+                  in {result.log_b.project_name}.
+                </>
+              }
+            />
             <KpiTable a={result.kpis_a} b={result.kpis_b} />
-          </div>
+          </Card>
 
-          {/* Map */}
-          <div className="mt-8">
-            <div className="mb-3 flex flex-wrap items-center gap-3">
-              <h2 className="text-[14px] font-semibold text-fg">Map of both logs</h2>
-              <div className="ml-auto flex items-center gap-1 rounded-lg border border-line bg-surface-1 p-1">
-                {(
-                  [
-                    ['share', 'Share of cases'],
-                    ['time', 'Time between steps'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setMode(key)}
-                    className={clsx(
-                      'rounded-md px-3 py-1 text-[12px] font-medium transition-all',
-                      mode === key ? 'bg-surface-2 text-fg shadow-xs' : 'text-fg-muted hover:text-fg',
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-fg-muted">
+          <Card aria-labelledby="lc-map-h">
+            <CardHeader
+              id="lc-map-h"
+              title="Map of both logs"
+              subtitle={
+                mode === 'share'
+                  ? `Each path shows the share of cases taking it in A, then in B. It counts as more or fewer when that share moves by ${Math.round(
+                      result.share_change_threshold * 100,
+                    )} points or more. Thicker paths carry more cases.`
+                  : 'Each path shows the average time between the two steps in A, then in B.'
+              }
+              action={
+                <SegmentedControl
+                  label="Colour paths by"
+                  variant="muted"
+                  size="sm"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: 'share', label: 'Share of cases' },
+                    { value: 'time', label: 'Time between steps' },
+                  ]}
+                />
+              }
+            />
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 pt-3 text-[12px] text-fg-secondary">
               {mode === 'share'
-                ? (Object.keys(STATUS_LABEL) as ChangeStatus[]).map((s) => (
-                    <span key={s} className="flex items-center gap-1.5">
-                      <Swatch color={STATUS_COLOR[s]} dashed={s === 'removed'} />
-                      {STATUS_LABEL[s]} ({counts[s]})
+                ? STATUS_KEYS.map((st) => (
+                    <span key={st} className="flex items-center gap-1.5">
+                      <Swatch color={STATUS_COLOR[st]} dashed={st === 'removed'} />
+                      {STATUS_LABEL[st]} <span className="font-mono text-fg-muted">{counts[st]}</span>
                     </span>
                   ))
-                : (Object.keys(TIME_LABEL) as TimeClass[]).map((t) => (
+                : TIME_KEYS.map((t) => (
                     <span key={t} className="flex items-center gap-1.5">
                       <Swatch color={TIME_COLOR[t]} dashed={t === 'one-log'} />
                       {TIME_LABEL[t]}
                     </span>
                   ))}
             </div>
-            <p className="mb-3 text-[11px] text-fg-faint">
-              {mode === 'share'
-                ? `Each path shows the share of cases that take it in log A, then in log B. A path counts as more or fewer when that share moves by ${Math.round(
-                    result.share_change_threshold * 100,
-                  )} percentage points or more. Thicker paths carry more cases.`
-                : 'Each path shows the average time between the two steps in log A, then in log B.'}
-            </p>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
-              {result.edges.length > 0 ? (
-                <DiffMap result={result} mode={mode} onSelect={onSelect} />
-              ) : (
-                <EmptyState
-                  icon={GitCompareArrows}
-                  title="No paths to draw"
-                  description="Neither log has a case with two or more events."
-                />
-              )}
-              <div className="card p-4">
+            <div className="flex flex-wrap gap-3.5 p-4">
+              <div className="min-w-0 flex-[2_1_560px]">
+                {result.edges.length > 0 ? (
+                  <DiffMap result={result} mode={mode} onSelect={onSelect} />
+                ) : (
+                  <EmptyState
+                    icon={GitCompareArrows}
+                    title="No paths to draw"
+                    description="Neither log has a case with two or more events."
+                  />
+                )}
+              </div>
+              <div className="min-w-[260px] flex-[1_1_260px] rounded-xl border border-line bg-surface-1 p-4">
                 <SelectionPanel selection={selection} />
               </div>
             </div>
-          </div>
+          </Card>
 
-          {/* Variants */}
-          <div className="mt-8">
-            <h2 className="mb-1 text-[14px] font-semibold text-fg">Variants</h2>
-            <p className="mb-3 text-[12px] text-fg-muted">
-              {pct(result.shared_variant_share_a)} of log A&apos;s cases follow a variant that also occurs in log B, and{' '}
-              {pct(result.shared_variant_share_b)} of log B&apos;s cases follow one that occurs in log A.{' '}
-              {formatNumber(result.variants_only_in_a)} variants occur only in log A and{' '}
-              {formatNumber(result.variants_only_in_b)} only in log B.
-              {result.variants_total > result.variants.length
-                ? ` The table lists the ${result.variants.length} most common of ${formatNumber(result.variants_total)}.`
-                : ''}
-            </p>
-            <div className="overflow-auto rounded-lg border border-line">
-              <table className="min-w-full text-[12px]">
-                <thead>
-                  <tr className="border-b border-line bg-surface-1">
-                    <th className="px-3 py-2 text-left font-semibold text-fg-faint">Variant</th>
-                    <th className="px-3 py-2 text-right font-semibold text-fg-faint">Log A cases</th>
-                    <th className="px-3 py-2 text-right font-semibold text-fg-faint">Log B cases</th>
-                    <th className="px-3 py-2 text-right font-semibold text-fg-faint">Change in share</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.variants.map((v, i) => {
-                    const diff = v.share_b - v.share_a;
-                    return (
-                      <tr key={v.activities.join('\u0000')} className={i % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                        <td className="max-w-[520px] px-3 py-1.5 text-fg" title={v.activities.join(' → ')}>
-                          <span className="line-clamp-2">{v.activities.join(' → ')}</span>
-                        </td>
-                        <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
-                          {formatNumber(v.cases_a)} ({pct(v.share_a)})
-                        </td>
-                        <td className="px-3 py-1.5 text-right tabular-nums text-fg-secondary">
-                          {formatNumber(v.cases_b)} ({pct(v.share_b)})
-                        </td>
-                        <td
-                          className={clsx(
-                            'px-3 py-1.5 text-right tabular-nums',
-                            v.cases_a === 0
-                              ? 'text-success'
-                              : v.cases_b === 0
-                                ? 'text-danger'
-                                : Math.abs(diff) < result.share_change_threshold
-                                  ? 'text-fg-muted'
-                                  : 'text-fg',
-                          )}
-                        >
-                          {v.cases_a === 0 ? 'only in B' : v.cases_b === 0 ? 'only in A' : points(diff)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <Card aria-labelledby="lc-var-h">
+            <CardHeader
+              id="lc-var-h"
+              title="Variants"
+              subtitle={
+                <>
+                  <span className="font-mono">{pct(result.shared_variant_share_a)}</span> of A&apos;s cases follow a
+                  variant B also has, and <span className="font-mono">{pct(result.shared_variant_share_b)}</span> of
+                  B&apos;s follow one A has. <span className="font-mono">{formatNumber(result.variants_only_in_a)}</span>{' '}
+                  variants are only in A, <span className="font-mono">{formatNumber(result.variants_only_in_b)}</span>{' '}
+                  only in B.
+                  {result.variants_total > result.variants.length
+                    ? ` The ${result.variants.length} most common of ${formatNumber(result.variants_total)} are listed.`
+                    : ''}
+                </>
+              }
+            />
+            <Table minWidth={680}>
+              <thead>
+                <tr>
+                  <th scope="col">Variant</th>
+                  <th scope="col" className="!text-right">
+                    Cases in A
+                  </th>
+                  <th scope="col" className="!text-right">
+                    Cases in B
+                  </th>
+                  <th scope="col" className="!text-right">
+                    Change in share
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.variants.map((v) => {
+                  const diff = v.share_b - v.share_a;
+                  return (
+                    <tr key={v.activities.join('\u0000')}>
+                      <th scope="row" className="max-w-[460px]" title={v.activities.join(' → ')}>
+                        <span className="line-clamp-2 text-[13px]">{v.activities.join(' → ')}</span>
+                      </th>
+                      <td className={clsx(num, 'text-fg-secondary')}>
+                        {formatNumber(v.cases_a)} <span className="text-fg-muted">({pct(v.share_a)})</span>
+                      </td>
+                      <td className={clsx(num, 'text-fg-secondary')}>
+                        {formatNumber(v.cases_b)} <span className="text-fg-muted">({pct(v.share_b)})</span>
+                      </td>
+                      <td
+                        className={clsx(
+                          num,
+                          v.cases_a === 0
+                            ? 'text-success'
+                            : v.cases_b === 0
+                              ? 'text-accent-strong'
+                              : Math.abs(diff) < result.share_change_threshold
+                                ? 'text-fg-muted'
+                                : 'text-fg',
+                        )}
+                      >
+                        {v.cases_a === 0 ? 'only in B' : v.cases_b === 0 ? 'only in A' : points(diff)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </Card>
         </>
       )}
-    </div>
+    </Page>
   );
 }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Grid3x3, Plus, Trash2, ChevronDown, ChevronRight, Search, FileText } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
+import { Plus, Trash2, ChevronDown, ChevronRight, Search, FileText, Link2, Network, X } from 'lucide-react';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader } from '@/components/ui';
+import { HowItWorks } from '@/components/Benchmark/HowItWorks';
+import { useWriteLock } from '@/store/authStore';
 import {
   governance,
   eventLogs as logsApi,
@@ -57,6 +58,7 @@ export default function EACapabilityMapPage() {
   const currentProject = useProjectsStore((s) => s.currentProject);
   const [nameProjectId, setNameProjectId] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const lock = useWriteLock();
 
   // Capabilities (the tree) are the ONLY thing this page should block on.
   // Event logs power KPI badges, linked-log names and the link picker — they
@@ -115,6 +117,7 @@ export default function EACapabilityMapPage() {
   const handleAddChild = (parentId: string) => openNameModal(parentId);
 
   const submitName = async () => {
+    if (lock) return;
     const trimmed = nameValue.trim();
     if (!trimmed || !nameTarget) return;
     if (nameTarget.parentId) {
@@ -129,6 +132,7 @@ export default function EACapabilityMapPage() {
   };
 
   const handleDelete = async (id: string) => {
+    if (lock) return;
     const ok = await confirmDialog({ title: 'Delete this capability?', message: 'This capability and all its children will be permanently removed.', confirmLabel: 'Delete capability', danger: true });
     if (!ok) return;
     await governance.deleteCapability(id);
@@ -141,6 +145,7 @@ export default function EACapabilityMapPage() {
   };
 
   const doLinkLog = async (logId: string) => {
+    if (lock) return;
     if (!linkTarget) return;
     await governance.updateCapability(linkTarget.id, {
       linked_event_log_ids: [...linkTarget.linked_event_log_ids, logId],
@@ -150,6 +155,7 @@ export default function EACapabilityMapPage() {
   };
 
   const handleUnlinkLog = async (cap: Capability, logId: string) => {
+    if (lock) return;
     await governance.updateCapability(cap.id, {
       linked_event_log_ids: cap.linked_event_log_ids.filter((x) => x !== logId),
     });
@@ -173,82 +179,103 @@ export default function EACapabilityMapPage() {
     const totalCases = linkedLogs.reduce((s, l) => s + (l.total_cases ?? 0), 0);
     const totalEvents = linkedLogs.reduce((s, l) => s + (l.total_events ?? 0), 0);
     return (
-      <div key={node.id} style={{ marginLeft: depth * 18 }}>
-        <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-line bg-surface-1 p-3">
-          <button
-            type="button"
+      <div key={node.id}>
+        <div
+          className="flex flex-wrap items-start gap-2 border-b border-line-divider py-3 pr-5"
+          style={{ paddingLeft: 12 + depth * 22 }}
+        >
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             onClick={() => toggle(node.id)}
-            className="mt-0.5 text-fg-faint hover:text-fg"
-          >
-            {node.children.length > 0 ? (
-              isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />
-            ) : (
-              <span className="inline-block w-3" />
-            )}
-          </button>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-semibold text-fg">{node.name}</p>
-            {node.description && (
-              <p className="text-[10px] text-fg-muted">{node.description}</p>
-            )}
-            {linkedLogs.length > 0 && (
-              <div className="mt-1 flex flex-wrap gap-2 text-[10px] text-fg-faint">
-                <span>{totalCases.toLocaleString()} cases</span>
-                <span>·</span>
-                <span>{totalEvents.toLocaleString()} events</span>
-                <span>·</span>
-                <span>{linkedLogs.length} log{linkedLogs.length !== 1 ? 's' : ''}</span>
-              </div>
-            )}
-            {linkedLogs.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1">
+            disabled={node.children.length === 0}
+            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-expanded={node.children.length > 0 ? isOpen : undefined}
+            icon={
+              node.children.length > 0 ? (
+                isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />
+              ) : (
+                <span className="inline-block w-3.5" />
+              )
+            }
+            className="h-7 w-7"
+          />
+          <div className="min-w-0 flex-[1_1_300px] pt-1">
+            <p className="m-0 text-[14px] font-medium text-fg">
+              {node.name}
+              {node.children.length > 0 && (
+                <span className="ml-2 font-mono text-[12px] font-normal text-fg-muted">{node.children.length}</span>
+              )}
+            </p>
+            {node.description && <p className="m-0 text-[12px] text-fg-muted">{node.description}</p>}
+            {linkedLogs.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 {linkedLogs.map((l) => (
                   <span
                     key={l.id}
-                    className="group flex items-center gap-1 rounded bg-tint px-1.5 py-0.5 text-[10px] text-fg-secondary"
+                    className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface-2 pl-2.5 pr-1 text-[12px]"
                   >
                     <button
                       type="button"
                       onClick={() => navigate(`/process/${l.id}`)}
-                      className="hover:text-accent"
+                      className="font-mono text-fg-secondary hover:text-fg"
+                      title="Open the process map"
                     >
                       {l.name}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleUnlinkLog(node, l.id)}
-                      className="text-fg-ghost opacity-0 hover:text-danger group-hover:opacity-100"
+                      disabled={!!lock}
+                      title={lock ?? `Unlink ${l.name}`}
+                      aria-label={`Unlink ${l.name}`}
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-tint hover:text-fg disabled:opacity-40"
                     >
-                      <Trash2 size={9} />
+                      <X size={11} />
                     </button>
                   </span>
                 ))}
+                <span className="text-[12px] text-fg-muted">
+                  <span className="font-mono">{totalCases.toLocaleString('en-US')}</span> cases ·{' '}
+                  <span className="font-mono">{totalEvents.toLocaleString('en-US')}</span> events
+                </span>
               </div>
+            ) : (
+              <p className="m-0 mt-0.5 text-[12px] text-fg-muted">No log linked yet.</p>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1 text-[10px]">
-            <button
-              type="button"
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Plus size={13} />}
               onClick={() => handleAddChild(node.id)}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-line bg-surface-0 px-2 py-1 text-fg-muted hover:border-accent hover:text-accent"
+              disabled={!!lock}
+              title={lock ?? 'Add a capability under this one'}
             >
-              <Plus size={9} /> Sub
-            </button>
-            <button
-              type="button"
+              Sub
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Link2 size={13} />}
               onClick={() => handleLinkLog(node)}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-line bg-surface-0 px-2 py-1 text-fg-muted hover:border-accent hover:text-accent"
+              disabled={!!lock}
+              title={lock ?? 'Link an event log'}
             >
-              <Plus size={9} /> Log
-            </button>
-            <button
-              type="button"
+              Log
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              iconOnly
+              icon={<Trash2 size={13} />}
               onClick={() => handleDelete(node.id)}
+              disabled={!!lock}
+              title={lock ?? 'Delete capability'}
               aria-label="Delete capability"
-              className="inline-flex items-center rounded border border-line bg-surface-0 px-2 py-1 text-fg-muted hover:border-danger hover:text-danger"
-            >
-              <Trash2 size={9} />
-            </button>
+            />
           </div>
         </div>
         {isOpen && node.children.map((c) => renderNode(c, depth + 1))}
@@ -256,54 +283,85 @@ export default function EACapabilityMapPage() {
     );
   };
 
+  const newButton = (
+    <Button
+      variant="primary"
+      size="lg"
+      icon={<Plus size={15} />}
+      onClick={handleAddRoot}
+      disabled={!!lock}
+      title={lock ?? undefined}
+    >
+      New capability
+    </Button>
+  );
+
   return (
-    <div>
+    <Page>
       <PageHeader
-        title="EA capability map"
-        icon={Grid3x3}
-        description="Bird's-eye grid of your business capabilities with live KPI badges — click a cell to drill into its process view"
+        title="Process landscape"
+        subtitle="What your business does, as a tree of capabilities, with the event logs that carry each one out."
+        actions={newButton}
       />
-      <FeatureGuide
-        storageKey="capability-map"
-        icon={Grid3x3}
-        title="What the capability map is"
-        lead="A capability map models what your business does as a hierarchy (e.g. Procurement, then Purchase Orders) and links each capability to the event log(s) that realise it — connecting strategy to the processes you have actually mined."
+      <HowItWorks
         steps={[
-          { label: 'Build the tree', detail: 'Add a top-level capability, then sub-capabilities under it.' },
-          { label: 'Link an event log', detail: 'Attach the process that delivers a capability; its cases and events roll up as KPI badges.' },
-          { label: 'Drill in', detail: 'Click a linked log to jump straight to its process map.' },
+          'Add a top-level capability, such as Procurement, then the capabilities under it, such as Purchase orders.',
+          'Link the event log that carries out a capability. Its cases and events add up on the capability.',
+          'Click a linked log to open its process map.',
         ]}
       />
-      <div className="mt-6 flex items-center justify-end">
-        <button onClick={handleAddRoot} className="btn-primary text-[11px]">
-          <Plus size={11} />
-          New root capability
-        </button>
-      </div>
       {loading ? (
-        <LoadingSpinner fullPage text="Loading capability map…" />
+        <LoadingSpinner size="md" text="Loading the landscape…" />
       ) : tree.length === 0 ? (
-        <div className="mt-12 rounded-lg border border-dashed border-line bg-surface-1 p-8 text-center">
-          <Grid3x3 size={28} className="mx-auto mb-3 text-fg-faint" />
-          <p className="text-[13px] font-semibold text-fg">No capabilities defined yet</p>
-          <p className="mt-1 text-[12px] text-fg-muted">
-            A capability map links what your business does (Procurement, Fulfilment…) to the
-            process logs that deliver it — so you can see coverage at a glance.
-          </p>
-          <button onClick={handleAddRoot} className="btn-primary mt-5 text-[11px]">
-            <Plus size={11} />
-            New root capability
-          </button>
-        </div>
+        <EmptyState
+          icon={Network}
+          title="No capabilities yet"
+          description="Start with what the business does, such as Procurement or Order to cash, then link each one to the logs you mined. You see at a glance which capabilities have process data and which don't."
+          action={
+            <Button
+              variant="primary"
+              icon={<Plus size={14} />}
+              onClick={handleAddRoot}
+              disabled={!!lock}
+              title={lock ?? undefined}
+            >
+              New capability
+            </Button>
+          }
+        />
       ) : (
-        <div className="mt-6">{tree.map((n) => renderNode(n))}</div>
+        <Card aria-labelledby="ea-h">
+          <CardHeader
+            id="ea-h"
+            title="Capabilities"
+            subtitle={
+              <span>
+                <span className="font-mono">{caps.length}</span> capabilit{caps.length === 1 ? 'y' : 'ies'},{' '}
+                <span className="font-mono">{caps.filter((c) => c.linked_event_log_ids.length > 0).length}</span> with a
+                linked log
+              </span>
+            }
+            action={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setExpanded((prev) => (prev.size > 0 ? new Set() : new Set(caps.map((c) => c.id))))
+                }
+              >
+                {expanded.size > 0 ? 'Collapse all' : 'Expand all'}
+              </Button>
+            }
+          />
+          <div className="-mb-px">{tree.map((n) => renderNode(n))}</div>
+        </Card>
       )}
 
       {/* Name modal — add root / add sub-capability */}
       <Modal
         isOpen={!!nameTarget}
         onClose={() => setNameTarget(null)}
-        title={nameTarget?.parentId ? 'Add sub-capability' : 'Add root capability'}
+        title={nameTarget?.parentId ? 'New capability under this one' : 'New capability'}
         size="sm"
       >
         <div className="space-y-4">
@@ -317,7 +375,7 @@ export default function EACapabilityMapPage() {
               onChange={(e) => setNameValue(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') submitName(); }}
               placeholder="e.g. Purchase Orders"
-              className="w-full rounded-lg border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+              className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-muted focus:border-ink focus:outline-none"
             />
           </div>
           {!nameTarget?.parentId && (
@@ -328,7 +386,7 @@ export default function EACapabilityMapPage() {
                 onChange={(e) => setNameProjectId(e.target.value)}
                 className="input w-full text-[12px]"
               >
-                <option value="">Select a project…</option>
+                <option value="">Choose a project</option>
                 {[...projById.entries()].map(([id, name]) => (
                   <option key={id} value={id}>
                     {name}
@@ -338,21 +396,14 @@ export default function EACapabilityMapPage() {
             </div>
           )}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setNameTarget(null)}
-              className="rounded-lg border border-line bg-surface-0 px-3 py-1.5 text-[11px] text-fg-muted hover:text-fg"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
+            <Button onClick={() => setNameTarget(null)}>Cancel</Button>
+            <Button
+              variant="primary"
               onClick={submitName}
               disabled={!nameValue.trim() || (!nameTarget?.parentId && !nameProjectId)}
-              className="btn-primary text-[11px] disabled:opacity-40"
             >
               Create
-            </button>
+            </Button>
           </div>
         </div>
       </Modal>
@@ -377,13 +428,13 @@ export default function EACapabilityMapPage() {
           <Modal
             isOpen
             onClose={() => setLinkTarget(null)}
-            title={`Link an event log to “${linkTarget.name}”`}
+            title={`Link an event log to ${linkTarget.name}`}
             size="md"
           >
             {available.length === 0 ? (
               <p className="py-6 text-center text-[12px] text-fg-muted">
                 {allLogs.length === 0
-                  ? 'No event logs yet — upload one from a project first.'
+                  ? 'No event logs yet. Upload one to a project first.'
                   : 'Every log in this project is already linked to this capability.'}
               </p>
             ) : (
@@ -396,14 +447,14 @@ export default function EACapabilityMapPage() {
                   <input
                     value={logSearch}
                     onChange={(e) => setLogSearch(e.target.value)}
-                    placeholder="Search logs by name or project…"
+                    placeholder="Search logs by name or project"
                     className="w-full rounded-lg border border-line bg-surface-1 py-2 pl-8 pr-3 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
                   />
                 </div>
                 <div className="max-h-[50vh] space-y-1 overflow-y-auto">
                   {candidates.length === 0 ? (
                     <p className="py-6 text-center text-[12px] text-fg-muted">
-                      No logs match “{logSearch}”.
+                      No logs match {logSearch}.
                     </p>
                   ) : (
                     candidates.map((l) => (
@@ -411,12 +462,12 @@ export default function EACapabilityMapPage() {
                         key={l.id}
                         type="button"
                         onClick={() => doLinkLog(l.id)}
-                        className="flex w-full items-center gap-3 rounded-lg border border-line bg-surface-1 px-3 py-2 text-left transition-colors hover:border-accent hover:bg-tint"
+                        className="flex w-full items-center gap-3 rounded-lg border border-line bg-surface-1 px-3 py-2 text-left transition-colors hover:bg-surface-3"
                       >
-                        <FileText size={14} className="shrink-0 text-accent" />
+                        <FileText size={14} className="shrink-0 text-fg-muted" />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-[12px] font-medium text-fg">{l.name}</p>
-                          <p className="truncate text-[10px] text-fg-faint">
+                          <p className="truncate font-mono text-[13px] text-fg">{l.name}</p>
+                          <p className="truncate text-[12px] text-fg-muted">
                             {projById.get(l.project_id) ?? 'Unknown project'}
                             {' · '}
                             {(l.total_cases ?? 0).toLocaleString()} cases ·{' '}
@@ -433,6 +484,6 @@ export default function EACapabilityMapPage() {
           </Modal>
         );
       })()}
-    </div>
+    </Page>
   );
 }

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import ChartA11y from '@/components/common/ChartA11y';
 import { useParams } from 'react-router-dom';
-import { Sparkles, Coins, Bot, ShieldCheck, Clock } from 'lucide-react';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { Bot, Clock } from 'lucide-react';
 import {
   ScatterChart,
   Scatter,
@@ -14,11 +13,12 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts';
-import PageHeader from '@/components/common/PageHeader';
 import { PageLoading, PageError } from '@/components/common/PageStates';
-import EmptyState from '@/components/common/EmptyState';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { VizPageHeader } from '@/components/viz/vizKit';
+import { HowItWorks } from '@/components/Benchmark/HowItWorks';
+import { Card, CardHeader, EmptyState, Page, Pill, StatCard } from '@/components/ui';
 import { competitive } from '@/api/client';
-import { useEventLogData } from '@/hooks/useProcessMining';
 import type { AutomationCandidatesResponse, WorkTimeBasis } from '@/types';
 import { formatDate, formatDuration, formatNumber } from '@/utils/format';
 
@@ -46,11 +46,12 @@ function money(n: number): string {
 }
 
 // Tiers by share of the largest value on screen. Drives bubble colour.
+// Theme tokens, so both themes work. The accent marks the best targets.
 const TIERS = [
-  { key: 'prime', label: 'Prime target', color: '#e11d48' }, // rose
-  { key: 'strong', label: 'Strong', color: '#f59e0b' }, // amber
-  { key: 'moderate', label: 'Moderate', color: '#06b6d4' }, // cyan
-  { key: 'low', label: 'Low', color: '#64748b' }, // slate
+  { key: 'prime', label: 'Prime target', color: 'rgb(var(--c-accent))' },
+  { key: 'strong', label: 'Strong', color: 'rgb(var(--c-warning))' },
+  { key: 'moderate', label: 'Moderate', color: 'rgb(var(--c-info))' },
+  { key: 'low', label: 'Low', color: 'rgb(var(--c-fgf))' },
 ] as const;
 
 interface Row {
@@ -81,7 +82,6 @@ const SOURCE_TEXT: Record<AutomationCandidatesResponse['work_time_source'], stri
 
 export default function AutomationRoiPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
 
   const [data, setData] = useState<AutomationCandidatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -183,6 +183,17 @@ export default function AutomationRoiPage() {
     return share > 0.66 ? 0 : share > 0.33 ? 1 : share > 0.12 ? 2 : 3;
   };
 
+  const header = (
+    <>
+      <VizPageHeader
+        eventLogId={eventLogId ?? ''}
+        title="Automation ROI"
+        subtitle="Where automation could take over hands-on work, and what it would save. The wait between steps is never priced."
+      />
+      <FilterScopeNotice eventLogId={eventLogId} applied={false} className="mt-0" />
+    </>
+  );
+
   if (loading) {
     return <PageLoading title="Automation ROI" icon={Bot} what="automation candidates" />;
   }
@@ -194,109 +205,78 @@ export default function AutomationRoiPage() {
     data && data.log_start && data.log_end
       ? `${formatNumber(data.total_cases)} cases from ${formatDate(data.log_start)} to ${formatDate(data.log_end)}`
       : null;
+  const topReady = [...ranked].sort((a, b) => b.readiness - a.readiness)[0];
 
   return (
-    <div>
-      <PageHeader
-        title="Automation ROI"
-        icon={Bot}
-        backTo={eventLogId ? `/process/${eventLogId}` : -1}
-        description="Where automation could take over hands-on work. Each bubble is an activity. Savings count work time only, never the wait between steps."
-        subtitle={eventLog?.name ?? 'Event Log'}
-      />
-
-      <FeatureGuide
-        storageKey="automation-roi"
-        icon={Bot}
-        title="Where automation pays off"
-        lead="Estimates the hands-on work in each activity and what automating part of it would save over this log. The wait between steps is not counted as work."
+    <Page width="wide" gap="md">
+      {header}
+      <HowItWorks
+        lead="FlowMiner estimates the hands-on work in each activity and what automating part of it would save over this log."
         steps={[
-          { label: 'Read the ranking', detail: 'activities ordered by the work automation could take over' },
-          {
-            label: 'Set the assumptions',
-            detail: 'hourly cost, automatable share and, when the log has no work time, the minutes one run takes',
-          },
-          { label: 'Build the case', detail: 'use the top candidates to justify an improvement initiative' },
+          'Read the ranking. Activities are ordered by the work automation could take over.',
+          'Set the hourly cost and the share of work a bot could do. If the log has no work time, enter the minutes one run takes.',
+          'Use the top candidates to make the case for an improvement initiative.',
         ]}
       />
 
       {rows.length === 0 ? (
-        <EmptyState
-          icon={Bot}
-          title="No automation candidates"
-          description="This log has no activities to score."
-        />
+        <EmptyState icon={Bot} title="No automation candidates" description="This log has no activities to score." />
       ) : (
         <>
-          {/* Headline + assumptions */}
-          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="flex flex-col gap-4 lg:col-span-1">
+          <div className="flex flex-wrap items-stretch gap-3.5">
+            <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3.5">
               {priced.length > 0 ? (
-                <div className="card relative overflow-hidden p-5 flex-1">
-                  <div className="flex items-center gap-2 text-fg-muted">
-                    <Coins size={15} className="text-success" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider">Recoverable in this log</span>
-                  </div>
-                  <p className="mt-2 text-4xl font-bold tabular-nums text-fg">{money(totalRecoverable)}</p>
-                  <p className="mt-1 text-[12px] text-fg-muted">
-                    ≈ {formatNumber(Math.round(totalHours))} hours of hands-on work across {priced.length}{' '}
-                    {priced.length === 1 ? 'activity' : 'activities'}, at {CURRENCY}
-                    {hourlyCost}/h and {Math.round(automationRate * 100)}% automatable
-                  </p>
-                  {span && (
-                    <p className="mt-2 text-[11px] text-fg-faint">{span}. This is the total for the log, not a yearly figure.</p>
-                  )}
-                  <Sparkles size={64} className="pointer-events-none absolute -bottom-3 -right-3 text-success/10" />
-                </div>
+                <StatCard
+                  className="flex-1"
+                  label="Recoverable in this log"
+                  value={money(totalRecoverable)}
+                  footnote={
+                    <>
+                      About <span className="font-mono">{formatNumber(Math.round(totalHours))}</span> hours of hands-on
+                      work across <span className="font-mono">{priced.length}</span>{' '}
+                      {priced.length === 1 ? 'activity' : 'activities'}.
+                      {span ? ` ${span}. This is the total for the log, not a year.` : ''}
+                    </>
+                  }
+                />
               ) : (
-                <div className="card p-5 flex-1">
-                  <div className="flex items-center gap-2 text-fg-muted">
-                    <Clock size={15} className="text-warning" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider">Work time not recorded</span>
-                  </div>
-                  <p className="mt-2 text-[12px] text-fg-secondary">{data ? SOURCE_TEXT[data.work_time_source] : null}</p>
-                  <p className="mt-2 text-[12px] text-fg-secondary">
+                <Card padding="md" className="flex-1">
+                  <h2 className="m-0 flex items-center gap-2 text-[14px] font-semibold text-fg">
+                    <Clock size={15} className="text-warning" aria-hidden />
+                    Work time not recorded
+                  </h2>
+                  <p className="m-0 mt-2 text-[13px] text-fg-secondary">{data ? SOURCE_TEXT[data.work_time_source] : null}</p>
+                  <p className="m-0 mt-2 text-[13px] text-fg-secondary">
                     Enter the hands-on minutes one run takes to estimate what automation would save.
                   </p>
-                </div>
+                </Card>
               )}
-              {ranked.length > 0 &&
-                (() => {
-                  const top = [...ranked].sort((a, b) => b.readiness - a.readiness)[0];
-                  return (
-                    <div className="card p-5">
-                      <div className="flex items-center gap-2 text-fg-muted">
-                        <ShieldCheck size={15} className="text-accent" />
-                        <span className="text-[11px] font-semibold uppercase tracking-wider">Highest readiness</span>
-                      </div>
-                      <p className="mt-2 text-lg font-semibold text-fg truncate">{top.activity}</p>
-                      <div className="mt-2 flex items-center gap-3">
-                        <div>
-                          <p className="text-[10px] text-fg-faint">Readiness score</p>
-                          <p className="text-2xl font-bold tabular-nums text-accent">
-                            {top.readiness.toFixed(0)}
-                            <span className="text-sm font-normal text-fg-muted">/100</span>
-                          </p>
-                        </div>
-                        <div className="border-l border-line pl-3">
-                          <p className="text-[10px] text-fg-faint">Recoverable in log</p>
-                          <p className="text-2xl font-bold tabular-nums text-success">
-                            {top.cost != null ? money(top.cost) : '—'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
+              {topReady && (
+                <StatCard
+                  label="Highest readiness"
+                  value={topReady.readiness.toFixed(0)}
+                  unit="/ 100"
+                  pill={<Pill tone="success">{topReady.activity}</Pill>}
+                  footnote={
+                    topReady.cost != null ? (
+                      <>
+                        <span className="font-mono">{money(topReady.cost)}</span> recoverable in the log
+                      </>
+                    ) : (
+                      'Not priced yet.'
+                    )
+                  }
+                />
+              )}
             </div>
 
-            <div className="card p-5 lg:col-span-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">Your assumptions</p>
-              <div className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <Card aria-labelledby="roi-ass-h" className="flex-[2_1_520px]">
+              <CardHeader id="roi-ass-h" title="Your assumptions" subtitle="Change these and the savings update." />
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-5 px-5 py-4">
                 <label className="block">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-fg-muted">Loaded hourly cost</span>
-                    <span className="font-semibold tabular-nums text-fg">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="text-fg-secondary">Loaded hourly cost</span>
+                    <span className="font-mono text-fg">
                       {CURRENCY}
                       {hourlyCost}/h
                     </span>
@@ -308,13 +288,13 @@ export default function AutomationRoiPage() {
                     step={5}
                     value={hourlyCost}
                     onChange={(e) => setHourlyCost(Number(e.target.value))}
-                    className="mt-2 w-full accent-accent"
+                    className="mt-2 w-full accent-ink"
                   />
                 </label>
                 <label className="block">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-fg-muted">Automatable share of the work</span>
-                    <span className="font-semibold tabular-nums text-fg">{Math.round(automationRate * 100)}%</span>
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="text-fg-secondary">Share a bot could do</span>
+                    <span className="font-mono text-fg">{Math.round(automationRate * 100)}%</span>
                   </div>
                   <input
                     type="range"
@@ -323,61 +303,65 @@ export default function AutomationRoiPage() {
                     step={5}
                     value={Math.round(automationRate * 100)}
                     onChange={(e) => setAutomationRate(Number(e.target.value) / 100)}
-                    className="mt-2 w-full accent-accent"
+                    className="mt-2 w-full accent-ink"
                   />
                 </label>
                 {anyUnmeasured && (
-                  <label className="block sm:col-span-2">
-                    <div className="flex items-center justify-between gap-3 text-[12px]">
-                      <span className="text-fg-muted">
-                        Hands-on minutes per run
-                        {measuredLog ? ' (for activities the log has no work time for)' : ''}
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        placeholder="e.g. 5"
-                        value={minutesInput}
-                        onChange={(e) => setMinutesInput(e.target.value)}
-                        className="input w-24 py-1 text-right text-[12px]"
-                        aria-label="Hands-on minutes per run"
-                      />
-                    </div>
+                  <label className="col-span-full flex flex-wrap items-center justify-between gap-3 text-[13px]">
+                    <span className="text-fg-secondary">
+                      Hands-on minutes per run
+                      {measuredLog ? ', for activities the log has no work time for' : ''}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      placeholder="5"
+                      value={minutesInput}
+                      onChange={(e) => setMinutesInput(e.target.value)}
+                      className="h-9 w-24 rounded-lg border border-line-strong bg-surface-2 px-3 text-right font-mono text-[13px] text-fg focus:border-ink focus:outline-none"
+                      aria-label="Hands-on minutes per run"
+                    />
                   </label>
                 )}
               </div>
-              <ul className="mt-4 list-disc space-y-1 pl-4 text-[11px] text-fg-muted">
+              <ul className="m-0 list-disc space-y-1 border-t border-line-divider py-3 pl-9 pr-5 text-[12px] text-fg-muted">
                 {data && <li>{SOURCE_TEXT[data.work_time_source]}</li>}
                 {minutesPerRun != null && (
-                  <li>
-                    Runs without a measured work time take {minutesPerRun} minutes of hands-on work each (your input).
-                  </li>
+                  <li>Runs without a measured work time take {minutesPerRun} minutes of hands-on work each, as you set.</li>
                 )}
                 <li>
-                  Savings = runs × work time per run × {Math.round(automationRate * 100)}% automatable × {CURRENCY}
-                  {hourlyCost} per hour.
+                  Savings are runs × work per run × {Math.round(automationRate * 100)}% × {CURRENCY}
+                  {hourlyCost} an hour.
                 </li>
                 <li>Figures cover the whole log, not one year.</li>
               </ul>
-              <div className="mt-3 flex flex-wrap gap-3">
-                {TIERS.map((t) => (
-                  <div key={t.key} className="flex items-center gap-1.5 text-[11px] text-fg-muted">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                    {t.label}
-                  </div>
-                ))}
-              </div>
-            </div>
+            </Card>
           </div>
 
-          {/* Bubble chart + ranked list */}
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="card p-4 lg:col-span-2">
-              <ChartA11y className="h-[460px] w-full">
+          <div className="flex flex-wrap items-start gap-3.5">
+            <Card aria-labelledby="roi-chart-h" className="min-w-0 flex-[2_1_560px]">
+              <CardHeader
+                id="roi-chart-h"
+                title="Candidates"
+                subtitle={`${
+                  measuredLog ? 'Across, work time per run' : 'Across, average wait until the next step (context only, not priced)'
+                }. Up, runs. Size, ${priced.length > 0 ? 'money recoverable' : 'runs'}. Log scale.`}
+                action={
+                  <div className="flex flex-wrap gap-3">
+                    {TIERS.map((t) => (
+                      <span key={t.key} className="flex items-center gap-1.5 text-[12px] font-normal text-fg-secondary">
+                        <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
+                        {t.label}
+                      </span>
+                    ))}
+                  </div>
+                }
+              />
+              <ChartA11y className="h-[380px] w-full px-2 py-3 sm:h-[440px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ScatterChart margin={{ top: 16, right: 24, bottom: 36, left: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--c-line) / 0.5)" />
+                  <ScatterChart margin={{ top: 16, right: 24, bottom: 16, left: 8 }}>
+                    <CartesianGrid stroke="var(--chart-grid)" />
                     <XAxis
                       type="number"
                       dataKey="x"
@@ -385,54 +369,48 @@ export default function AutomationRoiPage() {
                       scale="log"
                       domain={['auto', 'auto']}
                       tickFormatter={(v) => formatDuration(v)}
-                      tick={{ fontSize: 10, fill: 'rgb(var(--c-fgm))' }}
-                      stroke="rgb(var(--c-line))"
+                      tick={{ fontSize: 11, fill: 'var(--chart-tick)' }}
+                      stroke="var(--chart-grid)"
                     />
                     <YAxis
                       type="number"
                       dataKey="y"
                       name="Runs"
                       tickFormatter={(v) => formatNumber(v)}
-                      tick={{ fontSize: 10, fill: 'rgb(var(--c-fgm))' }}
-                      stroke="rgb(var(--c-line))"
+                      tick={{ fontSize: 11, fill: 'var(--chart-tick)' }}
+                      stroke="var(--chart-grid)"
+                      width={48}
                     />
-                    <ZAxis
-                      type="number"
-                      dataKey="z"
-                      range={[80, 2600]}
-                      name={priced.length > 0 ? 'Recoverable' : 'Runs'}
-                    />
+                    <ZAxis type="number" dataKey="z" range={[60, 1800]} name={priced.length > 0 ? 'Recoverable' : 'Runs'} />
                     <Tooltip
                       cursor={{ strokeDasharray: '3 3' }}
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null;
                         const d = payload[0].payload as BubbleDatum;
                         return (
-                          <div className="rounded-md border border-line bg-surface-0 px-3 py-2 text-[11px] shadow-lg">
+                          <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] shadow-card">
                             <div className="font-semibold text-fg">{d.activity}</div>
                             <div className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-fg-muted">
                               <span>Recoverable</span>
-                              <span className="tabular-nums text-success">{d.cost != null ? money(d.cost) : 'not priced'}</span>
+                              <span className="font-mono text-fg">{d.cost != null ? money(d.cost) : 'not priced'}</span>
                               <span>Hours saved</span>
-                              <span className="tabular-nums text-fg-secondary">
-                                {d.hours != null ? formatNumber(Math.round(d.hours)) : '—'}
+                              <span className="font-mono text-fg-secondary">
+                                {d.hours != null ? formatNumber(Math.round(d.hours)) : 'none'}
                               </span>
                               <span>Work per run</span>
-                              <span className="tabular-nums text-fg-secondary">
+                              <span className="font-mono text-fg-secondary">
                                 {d.workPerRun != null ? `${formatDuration(d.workPerRun)} (${d.basis})` : 'unknown'}
                               </span>
                               <span>Wait until next step</span>
-                              <span className="tabular-nums text-fg-secondary">
-                                {d.gap != null ? formatDuration(d.gap) : '—'}
-                              </span>
+                              <span className="font-mono text-fg-secondary">{d.gap != null ? formatDuration(d.gap) : 'none'}</span>
                               <span>Runs</span>
-                              <span className="tabular-nums text-fg-secondary">{formatNumber(d.runs)}</span>
+                              <span className="font-mono text-fg-secondary">{formatNumber(d.runs)}</span>
                             </div>
                           </div>
                         );
                       }}
                     />
-                    <Scatter data={bubbles} fillOpacity={0.72}>
+                    <Scatter data={bubbles} fillOpacity={0.7}>
                       {bubbles.map((b, i) => (
                         <Cell key={i} fill={TIERS[b.tierIdx].color} stroke={TIERS[b.tierIdx].color} />
                       ))}
@@ -440,58 +418,41 @@ export default function AutomationRoiPage() {
                   </ScatterChart>
                 </ResponsiveContainer>
               </ChartA11y>
-              <p className="mt-1 pl-2 text-center text-[10px] text-fg-faint">
-                {measuredLog
-                  ? 'X: measured work time per run (log scale)'
-                  : 'X: average wait until the next step (log scale, context only, not priced)'}{' '}
-                · Y: runs · bubble size: {priced.length > 0 ? '$ recoverable' : 'runs'}
-              </p>
-            </div>
+            </Card>
 
-            {/* Ranked target list */}
-            <div className="card p-4 lg:col-span-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                {priced.length > 0 ? 'Top targets' : 'Most frequent activities'}
-              </p>
-              <div className="mt-3 space-y-2">
-                {ranked.slice(0, 8).map((r, i) => {
-                  const rBadgeColor =
-                    r.readiness >= 70 ? 'text-success' : r.readiness >= 40 ? 'text-warning' : 'text-fg-faint';
-                  const tierIdx = tierOf(r);
-                  return (
-                    <div key={r.activity} className="flex items-center gap-3">
-                      <div
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                        style={{ backgroundColor: TIERS[tierIdx].color }}
-                      >
-                        {i + 1}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-medium text-fg">{r.activity}</p>
-                        <div className="flex items-center gap-2 text-[10px] text-fg-muted">
-                          <span>
-                            {formatNumber(r.runs)} runs ·{' '}
-                            {r.workPerRun != null
-                              ? `${formatDuration(r.workPerRun)} work each${r.basis === 'assumed' ? ' (assumed)' : ''}`
-                              : 'work time unknown'}
-                          </span>
-                          <span className={`flex items-center gap-0.5 ${rBadgeColor}`}>
-                            <ShieldCheck size={9} />
-                            {r.readiness.toFixed(0)}
-                          </span>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-[12px] font-semibold tabular-nums text-success">
-                        {r.cost != null ? money(r.cost) : '—'}
-                      </span>
+            <Card aria-labelledby="roi-rank-h" className="flex-[1_1_320px]">
+              <CardHeader id="roi-rank-h" title={priced.length > 0 ? 'Top targets' : 'Most frequent activities'} />
+              <ol className="m-0 list-none p-0">
+                {ranked.slice(0, 8).map((r, i) => (
+                  <li
+                    key={r.activity}
+                    className="flex items-center gap-3 border-b border-line-divider px-5 py-2.5 last:border-b-0"
+                  >
+                    <span
+                      aria-hidden
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-[11px] font-semibold"
+                      style={{ borderColor: TIERS[tierOf(r)].color, color: TIERS[tierOf(r)].color }}
+                    >
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 truncate text-[13px] font-medium text-fg">{r.activity}</p>
+                      <p className="m-0 text-[12px] text-fg-muted">
+                        <span className="font-mono">{formatNumber(r.runs)}</span> runs ·{' '}
+                        {r.workPerRun != null
+                          ? `${formatDuration(r.workPerRun)} work each${r.basis === 'assumed' ? ', assumed' : ''}`
+                          : 'work time unknown'}{' '}
+                        · readiness <span className="font-mono">{r.readiness.toFixed(0)}</span>
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    <span className="shrink-0 font-mono text-[13px] text-fg">{r.cost != null ? money(r.cost) : ''}</span>
+                  </li>
+                ))}
+              </ol>
+            </Card>
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }

@@ -1,69 +1,337 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { BarChart3, Boxes, ChevronRight, GitCompareArrows, Loader2 } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
-import {
-  analytics as analyticsApi,
-  eventLogs as eventLogsApi,
-  ocel as ocelApi,
-} from '@/api/client';
+import { useParams, useSearchParams } from 'react-router-dom';
+import clsx from 'clsx';
+import type { EChartsOption } from 'echarts';
+import { BarChart3, ChevronDown, GitCompareArrows } from 'lucide-react';
+import { analytics as analyticsApi, ocel as ocelApi } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import PageHeader from '@/components/common/PageHeader';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { useResolvedColors } from '@/components/viz/echartsViz';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Table } from '@/components/ui';
 import { useUIStore } from '@/store';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useWriteLock } from '@/store/authStore';
 import DpBenchmarkPanel from '@/components/Scorecards/DpBenchmarkPanel';
+import {
+  LogChipPicker,
+  useWorkspaceLogs,
+  type ObjectSlice,
+  type PickableLog,
+} from '@/components/Benchmark/LogChipPicker';
+import { pickDurationUnit, formatInUnit } from '@/components/Benchmark/units';
 
-type FlattenKey = string; // `${ocelId}:${objectType}`
+interface Kpis {
+  cases: number;
+  events: number;
+  activities: number;
+  variants: number;
+  avg_case_duration_sec: number;
+  median_case_duration_sec: number;
+  p95_case_duration_sec: number;
+  top_variant_share: number;
+  duration_percentile: number | null;
+}
+
+interface ProcessRow {
+  event_log_id: string;
+  name: string | null;
+  kpis?: Kpis;
+  error?: string;
+}
+
+type View = 'kpis' | 'private';
+type Measure = 'median_case_duration_sec' | 'avg_case_duration_sec' | 'p95_case_duration_sec';
+
+const MEASURES: { value: Measure; label: string }[] = [
+  { value: 'median_case_duration_sec', label: 'Median' },
+  { value: 'avg_case_duration_sec', label: 'Average' },
+  { value: 'p95_case_duration_sec', label: 'Slowest 5%' },
+];
+
+/** At most this many logs are picked on first load. */
+const DEFAULT_PICK = 6;
+
+// ─── KPI table ───────────────────────────────────────────────────────────────
+
+interface Column {
+  key: keyof Kpis;
+  label: string;
+  /** lower: the smallest value is best. higher: the largest is best. none: volume, no ranking. */
+  better: 'lower' | 'higher' | 'none';
+  kind: 'count' | 'duration' | 'share';
+  title?: string;
+}
+
+const COLUMNS: Column[] = [
+  { key: 'cases', label: 'Cases', better: 'none', kind: 'count' },
+  { key: 'variants', label: 'Variants', better: 'none', kind: 'count' },
+  { key: 'median_case_duration_sec', label: 'Median duration', better: 'lower', kind: 'duration' },
+  { key: 'avg_case_duration_sec', label: 'Average duration', better: 'lower', kind: 'duration' },
+  {
+    key: 'p95_case_duration_sec',
+    label: 'Slowest 5%',
+    better: 'lower',
+    kind: 'duration',
+    title: '95th percentile of case duration. 5% of cases take longer than this.',
+  },
+  {
+    key: 'top_variant_share',
+    label: 'Top variant',
+    better: 'higher',
+    kind: 'share',
+    title: 'Share of cases that follow the most common path. Higher means a more standard process.',
+  },
+];
+
+function Cell({
+  value,
+  text,
+  max,
+  rank,
+}: {
+  value: number;
+  text: string;
+  max: number;
+  rank: 'best' | 'worst' | null;
+}) {
+  const share = max > 0 ? value / max : 0;
+  return (
+    <div className="flex min-w-[96px] flex-col items-end gap-1">
+      <span
+        className={clsx(
+          'font-mono tabular-nums',
+          rank === 'worst' && 'font-semibold text-accent-strong',
+          rank === 'best' && 'font-semibold text-success',
+          rank === null && 'text-fg',
+        )}
+      >
+        {text}
+      </span>
+      <span aria-hidden className="block h-1 w-full max-w-[96px] overflow-hidden rounded-full bg-tint">
+        <span
+          className={clsx(
+            'block h-1 rounded-full',
+            rank === 'worst' ? 'bg-accent' : rank === 'best' ? 'bg-success' : 'bg-fg-faint',
+          )}
+          style={{ width: `${Math.max(share > 0 ? 2 : 0, share * 100)}%` }}
+        />
+      </span>
+    </div>
+  );
+}
+
+function KpiTable({ rows, nameFor }: { rows: (ProcessRow & { kpis: Kpis })[]; nameFor: (r: ProcessRow) => string }) {
+  // One unit per duration column group, so the numbers read against each other.
+  const unit = pickDurationUnit(
+    rows.flatMap((r) => [r.kpis.median_case_duration_sec, r.kpis.avg_case_duration_sec, r.kpis.p95_case_duration_sec]),
+  );
+  const ranked = rows.length >= 2;
+
+  const stats = COLUMNS.map((c) => {
+    const vals = rows.map((r) => Number(r.kpis[c.key] ?? 0));
+    return { max: Math.max(...vals, 0), min: Math.min(...vals), maxV: Math.max(...vals) };
+  });
+
+  const format = (c: Column, v: number) =>
+    c.kind === 'count'
+      ? v.toLocaleString('en-US')
+      : c.kind === 'share'
+        ? `${Math.round(v * 100)}%`
+        : formatInUnit(v, unit);
+
+  return (
+    <Table minWidth={820}>
+      <thead>
+        <tr>
+          <th scope="col">Log</th>
+          {COLUMNS.map((c) => (
+            <th key={c.key} scope="col" className="!text-right" title={c.title}>
+              {c.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.event_log_id}>
+            <th scope="row" className="max-w-[260px]">
+              <span className="block truncate font-mono text-[13px] font-normal text-fg" title={nameFor(r)}>
+                {nameFor(r)}
+              </span>
+            </th>
+            {COLUMNS.map((c, i) => {
+              const v = Number(r.kpis[c.key] ?? 0);
+              const s = stats[i];
+              let rank: 'best' | 'worst' | null = null;
+              if (ranked && c.better !== 'none' && s.min !== s.maxV) {
+                const best = c.better === 'lower' ? s.min : s.maxV;
+                const worst = c.better === 'lower' ? s.maxV : s.min;
+                if (v === best) rank = 'best';
+                else if (v === worst) rank = 'worst';
+              }
+              return (
+                <td key={c.key} className="text-right align-top">
+                  <Cell value={v} text={format(c, v)} max={s.max} rank={rank} />
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+// ─── Duration chart ──────────────────────────────────────────────────────────
+
+function DurationChart({ rows, nameFor }: { rows: (ProcessRow & { kpis: Kpis })[]; nameFor: (r: ProcessRow) => string }) {
+  const [measure, setMeasure] = useState<Measure>('median_case_duration_sec');
+  const narrow = useMediaQuery('(max-width: 640px)');
+  const [accent, bar, tick, grid, tipBg, tipBorder, tipText] = useResolvedColors([
+    'rgb(var(--c-accent))',
+    'rgb(var(--c-fgf))',
+    'var(--chart-tick)',
+    'var(--chart-grid)',
+    'var(--chart-tooltip-bg)',
+    'var(--chart-tooltip-border)',
+    'var(--chart-tooltip-text)',
+  ]);
+
+  const sorted = useMemo(
+    () => [...rows].sort((a, b) => Number(a.kpis[measure]) - Number(b.kpis[measure])),
+    [rows, measure],
+  );
+  const unit = pickDurationUnit(sorted.map((r) => Number(r.kpis[measure])));
+
+  const option = useMemo<EChartsOption>(() => {
+    const names = sorted.map((r) => nameFor(r));
+    const vals = sorted.map((r) => +(Number(r.kpis[measure]) / unit.seconds).toFixed(1));
+    const slowest = vals.length - 1;
+    return {
+      animation: false,
+      grid: { left: 8, right: 56, top: 8, bottom: 8, containLabel: true },
+      xAxis: {
+        type: 'value',
+        axisLabel: { color: tick, fontSize: 11 },
+        splitLine: { lineStyle: { color: grid } },
+      },
+      yAxis: {
+        type: 'category',
+        data: names,
+        inverse: true,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: grid } },
+        axisLabel: {
+          color: tick,
+          fontSize: 12,
+          fontFamily: 'Geist Mono, ui-monospace, monospace',
+          width: narrow ? 96 : 180,
+          overflow: 'truncate',
+        },
+      },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: tipBg,
+        borderColor: tipBorder,
+        textStyle: { color: tipText, fontSize: 12 },
+        formatter: (p: unknown) => {
+          const item = p as { name: string; value: number };
+          return safeHtml`${item.name}<br/>${item.value} ${unit.label}`;
+        },
+      },
+      series: [
+        {
+          type: 'bar',
+          barMaxWidth: 18,
+          data: vals.map((v, i) => ({
+            value: v,
+            itemStyle: { color: i === slowest && vals.length > 1 ? accent : bar, borderRadius: [0, 3, 3, 0] },
+          })),
+          label: {
+            show: true,
+            position: 'right',
+            color: tick,
+            fontSize: 11,
+            fontFamily: 'Geist Mono, ui-monospace, monospace',
+            formatter: `{c} ${unit.label}`,
+          },
+        },
+      ],
+    };
+  }, [sorted, measure, unit, nameFor, narrow, accent, bar, tick, grid, tipBg, tipBorder, tipText]);
+
+  return (
+    <Card aria-labelledby="bm-chart-h">
+      <CardHeader
+        id="bm-chart-h"
+        title="Case duration"
+        subtitle={`Fastest at the top. The slowest log is marked. In ${unit.long}.`}
+        action={
+          <SegmentedControl
+            label="Measure"
+            variant="muted"
+            size="sm"
+            value={measure}
+            onChange={setMeasure}
+            options={MEASURES}
+          />
+        }
+      />
+      <div className="px-3 py-2">
+        <EChart option={option} height={Math.max(140, sorted.length * 38 + 24)} />
+      </div>
+    </Card>
+  );
+}
+
+// ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function BenchmarkPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const addNotification = useUIStore((s) => s.addNotification);
+  const [params, setParams] = useSearchParams();
+  const view: View = params.get('view') === 'private' ? 'private' : 'kpis';
+  const setView = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === 'private') next.set('view', 'private');
+    else next.delete('view');
+    setParams(next, { replace: true });
+  };
 
-  const [logs, setLogs] = useState<any[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [result, setResult] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useWriteLock();
+  const { logs, loading, error: logsError } = useWorkspaceLogs(projectId);
+
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [result, setResult] = useState<{ processes: ProcessRow[] } | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [slices, setSlices] = useState<Record<string, ObjectSlice>>({});
+  const [howOpen, setHowOpen] = useState(false);
 
-  // ocelId:objectType -> flattened event_log_id (lazy cache)
-  const [flattenCache, setFlattenCache] = useState<Record<FlattenKey, string>>({});
-  // ocelId:objectType currently being flattened
-  const [flattening, setFlattening] = useState<Set<FlattenKey>>(new Set());
-  // Human label per flattened event_log_id (for the table + chart)
-  const [flattenLabels, setFlattenLabels] = useState<Record<string, string>>({});
-
+  // Start with every ready case-based log, this project's first.
   useEffect(() => {
-    if (!projectId) return;
-    eventLogsApi
-      .list(projectId)
-      .then((r) => {
-        setLogs(r);
-        const benchmarkable = r.filter((l: any) => l.case_id_column);
-        setSelected(benchmarkable.slice(0, Math.min(4, benchmarkable.length)).map((l: any) => l.id));
-      })
-      .finally(() => setLoading(false));
-  }, [projectId]);
+    if (loading || selected !== null) return;
+    setSelected(
+      logs
+        .filter((l) => l.objectTypes.length === 0)
+        .slice(0, DEFAULT_PICK)
+        .map((l) => l.id),
+    );
+  }, [loading, logs, selected]);
+
+  const picked = useMemo(() => selected ?? [], [selected]);
+  const pickedKey = picked.join(',');
 
   const runBenchmark = async () => {
-    if (selected.length === 0) {
+    if (picked.length === 0) {
       setResult(null);
       return;
     }
     setRunning(true);
     setError(null);
     try {
-      const r = await analyticsApi.benchmark(selected);
-      setResult(r);
+      setResult(await analyticsApi.benchmark(picked));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load benchmark data');
       setResult(null);
@@ -73,269 +341,232 @@ export default function BenchmarkPage() {
   };
 
   useEffect(() => {
-    runBenchmark();
-  }, [JSON.stringify(selected)]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (view === 'kpis' && selected !== null) runBenchmark();
+  }, [pickedKey, view, selected === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lazy flatten: pick an OCEL object type, create/reuse a hidden flat log,
-  // toggle its event_log_id in `selected`.
-  const toggleOcelSlice = async (ocelLog: any, objectType: string) => {
-    const key: FlattenKey = `${ocelLog.id}:${objectType}`;
-    const cached = flattenCache[key];
+  const toggle = (id: string) =>
+    setSelected((s) => ((s ?? []).includes(id) ? (s ?? []).filter((x) => x !== id) : [...(s ?? []), id]));
 
+  // An object type becomes a hidden flat log on first use, then toggles like any log.
+  const toggleSlice = async (log: PickableLog, objectType: string) => {
+    const key = `${log.id}:${objectType}`;
+    const cached = slices[key]?.flatId;
     if (cached) {
-      setSelected((s) => (s.includes(cached) ? s.filter((x) => x !== cached) : [...s, cached]));
+      toggle(cached);
       return;
     }
-
-    setFlattening((f) => new Set(f).add(key));
+    if (lock) return;
+    setSlices((m) => ({ ...m, [key]: { key, logId: log.id, objectType, busy: true } }));
     try {
-      const r = await ocelApi.flatten(ocelLog.id, objectType);
-      setFlattenCache((c) => ({ ...c, [key]: r.event_log_id }));
-      setFlattenLabels((m) => ({
-        ...m,
-        [r.event_log_id]: `${ocelLog.name} — ${objectType}`,
-      }));
-      setSelected((s) => (s.includes(r.event_log_id) ? s : [...s, r.event_log_id]));
+      const r = await ocelApi.flatten(log.id, objectType);
+      setSlices((m) => ({ ...m, [key]: { key, logId: log.id, objectType, flatId: r.event_log_id, busy: false } }));
+      setSelected((s) => ((s ?? []).includes(r.event_log_id) ? s : [...(s ?? []), r.event_log_id]));
     } catch (e: any) {
-      // Flatten is per-chip, non-fatal: surface as a toast, don't kill the page.
+      setSlices((m) => ({ ...m, [key]: { key, logId: log.id, objectType, busy: false } }));
       addNotification({
         type: 'error',
-        title: `Flattening "${objectType}" failed`,
-        message: e?.response?.data?.detail || e?.message || `Could not flatten ${ocelLog.name}`,
-      });
-    } finally {
-      setFlattening((f) => {
-        const next = new Set(f);
-        next.delete(key);
-        return next;
+        title: `Could not use ${objectType} as the case`,
+        message: e?.response?.data?.detail || e?.message || `Flattening ${log.name} failed.`,
       });
     }
   };
 
-  const { standardLogs, ocelLogs } = useMemo(() => {
-    const standard = logs.filter((l) => l.case_id_column);
-    const ocel = logs.filter((l) => !l.case_id_column && Array.isArray(l.object_types) && l.object_types.length > 0);
-    return { standardLogs: standard, ocelLogs: ocel };
-  }, [logs]);
+  const sliceNames = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const s of Object.values(slices)) {
+      const log = logs.find((l) => l.id === s.logId);
+      if (s.flatId) m[s.flatId] = `${log?.name ?? 'OCEL'} · ${s.objectType}`;
+    }
+    return m;
+  }, [slices, logs]);
 
-  // The process-level comparison takes the first two selected standard logs.
-  const standardIds = new Set(standardLogs.map((l: any) => l.id));
-  const selectedStandard = selected.filter((id) => standardIds.has(id));
-  const compareA: string | undefined = selectedStandard[0] ?? standardLogs[0]?.id;
-  const compareB: string | undefined = selectedStandard[1];
+  const nameFor = useMemo(
+    () => (r: { event_log_id: string; name?: string | null }) =>
+      sliceNames[r.event_log_id] || r.name || logs.find((l) => l.id === r.event_log_id)?.name || 'Unknown log',
+    [sliceNames, logs],
+  );
 
-  if (loading) return <LoadingSpinner size="lg" text="Loading..." fullPage />;
-  if (error) return <ErrorState message={error} onRetry={runBenchmark} />;
+  const rows = (result?.processes ?? []).filter((p): p is ProcessRow & { kpis: Kpis } => !!p.kpis);
+  const failed = (result?.processes ?? []).filter((p) => !p.kpis);
 
-  const chartData = (result?.processes || [])
-    .filter((p: any) => p.kpis)
-    .map((p: any) => {
-      const name = flattenLabels[p.event_log_id] || p.name || '?';
-      return {
-        name: name.length > 24 ? name.slice(0, 24) + '…' : name,
-        cases: p.kpis.cases,
-        avg_dur_hours: +(p.kpis.avg_case_duration_sec / 3600).toFixed(2),
-        variants: p.kpis.variants,
-        top_variant_share: Math.round(p.kpis.top_variant_share * 100),
-      };
-    });
+  // "Compare two logs" opens the detailed diff of the first two picks.
+  const caseLogIds = new Set(logs.filter((l) => l.objectTypes.length === 0).map((l) => l.id));
+  const pickedCase = picked.filter((id) => caseLogIds.has(id));
+  const compareA = pickedCase[0] ?? logs.find((l) => l.objectTypes.length === 0)?.id;
+  const compareB = pickedCase[1];
+
+  const header = (
+    <PageHeader
+      title="Compare logs"
+      subtitle="The same numbers for each log, side by side. Each log is summed up on its own, so no raw events are shared between them."
+      actions={
+        compareA ? (
+          <ButtonLink
+            to={`/compare-logs/${compareA}${compareB ? `?b=${compareB}` : ''}`}
+            size="lg"
+            icon={<GitCompareArrows size={15} />}
+            title="Maps, variants and numbers of two logs"
+          >
+            Compare two in detail
+          </ButtonLink>
+        ) : undefined
+      }
+    />
+  );
+
+  if (loading) {
+    return (
+      <Page>
+        {header}
+        <LoadingSpinner size="md" text="Loading your logs…" />
+      </Page>
+    );
+  }
+
+  if (logsError) {
+    return (
+      <Page>
+        {header}
+        <ErrorState message={logsError} />
+      </Page>
+    );
+  }
+
+  if (logs.length === 0) {
+    return (
+      <Page>
+        {header}
+        <EmptyState
+          icon={BarChart3}
+          title="No logs to compare yet"
+          description="Add an event log to a project. Every ready log you can open shows up here."
+        />
+      </Page>
+    );
+  }
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Cross-process benchmark"
-        icon={BarChart3}
-        description="Compare KPIs across event logs (federated: no raw data shared). OCEL logs expose each object type as a selectable flattened view."
-        backTo={-1}
-        actions={
-          compareA ? (
-            <Link
-              to={`/compare-logs/${compareA}${compareB ? `?b=${compareB}` : ''}`}
-              className="btn-secondary flex items-center gap-1.5"
-              title="Compare the maps, variants and numbers of two logs"
-            >
-              <GitCompareArrows size={14} />
-              Compare two logs
-            </Link>
-          ) : undefined
-        }
-      />
+    <Page>
+      {header}
 
-      <FeatureGuide
-        storageKey="benchmark"
-        icon={GitCompareArrows}
-        title="What benchmarking compares"
-        lead="Put your event logs side by side on the same KPIs — cycle time, throughput, conformance, rework — to see which process, region or period performs best and where the gaps are."
-        steps={[
-          { label: 'Pick logs to compare', detail: 'choose two or more event logs' },
-          { label: 'Compare the KPIs', detail: 'each metric is shown across logs with best/worst highlighted' },
-          { label: 'Investigate the gap', detail: 'drill into the laggard to see why it trails' },
-        ]}
-      />
-
-      <div className="rounded-lg border border-line bg-surface-1 p-4">
-        <h2 className="mb-3 text-[13px] font-semibold text-fg">Select processes</h2>
-
-        {/* Standard logs */}
-        {standardLogs.length > 0 && (
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-            {standardLogs.map((l) => {
-              const isSel = selected.includes(l.id);
-              return (
-                <button
-                  key={l.id}
-                  onClick={() =>
-                    setSelected((s) => (isSel ? s.filter((x) => x !== l.id) : [...s, l.id]))
-                  }
-                  className={`rounded border px-3 py-2 text-left text-[13px] transition-colors ${
-                    isSel
-                      ? 'border-accent bg-accent/10 text-accent'
-                      : 'border-line text-fg-muted hover:bg-tint/40'
-                  }`}
-                >
-                  {l.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* OCEL logs — expandable into object-type slices */}
-        {ocelLogs.length > 0 && (
-          <div className="mt-4 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-fg-muted">
-              <Boxes size={13} className="text-accent" />
-              OCEL logs — pick an object type to use as the case
-            </div>
-            {ocelLogs.map((l) => (
-              <div
-                key={l.id}
-                className="rounded border border-line bg-surface-2 p-3"
-              >
-                <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
-                  <span className="truncate">{l.name}</span>
-                  <span className="badge badge-accent">OCEL</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {l.object_types.map((ot: string) => {
-                    const key: FlattenKey = `${l.id}:${ot}`;
-                    const cached = flattenCache[key];
-                    const isSel = !!cached && selected.includes(cached);
-                    const busy = flattening.has(key);
-                    return (
-                      <button
-                        key={ot}
-                        disabled={busy}
-                        onClick={() => toggleOcelSlice(l, ot)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors ${
-                          isSel
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-line bg-surface-1 text-fg-muted hover:bg-tint/40'
-                        } ${busy ? 'cursor-wait opacity-70' : ''}`}
-                        title={
-                          cached
-                            ? isSel
-                              ? 'Click to remove from benchmark'
-                              : 'Click to add to benchmark'
-                            : 'Flatten on first use'
-                        }
-                      >
-                        {busy ? (
-                          <Loader2 size={11} className="animate-spin" />
-                        ) : (
-                          <ChevronRight size={11} />
-                        )}
-                        {ot}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {standardLogs.length === 0 && ocelLogs.length === 0 && (
-          <p className="text-[12px] text-fg-muted">No event logs in this project yet.</p>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          label="View"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'kpis', label: 'Key numbers' },
+            { value: 'private', label: 'Privacy-preserving' },
+          ]}
+        />
+        <button
+          type="button"
+          aria-expanded={howOpen}
+          onClick={() => setHowOpen((o) => !o)}
+          className="inline-flex items-center gap-1 text-[13px] text-fg-secondary hover:text-fg"
+        >
+          How it works
+          <ChevronDown size={14} className={clsx('transition-transform', howOpen && 'rotate-180')} aria-hidden />
+        </button>
       </div>
 
-      {running && <LoadingSpinner size="md" text="Computing benchmark..." />}
+      {howOpen && (
+        <Card padding="md" className="text-[13px] leading-relaxed text-fg-secondary">
+          {view === 'kpis' ? (
+            <ol className="m-0 list-decimal space-y-1 pl-5">
+              <li>Pick the logs to put side by side. They can come from different projects.</li>
+              <li>
+                FlowMiner works out the same numbers for each log. Green marks the best value in a column and orange
+                the worst. Cases and variants are volumes, so they get no ranking.
+              </li>
+              <li>Open the slowest log, or compare two in detail to see where their paths differ.</li>
+            </ol>
+          ) : (
+            <p className="m-0">
+              Each figure gets random Laplace noise sized by the privacy budget (epsilon) before it leaves the log. A
+              lower epsilon adds more noise and hides more. Use this view when the logs belong to teams that may not
+              see each other's exact numbers.
+            </p>
+          )}
+        </Card>
+      )}
 
-      {result && (
+      <Card aria-labelledby="bm-pick-h">
+        <CardHeader
+          id="bm-pick-h"
+          title="Logs"
+          subtitle={
+            <span>
+              <span className="font-mono">{picked.length}</span> of <span className="font-mono">{logs.length}</span>{' '}
+              picked
+            </span>
+          }
+          action={
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelected(logs.filter((l) => l.objectTypes.length === 0).map((l) => l.id))}
+              >
+                All
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setSelected([])} disabled={picked.length === 0}>
+                Clear
+              </Button>
+            </>
+          }
+        />
+        <div className="px-5 py-4">
+          <LogChipPicker
+            logs={logs}
+            selected={picked}
+            onToggle={toggle}
+            slices={view === 'kpis' ? slices : undefined}
+            onToggleSlice={view === 'kpis' ? toggleSlice : undefined}
+            sliceLock={lock}
+          />
+        </div>
+      </Card>
+
+      {view === 'private' ? (
+        <DpBenchmarkPanel selected={picked.filter((id) => caseLogIds.has(id))} nameFor={(id) => nameFor({ event_log_id: id })} />
+      ) : picked.length === 0 ? (
+        <EmptyState
+          icon={BarChart3}
+          title="Pick at least one log"
+          description="Choose logs above. Two or more add a chart and mark the best and worst values."
+        />
+      ) : error ? (
+        <ErrorState message={error} onRetry={runBenchmark} compact />
+      ) : running && !result ? (
+        <LoadingSpinner size="md" text="Working out the numbers…" />
+      ) : (
         <>
-          <div className="rounded-lg border border-line bg-surface-1 p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">Avg case duration by process (hours)</h2>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 30 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" strokeOpacity={0.5} />
-                  <XAxis
-                    dataKey="name"
-                    tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }}
-                    angle={-25}
-                    textAnchor="end"
-                    height={50}
-                  />
-                  <YAxis tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      background: 'var(--color-surface-2)',
-                      border: '1px solid var(--color-line)',
-                      borderRadius: 6,
-                      fontSize: 11,
-                    }}
-                  />
-                  <Bar dataKey="avg_dur_hours" fill="#06b6d4" radius={[2, 2, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-lg border border-line bg-surface-1">
-            <table className="w-full text-[12px]">
-              <thead className="bg-tint/40 text-fg-faint">
-                <tr>
-                  <th className="px-3 py-2 text-left">Process</th>
-                  <th className="px-3 py-2 text-right">Cases</th>
-                  <th className="px-3 py-2 text-right">Variants</th>
-                  <th className="px-3 py-2 text-right">Avg duration (h)</th>
-                  <th className="px-3 py-2 text-right">Top variant share</th>
-                  <th
-                    className="px-3 py-2 text-right"
-                    title="Share of the other selected processes with a shorter average case duration. 100 is the slowest, 0 the fastest."
-                  >
-                    Slower than (% of others)
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {(result.processes || [])
-                  .filter((p: any) => p.kpis)
-                  .map((p: any) => (
-                    <tr key={p.event_log_id} className="border-t border-line text-fg">
-                      <td className="px-3 py-2 text-fg-secondary">
-                        {flattenLabels[p.event_log_id] || p.name}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">{p.kpis.cases}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{p.kpis.variants}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {(p.kpis.avg_case_duration_sec / 3600).toFixed(1)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {Math.round(p.kpis.top_variant_share * 100)}%
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {p.kpis.duration_percentile != null ? Math.round(p.kpis.duration_percentile * 100) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+          <Card aria-labelledby="bm-kpi-h" className={clsx(running && 'opacity-60 transition-opacity')}>
+            <CardHeader
+              id="bm-kpi-h"
+              title="Key numbers"
+              subtitle={
+                rows.length >= 2
+                  ? 'Green is the best value in a column, orange the worst.'
+                  : 'Pick a second log to rank the values.'
+              }
+            />
+            {rows.length > 0 ? (
+              <KpiTable rows={rows} nameFor={nameFor} />
+            ) : (
+              <EmptyState variant="inline" title="No numbers came back" description="None of the picked logs could be read." />
+            )}
+            {failed.length > 0 && (
+              <p className="m-0 border-t border-line-divider px-5 py-3 text-[12px] text-fg-muted">
+                Left out because they could not be read:{' '}
+                <span className="font-mono">{failed.map((f) => nameFor(f)).join(', ')}</span>
+              </p>
+            )}
+          </Card>
+          {rows.length >= 2 && <DurationChart rows={rows} nameFor={nameFor} />}
         </>
       )}
-      {projectId && <DpBenchmarkPanel projectId={projectId} />}
-    </div>
+    </Page>
   );
 }

@@ -1,22 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-  BookTemplate,
-  Plus,
-  Download,
-  Target,
-  AlertTriangle,
-  ChevronRight,
-  ChevronDown,
-  Tag,
-  Save,
-  LayoutTemplate,
-} from 'lucide-react';
+import { BookTemplate, Plus, Download, Target, AlertTriangle, ChevronDown, Save } from 'lucide-react';
 import { templates as templatesApi } from '@/api/client';
 import type { ProcessTemplate } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import PageHeader from '@/components/common/PageHeader';
+import { Button, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
 import { useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 
 const templateCategories = [
   'Order-to-Cash',
@@ -31,6 +21,7 @@ const templateCategories = [
 
 export default function TemplatesPage() {
   const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useWriteLock();
 
   const [templateList, setTemplateList] = useState<ProcessTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,16 +56,17 @@ export default function TemplatesPage() {
   };
 
   const handleSeedTemplates = async () => {
+    if (lock) return;
     try {
       await templatesApi.seed();
       addNotification({
         type: 'success',
-        title: 'Templates seeded',
-        message: 'Built-in templates have been loaded.',
+        title: 'Templates loaded',
+        message: 'The built-in templates are ready.',
       });
       loadTemplates();
     } catch {
-      addNotification({ type: 'error', title: 'Failed to seed templates' });
+      addNotification({ type: 'error', title: 'Could not load the built-in templates' });
     }
   };
 
@@ -86,6 +78,7 @@ export default function TemplatesPage() {
   };
 
   const handleCreateTemplate = async () => {
+    if (lock) return;
     if (!createName.trim()) {
       addNotification({
         type: 'error',
@@ -118,7 +111,7 @@ export default function TemplatesPage() {
       addNotification({
         type: 'success',
         title: 'Template created',
-        message: `Template "${createName.trim()}" has been created successfully.`,
+        message: `${createName.trim()} is ready.`,
       });
     } catch {
       addNotification({
@@ -130,120 +123,106 @@ export default function TemplatesPage() {
     }
   };
 
+  const header = (
+    <PageHeader
+      title="Process templates"
+      subtitle="Reference models for common processes: the steps you expect, the KPIs to hit and the patterns to avoid."
+      actions={
+        <>
+          <Button
+            size="lg"
+            icon={<Download size={15} />}
+            onClick={handleSeedTemplates}
+            disabled={!!lock}
+            title={lock ?? 'Add the built-in templates to this workspace'}
+          >
+            Load built-in templates
+          </Button>
+          <Button
+            variant="primary"
+            size="lg"
+            icon={<Plus size={15} />}
+            onClick={() => setShowCreateModal(true)}
+            disabled={!!lock}
+            title={lock ?? undefined}
+          >
+            New template
+          </Button>
+        </>
+      }
+    />
+  );
+
   if (loading) {
-    return <LoadingSpinner size="lg" text="Loading templates..." fullPage />;
+    return (
+      <Page>
+        {header}
+        <LoadingSpinner size="md" text="Loading templates…" />
+      </Page>
+    );
   }
 
   // Group by category
-  const categories = templateList.reduce<Record<string, ProcessTemplate[]>>(
-    (acc, template) => {
-      const cat = template.category || 'Uncategorized';
-      if (!acc[cat]) acc[cat] = [];
-      acc[cat].push(template);
-      return acc;
-    },
-    {},
-  );
+  const categories = templateList.reduce<Record<string, ProcessTemplate[]>>((acc, template) => {
+    const cat = template.category || 'Other';
+    if (!acc[cat]) acc[cat] = [];
+    acc[cat].push(template);
+    return acc;
+  }, {});
 
   return (
-    <div>
-      <PageHeader
-        title="Process templates"
-        icon={LayoutTemplate}
-        description="Reference models for common business processes"
-        actions={
-          <>
-            <button onClick={handleSeedTemplates} className="btn-secondary">
-              <Download size={16} />
-              Load Built-in Templates
-            </button>
-            <button
-              className="btn-primary"
-              onClick={() => setShowCreateModal(true)}
-            >
-              <Plus size={18} />
-              Create Template
-            </button>
-          </>
-        }
-      />
+    <Page>
+      {header}
 
       {templateList.length === 0 ? (
-        <div className="mt-16 flex flex-col items-center">
-          <div className="rounded-full bg-tint p-4">
-            <BookTemplate size={32} className="text-fg-faint" />
-          </div>
-          <h3 className="mt-4 text-[13px] font-semibold text-fg">
-            No templates available
-          </h3>
-          <p className="mt-1 max-w-md text-center text-[12px] text-fg-muted">
-            Load built-in templates for common processes like Order-to-Cash,
-            Procure-to-Pay, and more.
-          </p>
-          <button onClick={handleSeedTemplates} className="btn-primary mt-6">
-            <Download size={18} />
-            Load Built-in Templates
-          </button>
-        </div>
+        <EmptyState
+          icon={BookTemplate}
+          title="No templates yet"
+          description="FlowMiner ships reference models for order to cash, procure to pay, incident management and more. Load them, then compare a log against the one that fits."
+          action={
+            <Button
+              variant="primary"
+              icon={<Download size={14} />}
+              onClick={handleSeedTemplates}
+              disabled={!!lock}
+              title={lock ?? undefined}
+            >
+              Load built-in templates
+            </Button>
+          }
+        />
       ) : (
-        <div className="mt-6 space-y-8">
-          {Object.entries(categories).map(([category, templates]) => (
-            <div key={category}>
-              <div className="flex items-center gap-2">
-                <Tag size={16} className="text-fg-faint" />
-                <h2 className="text-[14px] font-semibold text-fg">
-                  {category}
-                </h2>
-                <span className="badge badge-slate">{templates.length}</span>
-              </div>
-
-              <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {templates.map((template) => (
-                  <div
-                    key={template.id}
-                    className="card cursor-pointer p-5 transition-all hover:border-line-strong hover:bg-surface-3"
-                    onClick={() => setSelectedTemplate(template)}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent/10">
-                        <BookTemplate
-                          size={20}
-                          className="text-accent"
-                        />
-                      </div>
-                      {template.is_builtin && (
-                        <span className="badge badge-accent text-[10px]">
-                          Built-in
-                        </span>
-                      )}
-                    </div>
-
-                    <h3 className="mt-3 text-[13px] font-semibold text-fg">
-                      {template.name}
-                    </h3>
-                    <p className="mt-1 line-clamp-2 text-[12px] text-fg-muted">
-                      {template.description}
-                    </p>
-
-                    <div className="mt-4 flex items-center gap-4 text-[11px] text-fg-faint">
-                      <span>
-                        {template.expected_activities.length} activities
-                      </span>
-                      <span>{template.kpis.length} KPIs</span>
-                      <span>{template.anti_patterns.length} anti-patterns</span>
-                    </div>
-
-                    <div className="mt-3 flex items-center text-[12px] font-medium text-accent">
-                      View details
-                      <ChevronRight size={14} className="ml-0.5" />
-                    </div>
+        Object.entries(categories).map(([category, templates]) => (
+          <section key={category} aria-labelledby={`tpl-${category}`} className="flex flex-col gap-3">
+            <h2 id={`tpl-${category}`} className="m-0 flex items-center gap-2 text-[16px] font-semibold text-fg">
+              {category}
+              <Pill shape="count">{templates.length}</Pill>
+            </h2>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3.5">
+              {templates.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => setSelectedTemplate(template)}
+                  className="flex flex-col items-start gap-2 rounded-xl border border-line bg-surface-2 px-5 py-4 text-left transition-colors hover:bg-surface-3"
+                >
+                  <div className="flex w-full items-start justify-between gap-2">
+                    <h3 className="m-0 text-[14px] font-semibold text-fg">{template.name}</h3>
+                    {template.is_builtin && <Pill shape="tag">Built-in</Pill>}
                   </div>
-                ))}
-              </div>
+                  <p className="m-0 line-clamp-2 text-[13px] text-fg-secondary">{template.description}</p>
+                  <p className="m-0 mt-auto pt-1 text-[12px] text-fg-muted">
+                    <span className="font-mono">{template.expected_activities.length}</span> steps ·{' '}
+                    <span className="font-mono">{template.kpis.length}</span> KPIs ·{' '}
+                    <span className="font-mono">{template.anti_patterns.length}</span> patterns to avoid
+                  </p>
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
+          </section>
+        ))
       )}
+
 
       {/* Template Detail Modal */}
       <Modal
@@ -269,7 +248,7 @@ export default function TemplatesPage() {
             {/* Expected Activities */}
             <div>
               <h3 className="text-[13px] font-semibold text-fg">
-                Expected Activities
+                Expected steps
               </h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {selectedTemplate.expected_activities.map((activity) => (
@@ -287,7 +266,7 @@ export default function TemplatesPage() {
             {selectedTemplate.kpis.length > 0 && (
               <div>
                 <h3 className="text-[13px] font-semibold text-fg">
-                  Key Performance Indicators
+                  KPIs
                 </h3>
                 <div className="mt-2 space-y-2">
                   {selectedTemplate.kpis.map((kpi, index) => (
@@ -296,13 +275,13 @@ export default function TemplatesPage() {
                       className="flex items-center justify-between rounded-lg border border-line px-3 py-2"
                     >
                       <div className="flex items-center gap-2">
-                        <Target size={14} className="text-accent" />
+                        <Target size={14} className="text-fg-muted" />
                         <span className="text-[12px] font-medium text-fg-secondary">
                           {kpi.name}
                         </span>
                       </div>
-                      <span className="text-[12px] text-fg-muted">
-                        Target: {kpi.target} {kpi.unit}
+                      <span className="font-mono text-[12px] text-fg-muted">
+                        Target {kpi.target} {kpi.unit}
                       </span>
                     </div>
                   ))}
@@ -314,7 +293,7 @@ export default function TemplatesPage() {
             {selectedTemplate.anti_patterns.length > 0 && (
               <div>
                 <h3 className="text-[13px] font-semibold text-fg">
-                  Anti-Patterns
+                  Patterns to avoid
                 </h3>
                 <div className="mt-2 space-y-2">
                   {selectedTemplate.anti_patterns.map((pattern, index) => (
@@ -327,11 +306,11 @@ export default function TemplatesPage() {
                           size={14}
                           className="text-warning"
                         />
-                        <span className="text-[12px] font-medium text-warning">
+                        <span className="text-[12px] font-medium text-warning-strong">
                           {pattern.name}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] text-warning/70">
+                      <p className="mt-1 text-[12px] text-warning-strong">
                         {pattern.description}
                       </p>
                     </div>
@@ -370,13 +349,13 @@ export default function TemplatesPage() {
             >
               {createSaving ? (
                 <div className="flex items-center gap-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  Creating...
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-ink-fg/30 border-t-ink-fg" />
+                  Creating…
                 </div>
               ) : (
                 <>
                   <Save size={16} />
-                  Create Template
+                  Create template
                 </>
               )}
             </button>
@@ -386,13 +365,13 @@ export default function TemplatesPage() {
         <div className="space-y-5">
           <div>
             <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Template Name
+              Name
             </label>
             <input
               type="text"
               value={createName}
               onChange={(e) => setCreateName(e.target.value)}
-              placeholder="e.g., Invoice Approval Process"
+              placeholder="Invoice approval"
               className="input w-full"
             />
           </div>
@@ -427,7 +406,7 @@ export default function TemplatesPage() {
             <textarea
               value={createDescription}
               onChange={(e) => setCreateDescription(e.target.value)}
-              placeholder="Describe the process this template represents..."
+              placeholder="What process this template describes"
               rows={3}
               className="input w-full resize-none"
             />
@@ -435,21 +414,21 @@ export default function TemplatesPage() {
 
           <div>
             <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Expected Activities
+              Expected steps
             </label>
             <input
               type="text"
               value={createActivities}
               onChange={(e) => setCreateActivities(e.target.value)}
-              placeholder="e.g., Submit Request, Review, Approve, Complete"
+              placeholder="Submit request, Review, Approve, Complete"
               className="input w-full"
             />
             <p className="mt-1.5 text-[11px] text-fg-faint">
-              Enter activity names separated by commas
+              Step names, separated by commas
             </p>
           </div>
         </div>
       </Modal>
-    </div>
+    </Page>
   );
 }

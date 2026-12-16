@@ -3,32 +3,46 @@ import { useParams } from 'react-router-dom';
 import cytoscape, { Core } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { Radio, Play, Pause, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
 import { PageLoading, PageError } from '@/components/common/PageStates';
-import EmptyState from '@/components/common/EmptyState';
-import { useProcessMap, useEventLogData } from '@/hooks/useProcessMining';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { Button, Card, EmptyState, Page, SegmentedControl } from '@/components/ui';
+import { VizPageHeader } from '@/components/viz/vizKit';
+import { useResolvedColors } from '@/components/viz/echartsViz';
+import { HowItWorks } from '@/components/Benchmark/HowItWorks';
+import { useProcessMap } from '@/hooks/useProcessMining';
+import { useUIStore } from '@/store';
 import type { ProcessNode, ProcessEdge } from '@/types';
 
 try { cytoscape.use(dagre); } catch { /* already registered */ }
 
-/* ── Live Process Pulse ───────────────────────────────────────────────────
+/* Live process pulse.
  *
- * The DFG re-skinned as a dark observability "service map": cases stream
- * through it as glowing particles whose density tracks how busy each path is,
- * and activities carry a health colour. It turns a static map into something
- * that breathes — the bottleneck literally clogs and glows red.
+ * The directly-follows map with cases moving along it as dots. How many dots
+ * a path carries tracks how busy it is, and each activity is coloured by how
+ * slow it is next to the others, so the bottleneck clogs up and turns orange.
  *
- * Implementation: a normal Cytoscape DFG (dark stylesheet) with a transparent
- * <canvas> over it. A requestAnimationFrame loop spawns particles per edge
- * (rate ∝ frequency) and draws them by lerping between the SOURCE and TARGET
- * nodes' live rendered positions — so the particles track pan/zoom for free.
- * No streaming infra and no new dependency required.
+ * A normal Cytoscape map with a transparent <canvas> over it. A
+ * requestAnimationFrame loop spawns dots per edge (rate follows frequency) and
+ * draws them between the source and target nodes' rendered positions, so they
+ * follow pan and zoom. Colours are theme tokens, resolved for the canvas.
  */
 
 type ColorBy = 'throughput' | 'duration' | 'health';
 
-const TIER_COLOR = ['#10b981', '#f59e0b', '#f43f5e']; // fast/healthy, mid, slow/at-risk
-const ACCENT = '#22d3ee'; // cyan particle for throughput mode
+// Fast or healthy, middle, slow or at risk. Then the throughput dot and the
+// neutral node border.
+const TOKENS = [
+  'rgb(var(--c-success))',
+  'rgb(var(--c-warning))',
+  'rgb(var(--c-accent))',
+  'rgb(var(--c-info))',
+  'rgb(var(--c-lines))',
+  'rgb(var(--c-s2))',
+  'rgb(var(--c-fg))',
+  'rgb(var(--c-line))',
+  'rgb(var(--c-fgf))',
+];
+const TIER_CSS = TOKENS.slice(0, 3);
 
 interface EdgeMeta {
   source: string;
@@ -49,7 +63,14 @@ function tierOf(value: number | null, q1: number, q2: number): number {
   return value <= q1 ? 0 : value <= q2 ? 1 : 2;
 }
 
-function darkStyles(): any[] {
+interface Palette {
+  nodeBg: string;
+  nodeText: string;
+  edge: string;
+  arrow: string;
+}
+
+function mapStyles({ nodeBg, nodeText, edge, arrow }: Palette): any[] {
   return [
     {
       selector: 'node',
@@ -58,10 +79,10 @@ function darkStyles(): any[] {
         'text-wrap': 'wrap',
         'text-max-width': '110px',
         'font-size': '12px',
-        'font-family': 'Manrope, system-ui, sans-serif',
+        'font-family': 'Geist, system-ui, sans-serif',
         'font-weight': 500,
-        color: '#cbd5e1',
-        'background-color': '#16181d',
+        color: nodeText,
+        'background-color': nodeBg,
         'border-width': 2,
         'border-color': 'data(tierColor)',
         'border-opacity': 0.9,
@@ -81,8 +102,8 @@ function darkStyles(): any[] {
       style: {
         'curve-style': 'bezier',
         width: 'data(width)',
-        'line-color': '#2a2f3a',
-        'target-arrow-color': '#3a4150',
+        'line-color': edge,
+        'target-arrow-color': arrow,
         'target-arrow-shape': 'triangle',
         'arrow-scale': 0.7,
         opacity: 0.55,
@@ -93,7 +114,16 @@ function darkStyles(): any[] {
 
 export default function ProcessPulsePage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
+  const isDark = useUIStore((s) => s.theme === 'dark');
+  const [good, mid, bad, flow, neutral, nodeBg, nodeText, edgeLine, arrow] = useResolvedColors(TOKENS);
+  const tierColor = useMemo(() => [good, mid, bad], [good, mid, bad]);
+  // The rAF loop reads colours through refs so a theme flip never restarts it.
+  const tierRef = useRef(tierColor);
+  const flowRef = useRef(flow);
+  const darkRef = useRef(isDark);
+  tierRef.current = tierColor;
+  flowRef.current = flow;
+  darkRef.current = isDark;
   const { discovery, loading, error, refetch } = useProcessMap(eventLogId, 'dfg');
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -145,7 +175,7 @@ export default function ProcessPulsePage() {
         data: {
           id: n.id,
           label: `${n.label}`,
-          tierColor: TIER_COLOR[nodeTier.get(n.id) ?? 0],
+          tierColor: colorByRef.current === 'throughput' ? neutral : tierColor[nodeTier.get(n.id) ?? 0],
         },
       })),
       ...edges.map((e, i) => ({
@@ -162,7 +192,7 @@ export default function ProcessPulsePage() {
     const cy = cytoscape({
       container: containerRef.current,
       elements: elements as any,
-      style: darkStyles(),
+      style: mapStyles({ nodeBg, nodeText, edge: edgeLine, arrow }),
       layout: { name: 'dagre', rankDir: 'TB', nodeSep: 55, rankSep: 75, edgeSep: 20, fit: true, padding: 50, animate: false } as any,
       minZoom: 0.15,
       maxZoom: 5,
@@ -176,7 +206,7 @@ export default function ProcessPulsePage() {
     });
     cyRef.current = cy;
 
-    // Don't leave the graph at an unreadable zoom after the fit — raise to
+    // Don't leave the graph at an unreadable zoom after the fit. Raise it to
     // a floor so activity labels are legible without zooming in.
     if (cy.zoom() < 0.6) {
       cy.zoom(0.6);
@@ -197,10 +227,10 @@ export default function ProcessPulsePage() {
       cy.destroy();
       cyRef.current = null;
     };
-  }, [discovery, nodeTier, edgeStats]);
+  }, [discovery, nodeTier, edgeStats, tierColor, neutral, nodeBg, nodeText, edgeLine, arrow]);
 
-  // Particle animation loop — runs for the life of the page; reads control
-  // refs so toggling play/colour/speed never restarts it.
+  // Particle animation loop. It runs for the life of the page and reads the
+  // control refs, so toggling play, colour or speed never restarts it.
   useEffect(() => {
     const step = (ts: number) => {
       rafRef.current = requestAnimationFrame(step);
@@ -247,7 +277,7 @@ export default function ProcessPulsePage() {
         return p;
       };
 
-      // Spawn — rate ∝ frequency, capped globally.
+      // Spawn. The rate follows frequency, with a global cap.
       if (playing && particles.length < 700) {
         for (let i = 0; i < metas.length; i++) {
           const m = metas[i];
@@ -258,17 +288,15 @@ export default function ProcessPulsePage() {
               edgeIdx: i,
               t: 0,
               speed: 0.35 + Math.random() * 0.15,
-              color:
-                cby === 'throughput'
-                  ? ACCENT
-                  : TIER_COLOR[m.tier],
+              color: cby === 'throughput' ? flowRef.current : tierRef.current[m.tier],
             });
           }
         }
       }
 
       // Advance + draw.
-      ctx.globalCompositeOperation = 'lighter';
+      // Additive glow reads well on the dark ground only.
+      ctx.globalCompositeOperation = darkRef.current ? 'lighter' : 'source-over';
       for (let i = particles.length - 1; i >= 0; i--) {
         const part = particles[i];
         if (playing) part.t += part.speed * spd * dt;
@@ -287,17 +315,22 @@ export default function ProcessPulsePage() {
         const x = a.x + (b.x - a.x) * part.t;
         const y = a.y + (b.y - a.y) * part.t;
         const r = 2.6;
-        const grad = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
-        grad.addColorStop(0, part.color);
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(x, y, r * 3, 0, Math.PI * 2);
-        ctx.fill();
+        if (darkRef.current) {
+          // A soft glow on the dark ground. On a light ground it reads as smudge.
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
+          grad.addColorStop(0, part.color);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, r * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.fillStyle = part.color;
+        ctx.globalAlpha = darkRef.current ? 1 : 0.75;
         ctx.beginPath();
-        ctx.arc(x, y, r * 0.7, 0, Math.PI * 2);
+        ctx.arc(x, y, darkRef.current ? r * 0.7 : r, 0, Math.PI * 2);
         ctx.fill();
+        ctx.globalAlpha = 1;
       }
       ctx.globalCompositeOperation = 'source-over';
     };
@@ -316,11 +349,11 @@ export default function ProcessPulsePage() {
     cy.batch(() => {
       cy.nodes().forEach((n) => {
         const tier = nodeTier.get(n.id()) ?? 0;
-        const col = colorBy === 'throughput' ? '#3a4150' : TIER_COLOR[tier];
+        const col = colorBy === 'throughput' ? neutral : tierColor[tier];
         n.data('tierColor', col);
       });
     });
-  }, [colorBy, nodeTier, discovery]);
+  }, [colorBy, nodeTier, discovery, neutral, tierColor]);
 
   const zoomBy = useCallback((factor: number) => {
     const cy = cyRef.current;
@@ -342,65 +375,95 @@ export default function ProcessPulsePage() {
   const empty = !discovery || discovery.nodes.length === 0;
 
   return (
-    <div>
-      <PageHeader
+    <Page width="wide" gap="md">
+      <VizPageHeader
+        eventLogId={eventLogId ?? ''}
         title="Live process pulse"
-        icon={Radio}
-        backTo={eventLogId ? `/process/${eventLogId}` : -1}
-        description="Your process, breathing. Cases flow as particles along the busiest paths; activities glow by health. A live control room for the process rather than a static map."
-        subtitle={eventLog?.name ?? 'Event Log'}
+        subtitle="Cases move along the map as dots, more on the busier paths. Each activity is coloured by how slow it is next to the others."
       />
+      <FilterScopeNotice eventLogId={eventLogId} className="mt-0" />
 
-      {/* Toolbar */}
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <div className="inline-flex overflow-hidden rounded-lg border border-line">
-          {(['throughput', 'duration', 'health'] as ColorBy[]).map((c) => (
-            <button
-              key={c}
-              onClick={() => setColorBy(c)}
-              className={`px-3 py-1.5 text-[12px] font-medium capitalize transition-colors ${
-                colorBy === c ? 'bg-accent/10 text-accent' : 'text-fg-muted hover:bg-tint'
-              }`}
-            >
-              {c === 'throughput' ? 'Color by throughput' : c === 'duration' ? 'Duration' : 'Health'}
-            </button>
-          ))}
-        </div>
-        <button
+      <div className="flex flex-wrap items-center gap-2.5">
+        <SegmentedControl
+          label="Colour by"
+          showLabel
+          variant="muted"
+          value={colorBy}
+          onChange={setColorBy}
+          options={[
+            { value: 'throughput', label: 'Throughput' },
+            { value: 'duration', label: 'Duration' },
+            { value: 'health', label: 'Health' },
+          ]}
+        />
+        <Button
+          size="sm"
           onClick={() => setPlaying((p) => !p)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12px] font-medium text-fg-secondary transition-colors hover:bg-tint"
+          icon={playing ? <Pause size={13} /> : <Play size={13} />}
         >
-          {playing ? <Pause size={13} /> : <Play size={13} />}
           {playing ? 'Pause' : 'Play'}
-        </button>
-        <label className="flex items-center gap-2 text-[12px]">
-          <span className="text-fg-muted">Speed</span>
-          <input type="range" min={25} max={300} step={5} value={Math.round(speed * 100)} onChange={(e) => setSpeed(Number(e.target.value) / 100)} className="w-28 accent-accent" />
-          <span className="w-9 font-semibold tabular-nums text-fg">{speed.toFixed(1)}×</span>
+        </Button>
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
+          Speed
+          <input
+            type="range"
+            min={25}
+            max={300}
+            step={5}
+            value={Math.round(speed * 100)}
+            onChange={(e) => setSpeed(Number(e.target.value) / 100)}
+            className="w-28 accent-ink"
+            aria-label="Speed"
+          />
+          <span className="w-9 font-mono tabular-nums text-fg">{speed.toFixed(1)}×</span>
         </label>
-        <div className="ml-auto flex items-center gap-3 text-[11px] text-fg-muted">
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: TIER_COLOR[0] }} />healthy</span>
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: TIER_COLOR[1] }} />degraded</span>
-          <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: TIER_COLOR[2] }} />at risk</span>
+        <div className="flex items-center gap-3 text-[12px] text-fg-secondary sm:ml-auto">
+          {['Fast', 'Middle', 'Slow'].map((label, i) => (
+            <span key={label} className="flex items-center gap-1.5">
+              <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: TIER_CSS[i] }} />
+              {label}
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* Stage */}
-      <div className="relative mt-4 h-[620px] w-full overflow-hidden rounded-xl border border-line" style={{ background: 'radial-gradient(circle at 50% 30%, #14171d 0%, #0c0e12 100%)' }}>
+      <Card className="relative h-[480px] bg-surface-1 sm:h-[620px]">
         {empty ? (
-          <EmptyState icon={Radio} title="No process to animate" description="Discover a process map first to see it pulse." />
+          <EmptyState
+            variant="inline"
+            icon={Radio}
+            title="No process to animate"
+            description="This log has no paths to draw. Open the process map to check the log."
+            className="h-full justify-center"
+          />
         ) : (
           <>
+            <div
+              aria-hidden
+              className="absolute inset-0 opacity-60"
+              style={{
+                backgroundImage: 'radial-gradient(rgb(var(--c-line)) 1px, transparent 1px)',
+                backgroundSize: '20px 20px',
+              }}
+            />
             <div ref={containerRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
             <canvas ref={canvasRef} className="pointer-events-none absolute inset-0" />
-            <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-white/10 bg-black/40 p-0.5 backdrop-blur-md">
-              <button onClick={() => zoomBy(1.3)} className="p-2 text-white/80 hover:text-white" title="Zoom in"><ZoomIn size={14} /></button>
-              <button onClick={() => zoomBy(1 / 1.3)} className="p-2 text-white/80 hover:text-white" title="Zoom out"><ZoomOut size={14} /></button>
-              <button onClick={handleFit} className="p-2 text-white/80 hover:text-white" title="Fit"><Maximize2 size={14} /></button>
+            <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1">
+              <Button size="sm" iconOnly aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.3)} icon={<ZoomIn size={14} />} />
+              <Button size="sm" iconOnly aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / 1.3)} icon={<ZoomOut size={14} />} />
+              <Button size="sm" iconOnly aria-label="Fit to screen" title="Fit to screen" onClick={handleFit} icon={<Maximize2 size={14} />} />
             </div>
           </>
         )}
-      </div>
-    </div>
+      </Card>
+
+      <HowItWorks
+        steps={[
+          'Each dot is a case moving from one step to the next. Busy paths carry more dots.',
+          'Throughput colours every dot the same, so you see volume. Duration and Health colour steps and dots by how slow they are, split into thirds.',
+          'Pause, change the speed, or drag and zoom the map. The dots follow.',
+        ]}
+      />
+    </Page>
   );
 }

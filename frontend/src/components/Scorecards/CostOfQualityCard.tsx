@@ -97,7 +97,7 @@ export default function CostOfQualityCard({ eventLogId }: Props) {
             <DollarSign size={17} />
           </div>
           <div>
-            <h3 className="text-[14px] font-semibold text-fg">Cost of Quality</h3>
+            <h3 className="text-[14px] font-semibold text-fg">Cost of quality</h3>
             <p className="text-[11px] text-fg-muted">
               Annualised dollar impact of rework, bottlenecks and escalations.
             </p>
