@@ -10,6 +10,12 @@ corrupts the stdio JSON-RPC stream):
     docker exec -i -e FLOWMINER_MCP_USER_EMAIL=you@example.com \\
         flowminer-backend-1 python -m app.mcp.server
 
+or, so it doesn't share the API container's memory limit, in a one-off
+container (see docs/guides/mcp-claude-desktop.md):
+
+    docker compose run --rm --no-deps -T -e FLOWMINER_MCP_USER_EMAIL=... \\
+        backend python -m app.mcp.server
+
 Access
 ------
 Every tool call runs as the single FlowMiner user named by
@@ -43,6 +49,7 @@ import math
 import os
 import re
 import sys
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 from uuid import UUID
@@ -558,8 +565,124 @@ async def _load_df(event_log_id: UUID):
     from app.api._mining_deps import _load_event_log_and_df
     from app.database import async_session
 
+    _bind_cache_scope()
     async with async_session() as db:
         return await _load_event_log_and_df(event_log_id, db, _ctx.user)
+
+
+# ── Shared result cache and memory ───────────────────────────────────
+#
+# Each stdio session is a new process, so nothing computed in one session
+# survives into the next unless it goes through the app's shared result
+# cache (Redis in a normal install). Two layers use it:
+#
+# - Whole tool results, under "mcp<version>_<tool>" keys. A repeated question,
+#   in this session or a later one, is answered after the access check alone,
+#   without loading the log.
+# - The analysis the REST route caches (bottlenecks, variants, rework, ...),
+#   under the REST route's own key. Chat and web UI then read one result,
+#   and a log the UI has already analysed answers in about a second.
+#
+# Keys live under the event log's prefix, so whatever clears a log's cached
+# results (a new column mapping, a replaced file) clears these too. They are
+# scoped by role like the REST cache, because privacy redaction depends on it.
+
+_CACHE_VERSION = 1  # bump when a cached tool's output changes shape
+_HEAVY_BY_LOOP: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _heavy() -> asyncio.Semaphore:
+    """Heavy work runs one call at a time. Clients send tool calls in
+    parallel, and three analyses of a 1.6M-event log at once took one process
+    to 1.83 GiB. One semaphore per event loop (tests run several loops)."""
+    loop = asyncio.get_running_loop()
+    sem = _HEAVY_BY_LOOP.get(loop)
+    if sem is None:
+        sem = _HEAVY_BY_LOOP[loop] = asyncio.Semaphore(1)
+    return sem
+
+
+def _bind_cache_scope() -> None:
+    """Scope cache keys to this user's role, as the REST routes do."""
+    from app.api._mining_deps import _current_user_ctx
+
+    _current_user_ctx.set(_ctx.user)
+
+
+async def _check_access(event_log_id: UUID) -> None:
+    """The REST access check, without loading the log. Raises 404 otherwise."""
+    from app.api._mining_deps import _assert_event_log_access
+    from app.database import async_session
+
+    async with async_session() as db:
+        await _assert_event_log_access(event_log_id, db, _ctx.user)
+
+
+def _jsonable(payload: Any) -> Any:
+    return json.loads(_dumps(_clean(payload)))
+
+
+async def _shared(event_log_id: UUID, kind: str, pf, params: dict | None, func: Callable, *args,
+                  write: bool = True) -> Any:
+    """``func(*args)`` through the REST route's cache entry ``kind``. With
+    write=False the result is read from the cache but not stored, for routes
+    that trim the result before they cache it."""
+    from app.api._mining_deps import _filter_cache_params, _get_cached, _set_cached
+
+    _bind_cache_scope()
+    key = _filter_cache_params(pf, params)
+    hit = _get_cached(event_log_id, kind, key)
+    if hit is not None:
+        return hit
+    result = await _in_thread(func, *args)
+    if write:
+        _set_cached(event_log_id, kind, result, key)
+    return result
+
+
+def _release_memory() -> None:
+    """Hand freed memory back to the OS after a heavy call, so the process
+    doesn't keep its peak for the rest of the session."""
+    import ctypes
+    import gc
+
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # not glibc
+
+
+async def _run_cached(name: str, args: dict, handler: Callable[[dict], Awaitable[Any]]) -> Any:
+    """Run a per-log tool through the whole-result cache, one heavy call at a time."""
+    from app.api._mining_deps import _get_cached, _set_cached
+
+    from fastapi import HTTPException
+
+    event_log_id = _uuid(args.get("event_log_id"))
+    try:
+        await _check_access(event_log_id)  # before any cache read
+    except HTTPException:
+        # The handler checks access again; it names a bad argument first,
+        # then refuses the log the same way.
+        return await handler(args)
+    _bind_cache_scope()
+    kind = f"mcp{_CACHE_VERSION}_{name}"
+    params = {k: v for k, v in args.items() if k != "event_log_id"}
+    hit = _get_cached(event_log_id, kind, params)
+    if hit is not None:
+        return hit
+    async with _heavy():
+        hit = _get_cached(event_log_id, kind, params)  # a parallel call may have filled it
+        if hit is not None:
+            return hit
+        try:
+            out = await handler(args)
+        finally:
+            await _in_thread(_release_memory)
+    if isinstance(out, dict):
+        _set_cached(event_log_id, kind, _jsonable(out), params)
+    return out
 
 
 # ── Filters ──────────────────────────────────────────────────────────
@@ -633,6 +756,9 @@ def _build_filter(raw: Any, df) -> tuple[Any, dict | None]:
     if attr:
         if not isinstance(attr, dict) or not attr.get("column") or not attr.get("values"):
             raise ToolError("filters.attribute needs column and values")
+        allowed_attr = set(_FILTERS["properties"]["attribute"]["properties"])
+        if set(attr) - allowed_attr:
+            raise ToolError(f"Unknown filters.attribute keys {sorted(set(attr) - allowed_attr)}; allowed: {sorted(allowed_attr)}")
         column = str(attr["column"])
         if column.lower() == "resource":
             column = RESOURCE_COL
@@ -648,15 +774,21 @@ def _build_filter(raw: Any, df) -> tuple[Any, dict | None]:
 
 async def _load_filtered(args: dict, key: str = "event_log_id"):
     """(event_log, full df, filtered df, envelope) for a per-log tool."""
+    event_log, df, filtered, env, _pf = await _load_filtered_pf(args, key)
+    return event_log, df, filtered, env
+
+
+async def _load_filtered_pf(args: dict, key: str = "event_log_id"):
+    """_load_filtered plus the ProcessFilter, for the REST cache key."""
     from app.api._mining_deps import _apply_filters
     from app.services.ingestion import ACTIVITY_COL, CASE_COL
 
     event_log, df = await _load_df(_uuid(args.get(key)))
     pf, echo = _build_filter(args.get("filters"), df)
     filtered = await _in_thread(_apply_filters, df, pf) if pf is not None else df
-    total = int(df[CASE_COL].nunique()) if len(df) else 0
     env: dict[str, Any] = {"event_log_id": str(event_log.id), "name": event_log.name}
     if echo is not None:
+        total = int(df[CASE_COL].nunique()) if len(df) else 0
         env["filters"] = echo
         env["filtered_cases"] = int(filtered[CASE_COL].nunique()) if len(filtered) else 0
         env["total_cases"] = total
@@ -666,7 +798,7 @@ async def _load_filtered(args: dict, key: str = "event_log_id"):
     warning = _data_warning(flagged)
     if warning:
         env["data_warning"] = warning
-    return event_log, df, filtered, env
+    return event_log, df, filtered, env, pf
 
 
 # ── Tools ────────────────────────────────────────────────────────────
@@ -734,8 +866,8 @@ async def _tool_get_log_summary(args: dict) -> dict:
     from app.services.ingestion import ACTIVITY_COL, TIMESTAMP_COL
     from app.services.mining_engine import mining_engine
 
-    event_log, _df, df, env = await _load_filtered(args)
-    stats = await _in_thread(mining_engine.compute_statistics, df)
+    event_log, _df, df, env, pf = await _load_filtered_pf(args)
+    stats = await _shared(event_log.id, "statistics", pf, None, mining_engine.compute_statistics, df)
     times = df[TIMESTAMP_COL] if TIMESTAMP_COL in df.columns and len(df) else None
     counts = df[ACTIVITY_COL].value_counts()
     out = {
@@ -842,9 +974,9 @@ async def _tool_get_kpis(args: dict) -> dict:
 async def _tool_get_bottlenecks(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
-    event_log, _df, df, env = await _load_filtered(args)
+    event_log, _df, df, env, pf = await _load_filtered_pf(args)
     top_n = _int(args, "top_n", 10, 1, 50)
-    result = await _in_thread(mining_engine.run_bottleneck_analysis, df)
+    result = await _shared(event_log.id, "bottlenecks", pf, None, mining_engine.run_bottleneck_analysis, df)
     acts = []
     for b in (result.get("bottlenecks") or [])[:top_n]:
         acts.append({
@@ -881,9 +1013,10 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
 async def _tool_get_variants(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
-    event_log, _df, df, env = await _load_filtered(args)
+    event_log, _df, df, env, pf = await _load_filtered_pf(args)
     top_n = _int(args, "top_n", 10, 1, 50)
-    result = await _in_thread(mining_engine.run_variant_analysis, df)
+    # Read-only: the REST route trims the variant list before it caches it.
+    result = await _shared(event_log.id, "variants", pf, None, mining_engine.run_variant_analysis, df, write=False)
     variants = []
     for v in (result.get("variants") or [])[:top_n]:
         variants.append({
@@ -906,8 +1039,8 @@ async def _tool_get_variants(args: dict) -> dict:
 async def _tool_get_rework(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
-    event_log, _df, df, env = await _load_filtered(args)
-    r = await _in_thread(mining_engine.get_rework, df)
+    event_log, _df, df, env, pf = await _load_filtered_pf(args)
+    r = await _shared(event_log.id, "rework", pf, None, mining_engine.get_rework, df)
     acts = sorted(r.get("activities") or [], key=lambda a: -(a.get("cases_with_rework") or 0))
     return {
         **env,
@@ -1013,9 +1146,11 @@ async def _tool_get_dfg(args: dict):
     fmt = str(args.get("format") or "json").lower()
     if fmt not in ("json", "mermaid", "png"):
         raise ToolError("format must be 'json', 'mermaid' or 'png'")
-    event_log, _df, df, env = await _load_filtered(args)
+    event_log, _df, df, env, pf = await _load_filtered_pf(args)
     max_edges = _int(args, "max_edges", 50 if fmt == "json" else 20, 1, 500)
-    graph = await _in_thread(mining_engine.run_discovery, df, "dfg")
+    # The key POST /mining/discover uses for the process map with no parameters.
+    key = {"algorithm": "dfg", "filters": pf.model_dump(exclude_none=True) if pf is not None else {}}
+    graph = await _shared(event_log.id, "discover", None, key, mining_engine.run_discovery, df, "dfg")
     payload = {**env, **_dfg_payload(graph, max_edges), "ui_url": _ui_url(f"/process/{event_log.id}")}
     if fmt == "json":
         return payload
@@ -1037,18 +1172,16 @@ async def _tool_get_insights(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
     event_log, _df, df, env = await _load_filtered({"event_log_id": args.get("event_log_id")})
-    result = await _in_thread(mining_engine.generate_insights, df)
+    result = await _shared(event_log.id, "insights", None, None, mining_engine.generate_insights, df)
     return {**env, **result, "ui_url": _ui_url(f"/process/{event_log.id}")}
 
 
-def _headline(df, sla_days: float) -> dict:
+def _headline(df, sla_days: float, variants: dict, bottlenecks: dict) -> dict:
     from app.services.dashboard_metrics import compute_log_summary
     from app.services.ingestion import ACTIVITY_COL
-    from app.services.mining_engine import mining_engine
 
     s = compute_log_summary(df, sla_days=sla_days)
-    variants = mining_engine.run_variant_analysis(df)
-    bn = mining_engine.run_bottleneck_analysis(df).get("bottlenecks") or []
+    bn = bottlenecks.get("bottlenecks") or []
     top = bn[0] if bn else None
     return {
         "cases": s["cases"],
@@ -1066,8 +1199,34 @@ def _headline(df, sla_days: float) -> dict:
         "health_score": s["health_score"],
         "top_bottleneck": {"activity": top.get("activity"), "avg_seconds": top.get("avg_duration"),
                            "avg_human": _human(top.get("avg_duration"))} if top else None,
-        "_activities": set(df[ACTIVITY_COL].dropna().astype(str).unique()),
+        "_activities": sorted(df[ACTIVITY_COL].dropna().astype(str).unique()),
     }
+
+
+async def _compare_side(raw_id: Any, sla_days: float) -> dict:
+    """One side of compare_logs, cached per log so it is cleared with that log."""
+    from app.api._mining_deps import _get_cached, _set_cached
+    from app.services.mining_engine import mining_engine
+
+    log_id = _uuid(raw_id)
+    await _check_access(log_id)
+    _bind_cache_scope()
+    kind, params = f"mcp{_CACHE_VERSION}_compare_side", {"sla_days": sla_days}
+    hit = _get_cached(log_id, kind, params)
+    if hit is not None:
+        return hit
+    async with _heavy():
+        try:
+            event_log, _df, df, env = await _load_filtered({"event_log_id": str(log_id)})
+            variants = await _shared(log_id, "variants", None, None, mining_engine.run_variant_analysis, df, write=False)
+            bottlenecks = await _shared(log_id, "bottlenecks", None, None, mining_engine.run_bottleneck_analysis, df)
+            h = await _in_thread(_headline, df, sla_days, variants, bottlenecks)
+        finally:
+            await _in_thread(_release_memory)
+    side = _jsonable({"event_log_id": str(event_log.id), "name": event_log.name, **h,
+                      "ui_url": _ui_url(f"/process/{event_log.id}"), "_data_warning": env.get("data_warning")})
+    _set_cached(log_id, kind, side, params)
+    return side
 
 
 async def _tool_compare_logs(args: dict) -> dict:
@@ -1076,14 +1235,12 @@ async def _tool_compare_logs(args: dict) -> dict:
     sides = {}
     flagged: list[str] = []
     for side in ("a", "b"):
-        event_log, _df, df, env = await _load_filtered({"event_log_id": args.get(f"event_log_id_{side}")})
-        h = await _in_thread(_headline, df, sla_days)
+        h = await _compare_side(args.get(f"event_log_id_{side}"), sla_days)
         sides[side] = h
-        out[side] = {"event_log_id": str(event_log.id), "name": event_log.name, **{k: v for k, v in h.items() if not k.startswith("_")},
-                     "ui_url": _ui_url(f"/process/{event_log.id}")}
-        if env.get("data_warning"):
-            flagged.append(env["data_warning"])
-    acts_a, acts_b = sides["a"]["_activities"], sides["b"]["_activities"]
+        out[side] = {k: v for k, v in h.items() if not k.startswith("_")}
+        if h.get("_data_warning"):
+            flagged.append(h["_data_warning"])
+    acts_a, acts_b = set(sides["a"]["_activities"]), set(sides["b"]["_activities"])
     out["only_in_a"] = sorted(acts_a - acts_b)[:30]
     out["only_in_b"] = sorted(acts_b - acts_a)[:30]
     ma, mb = sides["a"]["median_cycle_time_seconds"], sides["b"]["median_cycle_time_seconds"]
@@ -1122,9 +1279,17 @@ async def _tool_get_case(args: dict) -> dict:
     if not case_id:
         raise ToolError("case_id must be a non-empty string")
     event_log, df = await _load_df(_uuid(args.get("event_log_id")))
-    if len(df) and df[CASE_COL].dtype != object:
-        df = df.assign(**{CASE_COL: df[CASE_COL].astype(str)})
-    detail = await _in_thread(mining_engine.get_case_detail, df, case_id=case_id)
+
+    def one_case():
+        # Pick the case's rows first: casting the whole case column to str
+        # copied a 1.6M-row frame just to find one case.
+        ids = df[CASE_COL]
+        rows = df[ids == case_id] if ids.dtype == object else df[ids.astype(str) == case_id]
+        if len(rows) and rows[CASE_COL].dtype != object:
+            rows = rows.assign(**{CASE_COL: rows[CASE_COL].astype(str)})
+        return mining_engine.get_case_detail(rows, case_id=case_id)
+
+    detail = await _in_thread(one_case)
     if detail is None:
         sample = [str(c) for c in df[CASE_COL].drop_duplicates().head(5)] if len(df) else []
         raise ToolError(f"No case {case_id!r} in this log. Example case ids: {sample}. list_cases finds cases.")
@@ -1199,7 +1364,8 @@ async def _tool_get_drift(args: dict) -> dict:
     if not 0 <= sensitivity <= 1:
         raise ToolError("sensitivity must be between 0 and 1")
     event_log, df = await _load_df(_uuid(args.get("event_log_id")))
-    result = await _in_thread(mining_engine.detect_drifts, df, window, sensitivity)
+    result = await _shared(event_log.id, "drift", None, {"window": window, "sensitivity": sensitivity},
+                           mining_engine.detect_drifts, df, window, sensitivity)
     notes = []
     if not result.get("windows") and window in ("auto", "day", "week", "month") and len(df):
         # The time-window detector can come back empty; fall back to
@@ -1207,7 +1373,8 @@ async def _tool_get_drift(args: dict) -> dict:
         n_cases = int(df[CASE_COL].nunique())
         per = max(20, n_cases // 12)
         fallback = f"{per}cases"
-        result = await _in_thread(mining_engine.detect_drifts, df, fallback, sensitivity)
+        result = await _shared(event_log.id, "drift", None, {"window": fallback, "sensitivity": sensitivity},
+                               mining_engine.detect_drifts, df, fallback, sensitivity)
         notes.append(f"window={window!r} produced no windows for this log, so {fallback!r} windows were used instead.")
         window = fallback
     windows = [{"index": i, "start": w["start"], "end": w["end"], "cases": w["case_count"], "variants": w["variant_count"]}
@@ -1246,7 +1413,7 @@ async def _tool_get_root_causes(args: dict) -> dict:
 
     top_n = _int(args, "top_n", 10, 1, 50)
     event_log, df = await _load_df(_uuid(args.get("event_log_id")))
-    r = await _in_thread(mining_engine.run_root_cause_analysis, df)
+    r = await _shared(event_log.id, "root_cause_v2", None, None, mining_engine.run_root_cause_analysis, df)
     factors = []
     for f in sorted(r.get("factors") or [], key=lambda f: -abs((f.get("avg_duration_affected") or 0) - (f.get("avg_duration_normal") or 0))):
         factors.append({
@@ -1487,6 +1654,17 @@ _DISPATCH: dict[str, Callable[[dict], Awaitable[Any]]] = {
 
 assert set(_DISPATCH) == {t.name for t in TOOLS}, "every tool needs a schema and a handler"
 
+# Per-log tools whose whole result goes through the shared cache.
+_CACHED_TOOLS = {
+    "get_log_summary", "get_kpis", "get_bottlenecks", "get_variants", "get_rework", "get_dfg",
+    "get_insights", "list_cases", "get_case", "get_activity", "get_resources", "get_drift",
+    "get_root_causes",
+}
+# Heavy tools that aren't cached here but still run one at a time.
+_HEAVY_TOOLS = {"get_conformance", "get_dashboard", "get_ocel_summary"}
+# Argument names each tool's input schema defines.
+_ARG_NAMES = {t.name: set((t.input_schema or {}).get("properties") or {}) for t in TOOLS}
+
 
 # ── Server wiring ────────────────────────────────────────────────────
 
@@ -1527,8 +1705,25 @@ async def _on_call_tool(ctx, params: types.CallToolRequestParams) -> types.CallT
     handler = _DISPATCH.get(name)
     if handler is None:
         return _result({"error": f"Unknown tool: {name}"}, is_error=True)
+    unknown = sorted(set(args) - _ARG_NAMES[name])
+    if unknown:
+        # The schemas say additionalProperties: false. Ignoring an argument
+        # silently let a client believe it had changed the result (M-021).
+        valid = ", ".join(sorted(_ARG_NAMES[name])) or "none"
+        given = ", ".join(repr(u) for u in unknown)
+        return _result({"error": f"{name} has no argument {given}. Its arguments are: {valid}. "
+                                 "Call it again without the unknown ones."}, is_error=True)
     try:
-        out = await handler(args)
+        if name in _CACHED_TOOLS:
+            out = await _run_cached(name, args, handler)
+        elif name in _HEAVY_TOOLS:
+            async with _heavy():
+                try:
+                    out = await handler(args)
+                finally:
+                    await _in_thread(_release_memory)
+        else:
+            out = await handler(args)
     except Exception as e:
         if not isinstance(e, ToolError) and _http_error_text(e) is None:
             logger.exception("tool %s failed", name)
@@ -1548,6 +1743,17 @@ def build_server() -> Server:
     )
 
 
+def _warm_imports() -> None:
+    """Import what the per-log tools need: about 1.5 s of pandas, pm4py and
+    the mining modules that would otherwise land on the first tool call."""
+    try:
+        import app.api._mining_deps  # noqa: F401
+        import app.services.dashboard_metrics  # noqa: F401
+        import app.services.mining_engine  # noqa: F401
+    except Exception:  # the tool call will report the same error properly
+        logger.debug("warm-up import failed", exc_info=True)
+
+
 async def _async_main() -> None:
     logging.basicConfig(
         level=os.getenv("FLOWMINER_MCP_LOG_LEVEL", "INFO"),
@@ -1555,6 +1761,9 @@ async def _async_main() -> None:
         stream=sys.stderr,
     )
     await _resolve_user()
+    # Import the analysis code in the background while the client connects
+    # and lists the tools, so the first tool call doesn't wait for it.
+    warm = asyncio.create_task(asyncio.to_thread(_warm_imports))  # noqa: F841 (kept alive by the reference)
     server = build_server()
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
