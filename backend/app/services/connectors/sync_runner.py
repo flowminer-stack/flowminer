@@ -6,8 +6,8 @@ One run:
 1. connecting       decrypt the config and check where it points
 2. fetching         the connector reads its source into a file
 3. building_log     the rows go into the connector's one event log: a full
-                    sync replaces its data, an incremental sync appends and
-                    drops duplicate (case, activity, timestamp) rows
+                    sync replaces its data, an incremental sync appends the
+                    new rows that don't repeat a row already in the log
 4. computing_stats  case, event and activity counts for the log
 5. done
 
@@ -191,18 +191,24 @@ def _write_parquet(df: pd.DataFrame, path: str) -> None:
         fixed.to_parquet(path, index=False)
 
 
-def merge_rows(old: pd.DataFrame, new: pd.DataFrame, mapping: dict) -> pd.DataFrame:
-    """Append ``new`` to ``old`` and drop repeated events. An event is the
-    same when case, activity and timestamp match; without a mapping, when
-    every column matches. The newer copy wins."""
+def merge_rows(old: pd.DataFrame, new: pd.DataFrame, mapping: dict | None = None) -> pd.DataFrame:
+    """Append ``new`` to ``old``, leaving out the new rows that repeat a row
+    already in ``old``.
+
+    A repeat matches the old row in every column. Matching on case,
+    activity and timestamp alone would drop real events (two approvals of
+    the same case in the same second by different people). Rows are never
+    compared within ``old`` or within ``new``: identical rows there are
+    whatever the source holds. ``mapping`` is accepted for callers but not
+    used."""
     both = pd.concat([old, new], ignore_index=True, sort=False)
-    keys = [mapping.get(k) for k in ("case_id_column", "activity_column", "timestamp_column")]
-    if all(keys) and all(k in both.columns for k in keys):
-        subset = keys
-    else:
-        subset = list(both.columns)
-    marker = both[subset].astype(str)
-    return both.loc[~marker.duplicated(keep="last")].reset_index(drop=True)
+    if len(old) == 0 or len(new) == 0:
+        return both
+    marker = pd.util.hash_pandas_object(both.astype(str), index=False)
+    old_keys = set(marker.iloc[: len(old)])
+    is_new = pd.Series([False] * len(old) + [True] * len(new), index=both.index)
+    repeat = is_new & marker.isin(old_keys)
+    return both.loc[~repeat].reset_index(drop=True)
 
 
 def _remove_file(path: str | None, keep: str | None = None) -> None:

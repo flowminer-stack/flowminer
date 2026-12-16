@@ -60,14 +60,17 @@ def test_schedules():
     assert not is_due("daily", now - timedelta(hours=2), now)
 
 
-def test_merge_rows_drops_repeats_on_case_activity_timestamp():
+def test_merge_rows_drops_only_exact_repeats_of_old_rows():
     old = pd.DataFrame({"c": ["1", "1"], "a": ["x", "y"], "t": ["t1", "t2"], "note": ["", ""]})
-    new = pd.DataFrame({"c": ["1", "2"], "a": ["y", "x"], "t": ["t2", "t3"], "note": ["edited", ""]})
+    new = pd.DataFrame({"c": ["1", "2", "1"], "a": ["y", "x", "x"], "t": ["t2", "t3", "t1"], "note": ["edited", "", ""]})
     merged = merge_rows(old, new, {"case_id_column": "c", "activity_column": "a", "timestamp_column": "t"})
-    assert len(merged) == 3
-    assert merged.loc[merged["a"].eq("y"), "note"].tolist() == ["edited"]  # newer copy wins
-    # Without a mapping, only identical rows are repeats.
+    # The edited row differs in a column, so it is a separate row; the exact
+    # repeat of (1, x, t1) is dropped.
+    assert len(merged) == 4
+    assert merged["note"].tolist() == ["", "", "edited", ""]
+    # Rows within the old log are never compared with each other.
     assert len(merge_rows(old, old, {})) == 2
+    assert len(merge_rows(pd.concat([old, old]), new.iloc[:0], {})) == 4
 
 
 async def test_progress_reports_reach_the_callback():

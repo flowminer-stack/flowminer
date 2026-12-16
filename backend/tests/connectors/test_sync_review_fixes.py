@@ -56,3 +56,26 @@ async def test_failed_sync_after_writing_keeps_the_old_file(client, make_user, s
     assert log.file_path == old_path
     assert os.path.exists(old_path), "the log's file was deleted by a failed sync"
     assert _connector_files(old_path) == before, "the failed sync left its new file behind"
+
+
+# ─── 2. Incremental merge only drops new rows that repeat old ones ───────────
+
+
+def test_merge_rows_keeps_distinct_events_and_drops_only_repeats_of_old_rows():
+    from app.services.connectors.sync_runner import merge_rows
+
+    mapping = {"case_id_column": "c", "activity_column": "a", "timestamp_column": "t"}
+    # Two approvals of the same case at the same second by different people
+    # are two events. So are two identical rows already in the old log.
+    old = pd.DataFrame({"c": ["1", "1", "1", "1"], "a": ["approve", "approve", "ship", "ship"],
+                        "t": ["t1", "t1", "t2", "t2"], "who": ["ann", "bob", "sys", "sys"]})
+    new = pd.DataFrame({"c": ["1", "2", "2", "1"], "a": ["ship", "pay", "pay", "approve"],
+                        "t": ["t2", "t3", "t3", "t1"], "who": ["sys", "ann", "cat", "dan"]})
+    merged = merge_rows(old, new, mapping)
+    # Old rows all stay, the exact repeat of an old row is dropped, the two
+    # "pay" rows and dan's approval are new events.
+    assert len(merged) == 4 + 3
+    assert merged["who"].tolist() == ["ann", "bob", "sys", "sys", "ann", "cat", "dan"]
+    # Identical rows within one new batch are kept too.
+    twice = pd.DataFrame({"c": ["3", "3"], "a": ["x", "x"], "t": ["t9", "t9"], "who": ["a", "a"]})
+    assert len(merge_rows(old, twice, mapping)) == 6

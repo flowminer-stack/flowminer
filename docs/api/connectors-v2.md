@@ -170,8 +170,9 @@ newest first.
 
 Every sync refreshes the connector's one event log, whose id never changes. A
 full sync replaces its rows. An incremental sync (sources that support it,
-after the first sync) appends new rows and drops repeats of the same case,
-activity and timestamp. Analysis caches for the log are cleared and its
+after the first sync) appends the new rows, leaving out any new row that
+matches a row already in the log in every column. Rows already in the log, and
+rows within one batch, are never dropped. Analysis caches for the log are cleared and its
 counts recomputed.
 
 ## Config fixes
