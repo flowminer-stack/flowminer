@@ -61,7 +61,7 @@ export default function SustainabilityPage() {
         icon={Leaf}
         iconColor="text-success"
         backTo={-1}
-        description="Estimated CO₂ emissions, energy consumption, and water usage derived from process activity durations. Identify high-impact activities and track trends over time."
+        description="Estimated CO₂ emissions, energy and water use, derived from the time between events (waiting included). Identify high-impact activities and track trends over time."
         subtitle={eventLog?.name ?? 'Event Log'}
       />
 

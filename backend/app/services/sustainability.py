@@ -1,7 +1,8 @@
 """Sustainability / ESG metrics — emission, energy, and water estimates per process activity.
 
 IMPORTANT: the figures this module produces are ESTIMATES, not measurements.
-They multiply process activity durations by configurable per-minute factors.
+They multiply the wall-clock gap after each event (waiting included) by
+configurable per-minute factors.
 The defaults below are transparent placeholder proxies so the dashboard renders
 something sensible out of the box; replace them with your own audited
 conversion factors (via the `factors` request field or per-activity overrides)
@@ -47,8 +48,11 @@ FACTOR_METHODOLOGY = {
         "using these numbers for external ESG reporting."
     ),
     "basis": (
-        "emissions ≈ active duration × factor, where duration is the gap to the "
-        "next event in the same case (work-in-progress time, not wall-clock)."
+        "emissions ≈ elapsed time × factor + a flat amount per event. The elapsed "
+        "time of an event is the wall-clock gap to the next event in the same "
+        "case, so it includes waiting, nights and weekends, and activities "
+        "followed by long queues carry most of the total. A case's last event "
+        "gets only the flat amount."
     ),
     "sources": [
         "GHG Protocol — Corporate Accounting & Reporting Standard (Scope 2/3)",

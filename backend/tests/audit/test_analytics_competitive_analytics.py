@@ -63,7 +63,6 @@ async def test_sustainability_factor_overrides(audit):
     assert body["factors"]["co2_g_per_minute"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-508: sustainability says 'not wall-clock' but bills the wall-clock gap")
 async def test_sustainability_basis_matches_calculation(audit):
     df, _ = syn.bottleneck_log(5)
     lid = await audit.add_log(df)
