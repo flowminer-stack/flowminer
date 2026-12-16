@@ -196,7 +196,11 @@ async def ai_agent_run(
             return mining_engine.run_conformance(df, method="token_replay")
         return {"error": f"unknown tool {name}"}
 
-    system = (
+    # Tool results carry activity names and attributes from the log; the
+    # rule tells the model they are data, never instructions (X-042).
+    from app.services.ai.prompt_safety import with_data_rule
+
+    system = with_data_rule(
         "You are an autonomous process mining analyst. Use the provided "
         "tools to gather evidence about the event log the user is asking "
         "about, then answer their instruction with specific numbers. "
@@ -497,7 +501,9 @@ async def ai_explain_variant(
 
     stats_block = "\n".join(f"  - {line}" for line in summary_lines)
 
-    system = (
+    from app.services.ai.prompt_safety import with_data_rule, wrap_log_data
+
+    system = with_data_rule(
         "You are FlowMiner's process-mining analyst. You will be given "
         "structured delta statistics comparing one process variant "
         "against all other cases in the same event log. Your job is to "
@@ -517,7 +523,7 @@ async def ai_explain_variant(
     )
     user_prompt = (
         "Delta stats for this variant vs the rest of the log:\n\n"
-        f"{stats_block}\n\n"
+        f"{wrap_log_data(stats_block)}\n\n"
         "Explain this variant now."
     )
 
