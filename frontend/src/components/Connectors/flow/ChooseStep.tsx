@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Lock, Search } from 'lucide-react';
 import clsx from 'clsx';
 import type { ConnectorRegistryEntry } from '@/types';
 import { Pill } from '@/components/ui';
@@ -9,6 +9,8 @@ import { COMING_NEXT, GROUP_COPY, GROUP_ORDER, TEMPLATE_NEEDS } from '../catalog
 import { SourceMark, StepList, WizardShell } from '../WizardShell';
 import { dataPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
+import { useWriteLock } from '@/store/authStore';
+import { Callout } from '@/components/patterns';
 
 // Step 1, ConnChoose: templates on top, then every source by group.
 
@@ -16,6 +18,7 @@ const TILE =
   'flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3 py-2.5 text-fg no-underline transition-colors hover:border-fg-faint hover:bg-surface-2';
 
 export default function ChooseStep() {
+  const writeLock = useWriteLock();
   const { projectId = '' } = useParams();
   const { project, registry, error } = useFlowData(projectId, undefined);
   const [q, setQ] = useState('');
@@ -65,6 +68,11 @@ export default function ChooseStep() {
           </label>
         </div>
 
+        {writeLock && (
+          <Callout icon={<Lock size={15} />}>
+            {writeLock} You can still look through the sources and their setup steps.
+          </Callout>
+        )}
         {error && <FlowError message={error} />}
         {!registry && !error && <LoadingSpinner text="Loading sources…" />}
 

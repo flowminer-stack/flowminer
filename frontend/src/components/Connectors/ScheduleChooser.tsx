@@ -5,6 +5,7 @@ import type { Connector } from '@/types';
 import { useCanWrite } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
 import { SCHEDULE_NOTE, scheduleChoice, type ScheduleChoice } from './catalog';
+import { useWriteLock } from '@/store/authStore';
 
 // Off / Daily / Hourly / Custom. Used on the sync summary (ConnSync) and in a
 // source's schedule panel (ConnSources). Each pick is saved at once.
@@ -26,6 +27,7 @@ export function ScheduleChooser({
   variant: 'fieldset' | 'inline';
 }) {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const [choice, setChoice] = useState<ScheduleChoice>(scheduleChoice(connector.schedule));
   const [custom, setCustom] = useState(choice === 'custom' ? connector.schedule ?? '' : '');
   const [saving, setSaving] = useState(false);
@@ -65,6 +67,7 @@ export function ScheduleChooser({
             role="radio"
             aria-checked={on}
             disabled={!canWrite || saving}
+            title={writeLock ?? undefined}
             onClick={() => pick(c.id)}
             className={clsx(
               'rounded-full border transition-colors disabled:opacity-60',
@@ -101,6 +104,7 @@ export function ScheduleChooser({
       <button
         type="submit"
         disabled={!custom.trim() || saving || !canWrite}
+        title={writeLock ?? undefined}
         className="h-[30px] rounded-lg border border-line-strong bg-surface-2 px-3 text-[12.5px] font-medium text-fg hover:bg-surface-3 disabled:opacity-50"
       >
         Save

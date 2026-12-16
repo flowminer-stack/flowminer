@@ -22,6 +22,7 @@ import { FOOT_BTN, StepList, WizardFooter, WizardShell } from '../WizardShell';
 import { dataPath, nextStep, prevStep, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
 import { ReplaceLogNotice, type SourceChange } from './ReplaceLogNotice';
+import { useWriteLock } from '@/store/authStore';
 
 // Step 4, ConnMap: the shared column mapper, fed by the backend's preview
 // and role guesses. The mapping is saved as the connector's column_mapping.
@@ -37,6 +38,7 @@ export default function MapStep() {
   const location = useLocation();
   const navigate = useNavigate();
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const flow = useFlowData(projectId, type, connectorId);
   const { project, connector, steps } = flow;
   const ctype = type as ConnectorTypeId;
@@ -123,7 +125,7 @@ export default function MapStep() {
           }
           note={problem ? MAPPING_NOTE_BAD : MAPPING_NOTE_OK}
         >
-          <Button variant="primary" className={FOOT_BTN} disabled={!canWrite || !ready || !!problem || saving} onClick={save}>
+          <Button variant="primary" className={FOOT_BTN} disabled={!canWrite || !ready || !!problem || saving} title={writeLock ?? undefined} onClick={save}>
             {saving ? 'Saving…' : change ? 'Replace the log and sync' : resync ? 'Save and sync again' : 'Start first sync'}
           </Button>
         </WizardFooter>

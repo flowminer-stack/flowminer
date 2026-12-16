@@ -13,6 +13,7 @@ import { scheduleLabel, serverTime, stepsFor, typeLabel } from './catalog';
 import { SourceMark } from './WizardShell';
 import { ScheduleChooser } from './ScheduleChooser';
 import { stepPath } from './flow/useFlowData';
+import { useWriteLock } from '@/store/authStore';
 
 // One source in the project's data page (ConnSources): status, last and next
 // sync, the log it keeps up to date, and its actions.
@@ -58,6 +59,7 @@ export function SourceCard({
   showProject?: string;
 }) {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const addNotification = useUIStore((s) => s.addNotification);
   const [run, setRun] = useState<SyncRun | null>(connector.current_run ?? null);
   const [schedOpen, setSchedOpen] = useState(false);
@@ -230,7 +232,7 @@ export function SourceCard({
           </dd>
         </dl>
         <div className="flex gap-1">
-          <button type="button" className={ACTION} onClick={syncNow} disabled={!canWrite || syncing || busy}>
+          <button type="button" className={ACTION} onClick={syncNow} disabled={!canWrite || syncing || busy} title={writeLock ?? undefined}>
             {syncing || busy ? 'Syncing…' : 'Sync now'}
           </button>
           {canWrite && (
@@ -254,7 +256,14 @@ export function SourceCard({
             </button>
             {menuOpen && (
               <div role="menu" className="absolute right-0 top-[38px] z-20 flex w-52 flex-col rounded-[10px] border border-line bg-surface-2 p-1 shadow-lg">
-                <button role="menuitem" type="button" className="rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-tint" onClick={testNow}>
+                <button
+                  role="menuitem"
+                  type="button"
+                  className="rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-tint disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                  onClick={testNow}
+                  disabled={!!writeLock}
+                  title={writeLock ?? undefined}
+                >
                   Test connection
                 </button>
                 {canWrite && steps.includes('data') && (
@@ -267,8 +276,15 @@ export function SourceCard({
                     Check the columns
                   </Link>
                 )}
-                {canWrite && (
-                  <button role="menuitem" type="button" className="rounded-md px-2.5 py-2 text-left text-[13px] text-accent-strong hover:bg-tint" onClick={remove}>
+                {(canWrite || writeLock) && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    className="rounded-md px-2.5 py-2 text-left text-[13px] text-accent-strong hover:bg-tint disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                    onClick={remove}
+                    disabled={!canWrite}
+                    title={writeLock ?? undefined}
+                  >
                     Delete source
                   </button>
                 )}
@@ -305,6 +321,7 @@ export function SourceCard({
             type="button"
             onClick={syncNow}
             disabled={!canWrite || busy}
+            title={writeLock ?? undefined}
             className="h-8 rounded-lg border border-accent/40 bg-surface-2 px-3 text-[13px] text-accent-strong hover:bg-surface-1 disabled:opacity-50"
           >
             Retry

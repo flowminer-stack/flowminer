@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { Check, Minus, X } from 'lucide-react';
+import { Check, Lock, Minus, X } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector, ConnectorTypeId, SetupCheck, TestConfigResult } from '@/types';
 import { Button } from '@/components/ui';
@@ -18,6 +18,8 @@ import {
 import { FOOT_BTN, SourceMark, StepList, WizardFooter, WizardShell } from '../WizardShell';
 import { dataPath, nextStep, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
+import { useWriteLock } from '@/store/authStore';
+import { Callout } from '@/components/patterns';
 
 // Step 2, ConnConnect: the form on the left, the four setup checks on the
 // right. Nothing is saved until every check passes. The same screen edits a
@@ -146,6 +148,7 @@ export default function ConnectStep() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const addNotification = useUIStore((s) => s.addNotification);
   const flow = useFlowData(projectId, type, connectorId);
   const { project, entry, connector, steps } = flow;
@@ -438,12 +441,12 @@ export default function ConnectStep() {
           note={!needsTest ? 'Name changes save without a test.' : passed ? 'All checks passed.' : 'Run the test to continue.'}
         >
           {editing && (
-            <Button variant={steps.length > 3 ? 'secondary' : 'primary'} className={FOOT_BTN} disabled={!canSave} onClick={() => save(false)}>
+            <Button variant={steps.length > 3 ? 'secondary' : 'primary'} className={FOOT_BTN} disabled={!canSave} title={writeLock ?? undefined} onClick={() => save(false)}>
               Save changes
             </Button>
           )}
           {(!editing || steps.length > 3) && (
-            <Button variant="primary" className={FOOT_BTN} disabled={!canSave} onClick={() => save(true)}>
+            <Button variant="primary" className={FOOT_BTN} disabled={!canSave} title={writeLock ?? undefined} onClick={() => save(true)}>
               {saving ? 'Saving…' : editing ? (next === 'data' ? 'Save and pick data' : next === 'map' ? 'Save and check columns' : 'Save and sync') : nextLabel}
             </Button>
           )}
@@ -467,7 +470,7 @@ export default function ConnectStep() {
             )}
           </div>
 
-          {!canWrite && <FlowError message="Your role can read this project but not add or change its sources." />}
+          {!canWrite && writeLock && <Callout icon={<Lock size={15} />}>{writeLock}</Callout>}
           {error && <FlowError message={error} />}
 
           <div className="flex flex-wrap items-start gap-4">
@@ -563,7 +566,8 @@ export default function ConnectStep() {
                 type="button"
                 onClick={runTest}
                 disabled={testing || !canWrite}
-                className="h-10 rounded-[9px] border border-fg bg-surface-2 text-[14px] font-medium text-fg hover:bg-surface-3 disabled:opacity-50"
+                title={writeLock ?? undefined}
+                className="h-10 rounded-[9px] border border-fg bg-surface-2 text-[14px] font-medium text-fg hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-2"
               >
                 {testing ? 'Testing…' : !result ? 'Test connection' : failed ? 'Test again' : 'Run the test again'}
               </button>
