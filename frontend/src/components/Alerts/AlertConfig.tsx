@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import {
-  Bell,
   ChevronDown,
   Mail,
   Globe,
@@ -13,6 +12,8 @@ import {
   Save,
   AlertTriangle,
 } from 'lucide-react';
+import { eventLogs as eventLogsApi } from '@/api/client';
+import { Button } from '@/components/ui';
 
 interface Alert {
   id: string;
@@ -29,7 +30,8 @@ interface Alert {
   created_at: string;
 }
 
-interface AlertCreate {
+export interface AlertConfigSave {
+  project_id: string;
   name: string;
   event_log_id: string;
   metric: string;
@@ -39,16 +41,16 @@ interface AlertCreate {
   channel_config: Record<string, any>;
 }
 
-interface EventLog {
+interface Named {
   id: string;
   name: string;
-  [key: string]: any;
 }
 
 interface AlertConfigProps {
-  alert?: Alert;
-  eventLogs: EventLog[];
-  onSave: (alert: AlertCreate) => void;
+  alert?: Alert & { project_id?: string };
+  /** Projects to pick from. The log list follows the chosen project. */
+  projects: Named[];
+  onSave: (alert: AlertConfigSave) => void;
   onCancel: () => void;
   // Preselects a notification channel when creating a new alert. Ignored
   // when `alert` (edit mode) is also provided.
@@ -56,13 +58,13 @@ interface AlertConfigProps {
 }
 
 const metrics = [
-  { value: 'avg_cycle_time', label: 'Average Cycle Time', unit: 'seconds' },
-  { value: 'median_cycle_time', label: 'Median Cycle Time', unit: 'seconds' },
-  { value: 'max_cycle_time', label: 'Max Cycle Time', unit: 'seconds' },
-  { value: 'rework_rate', label: 'Rework Rate', unit: '%' },
-  { value: 'case_count', label: 'Case Count', unit: 'cases' },
-  { value: 'variant_count', label: 'Variant Count', unit: 'variants' },
-  { value: 'automation_rate', label: 'Automation Rate', unit: '%' },
+  { value: 'avg_cycle_time', label: 'Average cycle time', unit: 'seconds' },
+  { value: 'median_cycle_time', label: 'Median cycle time', unit: 'seconds' },
+  { value: 'max_cycle_time', label: 'Longest cycle time', unit: 'seconds' },
+  { value: 'rework_rate', label: 'Rework rate', unit: '%' },
+  { value: 'case_count', label: 'Cases', unit: 'cases' },
+  { value: 'variant_count', label: 'Variants', unit: 'variants' },
+  { value: 'automation_rate', label: 'Automation rate', unit: '%' },
 ];
 
 const conditions = [
@@ -83,11 +85,13 @@ const channels = [
 
 const AlertConfig: React.FC<AlertConfigProps> = ({
   alert,
-  eventLogs,
+  projects,
   onSave,
   onCancel,
   initialChannel,
 }) => {
+  const [projectId, setProjectId] = useState(alert?.project_id || projects[0]?.id || '');
+  const [eventLogs, setEventLogs] = useState<Named[]>([]);
   const [name, setName] = useState(alert?.name || '');
   const [eventLogId, setEventLogId] = useState(alert?.event_log_id || '');
   const [metric, setMetric] = useState(alert?.metric || 'avg_cycle_time');
@@ -112,12 +116,33 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // Projects load after the dialog opens on a cold page.
+  useEffect(() => {
+    if (!projectId && projects[0]) setProjectId(projects[0].id);
+  }, [projects, projectId]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    eventLogsApi
+      .list(projectId)
+      .then((logs) => {
+        if (cancelled) return;
+        setEventLogs(logs);
+        setEventLogId((cur) => (logs.some((l) => l.id === cur) ? cur : logs[0]?.id ?? ''));
+      })
+      .catch(() => !cancelled && setEventLogs([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!name.trim()) newErrors.name = 'Name is required';
-    if (!eventLogId) newErrors.eventLogId = 'Event log is required';
-    if (threshold < 0) newErrors.threshold = 'Threshold must be non-negative';
+    if (!name.trim()) newErrors.name = 'Give the alert a name';
+    if (!eventLogId) newErrors.eventLogId = 'Pick the event log to watch';
+    if (threshold < 0) newErrors.threshold = 'The line must be zero or more';
 
     if (channel === 'email' && emailRecipients.length === 0) {
       newErrors.channel = 'At least one email recipient is required';
@@ -154,6 +179,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
     // in_app: no channel_config payload required.
 
     onSave({
+      project_id: projectId,
       name,
       event_log_id: eventLogId,
       metric,
@@ -180,81 +206,79 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
   const selectedMetric = metrics.find((m) => m.value === metric);
 
   return (
-    <div className="bg-surface-2 rounded-xl border border-line overflow-hidden">
-      {/* Header */}
-      <div className="px-6 py-4 border-b border-line bg-surface-1/50">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-warning/10 flex items-center justify-center">
-            <Bell className="w-5 h-5 text-warning" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-fg">
-              {alert ? 'Edit Alert' : 'Create Alert'}
-            </h2>
-            <p className="text-[12px] text-fg-muted">
-              Get notified when process metrics change
-            </p>
-          </div>
-        </div>
+    <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
+      <div className="border-b border-line-divider px-6 py-4">
+        <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em] text-fg">{alert ? 'Edit alert' : 'New alert'}</h2>
+        <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
+          Pick a number to watch, the line it must not cross, and where to send the message.
+        </p>
       </div>
 
       <div className="p-6 space-y-6">
         {/* Alert name */}
         <div>
           <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Alert Name
+            Name
           </label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g., High Cycle Time Alert"
+            placeholder="e.g. Cycle time over 10 days"
             className={clsx(
               'input w-full',
               errors.name && 'border-danger/50'
             )}
           />
           {errors.name && (
-            <p className="mt-1 text-xs text-danger">{errors.name}</p>
+            <p className="mt-1 text-[12px] text-danger">{errors.name}</p>
           )}
         </div>
 
-        {/* Event log selector */}
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Event Log
-          </label>
-          <div className="relative">
+        {/* Project and event log */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="alert-project" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              Project
+            </label>
+            <select id="alert-project" value={projectId} onChange={(e) => setProjectId(e.target.value)} className="select w-full">
+              {projects.length === 0 && <option value="">No projects yet</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="alert-log" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              Event log
+            </label>
             <select
+              id="alert-log"
               value={eventLogId}
               onChange={(e) => setEventLogId(e.target.value)}
-              className={clsx(
-                'select w-full',
-                errors.eventLogId && 'border-danger/50'
-              )}
+              className={clsx('select w-full', errors.eventLogId && 'border-danger/50')}
             >
-              <option value="">Select event log...</option>
+              {eventLogs.length === 0 && <option value="">No logs in this project</option>}
               {eventLogs.map((log) => (
                 <option key={log.id} value={log.id}>
                   {log.name}
                 </option>
               ))}
             </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-faint pointer-events-none" />
+            {errors.eventLogId && <p className="mt-1 text-[12px] text-danger">{errors.eventLogId}</p>}
           </div>
-          {errors.eventLogId && (
-            <p className="mt-1 text-xs text-danger">{errors.eventLogId}</p>
-          )}
         </div>
 
         {/* Condition builder */}
         <div>
           <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Alert Condition
+            Fires when
           </label>
-          <div className="flex items-start gap-3 p-4 bg-surface-1 rounded-xl border border-line">
-            <div className="flex-1">
-              <label className="block text-[11px] text-fg-faint mb-1">When</label>
+          <div className="flex flex-wrap items-start gap-3 p-4 bg-surface-1 rounded-xl border border-line">
+            <div className="min-w-[180px] flex-1">
+              <label className="block text-[11px] text-fg-faint mb-1">Number</label>
               <div className="relative">
                 <select
                   value={metric}
@@ -310,7 +334,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
           <div className="mt-2 flex items-center gap-2 px-1">
             <AlertTriangle className="w-3.5 h-3.5 text-warning" />
             <p className="text-[12px] text-fg-muted">
-              Alert will fire when{' '}
+              Fires when{' '}
               <span className="font-medium text-fg-secondary">
                 {selectedMetric?.label}
               </span>{' '}
@@ -328,11 +352,11 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
         {/* Notification channel */}
         <div>
           <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Notification Channel
+            Send the message to
           </label>
 
           {/* Channel selector */}
-          <div className="flex items-center gap-2 mb-4">
+          <div className="flex flex-wrap items-center gap-2 mb-4">
             {channels.map((ch) => {
               const Icon = ch.icon;
               return (
@@ -340,9 +364,9 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                   key={ch.value}
                   onClick={() => setChannel(ch.value)}
                   className={clsx(
-                    'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border transition-all',
+                    'flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium border transition-colors',
                     channel === ch.value
-                      ? 'bg-accent/10 text-accent border-line-strong'
+                      ? 'border-ink bg-ink text-ink-fg'
                       : 'bg-surface-2 text-fg-muted border-line hover:border-line-strong'
                   )}
                 >
@@ -364,7 +388,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                   {emailRecipients.map((email) => (
                     <span
                       key={email}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-accent/10 text-accent border border-line"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-tint text-fg-secondary"
                     >
                       <Mail className="w-3 h-3" />
                       {email}
@@ -388,7 +412,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                         addEmailRecipient();
                       }
                     }}
-                    placeholder="Enter email address..."
+                    placeholder="name@company.com, then Enter"
                     className="input flex-1"
                   />
                   <button
@@ -414,7 +438,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                   className="input w-full"
                 />
                 <p className="mt-1.5 text-[11px] text-fg-faint">
-                  A POST request with the alert payload will be sent to this URL
+                  FlowMiner POSTs the alert as JSON to this URL.
                 </p>
               </div>
             )}
@@ -422,7 +446,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
             {channel === 'slack' && (
               <div>
                 <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Slack Webhook URL
+                  Slack webhook URL
                 </label>
                 <input
                   type="url"
@@ -432,7 +456,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                   className="input w-full"
                 />
                 <p className="mt-1.5 text-[11px] text-fg-faint">
-                  Create an incoming webhook in your Slack workspace settings
+                  Create an incoming webhook in your Slack workspace settings, then paste its URL.
                 </p>
               </div>
             )}
@@ -440,7 +464,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
             {channel === 'teams' && (
               <div>
                 <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Teams Webhook URL
+                  Teams webhook URL
                 </label>
                 <input
                   type="url"
@@ -461,14 +485,14 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                 <Inbox className="mt-0.5 w-4 h-4 text-fg-faint" />
                 <p className="text-[11px] text-fg-muted">
                   No setup required. In-app alerts surface inside FlowMiner when
-                  the condition is met — nothing is sent externally.
+                  the condition is met. Nothing leaves FlowMiner.
                 </p>
               </div>
             )}
           </div>
 
           {errors.channel && (
-            <p className="mt-2 text-xs text-danger flex items-center gap-1">
+            <p className="mt-2 text-[12px] text-danger flex items-center gap-1">
               <AlertTriangle className="w-3 h-3" />
               {errors.channel}
             </p>
@@ -476,21 +500,13 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="px-6 py-4 border-t border-line bg-surface-1 flex items-center justify-end gap-3">
-        <button
-          onClick={onCancel}
-          className="btn-ghost px-4 py-2 text-sm font-medium"
-        >
+      <div className="flex items-center justify-end gap-2 border-t border-line-divider bg-surface-1 px-6 py-4">
+        <Button variant="ghost" onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          onClick={handleSave}
-          className="btn-primary flex items-center gap-1.5 px-5 py-2 text-sm font-semibold"
-        >
-          <Save className="w-4 h-4" />
-          {alert ? 'Update Alert' : 'Create Alert'}
-        </button>
+        </Button>
+        <Button variant="primary" icon={<Save size={14} />} onClick={handleSave}>
+          {alert ? 'Save alert' : 'Create alert'}
+        </Button>
       </div>
     </div>
   );

@@ -1,129 +1,171 @@
-import { useEffect, useState } from 'react';
-import {
-  Plus,
-  Bell,
-  BellOff,
-  Trash2,
-  Play,
-  Clock,
-  Zap,
-  Mail,
-  Globe,
-  MessageSquare,
-  Users,
-  Inbox,
-} from 'lucide-react';
-import { format } from 'date-fns';
-import clsx from 'clsx';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Plus, Bell, Trash2, Play, Power, PowerOff, Mail, Globe, MessageSquare, Users, Inbox } from 'lucide-react';
 import { alerts as alertsApi } from '@/api/client';
 import type { Alert } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import PageHeader from '@/components/common/PageHeader';
-import AlertConfig from '@/components/Alerts/AlertConfig';
-import { useUIStore } from '@/store';
+import AlertConfig, { type AlertConfigSave } from '@/components/Alerts/AlertConfig';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, num } from '@/components/ui';
+import { useProjectsStore, useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { apiErrorMessage } from '@/utils/apiError';
+import { formatDuration, formatRelativeTime } from '@/utils/format';
 
-const channelIcons: Record<string, typeof Mail> = {
-  email: Mail,
-  webhook: Globe,
-  slack: MessageSquare,
-  teams: Users,
-  in_app: Inbox,
+const CHANNELS: Record<string, { label: string; icon: typeof Mail; hint: string }> = {
+  email: { label: 'Email', icon: Mail, hint: 'Any list of people' },
+  slack: { label: 'Slack', icon: MessageSquare, hint: 'A channel webhook' },
+  teams: { label: 'Teams', icon: Users, hint: 'A channel webhook' },
+  webhook: { label: 'Webhook', icon: Globe, hint: 'Any HTTP endpoint' },
+  in_app: { label: 'In-app', icon: Inbox, hint: 'A notification here' },
 };
 
-const supportedChannels: Array<{
-  id: keyof typeof channelIcons;
-  label: string;
-  description: string;
-}> = [
-  { id: 'email', label: 'Email', description: 'Send to any recipient list' },
-  { id: 'slack', label: 'Slack', description: 'Post to a Slack channel' },
-  { id: 'teams', label: 'Microsoft Teams', description: 'Post to a Teams channel' },
-  { id: 'webhook', label: 'Webhook', description: 'Fire any HTTP endpoint' },
-  { id: 'in_app', label: 'In-app', description: 'Show a notification in FlowMiner' },
-];
-
-const conditionLabels: Record<string, string> = {
-  gt: '>',
-  lt: '<',
-  eq: '=',
-  gte: '>=',
-  lte: '<=',
+const METRICS: Record<string, { label: string; unit: 'seconds' | 'percent' | 'count' }> = {
+  avg_cycle_time: { label: 'Average cycle time', unit: 'seconds' },
+  median_cycle_time: { label: 'Median cycle time', unit: 'seconds' },
+  max_cycle_time: { label: 'Longest cycle time', unit: 'seconds' },
+  rework_rate: { label: 'Rework rate', unit: 'percent' },
+  case_count: { label: 'Cases', unit: 'count' },
+  variant_count: { label: 'Variants', unit: 'count' },
+  automation_rate: { label: 'Automation rate', unit: 'percent' },
 };
+
+const CONDITION_WORDS: Record<string, string> = {
+  gt: 'above',
+  gte: 'at or above',
+  lt: 'below',
+  lte: 'at or below',
+  eq: 'equal to',
+};
+const CONDITION_SIGNS: Record<string, string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=' };
+
+const metricLabel = (m: string) => METRICS[m]?.label ?? m.replace(/_/g, ' ');
+
+function metricValue(metric: string, v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return 'none';
+  const unit = METRICS[metric]?.unit;
+  if (unit === 'seconds') return formatDuration(v);
+  if (unit === 'percent') return `${Number(v.toFixed(1))}%`;
+  return v.toLocaleString('en-US');
+}
+
+const DAY = 86400e3;
+
+/** Whether the last reading is on the wrong side of the line. */
+function crossed(a: Alert): boolean {
+  const v = a.last_value;
+  if (v == null) return false;
+  switch (a.condition) {
+    case 'gt':
+      return v > a.threshold;
+    case 'gte':
+      return v >= a.threshold;
+    case 'lt':
+      return v < a.threshold;
+    case 'lte':
+      return v <= a.threshold;
+    default:
+      return v === a.threshold;
+  }
+}
 
 export default function AlertsPage() {
   const addNotification = useUIStore((s) => s.addNotification);
+  const projects = useProjectsStore((s) => s.projects);
+  const fetchProjects = useProjectsStore((s) => s.fetchProjects);
+  const lock = useWriteLock();
+  const lockTitle = lock ?? undefined;
 
   const [alertList, setAlertList] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [presetChannel, setPresetChannel] = useState<string | undefined>();
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const openCreateWithChannel = (channel?: string) => {
-    setPresetChannel(channel);
-    setShowCreateModal(true);
-  };
+  useEffect(() => {
+    fetchProjects();
+  }, [fetchProjects]);
 
   useEffect(() => {
     loadAlerts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadAlerts = async () => {
     setLoading(true);
     try {
-      const list = await alertsApi.list();
-      setAlertList(list);
+      setAlertList(await alertsApi.list());
     } catch {
-      addNotification({ type: 'error', title: 'Failed to load alerts' });
+      addNotification({ type: 'error', title: 'Could not load alerts' });
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
+  const projectName = useMemo(() => {
+    const m = new Map(projects.map((p) => [p.id, p.name]));
+    return (id: string) => m.get(id) ?? null;
+  }, [projects]);
+
+  const openCreate = (channel?: string) => {
+    if (lock) return;
+    setPresetChannel(channel);
+    setShowCreateModal(true);
+  };
+
+  const handleDelete = async (alert: Alert) => {
+    if (lock) return;
     const ok = await confirmDialog({
-      title: `Delete alert "${name}"?`,
-      message: 'This alert rule and all its notification history will be permanently removed.',
+      title: `Delete alert "${alert.name}"?`,
+      message: 'The alert stops watching this number and its last reading is removed.',
       confirmLabel: 'Delete alert',
       danger: true,
     });
     if (!ok) return;
     try {
-      await alertsApi.delete(id);
-      setAlertList((prev) => prev.filter((a) => a.id !== id));
+      await alertsApi.delete(alert.id);
+      setAlertList((prev) => prev.filter((a) => a.id !== alert.id));
       addNotification({ type: 'success', title: 'Alert deleted' });
     } catch {
-      addNotification({ type: 'error', title: 'Failed to delete alert' });
+      addNotification({ type: 'error', title: 'Could not delete the alert' });
     }
   };
 
-  const handleTest = async (id: string) => {
+  const handleToggle = async (alert: Alert) => {
+    if (lock) return;
+    setBusyId(alert.id);
     try {
-      const result = await alertsApi.test(id);
+      const updated = await alertsApi.update(alert.id, { is_active: !alert.is_active } as never);
+      setAlertList((prev) => prev.map((a) => (a.id === alert.id ? updated : a)));
+    } catch {
+      addNotification({ type: 'error', title: 'Could not update the alert' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTest = async (alert: Alert) => {
+    if (lock) return;
+    setBusyId(alert.id);
+    try {
+      const result = await alertsApi.test(alert.id);
       addNotification({
         type: result.success ? 'success' : 'error',
-        title: result.success ? 'Test passed' : 'Test failed',
+        title: result.success ? 'Test message sent' : 'Test failed',
         message: result.message,
       });
     } catch {
       addNotification({ type: 'error', title: 'Test failed' });
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleCreateAlert = async (data: {
-    name: string;
-    event_log_id: string;
-    metric: string;
-    condition: string;
-    threshold: number;
-    channel: string;
-    channel_config: Record<string, any>;
-  }) => {
+  const handleCreateAlert = async (data: AlertConfigSave) => {
     try {
       await alertsApi.create({
-        project_id: '',
+        project_id: data.project_id,
         name: data.name,
         event_log_id: data.event_log_id,
         metric: data.metric,
@@ -135,231 +177,210 @@ export default function AlertsPage() {
       });
       await loadAlerts();
       setShowCreateModal(false);
-      addNotification({
-        type: 'success',
-        title: 'Alert created',
-        message: `Alert "${data.name}" has been created successfully.`,
-      });
+      addNotification({ type: 'success', title: 'Alert created', message: `"${data.name}" is now watching.` });
     } catch (err) {
       addNotification({
         type: 'error',
-        title: 'Failed to create alert',
+        title: 'Could not create the alert',
         message: apiErrorMessage(err, 'The alert was not saved.'),
       });
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner size="lg" text="Loading alerts..." fullPage />;
-  }
-
-  const activeAlerts = alertList.filter((a) => a.is_active);
-  const inactiveAlerts = alertList.filter((a) => !a.is_active);
+  const activeCount = alertList.filter((a) => a.is_active).length;
+  const events = useMemo(
+    () =>
+      alertList
+        .filter((a) => a.last_triggered)
+        .sort((a, b) => (b.last_triggered ?? '').localeCompare(a.last_triggered ?? '')),
+    [alertList],
+  );
+  const firedThisWeek = events.filter((a) => Date.now() - new Date(a.last_triggered as string).getTime() < 7 * DAY).length;
 
   return (
-    <div>
+    <Page width="default" gap="lg">
       <PageHeader
         title="Alerts"
-        icon={Bell}
-        description="Get notified when process metrics cross your thresholds"
+        subtitle="Get a message when a process number crosses a line you set."
         actions={
-          <button
-            className="btn-primary"
-            onClick={() => openCreateWithChannel()}
+          <Button
+            variant="primary"
+            size="lg"
+            icon={<Plus size={15} />}
+            onClick={() => openCreate()}
+            disabled={!!lock}
+            title={lockTitle}
           >
-            <Plus size={18} />
-            New Alert
-          </button>
+            New alert
+          </Button>
         }
       />
 
-      {/* Summary */}
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-accent/10 p-2">
-              <Bell size={20} className="text-accent" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {alertList.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Total Alerts</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-success/10 p-2">
-              <Zap size={20} className="text-success" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {activeAlerts.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Active</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-tint p-2">
-              <BellOff size={20} className="text-fg-muted" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {inactiveAlerts.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Inactive</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Supported channels — click a card to start a new alert on that channel */}
-      <div className="mt-6 card p-5">
-        <h2 className="text-[14px] font-semibold text-fg">Supported channels</h2>
-        <p className="mt-1 text-[12px] text-fg-muted">
-          Click a channel to start a new alert with that notification type preselected.
-        </p>
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {supportedChannels.map((c) => {
-            const Icon = channelIcons[c.id];
-            return (
-              <button
-                key={c.id}
-                onClick={() => openCreateWithChannel(c.id)}
-                className="group flex items-start gap-2.5 rounded-lg border border-line bg-surface-1 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3"
-              >
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent transition-colors group-hover:bg-accent/15">
-                  <Icon size={13} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[12px] font-semibold text-fg leading-tight">{c.label}</p>
-                  <p className="mt-0.5 text-[11px] text-fg-muted leading-tight">{c.description}</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Alert list */}
-      {alertList.length === 0 ? (
-        <div className="mt-6 rounded-xl border border-dashed border-line p-12 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-surface-3 text-fg-faint">
-            <Bell size={20} />
-          </div>
-          <p className="mt-3 text-[13px] font-semibold text-fg">No alerts configured</p>
-          <p className="mx-auto mt-1 max-w-md text-[12px] text-fg-muted">
-            Create alerts to monitor process metrics. Each alert can fire on any of the channels above.
-          </p>
-          <button
-            className="btn-primary mt-4"
-            onClick={() => openCreateWithChannel()}
-          >
-            <Plus size={15} />
-            Create Alert
-          </button>
-        </div>
+      {loading ? (
+        <LoadingSpinner size="lg" text="Loading alerts…" />
+      ) : alertList.length === 0 ? (
+        <AlertsEmpty lock={lock} onCreate={openCreate} />
       ) : (
-        <div className="mt-6 space-y-3">
-          {alertList.map((alert) => {
-            const ChannelIcon =
-              channelIcons[alert.notification_channel] ?? Globe;
+        <>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+            <StatCard
+              label="Alerts"
+              value={alertList.length}
+              unit={`${activeCount} on`}
+              footnote={activeCount === alertList.length ? 'All alerts are watching.' : `${alertList.length - activeCount} paused.`}
+            />
+            <StatCard
+              label="Fired in the last 7 days"
+              value={firedThisWeek}
+              emphasis={firedThisWeek > 0}
+              footnote={firedThisWeek > 0 ? 'Each one crossed its line at least once.' : 'Nothing crossed its line this week.'}
+            />
+            <StatCard
+              label="Last fired"
+              value={<span className="text-[24px]">{events[0]?.last_triggered ? formatRelativeTime(events[0].last_triggered) : 'Not yet'}</span>}
+              footnote={events[0] ? events[0].name : 'FlowMiner checks alerts every five minutes.'}
+            />
+          </div>
 
-            return (
-              <div
-                key={alert.id}
-                className={clsx(
-                  'card p-5 transition-all',
-                  !alert.is_active && 'opacity-50',
-                )}
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={clsx(
-                        'mt-0.5 rounded-lg p-2',
-                        alert.is_active
-                          ? 'bg-accent/10'
-                          : 'bg-tint',
-                      )}
-                    >
-                      <Bell
-                        size={18}
-                        className={
-                          alert.is_active
-                            ? 'text-accent'
-                            : 'text-fg-faint'
-                        }
-                      />
-                    </div>
-                    <div>
-                      <h3 className="text-[13px] font-semibold text-fg">
-                        {alert.name}
-                      </h3>
-                      <p className="mt-1 text-[12px] text-fg-muted">
-                        <span className="font-medium">{alert.metric}</span>{' '}
-                        {conditionLabels[alert.condition] ?? alert.condition}{' '}
-                        <span className="font-medium">{alert.threshold}</span>
-                      </p>
-                      <div className="mt-2 flex items-center gap-4 text-[11px] text-fg-faint">
-                        <div className="flex items-center gap-1">
-                          <ChannelIcon size={12} />
-                          <span>{alert.notification_channel}</span>
-                        </div>
-                        {alert.last_triggered && (
-                          <div className="flex items-center gap-1">
-                            <Clock size={12} />
-                            <span>
-                              Last triggered:{' '}
-                              {format(
-                                new Date(alert.last_triggered),
-                                'MMM d, h:mm a',
-                              )}
-                            </span>
+          <div className="flex flex-wrap items-start gap-3.5">
+            <Card aria-labelledby="alert-defs-h" className="min-w-0 flex-[2_1_560px]">
+              <CardHeader
+                id="alert-defs-h"
+                title="Alert definitions"
+                subtitle="What each alert watches and where it sends the message"
+              />
+              <Table minWidth={720}>
+                <thead>
+                  <tr>
+                    <th>Alert</th>
+                    <th>Fires when</th>
+                    <th>Sends to</th>
+                    <th className="text-right">Last reading</th>
+                    <th>Status</th>
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {alertList.map((alert) => {
+                    const ch = CHANNELS[alert.notification_channel] ?? CHANNELS.webhook;
+                    const ChIcon = ch.icon;
+                    const over = crossed(alert);
+                    return (
+                      <tr key={alert.id}>
+                        <th scope="row" className="font-normal">
+                          <span className="block text-[14px] font-medium text-fg">{alert.name}</span>
+                          {projectName(alert.project_id) && (
+                            <span className="block text-[12px] text-fg-muted">{projectName(alert.project_id)}</span>
+                          )}
+                        </th>
+                        <td className="text-[13px] text-fg-secondary">
+                          {metricLabel(alert.metric)}{' '}
+                          <span className="font-mono text-fg">
+                            {CONDITION_SIGNS[alert.condition] ?? alert.condition} {metricValue(alert.metric, alert.threshold)}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="inline-flex items-center gap-1.5 text-[13px] text-fg-secondary">
+                            <ChIcon size={13} aria-hidden className="text-fg-muted" />
+                            {ch.label}
+                          </span>
+                        </td>
+                        <td className={num}>
+                          <span className={over ? 'text-accent-strong' : undefined}>{metricValue(alert.metric, alert.last_value)}</span>
+                        </td>
+                        <td>
+                          {alert.is_active ? (
+                            <Pill tone="success" dot>
+                              On
+                            </Pill>
+                          ) : (
+                            <Pill dot>Paused</Pill>
+                          )}
+                        </td>
+                        <td>
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              aria-label={`Send a test message for ${alert.name}`}
+                              title={lockTitle ?? 'Send a test message'}
+                              icon={<Play size={14} />}
+                              onClick={() => handleTest(alert)}
+                              disabled={!!lock || busyId === alert.id}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              aria-label={alert.is_active ? `Pause ${alert.name}` : `Switch on ${alert.name}`}
+                              title={lockTitle ?? (alert.is_active ? 'Pause alert' : 'Switch alert on')}
+                              icon={alert.is_active ? <PowerOff size={14} /> : <Power size={14} />}
+                              onClick={() => handleToggle(alert)}
+                              disabled={!!lock || busyId === alert.id}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              aria-label={`Delete ${alert.name}`}
+                              title={lockTitle ?? 'Delete alert'}
+                              icon={<Trash2 size={14} />}
+                              onClick={() => handleDelete(alert)}
+                              disabled={!!lock}
+                            />
                           </div>
-                        )}
-                        {alert.last_value !== null && (
-                          <span>Last value: {alert.last_value}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            </Card>
 
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={clsx(
-                        'badge',
-                        alert.is_active ? 'badge-emerald' : 'badge-slate',
+            <Card aria-labelledby="alert-events-h" className="min-w-0 flex-[1_1_300px]">
+              <CardHeader id="alert-events-h" title="Recent alerts" subtitle="The last time each alert fired" />
+              {events.length === 0 ? (
+                <EmptyState
+                  variant="inline"
+                  title="Nothing has fired yet"
+                  description="When a number crosses its line, the alert shows up here with the reading that set it off."
+                />
+              ) : (
+                <ul className="m-0 list-none p-0">
+                  {events.map((a) => (
+                    <li key={a.id} className="flex flex-col gap-0.5 border-b border-line-divider px-5 py-3 last:border-b-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-[14px] font-medium text-fg">{a.name}</span>
+                        <span className="shrink-0 text-[12px] text-fg-muted">
+                          {formatRelativeTime(a.last_triggered as string)}
+                        </span>
+                      </div>
+                      <span className="text-[13px] text-fg-secondary">
+                        {metricLabel(a.metric)} was{' '}
+                        <span className="font-mono text-accent-strong">{metricValue(a.metric, a.last_value)}</span>,{' '}
+                        {CONDITION_WORDS[a.condition] ?? a.condition}{' '}
+                        <span className="font-mono">{metricValue(a.metric, a.threshold)}</span>
+                      </span>
+                      {a.event_log_id && (
+                        <Link
+                          to={`/process/${a.event_log_id}`}
+                          className="w-fit text-[12px] text-fg-muted underline-offset-2 hover:text-accent-strong hover:underline"
+                        >
+                          Open the log
+                        </Link>
                       )}
-                    >
-                      {alert.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                    <button
-                      onClick={() => handleTest(alert.id)}
-                      className="btn-ghost p-1.5"
-                      title="Test alert"
-                    >
-                      <Play size={14} />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(alert.id, alert.name)}
-                      className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
-                      title="Delete alert"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+        </>
       )}
 
-      {/* Create Alert Modal */}
       <Modal
         isOpen={showCreateModal}
         onClose={() => {
@@ -370,7 +391,7 @@ export default function AlertsPage() {
       >
         {showCreateModal && (
           <AlertConfig
-            eventLogs={[]}
+            projects={projects}
             onSave={handleCreateAlert}
             onCancel={() => {
               setShowCreateModal(false);
@@ -380,6 +401,63 @@ export default function AlertsPage() {
           />
         )}
       </Modal>
-    </div>
+    </Page>
+  );
+}
+
+/** No alerts yet: what an alert is, an example, and where messages can go. */
+function AlertsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (channel?: string) => void }) {
+  return (
+    <section
+      aria-labelledby="alerts-empty-h"
+      className="flex flex-col gap-5 rounded-xl border border-dashed border-line-strong bg-surface-2 px-6 py-8"
+    >
+      <div className="flex flex-col gap-1.5">
+        <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-[10px] bg-tint text-fg-secondary">
+          <Bell size={18} aria-hidden />
+        </div>
+        <h2 id="alerts-empty-h" className="m-0 text-[16px] font-semibold text-fg">
+          No alerts yet
+        </h2>
+        <p className="m-0 max-w-[620px] text-[13px] leading-relaxed text-fg-secondary">
+          An alert watches one number on one event log, such as average cycle time or rework rate. FlowMiner checks it
+          every five minutes and sends a message when it crosses the line you set. For example, "tell #ops in Slack
+          when average cycle time goes above 10 days".
+        </p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className="text-[12px] font-medium text-fg-muted">Where an alert can send its message</span>
+        <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2 p-0">
+          {Object.entries(CHANNELS).map(([id, c]) => {
+            const Icon = c.icon;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => onCreate(id)}
+                  disabled={!!lock}
+                  title={lock ?? `New alert that sends to ${c.label}`}
+                  className="flex w-full items-start gap-2.5 rounded-lg border border-line bg-surface-1 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 disabled:cursor-default disabled:hover:border-line disabled:hover:bg-surface-1"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-tint text-fg-secondary">
+                    <Icon size={14} aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-medium text-fg">{c.label}</span>
+                    <span className="block text-[12px] text-fg-muted">{c.hint}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" icon={<Plus size={15} />} onClick={() => onCreate()} disabled={!!lock} title={lock ?? undefined}>
+          New alert
+        </Button>
+        {lock && <span className="text-[12px] text-fg-muted">{lock}</span>}
+      </div>
+    </section>
   );
 }
