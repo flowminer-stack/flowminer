@@ -13,27 +13,31 @@
 
   --c-fg: 14 16 21;       /* primary text */
   --c-fg2: 52 57 72;      /* secondary */
-  --c-fgm: 95 101 120;    /* muted — the workhorse tertiary */
-  /* Legacy aliases: fg-faint and fg-ghost are still referenced across
-     ~40 files. They resolve to darker values than before so contrast is
-     WCAG-safe and the three-tier hierarchy reads as: fg / fg-secondary / fg-muted. */
-  --c-fgf: 120 126 144;   /* was 150/156/172 — now readable */
-  --c-fgg: 150 156 172;   /* was 196/200/212 — still decorative but no longer invisible */
+  /* Text tiers. Every tier below fg-secondary is at least 4.5:1 on the page
+     background (s0) and on the card, sidebar and hover surfaces (s1, s2, s3),
+     so any of them is safe for real text. fg-faint and fg-ghost were lighter
+     before and failed WCAG AA (U-063); text-fg-ghost is used for text in
+     ~90 places, so the token itself had to pass. */
+  --c-fgm: 84 90 108;     /* muted — 6.1:1 on s1 */
+  --c-fgf: 100 106 124;   /* faint — 4.8:1 on s1 */
+  --c-fgg: 104 110 128;   /* ghost — 4.5:1 on s1 */
 
   --c-line: 225 227 234;  /* borders */
   --c-lines: 206 209 218; /* strong borders */
 
   --c-tint: 241 242 246;  /* subtle bg tint */
 
-  --c-accent: 81 104 217;     /* #5168d9 — saturated indigo */
-  --c-accent-h: 68 90 200;    /* #445ac8 — darker on hover */
+  --c-accent: 66 86 196;      /* #4256c4 — saturated indigo. 5.8:1 on s1 and 5.0:1 on its own 10% tint, so accent text passes AA. */
+  --c-accent-h: 52 70 176;    /* #3446b0 — darker on hover */
   --c-accent-muted: #eaedfa;
   --c-accent-subtle: rgba(81, 104, 217, 0.08);
 
   /* Semantic status colors */
-  --c-danger: 220 38 38;      /* #dc2626 */
-  --c-success: 5 150 105;     /* #059669 */
-  --c-warning: 217 119 6;     /* #d97706 */
+  /* Text in these colours sits on tints of itself (bg-success/20 and so on),
+     so each is dark enough for 4.5:1 on its own 20% tint. */
+  --c-danger: 185 28 28;      /* #b91c1c */
+  --c-success: 3 105 76;      /* #03694c */
+  --c-warning: 150 72 0;      /* #964800 */
 
   /* Shadows — tiered depth system */
   --shadow-xs: 0 1px 2px rgba(14,16,21,0.05);
@@ -60,10 +64,11 @@
   --c-s5: 72 72 80;       /* highest contrast bg */
 
   --c-fg: 242 242 245;    /* primary text */
-  --c-fg2: 182 182 192;   /* secondary */
-  --c-fgm: 140 140 155;   /* muted */
-  --c-fgf: 108 108 122;   /* legacy alias — slightly brighter than before */
-  --c-fgg: 78 78 90;      /* legacy alias */
+  --c-fg2: 196 196 206;   /* secondary */
+  /* Same rule as the light theme: 4.5:1 or better on s0 to s3. */
+  --c-fgm: 164 164 178;   /* muted */
+  --c-fgf: 152 152 166;   /* faint */
+  --c-fgg: 148 148 162;   /* ghost */
 
   --c-line: 46 46 54;     /* borders */
   --c-lines: 62 62 72;    /* strong borders */
@@ -123,6 +128,14 @@
   }
   ::selection {
     @apply bg-accent/20 text-fg;
+  }
+
+  /* Keyboard focus is always visible. :where() keeps the specificity at the
+     lowest level, so a component that draws its own ring (focus-visible:ring-2)
+     or sets focus:outline-none still wins. */
+  :where(a, button, summary, select, input, textarea, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--c-accent));
+    outline-offset: 2px;
   }
 
   h1 { @apply tracking-tight; }
@@ -208,7 +221,7 @@
     box-shadow: var(--shadow-xs);
   }
   .btn-danger {
-    @apply btn bg-red-50 text-red-600 hover:bg-red-100 active:scale-[0.98];
+    @apply btn bg-red-50 text-red-700 hover:bg-red-100 active:scale-[0.98];
   }
   .btn-ghost {
     @apply btn text-fg-muted hover:bg-tint hover:text-fg;
@@ -227,7 +240,7 @@
 
   /* ─── Inputs ───────────────────────────────────────────────────────── */
   .input {
-    @apply block w-full rounded-lg border border-line bg-surface-1 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-accent/40 focus:outline-none focus:ring-2 focus:ring-accent/15;
+    @apply block w-full rounded-lg border border-line bg-surface-1 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-accent/40 focus:outline-none focus:ring-2 focus:ring-accent/15 focus-visible:border-accent focus-visible:ring-accent/40;
     box-shadow: var(--shadow-xs);
   }
   .select {
@@ -335,6 +348,26 @@
   }
 }
 
+/* ═══ Text on accent fills in dark mode ═══════════════════════════════════
+   The dark accent is a light periwinkle (it needs to read as text on dark
+   surfaces), so white on it is 3.4:1. Dark text on it is 5.9:1. */
+.dark .btn-primary,
+.dark .bg-accent.text-white {
+  color: rgb(var(--c-s0));
+}
+
+/* ═══ Accent text in dark mode ════════════════════════════════════════════
+   The accent is tuned for fills (white text sits on it). As text on its own
+   tint it is 4.2:1 on a card, below AA. The hover shade is lighter and
+   passes, so accent text uses it. */
+.dark .text-accent {
+  color: rgb(var(--c-accent-h) / var(--tw-text-opacity, 1));
+}
+.dark .badge-accent,
+.dark .badge-indigo {
+  color: rgb(var(--c-accent-h));
+}
+
 /* ═══ Utilities ═══════════════════════════════════════════════════════════ */
 
 @layer utilities {
@@ -343,6 +376,33 @@
   }
   .cytoscape-container canvas {
     @apply outline-none;
+  }
+  /* Page heights that follow the visible viewport. 100vh includes the area
+     behind a phone's address bar, so the second declaration uses dvh where the
+     browser knows it, and the first stays as the fallback. */
+  .min-h-app {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  /* A canvas page fills the space under the header. Below md the page grows
+     with its content and the canvas takes its own height instead. */
+  .h-canvas-page {
+    height: auto;
+  }
+  @media (min-width: 768px) {
+    .h-canvas-page {
+      height: calc(100vh - 7rem);
+      height: calc(100dvh - 7rem);
+    }
+  }
+  .h-canvas-page-lg {
+    height: calc(100vh - 7rem);
+    height: calc(100dvh - 7rem);
+  }
+  .h-canvas-city {
+    height: calc(100vh - 19rem);
+    height: calc(100dvh - 19rem);
+    min-height: 18rem;
   }
   .transition-sidebar {
     transition: margin-left 0.2s cubic-bezier(0.16, 1, 0.3, 1),
