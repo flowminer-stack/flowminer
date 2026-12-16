@@ -67,6 +67,22 @@ def source_sql(config: dict) -> str:
     raise ValueError("Pick a table or write a query for this Snowflake source.")
 
 
+def preview_sql(config: dict, *, table: str | None, query: str | None, limit: int) -> str:
+    """The picked table or the query, wrapped so Snowflake stops after
+    ``limit`` rows instead of returning the whole result."""
+    from app.services.connectors.database_connector import check_read_only_query
+
+    table = table or (None if query else config.get("table"))
+    query = query or (None if table else config.get("query"))
+    if query:
+        inner = check_read_only_query(query)
+    elif table:
+        inner = table_sql(config, table)
+    else:
+        raise ValueError("Pick a table or write a query to preview.")
+    return f"SELECT * FROM ({inner}) AS fm_preview LIMIT {int(limit)}"
+
+
 async def _check_account_host(config: dict) -> None:
     """The driver connects to ``<account>.snowflakecomputing.com``; check it."""
     from app.services.connectors.net_policy import acheck_host
@@ -108,6 +124,32 @@ class SnowflakeConnector(BaseConnector):
             return {"success": False, "message": "snowflake-connector-python not installed. Install with: pip install snowflake-connector-python"}
         except Exception as e:
             return {"success": False, "message": str(e)}
+
+    async def preview(self, config: dict, *, table: str | None = None, query: str | None = None,
+                      limit: int = 20):
+        """Up to ``limit`` rows, with the LIMIT in the SQL Snowflake runs."""
+        import asyncio
+
+        import snowflake.connector
+
+        sql = preview_sql(config, table=table, query=query, limit=limit)
+        await _check_account_host(config)
+
+        def _run():
+            conn = snowflake.connector.connect(
+                account=config["account"],
+                user=config["user"],
+                password=config["password"],
+                warehouse=config.get("warehouse"),
+                database=config.get("database"),
+                schema=config.get("schema", "PUBLIC"),
+            )
+            try:
+                return unique_columns(pd.read_sql(sql, conn))
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_run)
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         import snowflake.connector

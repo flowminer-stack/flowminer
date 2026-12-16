@@ -482,3 +482,79 @@ def test_preview_payload_degrades_to_no_guesses(monkeypatch):
     monkeypatch.setattr(column_roles, "infer_column_roles", broken)
     out = api._preview_payload(pd.DataFrame({"a": [1], "b": ["x"]}))
     assert out["rows"] == [[1, "x"]] and out["roles"] == {} and out["suggested_mapping"] == {}
+
+
+# ─── 12. Warehouse previews read 20 rows, never the whole result ─────────────
+
+
+async def test_snowflake_preview_wraps_the_query_in_a_limit(monkeypatch):
+    import sys
+    import types
+
+    from app.services.connectors import snowflake_connector as sf
+
+    class Conn:
+        def close(self):
+            pass
+
+    fake = types.ModuleType("snowflake.connector")
+    fake.connect = lambda **kw: Conn()
+    pkg = types.ModuleType("snowflake")
+    pkg.connector = fake
+    monkeypatch.setitem(sys.modules, "snowflake", pkg)
+    monkeypatch.setitem(sys.modules, "snowflake.connector", fake)
+
+    async def ok(config):
+        return None
+
+    monkeypatch.setattr(sf, "_check_account_host", ok)
+    seen = []
+
+    def read_sql(sql, conn, *a, **k):
+        seen.append(sql)
+        return pd.DataFrame({"a": [1]})
+
+    monkeypatch.setattr(sf.pd, "read_sql", read_sql)
+
+    async def no_fetch(*a, **k):
+        raise AssertionError("preview ran the full fetch")
+
+    monkeypatch.setattr(sf.SnowflakeConnector, "fetch_data", no_fetch)
+    cfg = {"account": "xy12345", "user": "u", "password": "p", "warehouse": "w", "database": "d"}
+    svc = sf.SnowflakeConnector()
+    await svc.preview(cfg, query="SELECT * FROM EVENTS;", limit=20)
+    await svc.preview({**cfg, "table": "ORDER_EVENTS"}, limit=20)
+    assert seen == ["SELECT * FROM (SELECT * FROM EVENTS) AS fm_preview LIMIT 20",
+                    'SELECT * FROM (SELECT * FROM "ORDER_EVENTS") AS fm_preview LIMIT 20']
+
+
+async def test_bigquery_preview_limits_queries_and_lists_table_rows(monkeypatch):
+    from app.services.connectors import bigquery_connector as bq
+
+    calls = []
+
+    class Result:
+        def to_dataframe(self):
+            return pd.DataFrame({"a": [1]})
+
+    class Client:
+        def query(self, sql):
+            calls.append(("query", sql))
+            return Result()
+
+        def list_rows(self, ref, max_results=None):
+            calls.append(("list_rows", ref, max_results))
+            return Result()
+
+    monkeypatch.setattr(bq, "_client", lambda config: Client())
+
+    async def no_fetch(*a, **k):
+        raise AssertionError("preview ran the full fetch")
+
+    monkeypatch.setattr(bq.BigQueryConnector, "fetch_data", no_fetch)
+    cfg = {"project_id": "acme-1", "dataset": "shop", "credentials_json": "{}"}
+    svc = bq.BigQueryConnector()
+    await svc.preview(cfg, query="SELECT * FROM shop.events", limit=20)
+    await svc.preview(cfg, table="order_events", limit=20)
+    assert calls == [("query", "SELECT * FROM (SELECT * FROM shop.events) AS fm_preview LIMIT 20"),
+                     ("list_rows", "acme-1.shop.order_events", 20)]

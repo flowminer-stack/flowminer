@@ -81,6 +81,11 @@ def source_sql(config: dict) -> str:
     raise ValueError("Pick a table or write a query for this BigQuery source.")
 
 
+def _table_id(config: dict, table: str) -> str:
+    """``project.dataset.table`` for a picked table, checked like table_sql."""
+    return table_sql(config, table).removeprefix("SELECT * FROM `").removesuffix("`")
+
+
 def _client(config: dict):
     """A BigQuery client built from the key in the config.
 
@@ -117,6 +122,35 @@ class BigQueryConnector(BaseConnector):
             return {"success": False, "message": "google-cloud-bigquery not installed. Install with: pip install google-cloud-bigquery"}
         except Exception as e:
             return {"success": False, "message": str(e)}
+
+    async def preview(self, config: dict, *, table: str | None = None, query: str | None = None,
+                      limit: int = 20):
+        """Up to ``limit`` rows without a full scan: a picked table is read
+        with the free row listing, a query is wrapped in a LIMIT."""
+        import asyncio
+
+        from app.services.connectors.database_connector import check_read_only_query
+
+        table = table or (None if query else config.get("table"))
+        query = query or (None if table else config.get("query"))
+        if not table and not query:
+            raise ValueError("Pick a table or write a query to preview.")
+        sql = None
+        ref = None
+        if query:
+            sql = f"SELECT * FROM ({check_read_only_query(query)}) AS fm_preview LIMIT {int(limit)}"
+        else:
+            ref = _table_id(config, table)
+
+        def _run():
+            client = _client(config)
+            if sql is not None:
+                df = client.query(sql).to_dataframe()
+            else:
+                df = client.list_rows(ref, max_results=int(limit)).to_dataframe()
+            return unique_columns(df)
+
+        return await asyncio.to_thread(_run)
 
     async def fetch_data(self, config: dict, column_mapping: dict) -> str:
         query = source_sql(config)
