@@ -113,3 +113,28 @@ release). The research document's D-01 to D-17 are the things not to build.
 - The live demo ran the code before wave 1. It should stay offline, or block `/api/v1/etl`
   and `/api/v1/connectors`, until the combined release is deployed, and its secrets should be
   rotated then.
+
+## Update after wave 3 (2026-12-16)
+
+Waves 3A to 3E are merged and verified the client way: a fresh install from a
+clone (78 of 78 checks through nginx), an upgrade from the real v0.1.1 images
+with data through `make upgrade` (17 upgrade checks and 78 client checks), MCP
+over stdio on both, and a browser pass as admin and viewer (48 page loads, no
+errors). The upgrade test caught one regression from the hardening (Redis
+couldn't read its existing volume), fixed in `3cf4c83`.
+
+Every strict-xfail proof test is now a regression test except S-020's
+leftovers, which 3B-2 closed. Still open from this file:
+
+- X-025 remainder: the ETL preview and SQL sandbox staging tables ignore
+  privacy settings.
+- Scheduled-report emails still go to any address (alert emails are
+  restricted).
+- The Shopify `webhook_buffer` is never read by a sync.
+- vite 5 and esbuild dev-server advisories (vite 8 not adopted).
+- The Helm chart lacks frontend, secrets, postgres and redis templates its
+  README promises, and doesn't pass the new account settings.
+- Large logs still open on the 3D Process City tab; prediction, model health
+  and simulation ignore filters by design (their pages say why).
+- Support prices in the docs, and R-001 (pm4py licence): owner decisions.
+- The improvements list above (R-007 onwards).
