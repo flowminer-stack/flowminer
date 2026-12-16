@@ -78,10 +78,10 @@ export default function RootCausePage() {
         storageKey="root-cause"
         icon={Search}
         title="Why some cases run slow"
-        lead="Correlates case attributes (region, type, resource, value…) with outcomes like long duration or SLA breach, and ranks which factors most distinguish the slow or failing cases from the rest."
+        lead="Compares case duration across the values of each case attribute (region, type, value…) and across the resources that worked on each case, then ranks the factors whose cases run furthest from the rest. Duration is the only outcome measured."
         steps={[
-          { label: 'Pick an outcome', detail: 'e.g. cases over the SLA or in the slowest quartile' },
-          { label: 'Read the drivers', detail: 'the attributes most associated with that outcome rank at the top' },
+          { label: 'Read the drivers', detail: 'the factors with the biggest duration gap rank at the top' },
+          { label: 'Check the p-value', detail: 'a Mann-Whitney test says whether the gap could be chance; below 0.05 it is unlikely' },
           { label: 'Confirm on a slice', detail: 'filter to a driver and check the process for that segment' },
         ]}
       />
@@ -97,8 +97,8 @@ export default function RootCausePage() {
           <InsightBanner icon={Search} tone={pct >= 0 ? 'warning' : 'accent'}>
             Cases where <strong className="text-fg">{f.attribute} = “{f.value}”</strong> run about{' '}
             <strong className="text-fg">{Math.abs(pct)}% {pct >= 0 ? 'longer' : 'shorter'}</strong>{' '}
-            than the rest ({f.case_count.toLocaleString()} cases) — the strongest attribute driver of
-            case duration in this log.
+            than the rest ({f.case_count.toLocaleString()} cases), the largest duration gap of any factor in
+            this log.
           </InsightBanner>
         );
       })()}
@@ -220,6 +220,16 @@ export default function RootCausePage() {
                               {factor.case_count.toLocaleString()}
                             </span>
                           </div>
+                          {factor.p_value != null && (
+                            <div>
+                              <HintTooltip text="Two-sided Mann-Whitney U test on the two groups' durations. Below 0.05, a gap this size is unlikely to be chance.">
+                                <span className="text-fg-muted">p-value: </span>
+                              </HintTooltip>
+                              <span className="font-medium text-fg tabular-nums">
+                                {factor.p_value < 0.001 ? '< 0.001' : factor.p_value.toFixed(3)}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -306,8 +316,8 @@ export default function RootCausePage() {
               {rootCause.factors.length === 0 && (
                 <EmptyState
                   icon={Search}
-                  title="No significant factors detected"
-                  description="The model found no attributes with statistically significant correlation to case duration. Try enriching your event log with more resource or attribute columns."
+                  title="No factors found"
+                  description="No case attribute value or resource covers at least 5 cases with others to compare against. Try enriching your event log with more attribute columns."
                 />
               )}
             </div>

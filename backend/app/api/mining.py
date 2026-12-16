@@ -563,7 +563,7 @@ async def get_root_causes(
 ):
     """Run root cause analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "root_cause")
+    cached = _get_cached(event_log_id, "root_cause_v2")
     if cached is not None:
         return RootCauseResponse(**cached)
 
@@ -578,7 +578,7 @@ async def get_root_causes(
             detail=f"Root cause analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "root_cause", result)
+    _set_cached(event_log_id, "root_cause_v2", result)
     return RootCauseResponse(**result)
 
 

@@ -474,3 +474,23 @@ def test_counterfactual_reports_its_reference_model():
     # the old behaviour, still available on request.
     plain = generate_counterfactual(frame, exp["deviating_case"], noise_threshold=0.0)
     assert plain["initial_fitness"] == 1.0 and plain["edit_distance"] == 0
+
+
+# ─── Root cause (A-315) ──────────────────────────────────────────────────────
+
+
+def test_root_cause_ranks_the_slow_resource_with_a_p_value():
+    from app.services.root_cause import RootCauseService
+
+    df, exp = gt.resource_effect_log()
+    body = RootCauseService().analyze_root_causes(_loaded(df))
+    # "slowpoke" and "quick" split the cases, so they tie on the gap.
+    assert {(f["attribute"], f["value"]) for f in body["factors"][:2]} == {
+        (RESOURCE_COL, exp["slow_resource"]), (RESOURCE_COL, "quick"),
+    }
+    top = next(f for f in body["factors"] if f["value"] == exp["slow_resource"])
+    assert top["impact"] == "negative" and top["case_count"] == 10
+    assert top["avg_duration_affected"] == 8 * DAY and top["avg_duration_normal"] == DAY
+    assert top["p_value"] < 0.001
+    # "closer" worked on every case, so there is nothing to compare it with.
+    assert not any(f["value"] == "closer" for f in body["factors"])

@@ -1,8 +1,9 @@
 """
 Root cause analysis service.
-Identifies case attributes that correlate with or impact case duration,
-using statistical methods (group comparison for categorical, Pearson correlation
-for numerical attributes).
+Identifies case attributes, and the resources that worked on a case, that go
+with longer or shorter case durations: a group comparison with a
+Mann-Whitney U test for categorical attributes and resources, and Pearson
+correlation for numerical attributes. Duration is the only outcome.
 """
 
 import logging
@@ -31,6 +32,9 @@ STANDARD_COLS = {
 # Minimum number of cases with an attribute value to include it in the analysis
 MIN_SAMPLE_SIZE = 5
 
+# Resources compared, the ones on the most cases first.
+MAX_RESOURCES = 50
+
 
 class RootCauseService:
     """Service for root cause analysis of process performance differences."""
@@ -56,11 +60,8 @@ class RootCauseService:
             if case_durations.empty:
                 return {"factors": [], "correlations": []}
 
-            # Build a case-level attribute DataFrame
+            # Build a case-level attribute DataFrame (maybe only the duration)
             case_attributes = self._build_case_attributes(df, case_durations)
-            if case_attributes.empty or len(case_attributes.columns) <= 1:
-                # Only the duration column or nothing
-                return {"factors": [], "correlations": []}
 
             overall_avg_duration = float(case_attributes["_case_duration"].mean())
 
@@ -86,6 +87,11 @@ class RootCauseService:
                     correlation = self._analyze_numerical(case_attributes, col)
                     if correlation is not None:
                         correlations.append(correlation)
+
+            # The resource changes within a case, so it is not a case
+            # attribute; compare the cases each resource worked on with the
+            # rest (A-315: the page promised resources and got none).
+            factors.extend(self._analyze_resources(df, case_durations, overall_avg_duration))
 
             # Sort factors by absolute impact (difference between affected and normal)
             factors.sort(
@@ -226,9 +232,53 @@ class RootCauseService:
                     "avg_duration_affected": round(avg_affected, 2),
                     "avg_duration_normal": round(avg_normal, 2),
                     "case_count": int(count),
+                    "p_value": self._mann_whitney_p(affected_durations, normal_durations),
                 }
             )
 
+        return factors
+
+    @staticmethod
+    def _mann_whitney_p(affected: pd.Series, normal: pd.Series) -> float | None:
+        """Two-sided Mann-Whitney U p-value: could the two groups' durations
+        come from the same distribution?"""
+        try:
+            _, p = stats.mannwhitneyu(affected.to_numpy(), normal.to_numpy(), alternative="two-sided")
+        except ValueError:
+            return None
+        return round(float(p), 6) if np.isfinite(p) else None
+
+    def _analyze_resources(
+        self, df: pd.DataFrame, case_durations: pd.Series, overall_avg_duration: float
+    ) -> list:
+        """One factor per resource: cases it worked on against the rest."""
+        if RESOURCE_COL not in df.columns:
+            return []
+        pairs = df[[CASE_COL, RESOURCE_COL]].dropna().drop_duplicates()
+        if pairs.empty:
+            return []
+        n_cases = len(case_durations)
+        by_resource = pairs.groupby(RESOURCE_COL)[CASE_COL].agg(list)
+        by_resource = by_resource[by_resource.map(len).between(MIN_SAMPLE_SIZE, n_cases - 1)]
+        top = by_resource.map(len).sort_values(ascending=False).index[:MAX_RESOURCES]
+        factors = []
+        for resource in top:
+            mask = case_durations.index.isin(by_resource[resource])
+            affected = case_durations[mask]
+            normal = case_durations[~mask]
+            if affected.empty or normal.empty:
+                continue
+            avg_affected, avg_normal = float(affected.mean()), float(normal.mean())
+            diff = avg_affected - avg_normal
+            factors.append({
+                "attribute": RESOURCE_COL,
+                "value": str(resource),
+                "impact": "negative" if diff > 0 else "positive" if diff < 0 else "neutral",
+                "avg_duration_affected": round(avg_affected, 2),
+                "avg_duration_normal": round(avg_normal, 2),
+                "case_count": int(mask.sum()),
+                "p_value": self._mann_whitney_p(affected, normal),
+            })
         return factors
 
     def _analyze_numerical(

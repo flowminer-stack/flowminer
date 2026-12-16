@@ -210,7 +210,6 @@ async def test_root_cause_finds_planted_case_attribute(audit):
     assert south["case_count"] == exp["n_per_group"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-315: root cause skips the mapped resource column though the page says it correlates resource")
 async def test_root_cause_considers_resource(audit):
     df, exp = gt.resource_effect_log()
     lid = await audit.add_log(df, name="resource-effect.csv")

@@ -234,6 +234,8 @@ export interface RootCauseFactor {
   avg_duration_affected: number;
   avg_duration_normal: number;
   case_count: number;
+  /** Two-sided Mann-Whitney U p-value for the duration difference. */
+  p_value?: number | null;
 }
 
 export interface Correlation {
