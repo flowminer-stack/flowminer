@@ -2,11 +2,17 @@
 
 Routes that back the Wave 2/3 UX features from the competitor audit.
 Kept in a separate file so the main mining router stays reviewable.
+
+Every handler runs its pandas work in the thread pool and caches the result
+in the shared mining result cache (``_cached_compute``), so one slow request
+doesn't stall the event loop and a revisit doesn't recompute (A-001, A-018).
 """
 
 from __future__ import annotations
 
 import logging
+import re
+from typing import Any, Callable
 from uuid import UUID
 
 import numpy as np
@@ -16,7 +22,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user
-from app.api._mining_deps import _assert_event_log_access, _load_event_log_and_df, _run_in_thread
+from app.api._mining_deps import (
+    _assert_event_log_access,
+    _get_cached,
+    _load_event_log_and_df,
+    _run_in_thread,
+    _set_cached,
+)
 from app.database import get_db
 from app.models import User
 from app.services.ingestion import (
@@ -28,31 +40,83 @@ from app.services.ingestion import (
 )
 from app.services.transition_cache import get_transitions
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _cached_compute(
+    event_log_id: UUID,
+    kind: str,
+    params: dict | None,
+    db: AsyncSession,
+    user: User,
+    compute: Callable[..., dict],
+    *args: Any,
+) -> dict:
+    """Serve an analysis from the result cache, or compute it off the event loop.
+
+    Uses the mining router's cache: the key is the log id, ``kind``, the
+    request parameters and the caller's role, and every entry for a log is
+    dropped when its file or column mapping changes. ``compute(df, *args)``
+    runs in the thread pool and must return a JSON-serialisable dict.
+    Callers must not mutate the returned dict: on a hit it is the cached
+    object itself.
+    """
+    await _assert_event_log_access(event_log_id, db, user)
+    cached = _get_cached(event_log_id, kind, params)
+    if cached is not None:
+        return cached
+    _event_log, df = await _load_event_log_and_df(event_log_id, db, user)
+    result = await _run_in_thread(compute, df, *args)
+    _set_cached(event_log_id, kind, result, params)
+    return result
+
+
 def _add_dwell(df: pd.DataFrame) -> pd.DataFrame:
-    """Add a _dwell column (seconds to next event in same case) without
-    copying the DataFrame.  Uses the Rust transition cache when
-    available — avoids the sort+copy+shift pattern that creates a full
-    DataFrame copy (~1.3x memory overhead per call)."""
+    """Add ``_dwell`` (seconds to the next event in the same case) and
+    ``_next_act``. Both are NaN on a case's last event.
+
+    Uses the Rust transition cache when available, which avoids the
+    sort+copy+shift pattern (about 1.3x the log in temporary memory). Either
+    path returns a new frame and leaves the caller's frame untouched.
+    """
     _t = get_transitions(df)
     if _t is not None:
-        df["_dwell"] = _t.duration_secs
-        df["_next_act"] = pd.Categorical.from_codes(
+        dwell = _t.duration_secs.astype(np.float64, copy=True)
+        dwell[_t.is_last] = np.nan
+        next_act = pd.Categorical.from_codes(
             _t.next_act_code.clip(0), categories=_t.act_labels,
         ).astype(object)
-        # Mark last events as NaN for downstream dropna compat
-        df.loc[_t.is_last, "_dwell"] = np.nan
-        df.loc[_t.is_last, "_next_act"] = np.nan
-        return df
+        next_act[_t.is_last] = np.nan
+        out = df.copy(deep=False)  # new columns land on the copy only
+        out["_dwell"] = dwell
+        out["_next_act"] = next_act
+        return out
     # Fallback: pandas copy+shift
     sdf = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
     sdf["_next_ts"] = sdf.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
     sdf["_dwell"] = (sdf["_next_ts"] - sdf[TIMESTAMP_COL]).dt.total_seconds()
     sdf["_next_act"] = sdf.groupby(CASE_COL)[ACTIVITY_COL].shift(-1)
     return sdf
-logger = logging.getLogger(__name__)
+
+
+def _case_traces(df: pd.DataFrame) -> pd.Series:
+    """Each case's activities in timestamp order (ties keep the loader's
+    order), as a tuple, indexed by case id."""
+    if df.empty:
+        return pd.Series([], dtype=object, index=pd.Index([], name=CASE_COL))
+    ordered = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    cases = ordered[CASE_COL].to_numpy()
+    acts = ordered[ACTIVITY_COL].to_numpy(dtype=object)
+    starts = np.flatnonzero(np.r_[True, cases[1:] != cases[:-1]])
+    pieces = np.split(acts, starts[1:])
+    return pd.Series(
+        [tuple(p) for p in pieces], index=pd.Index(cases[starts], name=CASE_COL), dtype=object,
+    )
+
+
+def _none_if_nan(value: Any) -> float | None:
+    return None if value is None or pd.isna(value) else float(value)
 
 
 # ─── 1. What-if bottleneck sensitivity slider (Minit / IBM) ───────────────
@@ -61,7 +125,8 @@ logger = logging.getLogger(__name__)
 class WhatIfBottleneckRequest(BaseModel):
     event_log_id: UUID
     activity: str
-    speedup_pct: float  # 0–100 — how much faster we assume this activity becomes
+    # 0–100: how much faster we assume this activity becomes
+    speedup_pct: float = Field(..., ge=0, le=100)
 
 
 class WhatIfBottleneckResponse(BaseModel):
@@ -72,11 +137,60 @@ class WhatIfBottleneckResponse(BaseModel):
     pct_improvement: float
     # Activity-level detail so the frontend can show what's actually
     # happening instead of just two near-identical global numbers.
-    activity_avg_dwell_seconds: float
+    activity_avg_dwell_seconds: float = Field(
+        description="Mean time from this activity to the next event in the case "
+        "(waiting plus work). Occurrences that end a case are left out.",
+    )
     activity_new_dwell_seconds: float
     activity_occurrences: int
     cases_affected: int
     cases_total: int
+
+
+def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
+    if df.empty:
+        raise HTTPException(status_code=400, detail="Event log is empty")
+
+    # Per-case duration
+    case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+    case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
+    orig_avg = float(case_times["_dur"].mean())
+
+    # Dwell after the target activity. _add_dwell leaves a case's last
+    # event as NaN on both code paths, so those don't average in as 0 s (A-502).
+    dwell_df = _add_dwell(df)
+    act_rows = dwell_df[dwell_df[ACTIVITY_COL] == activity]
+    if act_rows.empty:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Activity '{activity}' not found in the event log",
+        )
+
+    act_dwell_valid = act_rows.dropna(subset=["_dwell"])
+    activity_avg_dwell = float(act_dwell_valid["_dwell"].mean()) if len(act_dwell_valid) else 0.0
+    cases_total = int(len(case_times))
+
+    dwell_per_case = (
+        act_dwell_valid
+        .groupby(CASE_COL)["_dwell"]
+        .sum()
+        .reindex(case_times.index, fill_value=0)
+    )
+    contrib_avg = float(dwell_per_case.mean())
+    saving_per_case = contrib_avg * (speedup_pct / 100.0)
+
+    return WhatIfBottleneckResponse(
+        original_case_avg_seconds=orig_avg,
+        new_case_avg_seconds=max(0.0, orig_avg - saving_per_case),
+        saving_per_case_seconds=saving_per_case,
+        total_saving_seconds=saving_per_case * cases_total,
+        pct_improvement=(saving_per_case / orig_avg * 100) if orig_avg > 0 else 0,
+        activity_avg_dwell_seconds=activity_avg_dwell,
+        activity_new_dwell_seconds=activity_avg_dwell * (1.0 - speedup_pct / 100.0),
+        activity_occurrences=int(len(act_rows)),
+        cases_affected=int(act_rows[CASE_COL].nunique()),
+        cases_total=cases_total,
+    ).model_dump()
 
 
 @router.post("/whatif-bottleneck", response_model=WhatIfBottleneckResponse)
@@ -92,74 +206,80 @@ async def whatif_bottleneck(
     case), and scales that contribution down by ``speedup_pct``. Returns
     the projected new avg and the saved time per case / across the log.
     """
-    await _assert_event_log_access(body.event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
-
-    if df.empty:
-        raise HTTPException(status_code=400, detail="Event log is empty")
-
-    # Per-case duration
-    case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
-    case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
-    orig_avg = float(case_times["_dur"].mean())
-
-    # Dwell time contribution from the target activity, averaged per case.
-    # Use Rust-cached transition data to avoid DataFrame copy+shift.
-    _t = get_transitions(df)
-    if _t is not None:
-        # A case's last event has no next event, so no dwell: NaN, as in
-        # _add_dwell and the pandas path below (A-502).
-        df["_dwell"] = np.where(_t.is_last, np.nan, _t.duration_secs)
-        act_rows = df[df[ACTIVITY_COL] == body.activity]
-    else:
-        sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
-        sorted_df["_next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
-        sorted_df["_dwell"] = (sorted_df["_next_ts"] - sorted_df[TIMESTAMP_COL]).dt.total_seconds()
-        act_rows = sorted_df[sorted_df[ACTIVITY_COL] == body.activity]
-    if act_rows.empty:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Activity '{body.activity}' not found in the event log",
-        )
-
-    act_dwell_valid = act_rows.dropna(subset=["_dwell"])
-    activity_avg_dwell = float(act_dwell_valid["_dwell"].mean()) if len(act_dwell_valid) else 0.0
-    activity_occurrences = int(len(act_rows))
-    cases_affected = int(act_rows[CASE_COL].nunique())
-    cases_total = int(len(case_times))
-
-    dwell_per_case = (
-        act_dwell_valid
-        .groupby(CASE_COL)["_dwell"]
-        .sum()
-        .reindex(case_times.index, fill_value=0)
-    )
-    contrib_avg = float(dwell_per_case.mean())
-    saving_per_case = contrib_avg * (body.speedup_pct / 100.0)
-    new_avg = max(0.0, orig_avg - saving_per_case)
-    total_saving = saving_per_case * cases_total
-    activity_new_dwell = activity_avg_dwell * (1.0 - body.speedup_pct / 100.0)
-
-    return WhatIfBottleneckResponse(
-        original_case_avg_seconds=orig_avg,
-        new_case_avg_seconds=new_avg,
-        saving_per_case_seconds=saving_per_case,
-        total_saving_seconds=total_saving,
-        pct_improvement=(saving_per_case / orig_avg * 100) if orig_avg > 0 else 0,
-        activity_avg_dwell_seconds=activity_avg_dwell,
-        activity_new_dwell_seconds=activity_new_dwell,
-        activity_occurrences=activity_occurrences,
-        cases_affected=cases_affected,
-        cases_total=cases_total,
+    params = {"activity": body.activity, "speedup_pct": body.speedup_pct}
+    return await _cached_compute(
+        body.event_log_id, "competitive_whatif", params, db, current_user,
+        _whatif, body.activity, body.speedup_pct,
     )
 
 
 # ─── 2. Automation candidates scorer (IBM / UiPath) ──────────────────────
+#
+# Savings are priced on work time only (A-503). The gap from one event to
+# the next is mostly queue time: a patient waiting for release, an invoice
+# sitting in an inbox. Pricing that gap as labour turned a 5-day wait into
+# 120 hours of "manual work". Work time comes from the log when it records
+# it (a start timestamp column, or start/complete lifecycle events).
+# Otherwise the caller says how many minutes of hands-on work one run takes,
+# and until then nothing is priced.
+
+# Column names that carry an event's start time. discovery.discover_split_miner
+# reads the same two.
+_START_TS_COLS = ("start_timestamp", "time:start")
+_LIFECYCLE_COL = "lifecycle:transition"
+
+
+def _measured_work(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, str]:
+    """Work time the log records, per row.
+
+    Returns ``(work_seconds, is_run, source)``. ``work_seconds`` is NaN where
+    nothing is measured. ``is_run`` marks the rows that count as one run of
+    an activity: every row, or only the ``complete`` events when the log has
+    start/complete lifecycle pairs (otherwise each run would count twice).
+    ``source`` is ``start_timestamps``, ``lifecycle`` or ``none``.
+    """
+    n = len(df)
+    for col in _START_TS_COLS:
+        if col in df.columns:
+            start = pd.to_datetime(df[col], utc=True, errors="coerce")
+            work = (df[TIMESTAMP_COL] - start).dt.total_seconds()
+            work = work.where(work >= 0)
+            if work.notna().any():
+                return work.to_numpy(dtype=np.float64), np.ones(n, dtype=bool), "start_timestamps"
+
+    if _LIFECYCLE_COL in df.columns:
+        lc = df[_LIFECYCLE_COL].astype(str).str.strip().str.lower().to_numpy()
+        is_start = lc == "start"
+        is_complete = lc == "complete"
+        if is_start.any() and is_complete.any():
+            pos = np.flatnonzero(is_start | is_complete)
+            ts = df[TIMESTAMP_COL]
+            if ts.dt.tz is not None:
+                ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+            sub = pd.DataFrame({
+                "case": df[CASE_COL].to_numpy()[pos],
+                "act": df[ACTIVITY_COL].to_numpy()[pos],
+                "ts": ts.to_numpy()[pos],
+                "start": is_start[pos],
+                "pos": pos,
+            }).sort_values("ts", kind="stable")
+            # The k-th start of an activity in a case pairs with its k-th complete.
+            sub["k"] = sub.groupby(["case", "act", "start"]).cumcount()
+            starts = sub[sub["start"]].set_index(["case", "act", "k"])["ts"]
+            comps = sub[~sub["start"]]
+            start_ts = starts.reindex(pd.MultiIndex.from_frame(comps[["case", "act", "k"]]))
+            secs = (comps["ts"].to_numpy() - start_ts.to_numpy()) / np.timedelta64(1, "s")
+            secs = np.where(secs >= 0, secs, np.nan)
+            work = np.full(n, np.nan)
+            work[comps["pos"].to_numpy()] = secs
+            return work, is_complete, "lifecycle"
+
+    return np.full(n, np.nan), np.ones(n, dtype=bool), "none"
 
 
 def _compute_readiness_score(
     freq: int,
-    avg_dur: float,
+    avg_dur: float | None,
     total_time: float,
     all_freqs: "pd.Series",
     all_durs: "pd.Series",
@@ -168,52 +288,57 @@ def _compute_readiness_score(
     total_cases: int,
     variant_breadth: int,
     strategic_weight: float = 1.0,
+    activity: str | None = None,
 ) -> float:
     """Return a 0–100 automation-readiness score.
 
     Weighted signal mix (weights sum to 1.0):
-      - volume percentile          0.30  — high-frequency activities are cheaper to automate
-      - duration vs median         0.25  — near-median duration → well-understood, predictable step
-      - rework rate (inverted)     0.25  — low rework → stable, not iterative/creative
-      - variant breadth (inverted) 0.15  — fewer case variants → simpler execution paths
-      - strategic weight           0.05  — optional caller-supplied multiplier (0–2)
+      - volume percentile          0.30  share of activities that run less often
+      - duration vs median         0.25  1.0 up to 2x the median gap to the next
+                                         event, then falls to 0 at 10x
+      - rework rate (inverted)     0.25  0 % rework scores 1, 50 %+ scores 0
+      - case coverage (inverted)   0.15  ``variant_breadth`` is the number of
+                                         cases that contain the activity, over
+                                         ``total_cases``
+      - strategic weight           0.05  optional caller-supplied 0–2 multiplier
 
-    All sub-scores are clamped to [0, 1] before weighting.  The final
-    result is scaled to [0, 100] and rounded to 1 decimal place.
+    ``rework_rates`` maps activity to rework rate in percent. The rate used
+    is the one for ``activity``; a one-entry dict is read as the rate for the
+    scored activity. All sub-scores are clamped to [0, 1]; the result is
+    scaled to [0, 100] and rounded to 1 decimal place.
     """
     total = max(len(all_freqs), 1)
 
-    # 1. Volume percentile — rank of this activity's frequency among all
+    # 1. Volume percentile: share of activities that run less often.
     vol_percentile = float((all_freqs < freq).sum()) / total  # 0..1
 
-    # 2. Duration score — activities at or below the median are scored 1;
-    #    activities far above the median score lower (they may be too complex
-    #    or too variable to automate cheaply).
-    median_dur = float(all_durs.median()) if len(all_durs) > 0 else avg_dur
-    if median_dur > 0:
-        dur_ratio = avg_dur / median_dur
-        # Peak at dur_ratio == 1 (exactly median); decays for very long or
-        # very short activities.  Short activities are fine; very long ones
-        # are risky. We use a soft penalty only above 3× the median.
-        dur_score = 1.0 if dur_ratio <= 2.0 else max(0.0, 1.0 - (dur_ratio - 2.0) / 8.0)
-    else:
+    # 2. Duration score. At or below 2x the median scores 1; longer steps
+    #    decay (they may be too complex or variable to automate cheaply).
+    #    An activity that only ends cases has no gap and is not penalised.
+    median_dur = float(all_durs.median()) if len(all_durs.dropna()) > 0 else None
+    if avg_dur is None or pd.isna(avg_dur) or not median_dur:
         dur_score = 1.0
+    else:
+        dur_ratio = avg_dur / median_dur
+        dur_score = 1.0 if dur_ratio <= 2.0 else max(0.0, 1.0 - (dur_ratio - 2.0) / 8.0)
 
-    # 3. Rework rate (inverted) — a rework rate of 0% → sub-score 1.0;
-    #    50%+ rework → sub-score 0.  Missing data → assume 0% rework (score 1).
-    act_key = str(all_freqs.index[all_freqs.index.get_loc(all_freqs.index[0])] if total > 0 else "")
-    rwork = rework_rates.get(str(all_freqs.name), 0.0) if hasattr(all_freqs, "name") else 0.0
+    # 3. Rework rate (inverted): 0 % → 1.0, 50 %+ → 0. Missing → 0 % rework.
+    if activity is not None:
+        rwork = float(rework_rates.get(activity, 0.0))
+    elif len(rework_rates) == 1:
+        rwork = float(next(iter(rework_rates.values())))
+    else:
+        rwork = 0.0
     rework_score = max(0.0, 1.0 - rwork / 50.0)
 
-    # 4. Variant breadth (inverted) — activities appearing in many variants
-    #    are more complex to automate.  We normalize by total case count.
+    # 4. Case coverage (inverted): an activity in most cases sits on many
+    #    paths and is harder to automate in one go.
     if total_cases > 0:
-        breadth_ratio = variant_breadth / total_cases
-        breadth_score = max(0.0, 1.0 - breadth_ratio)
+        breadth_score = max(0.0, 1.0 - variant_breadth / total_cases)
     else:
         breadth_score = 1.0
 
-    # 5. Strategic weight — caller-supplied 0–2 multiplier, mapped to 0–1.
+    # 5. Strategic weight: caller-supplied 0–2 multiplier, mapped to 0–1.
     strat_score = min(1.0, max(0.0, strategic_weight / 2.0))
 
     raw = (
@@ -228,13 +353,28 @@ def _compute_readiness_score(
 
 class AutomationCandidate(BaseModel):
     activity: str
-    frequency: int
-    avg_duration_seconds: float
-    total_time_seconds: float
-    score: float
-    estimated_hours_saved: float
-    estimated_cost_saved: float
-    # Additive (non-breaking): readiness score 0–100
+    frequency: int = Field(description="Runs: every occurrence of the activity "
+                           "(completed instances when the log has start/complete events).")
+    cases: int = Field(0, description="Cases that contain the activity.")
+    work_time_basis: str | None = Field(
+        None, description="'measured' (from the log), 'assumed' (minutes_per_run) or "
+        "null when the work time is unknown and nothing is priced.",
+    )
+    measured_runs: int = Field(0, description="Runs with a measured work time.")
+    work_seconds_per_run: float | None = Field(
+        None, description="Hands-on time per run used for pricing.",
+    )
+    total_work_seconds: float | None = Field(
+        None, description="work_seconds_per_run x frequency.",
+    )
+    avg_gap_to_next_seconds: float | None = Field(
+        None, description="Mean time from this activity to the next event in the case. "
+        "Mostly waiting, so it is never priced. Null when the activity only ends cases.",
+    )
+    score: float = Field(description="Ranking key: total_work_seconds, or runs when the "
+                         "work time is unknown.")
+    estimated_hours_saved: float | None = None
+    estimated_cost_saved: float | None = None
     readiness_score: float = 0.0
 
 
@@ -242,103 +382,183 @@ class AutomationCandidatesResponse(BaseModel):
     candidates: list[AutomationCandidate]
     hourly_cost_used: float
     automation_rate_used: float
+    minutes_per_run_used: float | None = None
+    work_time_source: str = Field(
+        description="'start_timestamps', 'lifecycle' or 'none' (the log records "
+        "one timestamp per event, so it has no work time).",
+    )
+    total_cases: int
+    log_start: str | None = None
+    log_end: str | None = None
+    log_span_days: float = 0.0
+    assumptions: list[str]
+
+
+def _automation_base(df: pd.DataFrame) -> dict:
+    """Per-activity runs, work time, gaps and readiness. Independent of the
+    price inputs, so it's cached once per log."""
+    if df.empty:
+        return {"activities": [], "work_time_source": "none", "total_cases": 0,
+                "log_start": None, "log_end": None, "log_span_days": 0.0}
+
+    work, is_run, source = _measured_work(df)
+    dwell_df = _add_dwell(df)
+    runs = pd.DataFrame({
+        "act": df[ACTIVITY_COL].to_numpy(),
+        "case": df[CASE_COL].to_numpy(),
+        "work": work,
+    })[is_run]
+    # _add_dwell may reorder rows (pandas path), so align the gap by index.
+    gap = dwell_df["_dwell"].reindex(df.index).to_numpy(dtype=np.float64)[is_run]
+    runs["gap"] = gap
+
+    per_act = runs.groupby("act").agg(
+        frequency=("act", "size"),
+        cases=("case", "nunique"),
+        measured_runs=("work", "count"),
+        avg_work=("work", "mean"),
+        avg_gap=("gap", "mean"),
+    )
+    # Rework: share of the cases containing the activity that run it twice or more.
+    per_case = runs.groupby(["act", "case"]).size()
+    rework_cases = (per_case > 1).groupby(level="act").sum()
+    rework_rates = (rework_cases / per_act["cases"] * 100).fillna(0.0).to_dict()
+
+    total_cases = int(df[CASE_COL].nunique())
+    all_freqs = per_act["frequency"]
+    all_durs = per_act["avg_gap"]
+    activities = []
+    for act, row in per_act.iterrows():
+        avg_gap = _none_if_nan(row["avg_gap"])
+        activities.append({
+            "activity": str(act),
+            "frequency": int(row["frequency"]),
+            "cases": int(row["cases"]),
+            "measured_runs": int(row["measured_runs"]),
+            "avg_work_seconds": _none_if_nan(row["avg_work"]),
+            "avg_gap_to_next_seconds": avg_gap,
+            "readiness_score": _compute_readiness_score(
+                freq=int(row["frequency"]),
+                avg_dur=avg_gap,
+                total_time=0.0,
+                all_freqs=all_freqs,
+                all_durs=all_durs,
+                rework_rates=rework_rates,
+                case_count=int(row["cases"]),
+                total_cases=total_cases,
+                variant_breadth=int(row["cases"]),
+                activity=act,
+            ),
+        })
+
+    start, end = df[TIMESTAMP_COL].min(), df[TIMESTAMP_COL].max()
+    return {
+        "activities": activities,
+        "work_time_source": source,
+        "total_cases": total_cases,
+        "log_start": start.isoformat() if pd.notna(start) else None,
+        "log_end": end.isoformat() if pd.notna(end) else None,
+        "log_span_days": float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0,
+    }
+
+
+def _price_candidates(
+    base: dict, hourly_cost: float, automation_rate: float, minutes_per_run: float | None,
+) -> dict:
+    """Rank the activities and price their work time with the caller's inputs."""
+    candidates = []
+    for a in base["activities"]:
+        if a["avg_work_seconds"] is not None:
+            per_run, basis = a["avg_work_seconds"], "measured"
+        elif minutes_per_run is not None:
+            per_run, basis = minutes_per_run * 60.0, "assumed"
+        else:
+            per_run, basis = None, None
+        total = per_run * a["frequency"] if per_run is not None else None
+        hours = total / 3600.0 * automation_rate if total is not None else None
+        candidates.append({
+            "activity": a["activity"],
+            "frequency": a["frequency"],
+            "cases": a["cases"],
+            "work_time_basis": basis,
+            "measured_runs": a["measured_runs"],
+            "work_seconds_per_run": per_run,
+            "total_work_seconds": total,
+            "avg_gap_to_next_seconds": a["avg_gap_to_next_seconds"],
+            "score": float(total if total is not None else a["frequency"]),
+            "estimated_hours_saved": hours,
+            "estimated_cost_saved": hours * hourly_cost if hours is not None else None,
+            "readiness_score": a["readiness_score"],
+        })
+    # Priced activities first, by work time; the rest by runs.
+    candidates.sort(key=lambda c: (c["total_work_seconds"] is None, -c["score"], c["activity"]))
+
+    source = base["work_time_source"]
+    assumptions: list[str] = []
+    if source == "start_timestamps":
+        assumptions.append("Work time per run is the time from each event's start "
+                           "timestamp to its completion timestamp.")
+    elif source == "lifecycle":
+        assumptions.append("Work time per run is the time from each 'start' event to "
+                           "its matching 'complete' event.")
+    else:
+        assumptions.append("The log records one timestamp per event, so it does not "
+                           "show how long anyone worked on a step. The time between "
+                           "events is mostly waiting and is not priced.")
+    if minutes_per_run is not None:
+        assumptions.append(f"Runs without a measured work time take {minutes_per_run:g} "
+                           "minutes of hands-on work each (your input).")
+    elif source == "none":
+        assumptions.append("Enter the hands-on minutes per run to estimate savings.")
+    assumptions.append(f"Savings = runs x work time per run x automatable share "
+                       f"({automation_rate:.0%}) x hourly cost ({hourly_cost:g} per hour).")
+    if base["total_cases"]:
+        assumptions.append(f"Totals cover the whole log ({base['total_cases']:,} cases over "
+                           f"{base['log_span_days']:.0f} days), not one year.")
+
+    return {
+        "candidates": candidates[:20],
+        "hourly_cost_used": hourly_cost,
+        "automation_rate_used": automation_rate,
+        "minutes_per_run_used": minutes_per_run,
+        "work_time_source": source,
+        "total_cases": base["total_cases"],
+        "log_start": base["log_start"],
+        "log_end": base["log_end"],
+        "log_span_days": base["log_span_days"],
+        "assumptions": assumptions,
+    }
 
 
 @router.get("/automation-candidates/{event_log_id}", response_model=AutomationCandidatesResponse)
 async def automation_candidates(
     event_log_id: UUID,
-    hourly_cost: float = Query(50.0, description="Loaded hourly cost per resource in your currency"),
-    automation_rate: float = Query(0.7, description="Fraction of the activity that can be automated (0–1)"),
+    hourly_cost: float = Query(50.0, ge=0, description="Loaded hourly cost per resource in your currency"),
+    automation_rate: float = Query(0.7, ge=0, le=1, description="Fraction of the work that can be automated (0–1)"),
+    minutes_per_run: float | None = Query(
+        None, ge=0, le=60 * 24,
+        description="Hands-on minutes one run takes, for activities whose work time the log doesn't record",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Rank activities by their automation ROI.
+    """Rank activities by the work time automation could take over.
 
-    Score = frequency × avg_dwell × automation_rate × hourly_cost.
-    Returns the top 20 candidates, each with editable assumption inputs
-    so the caller can re-run with different cost/rate values and see
-    projected savings update in real time.
+    hours saved = runs x work time per run x ``automation_rate``, and
+    cost saved = hours saved x ``hourly_cost``. Work time is measured from
+    the log when it has start timestamps or start/complete events, and is
+    ``minutes_per_run`` otherwise. Without either, candidates are ranked by
+    runs and the savings fields are null. The time between events is
+    reported as ``avg_gap_to_next_seconds`` and never priced.
 
-    Each candidate now also carries a ``readiness_score`` (0–100) derived
-    from volume percentile, duration vs median, rework rate, and variant
-    breadth — inspired by the automatable_score concept in agent_mining.
+    Returns the top 20 candidates, each with a ``readiness_score`` (0–100,
+    see ``_compute_readiness_score``), plus the inputs and ``assumptions``
+    behind the numbers.
     """
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    df = _add_dwell(df)
-    dwell_df = df.dropna(subset=["_dwell"])
-    agg = dwell_df.groupby(ACTIVITY_COL).agg(
-        frequency=("_dwell", "count"),
-        avg_duration=("_dwell", "mean"),
-        total_time=("_dwell", "sum"),
+    base = await _cached_compute(
+        event_log_id, "competitive_automation", None, db, current_user, _automation_base,
     )
-    agg["score"] = agg["frequency"] * agg["avg_duration"]
-    agg_sorted = agg.sort_values("score", ascending=False).head(20)
-
-    # Pre-compute universe-level signals for readiness scoring.
-    all_freqs_series = agg["frequency"]
-    all_durs_series = agg["avg_duration"]
-    total_cases = int(df[CASE_COL].nunique())
-
-    # Rework rate per activity: fraction of occurrences that are repeated in
-    # the same case (self-loops counted as rework).
-    try:
-        cnt = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name="_n")
-        rework_df = cnt[cnt["_n"] > 1].groupby(ACTIVITY_COL).size()
-        total_act = df.groupby(ACTIVITY_COL).apply(lambda g: g[CASE_COL].nunique())
-        rework_rates_map: dict[str, float] = {}
-        for act in rework_df.index:
-            denom = float(total_act.get(act, 1))
-            rework_rates_map[str(act)] = (rework_df[act] / denom * 100) if denom > 0 else 0.0
-    except Exception:
-        rework_rates_map = {}
-
-    # Variant breadth per activity: how many distinct cases touch this activity.
-    try:
-        act_case_counts = df.groupby(ACTIVITY_COL)[CASE_COL].nunique()
-    except Exception:
-        act_case_counts = pd.Series(dtype=int)
-
-    candidates: list[AutomationCandidate] = []
-    for act, row in agg_sorted.iterrows():
-        total_sec = float(row["total_time"])
-        hours_saved = (total_sec / 3600.0) * automation_rate
-        cost_saved = hours_saved * hourly_cost
-        act_str = str(act)
-
-        variant_breadth = int(act_case_counts.get(act, 1)) if not act_case_counts.empty else 1
-        rwork_rate = rework_rates_map.get(act_str, 0.0)
-
-        readiness = _compute_readiness_score(
-            freq=int(row["frequency"]),
-            avg_dur=float(row["avg_duration"]),
-            total_time=total_sec,
-            all_freqs=all_freqs_series,
-            all_durs=all_durs_series,
-            rework_rates={act_str: rwork_rate},
-            case_count=variant_breadth,
-            total_cases=total_cases,
-            variant_breadth=variant_breadth,
-        )
-        candidates.append(
-            AutomationCandidate(
-                activity=act_str,
-                frequency=int(row["frequency"]),
-                avg_duration_seconds=float(row["avg_duration"]),
-                total_time_seconds=total_sec,
-                score=float(row["score"]),
-                estimated_hours_saved=hours_saved,
-                estimated_cost_saved=cost_saved,
-                readiness_score=readiness,
-            )
-        )
-
-    return AutomationCandidatesResponse(
-        candidates=candidates,
-        hourly_cost_used=hourly_cost,
-        automation_rate_used=automation_rate,
-    )
+    return _price_candidates(base, hourly_cost, automation_rate, minutes_per_run)
 
 
 # ─── 3. Variant evolution over time (Minit) ──────────────────────────────
@@ -355,6 +575,31 @@ class VariantEvolutionResponse(BaseModel):
     granularity: str
 
 
+def _variant_evolution(df: pd.DataFrame, granularity: str) -> dict:
+    if df.empty:
+        return {"buckets": [], "granularity": granularity}
+
+    case_start = df.groupby(CASE_COL)[TIMESTAMP_COL].min()
+    case_seq = _case_traces(df)
+    # Periods are UTC calendar periods, like the timestamps.
+    periods = case_start.dt.tz_convert(None) if case_start.dt.tz is not None else case_start
+    periods = periods.dt.to_period({"day": "D", "week": "W", "month": "M", "quarter": "Q"}[granularity])
+
+    out: list[dict] = []
+    for period, case_ids in case_start.groupby(periods).groups.items():
+        counts = case_seq.reindex(case_ids).value_counts().head(5)
+        top = [
+            {
+                "rank": i + 1,
+                "signature": " → ".join(seq[:8]) + (" …" if len(seq) > 8 else ""),
+                "case_count": int(cnt),
+            }
+            for i, (seq, cnt) in enumerate(counts.items())
+        ]
+        out.append({"period": str(period), "total_cases": len(case_ids), "top_variants": top})
+    return {"buckets": out, "granularity": granularity}
+
+
 @router.get("/variant-evolution/{event_log_id}", response_model=VariantEvolutionResponse)
 async def variant_evolution(
     event_log_id: UUID,
@@ -364,49 +609,10 @@ async def variant_evolution(
 ):
     """Bucket cases by their start time and show how the top-5 variant
     mix shifts over time — the core Minit 'variant evolution' view."""
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    if df.empty:
-        return VariantEvolutionResponse(buckets=[], granularity=granularity)
-
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    case_start = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].min()
-    case_seq = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].apply(tuple)
-
-    freq_code = {
-        "day": "D",
-        "week": "W",
-        "month": "ME",
-        "quarter": "QE",
-    }[granularity]
-    periods = case_start.dt.to_period(freq_code[:1] if freq_code != "ME" and freq_code != "QE" else freq_code[0])
-    # The above is brittle — use a cleaner to_period call instead:
-    periods = case_start.dt.to_period(
-        {"day": "D", "week": "W", "month": "M", "quarter": "Q"}[granularity]
+    return await _cached_compute(
+        event_log_id, "competitive_variant_evolution", {"granularity": granularity},
+        db, current_user, _variant_evolution, granularity,
     )
-
-    out: list[VariantEvolutionBucket] = []
-    for period, case_ids in case_start.groupby(periods).groups.items():
-        bucket_seqs = case_seq.reindex(case_ids)
-        counts = bucket_seqs.value_counts().head(5)
-        top = [
-            {
-                "rank": i + 1,
-                "signature": " → ".join(seq[:8]) + (" …" if len(seq) > 8 else ""),
-                "case_count": int(cnt),
-            }
-            for i, (seq, cnt) in enumerate(counts.items())
-        ]
-        out.append(
-            VariantEvolutionBucket(
-                period=str(period),
-                total_cases=len(case_ids),
-                top_variants=top,
-            )
-        )
-
-    return VariantEvolutionResponse(buckets=out, granularity=granularity)
 
 
 # ─── 4. Attribute histogram for filter popover (Apromore) ────────────────
@@ -418,6 +624,38 @@ class AttributeHistogramResponse(BaseModel):
     min: float | None = None
     max: float | None = None
     is_numeric: bool
+
+
+def _attribute_histogram(df: pd.DataFrame, attribute: str, bins: int) -> dict:
+    if attribute not in df.columns:
+        raise HTTPException(status_code=404, detail=f"Attribute '{attribute}' not found")
+
+    series = df[attribute].dropna()
+    if pd.api.types.is_numeric_dtype(series):
+        counts, edges = np.histogram(series.astype(float), bins=bins)
+        buckets = [
+            {
+                "label": f"{edges[i]:.2f}–{edges[i+1]:.2f}",
+                "count": int(counts[i]),
+                "min": float(edges[i]),
+                "max": float(edges[i + 1]),
+            }
+            for i in range(len(counts))
+        ]
+        return {
+            "attribute": attribute,
+            "buckets": buckets,
+            "min": float(series.min()) if len(series) else None,
+            "max": float(series.max()) if len(series) else None,
+            "is_numeric": True,
+        }
+
+    counts = series.value_counts().head(bins)
+    buckets = [
+        {"label": str(v), "count": int(c), "min": None, "max": None}
+        for v, c in counts.items()
+    ]
+    return {"attribute": attribute, "buckets": buckets, "min": None, "max": None, "is_numeric": False}
 
 
 @router.get("/attribute-histogram/{event_log_id}", response_model=AttributeHistogramResponse)
@@ -434,43 +672,9 @@ async def attribute_histogram(
     over a mini histogram to filter cases by numeric attribute, and by
     the categorical value-list for non-numeric attributes.
     """
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    if attribute not in df.columns:
-        raise HTTPException(status_code=404, detail=f"Attribute '{attribute}' not found")
-
-    series = df[attribute].dropna()
-    if pd.api.types.is_numeric_dtype(series):
-        counts, edges = np.histogram(series.astype(float), bins=bins)
-        buckets = [
-            {
-                "label": f"{edges[i]:.2f}–{edges[i+1]:.2f}",
-                "count": int(counts[i]),
-                "min": float(edges[i]),
-                "max": float(edges[i + 1]),
-            }
-            for i in range(len(counts))
-        ]
-        return AttributeHistogramResponse(
-            attribute=attribute,
-            buckets=buckets,
-            min=float(series.min()),
-            max=float(series.max()),
-            is_numeric=True,
-        )
-
-    counts = series.value_counts().head(bins)
-    buckets = [
-        {"label": str(v), "count": int(c), "min": None, "max": None}
-        for v, c in counts.items()
-    ]
-    return AttributeHistogramResponse(
-        attribute=attribute,
-        buckets=buckets,
-        min=None,
-        max=None,
-        is_numeric=False,
+    return await _cached_compute(
+        event_log_id, "competitive_attribute_histogram", {"attribute": attribute, "bins": bins},
+        db, current_user, _attribute_histogram, attribute, bins,
     )
 
 
@@ -480,13 +684,36 @@ async def attribute_histogram(
 class TreemapCell(BaseModel):
     label: str
     value: int
-    avg_duration_seconds: float | None
+    avg_duration_seconds: float | None = Field(
+        None, description="Mean time from the activity to the next event in the case.",
+    )
 
 
 class ActivityTreemapResponse(BaseModel):
     activity: str
     split_by: str
     cells: list[TreemapCell]
+
+
+def _activity_treemap(df: pd.DataFrame, activity: str, split_by: str) -> dict:
+    if not (df[ACTIVITY_COL] == activity).any():
+        raise HTTPException(status_code=404, detail="Activity not found in log")
+    if split_by not in df.columns:
+        raise HTTPException(status_code=404, detail=f"Attribute '{split_by}' not in log")
+
+    dwell_df = _add_dwell(df)
+    sub = dwell_df[dwell_df[ACTIVITY_COL] == activity].dropna(subset=[split_by])
+    grouped = sub.groupby(split_by).agg(
+        count=(split_by, "size"),
+        avg_dwell=("_dwell", "mean"),
+    ).sort_values("count", ascending=False).head(20)
+
+    cells = [
+        {"label": str(k), "value": int(row["count"]),
+         "avg_duration_seconds": _none_if_nan(row["avg_dwell"])}
+        for k, row in grouped.iterrows()
+    ]
+    return {"activity": activity, "split_by": split_by, "cells": cells}
 
 
 @router.get("/activity-treemap/{event_log_id}", response_model=ActivityTreemapResponse)
@@ -500,31 +727,10 @@ async def activity_treemap(
     """Within one activity, break down occurrences by a chosen attribute
     and report the volume + avg dwell per cell. Powers the mid-map
     treemap drill-down copied from ABBYY Timeline."""
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    subset = df[df[ACTIVITY_COL] == activity]
-    if subset.empty:
-        raise HTTPException(status_code=404, detail="Activity not found in log")
-    if split_by not in df.columns:
-        raise HTTPException(status_code=404, detail=f"Attribute '{split_by}' not in log")
-
-    df = _add_dwell(df)
-    sub = df[df[ACTIVITY_COL] == activity].dropna(subset=[split_by])
-    grouped = sub.groupby(split_by).agg(
-        count=(split_by, "size"),
-        avg_dwell=("_dwell", "mean"),
-    ).sort_values("count", ascending=False).head(20)
-
-    cells = [
-        TreemapCell(
-            label=str(k),
-            value=int(row["count"]),
-            avg_duration_seconds=float(row["avg_dwell"]) if not pd.isna(row["avg_dwell"]) else None,
-        )
-        for k, row in grouped.iterrows()
-    ]
-    return ActivityTreemapResponse(activity=activity, split_by=split_by, cells=cells)
+    return await _cached_compute(
+        event_log_id, "competitive_treemap", {"activity": activity, "split_by": split_by},
+        db, current_user, _activity_treemap, activity, split_by,
+    )
 
 
 # ─── 6. Case Gantt (Disco) — ordered event timelines per case ────────────
@@ -542,21 +748,9 @@ class CaseGanttResponse(BaseModel):
     total: int
 
 
-@router.get("/case-gantt/{event_log_id}", response_model=CaseGanttResponse)
-async def case_gantt(
-    event_log_id: UUID,
-    limit: int = Query(30, ge=1, le=200),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    """Return per-case Gantt data: one lane per case, each event a
-    horizontal block with start/end timestamps computed from the
-    between-event dwell time."""
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
+def _case_gantt(df: pd.DataFrame, limit: int) -> dict:
     sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    cases: list[CaseGanttCase] = []
+    cases: list[dict] = []
     for cid, g in sorted_df.groupby(CASE_COL, sort=False):
         if len(cases) >= limit:
             break
@@ -574,15 +768,26 @@ async def case_gantt(
             )
         if events:
             cases.append(
-                CaseGanttCase(
-                    case_id=str(cid),
-                    start=events[0]["start"],
-                    end=events[-1]["end"],
-                    events=events,
-                )
+                {"case_id": str(cid), "start": events[0]["start"], "end": events[-1]["end"],
+                 "events": events}
             )
+    return {"cases": cases, "total": int(df[CASE_COL].nunique())}
 
-    return CaseGanttResponse(cases=cases, total=int(df[CASE_COL].nunique()))
+
+@router.get("/case-gantt/{event_log_id}", response_model=CaseGanttResponse)
+async def case_gantt(
+    event_log_id: UUID,
+    limit: int = Query(30, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Return per-case Gantt data: one lane per case, each event a
+    horizontal block with start/end timestamps computed from the
+    between-event dwell time."""
+    return await _cached_compute(
+        event_log_id, "competitive_case_gantt", {"limit": limit},
+        db, current_user, _case_gantt, limit,
+    )
 
 
 # ─── 7. Cohort significance p-values (Apromore) ──────────────────────────
@@ -604,28 +809,22 @@ class SignificanceResult(BaseModel):
 
 class CohortSignificanceResponse(BaseModel):
     results: list[SignificanceResult]
+    cohort_a_cases_found: int = Field(0, description="Cohort A ids that are cases in this log.")
+    cohort_b_cases_found: int = Field(0, description="Cohort B ids that are cases in this log.")
+    unknown_case_ids: int = Field(0, description="Ids in either cohort that aren't in the log; ignored.")
 
 
-@router.post("/cohort-significance", response_model=CohortSignificanceResponse)
-async def cohort_significance(
-    body: CohortSignificanceRequest,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-):
-    """Compare two case cohorts on a few standard metrics (avg case
-    duration, rework rate, cost if present). Uses Mann-Whitney U for
-    each continuous metric since distributions are rarely normal in
-    process data."""
+def _cohort_significance(df: pd.DataFrame, cohort_a: list[str], cohort_b: list[str]) -> dict:
     try:
         from scipy import stats as scistats  # type: ignore
     except Exception:
         scistats = None  # type: ignore
 
-    await _assert_event_log_access(body.event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
+    # Only ids that are cases in this log count (A-505).
+    log_cases = set(df[CASE_COL].astype(str).unique())
+    a_req, b_req = set(cohort_a), set(cohort_b)
+    a_set, b_set = a_req & log_cases, b_req & log_cases
 
-    a_set = set(body.cohort_a_cases)
-    b_set = set(body.cohort_b_cases)
     case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
     case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
     dur_a = case_times.loc[case_times.index.isin(a_set), "_dur"].dropna()
@@ -640,55 +839,41 @@ async def cohort_significance(
         except Exception:
             return None
 
-    results: list[SignificanceResult] = []
+    results: list[dict] = []
     if len(dur_a) > 0 and len(dur_b) > 0:
         p = _p(dur_a, dur_b)
-        results.append(
-            SignificanceResult(
-                metric="avg_case_duration_seconds",
-                cohort_a_value=float(dur_a.mean()),
-                cohort_b_value=float(dur_b.mean()),
-                p_value=p,
-                significant=(p is not None and p < 0.05),
-            )
-        )
+        results.append({
+            "metric": "avg_case_duration_seconds",
+            "cohort_a_value": float(dur_a.mean()),
+            "cohort_b_value": float(dur_b.mean()),
+            "p_value": p,
+            "significant": p is not None and p < 0.05,
+        })
 
-    # Rework rate = fraction of cases with a repeated activity
-    def rework_rate(case_ids: set[str]) -> float:
-        sub = df[df[CASE_COL].isin(case_ids)]
-        if sub.empty:
-            return 0.0
-        cnt = sub.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name="n")
-        rework = cnt[cnt["n"] > 1][CASE_COL].nunique()
-        return rework / max(len(case_ids), 1)
-
-    ra = rework_rate(a_set)
-    rb = rework_rate(b_set)
+    # Rework cases: cases that repeat an activity.
+    cnt = df.groupby([CASE_COL, ACTIVITY_COL]).size()
+    rework_cases = set(cnt[cnt > 1].index.get_level_values(0).astype(str))
+    a_rw = len(a_set & rework_cases)
+    b_rw = len(b_set & rework_cases)
+    ra = a_rw / len(a_set) if a_set else 0.0
+    rb = b_rw / len(b_set) if b_set else 0.0
     # No Mann-Whitney on a single fraction — use chi-squared on the 2x2.
-    if scistats is not None and len(a_set) > 0 and len(b_set) > 0:
+    chi_p = None
+    if scistats is not None and a_set and b_set:
         try:
             from scipy.stats import chi2_contingency
-            a_rw = int(round(ra * len(a_set)))
-            b_rw = int(round(rb * len(b_set)))
             chi_p = float(
-                chi2_contingency(
-                    [[a_rw, len(a_set) - a_rw], [b_rw, len(b_set) - b_rw]]
-                )[1]
+                chi2_contingency([[a_rw, len(a_set) - a_rw], [b_rw, len(b_set) - b_rw]])[1]
             )
         except Exception:
             chi_p = None
-    else:
-        chi_p = None
-
-    results.append(
-        SignificanceResult(
-            metric="rework_rate",
-            cohort_a_value=ra,
-            cohort_b_value=rb,
-            p_value=chi_p,
-            significant=(chi_p is not None and chi_p < 0.05),
-        )
-    )
+    results.append({
+        "metric": "rework_rate",
+        "cohort_a_value": ra,
+        "cohort_b_value": rb,
+        "p_value": chi_p,
+        "significant": chi_p is not None and chi_p < 0.05,
+    })
 
     if COST_COL in df.columns:
         case_cost = df.groupby(CASE_COL)[COST_COL].sum()
@@ -696,17 +881,38 @@ async def cohort_significance(
         cb = case_cost[case_cost.index.isin(b_set)]
         if len(ca) > 0 and len(cb) > 0:
             p = _p(ca, cb)
-            results.append(
-                SignificanceResult(
-                    metric="total_case_cost",
-                    cohort_a_value=float(ca.mean()),
-                    cohort_b_value=float(cb.mean()),
-                    p_value=p,
-                    significant=(p is not None and p < 0.05),
-                )
-            )
+            results.append({
+                "metric": "total_case_cost",
+                "cohort_a_value": float(ca.mean()),
+                "cohort_b_value": float(cb.mean()),
+                "p_value": p,
+                "significant": p is not None and p < 0.05,
+            })
 
-    return CohortSignificanceResponse(results=results)
+    return {
+        "results": results,
+        "cohort_a_cases_found": len(a_set),
+        "cohort_b_cases_found": len(b_set),
+        "unknown_case_ids": len((a_req | b_req) - log_cases),
+    }
+
+
+@router.post("/cohort-significance", response_model=CohortSignificanceResponse)
+async def cohort_significance(
+    body: CohortSignificanceRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Compare two case cohorts on a few standard metrics (avg case
+    duration, rework rate, cost if present). Uses Mann-Whitney U for
+    each continuous metric since distributions are rarely normal in
+    process data. Ids that aren't cases in the log are ignored and
+    counted in ``unknown_case_ids``."""
+    params = {"a": sorted(set(body.cohort_a_cases)), "b": sorted(set(body.cohort_b_cases))}
+    return await _cached_compute(
+        body.event_log_id, "competitive_cohort_significance", params, db, current_user,
+        _cohort_significance, body.cohort_a_cases, body.cohort_b_cases,
+    )
 
 
 # ─── 8. Compliance matrix (Minit / ARIS) ─────────────────────────────────
@@ -748,6 +954,8 @@ def _compliance_matrix(df: pd.DataFrame, segment_by: str) -> dict:
     ``segment_by`` in time order, so every case sits in exactly one
     segment, and every listed segment has the cases it is named after.
     """
+    if segment_by not in df.columns:
+        raise HTTPException(status_code=404, detail=f"Segment column '{segment_by}' not found")
     ordered = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     cases = ordered[CASE_COL]
     acts = ordered[ACTIVITY_COL].astype(str)
@@ -822,13 +1030,10 @@ async def compliance_matrix(
     shown; ``total_segments`` and ``cases_without_segment`` say what was
     left out.
     """
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    if segment_by not in df.columns:
-        raise HTTPException(status_code=404, detail=f"Segment column '{segment_by}' not found")
-
-    result = await _run_in_thread(_compliance_matrix, df, segment_by)
+    result = await _cached_compute(
+        event_log_id, "competitive_compliance_matrix", {"segment_by": segment_by},
+        db, current_user, _compliance_matrix, segment_by,
+    )
     return ComplianceMatrixResponse(**result)
 
 
@@ -839,12 +1044,59 @@ class InterAppEdge(BaseModel):
     source_app: str
     target_app: str
     count: int
-    avg_dwell_seconds: float
+    avg_dwell_seconds: float = Field(
+        description="Mean time on the source app before the switch: from the first "
+        "event of the run of source-app events to the first target-app event.",
+    )
 
 
 class InterAppGraphResponse(BaseModel):
     apps: list[str]
     edges: list[InterAppEdge]
+
+
+def _inter_app_graph(df: pd.DataFrame, app_column: str) -> dict:
+    if app_column not in df.columns:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No '{app_column}' column — enable task mining to populate it",
+        )
+
+    # Events without an app value are skipped, so A, (blank), B is a switch A -> B.
+    sdf = df.dropna(subset=[app_column]).sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    case = sdf[CASE_COL].to_numpy()
+    app = sdf[app_column].to_numpy()
+    ts = sdf[TIMESTAMP_COL]
+    if ts.dt.tz is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    if len(sdf) < 2:
+        return {"apps": [], "edges": []}
+
+    same_case = np.r_[False, case[1:] == case[:-1]]
+    same_app = np.r_[False, app[1:] == app[:-1]]
+    # A segment is a run of consecutive events on one app within a case.
+    seg_id = np.cumsum(~(same_case & same_app))
+    seg_start = ts.groupby(seg_id).transform("min").to_numpy()
+    switch = same_case & ~same_app
+    idx = np.flatnonzero(switch)
+    # Time on the source app: start of the previous segment to the switch.
+    dwell = (ts.to_numpy()[idx] - seg_start[idx - 1]) / np.timedelta64(1, "s")
+
+    transitions = pd.DataFrame({
+        "source": app[idx - 1].astype(str),
+        "target": app[idx].astype(str),
+        "dwell": dwell.astype(np.float64),
+    })
+    grouped = transitions.groupby(["source", "target"]).agg(
+        count=("dwell", "size"), avg_dwell=("dwell", "mean"),
+    )
+    edges = [
+        {"source_app": str(src), "target_app": str(tgt), "count": int(row["count"]),
+         "avg_dwell_seconds": float(row["avg_dwell"]) if not pd.isna(row["avg_dwell"]) else 0.0}
+        for (src, tgt), row in grouped.iterrows()
+    ]
+    apps = sorted({e["source_app"] for e in edges} | {e["target_app"] for e in edges})
+    return {"apps": apps, "edges": edges}
 
 
 @router.get("/inter-app-graph/{event_log_id}", response_model=InterAppGraphResponse)
@@ -858,43 +1110,13 @@ async def inter_app_graph(
 
     Each case's events are walked in order; every time the app column
     changes, we record a transition from app A to app B. Edge count =
-    transition count, avg dwell = time spent on the source app
-    segment before switching.
+    transition count, avg dwell = time from the first event of the source
+    app segment to the first event on the target app.
     """
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    if app_column not in df.columns:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No '{app_column}' column — enable task mining to populate it",
-        )
-
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    sorted_df["_prev_app"] = sorted_df.groupby(CASE_COL)[app_column].shift(1)
-    sorted_df["_prev_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(1)
-    transitions = sorted_df.dropna(subset=["_prev_app"])
-    transitions = transitions[transitions["_prev_app"] != transitions[app_column]]
-    transitions["_dwell"] = (
-        transitions[TIMESTAMP_COL] - transitions["_prev_ts"]
-    ).dt.total_seconds()
-
-    grouped = transitions.groupby(["_prev_app", app_column]).agg(
-        count=("_dwell", "size"),
-        avg_dwell=("_dwell", "mean"),
+    return await _cached_compute(
+        event_log_id, "competitive_inter_app", {"app_column": app_column},
+        db, current_user, _inter_app_graph, app_column,
     )
-    edges: list[InterAppEdge] = [
-        InterAppEdge(
-            source_app=str(src),
-            target_app=str(tgt),
-            count=int(row["count"]),
-            avg_dwell_seconds=float(row["avg_dwell"]) if not pd.isna(row["avg_dwell"]) else 0.0,
-        )
-        for (src, tgt), row in grouped.iterrows()
-    ]
-    apps = sorted({e.source_app for e in edges} | {e.target_app for e in edges})
-
-    return InterAppGraphResponse(apps=apps, edges=edges)
 
 
 # ─── 10. App × team time heatmap (Workfellow) ────────────────────────────
@@ -912,6 +1134,23 @@ class AppTeamHeatmapResponse(BaseModel):
     cells: list[HeatmapCell]
 
 
+def _app_team_heatmap(df: pd.DataFrame, app_column: str, team_column: str) -> dict:
+    for col in (app_column, team_column):
+        if col not in df.columns:
+            raise HTTPException(status_code=404, detail=f"Column '{col}' not found")
+
+    dwell_df = _add_dwell(df)
+    sub = dwell_df.dropna(subset=["_dwell", app_column, team_column])
+    grouped = sub.groupby([team_column, app_column])["_dwell"].sum()
+
+    cells = [{"team": str(t), "app": str(a), "seconds": float(v)} for (t, a), v in grouped.items()]
+    return {
+        "teams": sorted({c["team"] for c in cells}),
+        "apps": sorted({c["app"] for c in cells}),
+        "cells": cells,
+    }
+
+
 @router.get("/app-team-heatmap/{event_log_id}", response_model=AppTeamHeatmapResponse)
 async def app_team_heatmap(
     event_log_id: UUID,
@@ -920,25 +1159,12 @@ async def app_team_heatmap(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Heatmap of time spent per (team, application) cell."""
-    await _assert_event_log_access(event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-
-    for col in (app_column, team_column):
-        if col not in df.columns:
-            raise HTTPException(status_code=404, detail=f"Column '{col}' not found")
-
-    df = _add_dwell(df)
-    sub = df.dropna(subset=["_dwell", app_column, team_column])
-    grouped = sub.groupby([team_column, app_column])["_dwell"].sum()
-
-    cells: list[HeatmapCell] = [
-        HeatmapCell(team=str(t), app=str(a), seconds=float(v))
-        for (t, a), v in grouped.items()
-    ]
-    teams = sorted({c.team for c in cells})
-    apps = sorted({c.app for c in cells})
-    return AppTeamHeatmapResponse(teams=teams, apps=apps, cells=cells)
+    """Heatmap of time per (team, application) cell. The time of an event
+    is the gap to the next event in its case."""
+    return await _cached_compute(
+        event_log_id, "competitive_app_team", {"app_column": app_column, "team_column": team_column},
+        db, current_user, _app_team_heatmap, app_column, team_column,
+    )
 
 
 # ─── 11. Filter expression language (Apromore power-user parity) ─────────
@@ -981,6 +1207,18 @@ class FilterExpressionResponse(BaseModel):
 from app.services.filter_engine import _evaluate_filter  # noqa: E402
 
 
+def _filter_expression(df: pd.DataFrame, expression: str) -> dict:
+    total_cases = int(df[CASE_COL].nunique())
+    all_case_ids = set(str(c) for c in df[CASE_COL].unique())
+    matched, warnings = _evaluate_filter(expression, df, all_case_ids)
+    return {
+        "case_ids": sorted(matched),
+        "total_matched": len(matched),
+        "total_in_log": total_cases,
+        "warnings": warnings,
+    }
+
+
 @router.post("/filter-expression", response_model=FilterExpressionResponse)
 async def filter_expression(
     body: FilterExpressionRequest,
@@ -998,26 +1236,18 @@ async def filter_expression(
 
     Metrics: ``case.duration``, ``case.start``, ``case.end``,
     ``activity``, ``resource``, ``org:resource``, ``attr.<column>``.
-    Ops: ``=``, ``!=``, ``>``, ``<``, ``>=``, ``<=``, ``contains``.
+    Ops: ``=``, ``!=``, ``>``, ``<``, ``>=``, ``<=``, ``contains``
+    (a case-sensitive substring match).
     Values: quoted strings, numbers, durations (``30s``/``5m``/``2h``/
     ``7d``), ISO dates inside quotes.
 
     Returns matching case_ids which the caller pushes into the filter
     chip store as a single ``case`` chip.
     """
-    await _assert_event_log_access(body.event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
-
-    total_cases = int(df[CASE_COL].nunique())
-    all_case_ids = set(str(c) for c in df[CASE_COL].unique())
-
-    matched, warnings = _evaluate_filter(body.expression.strip(), df, all_case_ids)
-
-    return FilterExpressionResponse(
-        case_ids=sorted(matched),
-        total_matched=len(matched),
-        total_in_log=total_cases,
-        warnings=warnings,
+    expression = body.expression.strip()
+    return await _cached_compute(
+        body.event_log_id, "competitive_filter_expression", {"expression": expression},
+        db, current_user, _filter_expression, expression,
     )
 
 
@@ -1060,6 +1290,10 @@ def _bpmn_q(df: pd.DataFrame, src: str, dst: str) -> list[dict]:
     ]
 
 
+def _bpmn_q_matches(df: pd.DataFrame, src: str, dst: str) -> dict:
+    return {"matches": _bpmn_q(df, src, dst)}
+
+
 @router.post("/bpmn-q", response_model=BpmnQResponse)
 async def bpmn_q(
     body: BpmnQRequest,
@@ -1079,11 +1313,11 @@ async def bpmn_q(
         raise HTTPException(
             status_code=400, detail="Pattern must be 'A -> B', 'A -> ?' or 'A -> <end>'",
         )
-    await _assert_event_log_access(body.event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
-
-    results = await _run_in_thread(_bpmn_q, df, parts[0], parts[1])
-    return BpmnQResponse(matches=results, pattern=body.pattern)
+    result = await _cached_compute(
+        body.event_log_id, "competitive_bpmn_q", {"src": parts[0], "dst": parts[1]},
+        db, current_user, _bpmn_q_matches, parts[0], parts[1],
+    )
+    return BpmnQResponse(matches=result["matches"], pattern=body.pattern)
 
 
 # ─── 13. Hierarchical activity drill (IBM) ───────────────────────────────
@@ -1107,11 +1341,44 @@ class HierarchyBucket(BaseModel):
     bucket: str
     activity_count: int
     total_events: int
-    avg_duration_seconds: float
+    avg_duration_seconds: float = Field(
+        description="Mean time from the bucket's events to the next event in the case.",
+    )
 
 
 class HierarchyResponse(BaseModel):
     buckets: list[HierarchyBucket]
+
+
+def _hierarchy(df: pd.DataFrame, rules: list[tuple[str, str]]) -> dict:
+    compiled = [(re.compile(pattern, re.IGNORECASE), bucket) for pattern, bucket in rules]
+
+    def bucket_for(act: str) -> str:
+        for pat, b in compiled:
+            if pat.search(act):
+                return b
+        return "other"
+
+    sorted_df = _add_dwell(df)
+    # One regex pass per distinct activity, not per event.
+    mapping = {a: bucket_for(a) for a in sorted_df[ACTIVITY_COL].astype(str).unique()}
+    sorted_df["_bucket"] = sorted_df[ACTIVITY_COL].astype(str).map(mapping)
+
+    agg = sorted_df.groupby("_bucket").agg(
+        total_events=("_bucket", "size"),
+        avg_dwell=("_dwell", "mean"),
+        unique_acts=(ACTIVITY_COL, "nunique"),
+    )
+    buckets = [
+        {
+            "bucket": str(b),
+            "activity_count": int(row["unique_acts"]),
+            "total_events": int(row["total_events"]),
+            "avg_duration_seconds": float(row["avg_dwell"]) if not pd.isna(row["avg_dwell"]) else 0.0,
+        }
+        for b, row in agg.iterrows()
+    ]
+    return {"buckets": buckets}
 
 
 @router.post("/hierarchy", response_model=HierarchyResponse)
@@ -1127,36 +1394,13 @@ async def hierarchy(
     in a synthetic ``other`` bucket. Returns volume + avg dwell per
     bucket so the caller can render a collapsed DFG.
     """
-    import re
-
-    await _assert_event_log_access(body.event_log_id, db, current_user)
-    _event_log, df = await _load_event_log_and_df(body.event_log_id, db, current_user)
-
-    compiled = [(re.compile(r.pattern, re.IGNORECASE), r.bucket) for r in body.rules]
-
-    def bucket_for(act: str) -> str:
-        for pat, b in compiled:
-            if pat.search(act):
-                return b
-        return "other"
-
-    sorted_df = _add_dwell(df)
-    sorted_df["_bucket"] = sorted_df[ACTIVITY_COL].astype(str).apply(bucket_for)
-
-    agg = sorted_df.groupby("_bucket").agg(
-        total_events=("_bucket", "size"),
-        avg_dwell=("_dwell", "mean"),
-        unique_acts=(ACTIVITY_COL, "nunique"),
+    rules = [(r.pattern, r.bucket) for r in body.rules]
+    for pattern, _bucket in rules:
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise HTTPException(status_code=400, detail=f"Invalid pattern '{pattern}': {e}")
+    return await _cached_compute(
+        body.event_log_id, "competitive_hierarchy", {"rules": rules},
+        db, current_user, _hierarchy, rules,
     )
-    buckets = [
-        HierarchyBucket(
-            bucket=str(b),
-            activity_count=int(row["unique_acts"]),
-            total_events=int(row["total_events"]),
-            avg_duration_seconds=(
-                float(row["avg_dwell"]) if not pd.isna(row["avg_dwell"]) else 0.0
-            ),
-        )
-        for b, row in agg.iterrows()
-    ]
-    return HierarchyResponse(buckets=buckets)

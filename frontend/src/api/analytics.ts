@@ -23,8 +23,9 @@ export const analytics = {
     const r = await api.post('/analytics/sql-sandbox', body);
     return r.data;
   },
-  calendarHeatmap: async (eventLogId: string): Promise<any> => {
-    const r = await api.get(`/analytics/calendar-heatmap/${eventLogId}`);
+  /** tz: 'source' (times as recorded in the file), 'UTC', or an IANA zone. */
+  calendarHeatmap: async (eventLogId: string, tz = 'source'): Promise<any> => {
+    const r = await api.get(`/analytics/calendar-heatmap/${eventLogId}`, { params: { tz } });
     return r.data;
   },
   textToWidget: async (eventLogId: string, question: string): Promise<any> => {

@@ -99,11 +99,16 @@ export const competitive = {
     eventLogId: string,
     hourlyCost = 50,
     automationRate = 0.7,
+    minutesPerRun: number | null = null,
   ): Promise<AutomationCandidatesResponse> =>
     (
-      await api.get(
-        `/competitive/automation-candidates/${eventLogId}?hourly_cost=${hourlyCost}&automation_rate=${automationRate}`,
-      )
+      await api.get(`/competitive/automation-candidates/${eventLogId}`, {
+        params: {
+          hourly_cost: hourlyCost,
+          automation_rate: automationRate,
+          ...(minutesPerRun != null ? { minutes_per_run: minutesPerRun } : {}),
+        },
+      })
     ).data,
 
   variantEvolution: async (

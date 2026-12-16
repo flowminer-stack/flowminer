@@ -63,7 +63,6 @@ async def test_sustainability_factor_overrides(audit):
     assert body["factors"]["co2_g_per_minute"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-508: sustainability says 'not wall-clock' but bills the wall-clock gap")
 async def test_sustainability_basis_matches_calculation(audit):
     df, _ = syn.bottleneck_log(5)
     lid = await audit.add_log(df)
@@ -101,7 +100,6 @@ async def test_agent_mining_detects_planted_bot(audit):
     assert body["automation_ratio"] == pytest.approx(0.25)
 
 
-@pytest.mark.xfail(strict=True, reason="A-509: people who only do the closing step are classed as bots")
 async def test_agent_mining_closing_step_is_not_a_bot(audit):
     df, _ = syn.bottleneck_log(30)  # "dan" does D, the last step, 30 times
     lid = await audit.add_log(df)
@@ -111,7 +109,6 @@ async def test_agent_mining_closing_step_is_not_a_bot(audit):
     assert kinds["dan"] == "human"
 
 
-@pytest.mark.xfail(strict=True, reason="A-510: a team named 'Customer Service' is classed as a bot")
 async def test_agent_mining_service_team_is_not_a_bot(audit):
     df, _ = syn.handover_log()
     df["resource"] = df["resource"].replace({"bob": "Customer Service"})
@@ -122,7 +119,6 @@ async def test_agent_mining_service_team_is_not_a_bot(audit):
     assert kinds["Customer Service"] == "human"
 
 
-@pytest.mark.xfail(strict=True, reason="A-511: agent-mining 'handoffs' count steps that stay with the same resource")
 async def test_agent_mining_handoffs_need_a_change_of_hands(audit):
     df, _ = syn.rework_log()  # r1 does every step of every case
     lid = await audit.add_log(df)
@@ -237,7 +233,6 @@ async def test_calendar_heatmap_weekday_and_hour_utc(audit):
     assert body["off_hours_events"] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="A-512: calendar heatmap buckets by UTC, not the log's local time")
 async def test_calendar_heatmap_uses_local_time(audit):
     rows = []
     for i in range(10):
@@ -286,14 +281,12 @@ async def test_text_to_widget_kpi_values(audit):
     assert dict(zip(res["x"], res["y"])) == counts.to_dict()
 
 
-@pytest.mark.xfail(strict=True, reason="A-513: text-to-widget variants chart reads a missing key, every bar is 0")
 async def test_text_to_widget_variants_counts(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/analytics/text-to-widget", {"event_log_id": lid, "question": "top variants"})
     assert sorted(body["y"], reverse=True) == sorted(ref.variants(running_example_df()).values(), reverse=True)
 
 
-@pytest.mark.xfail(strict=True, reason="A-513: text-to-widget rework chart reads missing keys, comes back empty")
 async def test_text_to_widget_rework_counts(audit):
     lid = await audit.add_running_example()
     body = await audit.post("/analytics/text-to-widget", {"event_log_id": lid, "question": "show rework"})

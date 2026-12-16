@@ -168,8 +168,9 @@ export default function ActivityTreemapDrawer({ eventLogId, activity, onClose }:
           ) : (
             <>
               <p className="mb-2 text-[11px] text-fg-muted">
-                Cell area = volume · colour intensity = avg dwell time. Hover
-                each cell for exact numbers.
+                Cell area = volume · colour intensity = average time from the
+                activity to the next step (wait plus work). Hover each cell for
+                exact numbers.
               </p>
               <svg width={540} height={320} className="rounded-lg bg-surface-1">
                 {rects.map((r, i) => {
@@ -188,7 +189,7 @@ export default function ActivityTreemapDrawer({ eventLogId, activity, onClose }:
                       >
                         <title>
                           {r.label}: {r.value} events
-                          {r.avg ? `, avg ${fmtDur(r.avg)}` : ''}
+                          {r.avg ? `, avg ${fmtDur(r.avg)} until the next step` : ''}
                         </title>
                       </rect>
                       {r.r.w > 60 && r.r.h > 18 && (

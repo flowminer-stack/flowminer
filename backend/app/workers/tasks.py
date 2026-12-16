@@ -209,7 +209,7 @@ def _render_report(df, report) -> dict:
         )
         insights_html = f"<ul style='padding-left:18px;margin:8px 0'>{items}</ul>"
     else:
-        insights_html = "<p style='color:#64748b'>No notable insights for this period.</p>"
+        insights_html = "<p style='color:#64748b'>No notable insights in this event log.</p>"
 
     summary_line = insights_result.get("summary", "") if isinstance(insights_result, dict) else ""
 
@@ -783,6 +783,31 @@ def scheduled_alert_check():
         session.close()
 
 
+def _legacy_report_frame(session, event_log):
+    """The event log's frame as a log-based scheduled report may show it.
+
+    Recipients are outside the app, so the project's privacy config applies
+    with the viewer role's rules, the same as the dashboard report (A-019).
+    Without this the email named the resources the config hides.
+    """
+    from app.models import PrivacyConfig
+    from app.services.dashboard_access import redact_for_public
+    from app.services.mining_engine import mining_engine
+
+    df = mining_engine.load_event_log(
+        file_path=event_log.file_path,
+        case_id_col=event_log.case_id_column,
+        activity_col=event_log.activity_column,
+        timestamp_col=event_log.timestamp_column,
+        resource_col=event_log.resource_column,
+        cost_col=event_log.cost_column,
+    )
+    privacy = session.execute(
+        select(PrivacyConfig).where(PrivacyConfig.project_id == event_log.project_id)
+    ).scalar_one_or_none()
+    return redact_for_public(df, privacy)
+
+
 @celery_app.task(name="app.workers.tasks.send_scheduled_report")
 def send_scheduled_report(report_id: str):
     """Generate and email a scheduled report for a single ScheduledReport record.
@@ -792,7 +817,6 @@ def send_scheduled_report(report_id: str):
     its event log.
     """
     from app.models import Dashboard, ScheduledReport, EventLog
-    from app.services.mining_engine import mining_engine
     import smtplib
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
@@ -820,15 +844,7 @@ def send_scheduled_report(report_id: str):
             if not event_log or not event_log.file_path or not event_log.case_id_column:
                 return {"status": "skipped", "reason": "event log not ready"}
 
-            df = mining_engine.load_event_log(
-                file_path=event_log.file_path,
-                case_id_col=event_log.case_id_column,
-                activity_col=event_log.activity_column,
-                timestamp_col=event_log.timestamp_column,
-                resource_col=event_log.resource_column,
-                cost_col=event_log.cost_column,
-            )
-            report_result = _render_report(df, report)
+            report_result = _render_report(_legacy_report_frame(session, event_log), report)
         html_content = report_result.get("html", "<p>Report generation failed.</p>")
 
         msg = MIMEMultipart()
