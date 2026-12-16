@@ -25,6 +25,7 @@ from app.api.deps import (
     get_current_active_user,
     get_owned_project,
 )
+from app.services.infra.upload_files import is_disk_full, remove_partial_upload
 from app.services.ingestion import IngestionService
 
 logger = logging.getLogger(__name__)
@@ -181,20 +182,39 @@ async def upload_event_log(
 
     # Write file asynchronously. The first 4 KB were already consumed by
     # the MIME sniff above, so re-emit them before continuing the stream.
-    async with aiofiles.open(file_path, "wb") as out_file:
-        if peek:
-            await out_file.write(peek)
-            total_written += len(peek)
-            if total_written > max_size:
-                await _abort_oversize()
-        while True:
-            chunk = await file.read(1024 * 1024)  # 1 MB chunks
-            if not chunk:
-                break
-            total_written += len(chunk)
-            if total_written > max_size:
-                await _abort_oversize()
-            await out_file.write(chunk)
+    #
+    # Whatever stops the write (a full disk, a client that hangs up, a
+    # cancelled request) leaves a partial file that no database row points
+    # to. Nothing else would ever delete it, so it is removed here and the
+    # space comes back. A full disk answers 507 with a message the UI can
+    # show, not a 500 (S-022).
+    try:
+        async with aiofiles.open(file_path, "wb") as out_file:
+            if peek:
+                await out_file.write(peek)
+                total_written += len(peek)
+                if total_written > max_size:
+                    await _abort_oversize()
+            while True:
+                chunk = await file.read(1024 * 1024)  # 1 MB chunks
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > max_size:
+                    await _abort_oversize()
+                await out_file.write(chunk)
+    except HTTPException:
+        raise
+    except BaseException as exc:
+        remove_partial_upload(file_path)
+        if isinstance(exc, OSError) and is_disk_full(exc):
+            logger.error("Upload to %s failed: the upload disk is full (%s)", project_dir, exc)
+            raise HTTPException(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                detail="The server is out of disk space, so the file was not saved. "
+                       "Ask an administrator to free space on the upload volume.",
+            )
+        raise
 
     # Create database record. Store the sanitized basename so the name
     # can't carry path separators or control chars into any frontend

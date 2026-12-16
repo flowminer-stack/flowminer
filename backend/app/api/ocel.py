@@ -81,6 +81,7 @@ def _ocel_cache_set(ocel_id: str, kind: str, value: dict, params: dict | None = 
 # be shared process-wide as a single singleton. Imported here (never
 # re-instantiated) and used by the endpoints below.
 # ---------------------------------------------------------------------------
+from app.services.infra.upload_files import is_disk_full, remove_partial_upload
 from app.services.ocel_store import (
     _OCEL_EXTENSIONS,
     _BoundedOcelStore,  # noqa: F401  (kept importable for backward references)
@@ -161,12 +162,23 @@ async def upload_ocel(
     unique_filename = f"{uuid_mod.uuid4().hex}_{safe_filename}"
     file_path = os.path.join(ocel_dir, unique_filename)
 
-    async with aiofiles.open(file_path, "wb") as out_file:
-        while True:
-            chunk = await file.read(1024 * 1024)  # 1 MB chunks
-            if not chunk:
-                break
-            await out_file.write(chunk)
+    try:
+        async with aiofiles.open(file_path, "wb") as out_file:
+            while True:
+                chunk = await file.read(1024 * 1024)  # 1 MB chunks
+                if not chunk:
+                    break
+                await out_file.write(chunk)
+    except BaseException as exc:
+        # A write that stops half way leaves a file nothing points to (S-022).
+        remove_partial_upload(file_path)
+        if is_disk_full(exc):
+            raise HTTPException(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                detail="The server is out of disk space, so the file was not saved. "
+                       "Ask an administrator to free space on the upload volume.",
+            )
+        raise
 
     # Parse in a worker thread: a large OCEL takes seconds (A-416).
     try:
