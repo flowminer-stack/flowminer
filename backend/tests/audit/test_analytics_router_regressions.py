@@ -212,3 +212,38 @@ async def test_text_to_widget_echoes_the_question_without_touching_the_cache(aud
     b = await audit.post("/analytics/text-to-widget", {"event_log_id": lid, "question": "which path is common"})
     assert a["question"] == "top variants please" and b["question"] == "which path is common"
     assert a["y"] == b["y"] and sum(a["y"]) == running_example_df()["case"].nunique()
+
+
+# ─── Legacy scheduled-report email (A-019) ──────────────────────────────────
+
+
+async def test_legacy_scheduled_report_applies_the_privacy_config(monkeypatch):
+    import re
+    from types import SimpleNamespace
+
+    from tests.audit.analytics_support import EXAMPLES
+    from tests.audit.test_analytics_consistency import _import_render_report
+
+    _import_render_report(monkeypatch)
+    from app.workers import tasks
+
+    event_log = SimpleNamespace(
+        file_path=str(EXAMPLES / "running-example.csv"), case_id_column="case:concept:name",
+        activity_column="Activity", timestamp_column="time:timestamp", resource_column="Resource",
+        cost_column="Costs", project_id="p1",
+    )
+
+    def session_with(privacy):
+        return SimpleNamespace(execute=lambda _stmt: SimpleNamespace(scalar_one_or_none=lambda: privacy))
+
+    real_names = set(running_example_df()["resource"])
+    raw = tasks._legacy_report_frame(session_with(None), event_log)
+    assert set(raw["org:resource"]) == real_names
+
+    hidden = SimpleNamespace(viewer_sees_raw=True, anonymize_resources=True,
+                             anonymize_case_ids=False, masked_columns=[])
+    frame = tasks._legacy_report_frame(session_with(hidden), event_log)
+    assert not set(frame["org:resource"]) & real_names
+    html = tasks._render_report(frame, SimpleNamespace(name="Weekly"))["html"]
+    assert not any(re.search(rf"\b{re.escape(n)}\b", html) for n in real_names)
+    assert "this period" not in html
