@@ -8,7 +8,7 @@ import type { EventLog } from '@/types';
 // Keys are hub analysis ids and full-page route segments — the two namespaces
 // don't collide, so the palette can pass either.
 const RESOURCE_REQUIRED = new Set([
-  'org-roles', 'sna', 'agent-mining', 'four-eyes', 'social-network',
+  'org-roles', 'sna', 'agent-mining', 'four-eyes', 'social-network', 'staff-assignment',
 ]);
 const COST_REQUIRED = new Set(['automation-roi', 'sustainability']);
 

@@ -21,6 +21,14 @@ import {
   ShieldCheck,
   Star,
   Lock,
+  Sparkles,
+  Wand2,
+  Dices,
+  ListChecks,
+  UserCheck,
+  ScatterChart,
+  FileDown,
+  Tags,
 } from 'lucide-react';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
@@ -43,6 +51,14 @@ import AgentMining from './AgentMining';
 import CalendarHeatmap from './CalendarHeatmap';
 import SqlSandbox from './SqlSandbox';
 import AskAI from './AskAI';
+import Predictions from './Predictions';
+import Counterfactual from './Counterfactual';
+import SimulationRanges from './SimulationRanges';
+import RuleCheck from './RuleCheck';
+import StaffAssignment from './StaffAssignment';
+import DensityClusters from './DensityClusters';
+import ExportLog from './ExportLog';
+import CaseTags from './CaseTags';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
@@ -58,6 +74,7 @@ export const HUB_GROUP_ORDER = [
   'Conformance',
   'Behavior & Variants',
   'Organization',
+  'Prediction & what-if',
   'Advanced & Data',
 ] as const;
 
@@ -259,6 +276,15 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
     appliesFilters: true,
     component: FeatureExport,
   },
+  // R-006: analyses that had a backend and no page.
+  { id: 'ltl-check', label: 'Rule check', icon: ListChecks, description: 'Check every case against an order or must-happen rule', keywords: ['ltl', 'rule', 'before', 'after', 'compliance', 'property'], group: 'Conformance', appliesFilters: true, component: RuleCheck },
+  { id: 'density-clusters', label: 'Outlier cases', icon: ScatterChart, description: 'Group cases by their activity mix and spot the ones that fit no group', keywords: ['dbscan', 'outliers', 'density', 'clusters', 'anomaly'], group: 'Behavior & Variants', appliesFilters: true, component: DensityClusters },
+  { id: 'staff-assignment', label: 'Who does what', icon: UserCheck, description: 'See who does each activity, and what share of it', keywords: ['staff', 'assignment', 'people', 'resources', 'who'], group: 'Organization', appliesFilters: true, component: StaffAssignment },
+  { id: 'predictions', label: 'Predictions', icon: Sparkles, description: 'See what each case will likely do next and how long it has left', keywords: ['predict', 'next activity', 'remaining time', 'outcome', 'suffix', 'forecast'], group: 'Prediction & what-if', component: Predictions },
+  { id: 'counterfactual', label: 'Make a case fit', icon: Wand2, description: 'Find the smallest change that makes a case follow the usual process', keywords: ['counterfactual', 'what if', 'fix', 'deviation'], group: 'Prediction & what-if', appliesFilters: true, component: Counterfactual },
+  { id: 'monte-carlo', label: 'Simulation ranges', icon: Dices, description: 'Rerun a what-if many times to see how much the result moves', keywords: ['monte carlo', 'simulation', 'uncertainty', 'range', 'what if'], group: 'Prediction & what-if', component: SimulationRanges },
+  { id: 'export-log', label: 'Export log', icon: FileDown, description: 'Download the original file, an XES log or simulation inputs', keywords: ['xes', 'download', 'export', 'digital twin', 'simulation parameters'], group: 'Advanced & Data', component: ExportLog },
+  { id: 'case-tags', label: 'Case tags', icon: Tags, description: 'Label single cases and see the tags action rules added', keywords: ['tags', 'labels', 'annotate'], group: 'Advanced & Data', component: CaseTags },
 ];
 
 export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisHubProps) {
