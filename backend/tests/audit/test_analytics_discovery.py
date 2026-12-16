@@ -413,7 +413,6 @@ async def test_temporal_profile_matches_pm4py(audit):
         assert got[k][1] == pytest.approx(sd, rel=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="A-123: temporal profile stdev loses precision (sum of squares of epoch seconds)")
 @pytest.mark.asyncio
 async def test_temporal_profile_constant_gap_has_zero_stdev(audit):
     rows = []

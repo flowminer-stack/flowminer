@@ -291,3 +291,37 @@ async def test_case_overlap_insight_uses_concurrency(audit):
     load = [i for i in body["insights"] if i["title"].startswith("Peak concurrent load")]
     assert load and load[0]["metric_value"] == 10
     assert f"{overlap['avg_overlap']:.1f} cases are open" in load[0]["description"]
+
+
+# ─── temporal profile (A-123) ────────────────────────────────────────────────
+
+
+def test_temporal_profile_python_path_matches_a_brute_force_reference():
+    """Every a-before-b pair in every case, gaps from seconds to weeks, timestamps
+    near 2024 epoch seconds. The two-pass variance matches a direct computation."""
+    import itertools
+    import statistics
+
+    from app.services.ingestion import ACTIVITY_COL, CASE_COL, TIMESTAMP_COL
+    from app.services.mining.performance import get_temporal_profile
+
+    rows = []
+    for c in range(60):
+        t = pd.Timestamp("2024-02-01T00:00:00Z") + pd.Timedelta(hours=13 * c)
+        seq = ["A", "B", "A", "C"] if c % 3 else ["A", "C", "B"]
+        for j, act in enumerate(seq):
+            t = t + pd.Timedelta(seconds=(17 * c + 5) ** (1 + j % 2) + j)
+            rows.append({CASE_COL: f"c{c}", ACTIVITY_COL: act, TIMESTAMP_COL: t})
+    df = pd.DataFrame(rows)
+    got = {(p["source"], p["target"]): p for p in get_temporal_profile(df)["profiles"]}
+
+    deltas: dict[tuple[str, str], list[float]] = {}
+    for _cid, g in df.groupby(CASE_COL, sort=False):
+        ev = list(zip(g[ACTIVITY_COL], g[TIMESTAMP_COL]))
+        for (a, ta), (b, tb) in itertools.combinations(ev, 2):
+            deltas.setdefault((a, b), []).append((tb - ta).total_seconds())
+    assert set(got) == set(deltas)
+    for pair, xs in deltas.items():
+        assert got[pair]["mean"] == pytest.approx(statistics.fmean(xs), rel=1e-12)
+        sd = statistics.stdev(xs) if len(xs) > 1 else 0.0
+        assert got[pair]["stdev"] == pytest.approx(sd, rel=1e-9, abs=1e-9)

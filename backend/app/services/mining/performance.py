@@ -61,11 +61,12 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
         seen[a] = (count, sum_of_timestamps)
     For each new event b at time t_b, every prior occurrence of any
     activity a contributes a delta `t_b - t_a`. Summing those gives
-    `count(a)*t_b - sum(t_a)`. We accumulate per-pair
-        count, sum_dt, sum_dt²
-    which is enough to compute mean and stdev in one pass.
+    `count(a)*t_b - sum(t_a)`. One walk accumulates per-pair count and
+    sum_dt, which gives the mean. A second walk sums (dt - mean)² the same
+    way, which gives the stdev without the cancellation of the one-pass
+    Σx² - n·mean² formula. Times are relative to each case's first event.
 
-    For deviation detection we walk each case a SECOND time, and for
+    For deviation detection we walk each case a THIRD time, and for
     every pair (a, b) where a precedes b we compute
         |delta - mean| / stdev
     and flag if > zeta (= 2.0). To keep the output bounded and the
@@ -88,67 +89,58 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
     import math
     from collections import defaultdict
 
-    # ── pass 1: accumulate per-pair count, sum_dt, sum_dt² ────────
-    # per_pair[(a, b)] = [count, sum_dt, sum_dt2]
-    per_pair: dict[tuple[str, str], list[float]] = defaultdict(
-        lambda: [0, 0.0, 0.0]
-    )
-    # per_case_lists groups events for the second pass below.
+    # Timestamps are seconds since the case's first event. Squaring epoch
+    # seconds (~1.7e9) lost the precision of the deltas: gaps of exactly
+    # 30 s came out with a stdev of 7.77 s (A-123).
     per_case_lists: dict[str, list[tuple[str, float]]] = {}
-
     for case_id, group in df.groupby(CASE_COL, sort=False):
         acts = group[ACTIVITY_COL].tolist()
-        ts = group[TIMESTAMP_COL].tolist()
-        # Convert timestamps to seconds-since-epoch floats once. Using
-        # pandas Timestamp.timestamp() is faster than per-pair subtraction.
-        ts_sec = [float(pd.Timestamp(t).timestamp()) for t in ts]
+        ts = group[TIMESTAMP_COL]
+        rel = (ts - ts.min()).dt.total_seconds().tolist()
+        per_case_lists[str(case_id)] = list(zip(acts, rel))
 
-        # seen[a] = [count, sum_t, sum_t²] over occurrences of activity a
-        # observed BEFORE the current position.
-        seen: dict[str, list[float]] = defaultdict(
-            lambda: [0, 0.0, 0.0]
-        )
-        for i in range(len(acts)):
-            b = acts[i]
-            tb = ts_sec[i]
-            # For every prior activity a, each prior occurrence
-            # contributes (tb - t_a). Sum across occurrences =
-            # count_a * tb - sum_t_a. Sum of squares uses the identity
-            # Σ(tb - t_a)² = count_a*tb² - 2*tb*Σt_a + Σt_a².
-            for a, (cnt, sum_t, sum_t2) in seen.items():
-                if cnt == 0:
-                    continue
-                sum_dt = cnt * tb - sum_t
-                sum_dt2 = cnt * tb * tb - 2.0 * tb * sum_t + sum_t2
-                cell = per_pair[(a, b)]
-                cell[0] += cnt
-                cell[1] += sum_dt
-                cell[2] += sum_dt2
-            # Now record this event in `seen` for future iterations.
-            cell_b = seen[b]
-            cell_b[0] += 1
-            cell_b[1] += tb
-            cell_b[2] += tb * tb
+    def _accumulate(shift: dict | None) -> dict:
+        """Walk every case once. Per (a, b), sum over all a-before-b pairs:
+        count and Σ(dt - shift) and Σ(dt - shift)², with dt = t_b - t_a.
 
-        per_case_lists[str(case_id)] = list(zip(acts, ts_sec))
+        For each new event b at time t_b, every prior occurrence of a
+        contributes; with x = t_b - shift(a, b), the sums over the prior
+        occurrences are cnt*x - Σt_a and cnt*x² - 2x*Σt_a + Σt_a²."""
+        out: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0, 0.0, 0.0])
+        for events in per_case_lists.values():
+            # seen[a] = [count, sum_t, sum_t²] over earlier occurrences of a
+            seen: dict[str, list[float]] = defaultdict(lambda: [0, 0.0, 0.0])
+            for b, tb in events:
+                for a, (cnt, sum_t, sum_t2) in seen.items():
+                    if cnt == 0:
+                        continue
+                    x = tb - (shift[(a, b)] if shift is not None else 0.0)
+                    cell = out[(a, b)]
+                    cell[0] += cnt
+                    cell[1] += cnt * x - sum_t
+                    cell[2] += cnt * x * x - 2.0 * x * sum_t + sum_t2
+                cell_b = seen[b]
+                cell_b[0] += 1
+                cell_b[1] += tb
+                cell_b[2] += tb * tb
+        return out
+
+    # ── pass 1: per-pair count and mean ───────────────────────────
+    per_pair = _accumulate(None)
+    means: dict[tuple[str, str], float] = {
+        pair: sum_dt / cnt for pair, (cnt, sum_dt, _sq) in per_pair.items() if cnt > 0
+    }
+    # ── pass 1b: Σ(dt - mean)², the two-pass variance ─────────────
+    centred = _accumulate(means)
 
     # Build the profile output.
     profiles: list[dict] = []
-    means: dict[tuple[str, str], float] = {}
     stdevs: dict[tuple[str, str], float] = {}
-    for (a, b), (cnt, sum_dt, sum_dt2) in per_pair.items():
-        if cnt <= 0:
-            continue
-        mean = sum_dt / cnt
+    for (a, b), mean in means.items():
+        cnt, _sum, sum_sq = centred[(a, b)]
         # SAMPLE stdev (matches pm4py's default — they use
-        # statistics.stdev which is Bessel-corrected):
-        #   var = (Σx² − n·mean²) / (n − 1)
-        if cnt > 1:
-            var = max(0.0, (sum_dt2 - cnt * mean * mean) / (cnt - 1))
-            stdev = math.sqrt(var)
-        else:
-            stdev = 0.0
-        means[(a, b)] = mean
+        # statistics.stdev which is Bessel-corrected).
+        stdev = math.sqrt(max(0.0, sum_sq / (cnt - 1))) if cnt > 1 else 0.0
         stdevs[(a, b)] = stdev
         profiles.append(
             {
