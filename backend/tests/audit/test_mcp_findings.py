@@ -49,7 +49,6 @@ def test_monthly_drift_windows_are_built():
     assert result["summary"]["total_drifts"] >= 1
 
 
-@pytest.mark.xfail(strict=True, reason="M-009: the AI assistant's log context reports every top variant as '0 cases'")
 @pytest.mark.asyncio
 async def test_ai_context_reports_variant_case_counts(db_session, make_user, tmp_path):
     from app.api.ai import _build_log_context
@@ -67,7 +66,6 @@ async def test_ai_context_reports_variant_case_counts(db_session, make_user, tmp
     assert "(0 cases)" not in context
 
 
-@pytest.mark.xfail(strict=True, reason="M-019: conformance widget precision_reason says 'alignment alignment'")
 def test_conformance_widget_precision_reason_reads_cleanly():
     from app.services.dashboard_metrics import compute_widget_data
 

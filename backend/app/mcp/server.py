@@ -198,15 +198,18 @@ TOOLS: list[types.Tool] = [
     ),
     _tool(
         "get_conformance",
-        "Token-replay conformance: fitness (0-1, share of the log's behaviour the model can replay), precision "
-        "(0-1, how little extra behaviour the model allows), generalization, conformant cases and deviations. "
-        "The log is checked against the reference model stored with it if there is one; otherwise against a "
-        "model discovered from the same log, where fitness is about 1 by construction and is no evidence of "
-        "compliance. reference_model says which. The web UI's conformance page may use alignments instead, so "
-        "its numbers can differ slightly.",
+        "Conformance, the same result as the web UI's conformance page: fitness (0-1, share of the log's "
+        "behaviour the model can replay), precision (0-1, how little extra behaviour the model allows; token "
+        "replay only), generalization, conformant cases and deviations. Logs small enough to align in a few "
+        "seconds are checked by alignment (exact), larger ones by token replay; method says which. The log is "
+        "checked against the reference model stored with it if there is one; otherwise against a model "
+        "discovered from the same log, where fitness is about 1 by construction and is no evidence of "
+        "compliance. reference_model says which. If someone ran the full alignment of a larger log in the UI, "
+        "'alignment' carries its numbers too.",
         {"event_log_id": _LOG_ID},
         ["event_log_id"],
-        _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}),
+        _out(fitness=_NUM, precision=_NUM, reference_model={"type": "boolean"}, method={"type": "string"},
+             alignment=_OBJ),
     ),
     _tool(
         "get_dfg",
@@ -928,14 +931,22 @@ async def _tool_get_rework(args: dict) -> dict:
 
 
 async def _tool_get_conformance(args: dict) -> dict:
+    from app.api._conformance_deps import cached_alignment, conformance_result
+    from app.api._mining_deps import _assert_event_log_access
+    from app.database import async_session
     from app.services.log_builder_recipes import read_reference_model_sidecar
-    from app.services.mining_engine import mining_engine
 
     event_log, _df, df, env = await _load_filtered({"event_log_id": args.get("event_log_id")})
+    # Binds this user to the result-cache scope, as the REST routes do, so
+    # the tool reads and shares the conformance page's cached result.
+    async with async_session() as db:
+        await _assert_event_log_access(event_log.id, db, _ctx.user)
     # Same model choice as GET /mining/conformance: a reference model stored
     # next to the log wins over discovery from the log itself.
     reference = read_reference_model_sidecar(event_log.file_path)
-    result = await _in_thread(mining_engine.run_conformance, df, reference_model=reference, method="token_replay")
+    # "auto", like the conformance page and the dashboard widget, so all three
+    # report the same number (M-011, A-003).
+    result = await conformance_result(event_log.id, df, reference, "auto")
     devs = result.get("deviations") or []
     out = {
         **env,
@@ -956,8 +967,23 @@ async def _tool_get_conformance(args: dict) -> dict:
         ),
         "ui_url": _ui_url(f"/conformance/{event_log.id}"),
     }
+    notes = [result["note"]] if result.get("note") else []
     if len(devs) > 20:
-        out["notes"] = [f"deviations lists 20 of {len(devs)}."]
+        notes.append(f"deviations lists 20 of {len(devs)}.")
+    aligned = cached_alignment(event_log.id, reference) if result.get("method") != "alignment" else None
+    if aligned is not None:
+        out["alignment"] = {
+            "method": aligned.get("method"),
+            "fitness": aligned.get("fitness"),
+            "conformant_cases": aligned.get("conformant_cases"),
+            "total_cases": aligned.get("total_cases"),
+        }
+        notes.append(
+            "alignment holds the result of the full alignment someone ran in the web UI; "
+            "the top-level numbers are token replay."
+        )
+    if notes:
+        out["notes"] = notes
     return out
 
 
@@ -1401,6 +1427,7 @@ async def _tool_get_dashboard(args: dict) -> dict:
 
 
 async def _tool_ask_natural_language(args: dict) -> dict:
+    from app.api._mining_deps import _assert_event_log_access
     from app.api.ai import _SYSTEM_PROMPT, _build_log_context
     from app.database import async_session
     from app.services.ai import llm
@@ -1409,12 +1436,11 @@ async def _tool_ask_natural_language(args: dict) -> dict:
     question = str(args.get("question") or "").strip()
     if not question:
         raise ToolError("question must be a non-empty string")
+    # Access first, so a log the user can't open is refused either way.
     async with async_session() as db:
-        context = await _build_log_context(event_log_id, db, _ctx.user)
-    prompt = f"Context for the event log the user is asking about:\n\n{context}\n\nUser question: {question}"
+        await _assert_event_log_access(event_log_id, db, _ctx.user)
     if not llm.is_llm_configured():
-        # Without a provider, complete() echoes the prompt context back; that
-        # dump is not an answer and reads like one to a calling model.
+        # Checked before the context is built: there is nothing to build it for.
         return {
             "answer": None,
             "llm_configured": False,
@@ -1423,7 +1449,15 @@ async def _tool_ask_natural_language(args: dict) -> dict:
                 "in FlowMiner's settings. Use the structured tools instead."
             ],
         }
-    text = await _in_thread(llm.complete, _SYSTEM_PROMPT, prompt, model=llm.model_for("chat"))
+    async with async_session() as db:
+        context = await _build_log_context(event_log_id, db, _ctx.user)
+    prompt = f"Context for the event log the user is asking about:\n\n{context}\n\nUser question: {question}"
+    try:
+        text = await llm.acomplete(_SYSTEM_PROMPT, prompt, model=llm.model_for("chat"), strict=True)
+    except llm.LLMUnavailable as e:
+        # A failed provider call is not an answer; say what happened.
+        return {"answer": None, "llm_configured": True,
+                "notes": [f"{e} Use the structured tools instead."]}
     return {"answer": text, "llm_configured": True,
             "notes": ["Generated by FlowMiner's assistant LLM; check its numbers against the structured tools."]}
 

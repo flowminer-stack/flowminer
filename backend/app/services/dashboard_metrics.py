@@ -821,20 +821,22 @@ def _conformance(log: _Log, p: dict, reference_model: dict | None) -> dict:
         }
     from app.services.mining_engine import mining_engine
 
-    # method="auto" is the default of GET /mining/conformance/{id}: alignment
-    # under 50k events, decomposed alignment under 150k, token replay above.
+    # "auto", the default of GET /mining/conformance/{id}, so the widget and
+    # the conformance page agree: alignment with a few-second budget on small
+    # logs, token replay otherwise. Never an unbounded alignment, since widget
+    # data is computed inside a request.
     result = mining_engine.run_conformance(
         log.df, reference_model=reference_model, method="auto"
     )
-    method = str(result.get("method") or "auto")
+    method = str(result.get("method") or "token_replay")
     fitness = result.get("fitness")
     precision = result.get("precision")
     reason = None
     if precision is None:
-        if method in ("alignment", "decomposed"):
+        if method == "alignment":
             reason = (
-                "Precision is only computed with token replay, which FlowMiner uses for"
-                f" logs of 150,000 events or more. This check used {method} alignment."
+                "Precision is only computed with token replay. This log is small"
+                " enough to align, so the check used alignment."
             )
         else:
             reason = (

@@ -94,3 +94,5 @@ celery_app.conf.beat_schedule = {
 }
 
 celery_app.autodiscover_tasks(["app.workers"])
+# Task modules besides app.workers.tasks (autodiscovery only finds "tasks").
+celery_app.conf.include = [*(celery_app.conf.include or ()), "app.workers.conformance_tasks"]

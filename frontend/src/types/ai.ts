@@ -80,17 +80,27 @@ export interface ChatToolResultEvent {
   result: ChatToolResult;
 }
 
+/** Why the AI gave no answer: no provider configured, or the provider
+ *  failed. `message` is a sentence to show as is. */
+export interface LlmUnavailable {
+  reason: 'not_configured' | 'provider_error';
+  message: string;
+}
+
 export interface ChatStreamHandlers {
   onChunk: (text: string) => void;
   onToolStart?: (event: ChatToolStartEvent) => void;
   onToolResult?: (event: ChatToolResultEvent) => void;
   onWarning?: (message: string) => void;
+  /** The AI could not answer; the stream ends after this. */
+  onUnavailable?: (info: LlmUnavailable) => void;
 }
 
 export interface ChatStreamMessage {
   type?: string;
   text?: string;
   message?: string;
+  reason?: LlmUnavailable['reason'];
   id?: string;
   name?: string;
   args?: Record<string, unknown>;

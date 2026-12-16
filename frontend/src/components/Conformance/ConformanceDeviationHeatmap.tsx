@@ -70,7 +70,12 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
       <div className="card mt-6 flex flex-col items-center justify-center gap-3 p-10">
         <CheckCircle2 size={36} className="text-success" />
         <p className="text-[14px] font-semibold text-fg">No deviations detected</p>
-        <p className="text-[12px] text-fg-muted">Fitness {pct}% — all activities conform to the reference model.</p>
+        <p className="text-[12px] text-fg-muted">
+          Fitness {pct}%.{' '}
+          {conformance.model_source === 'discovered_from_log'
+            ? 'Expected: the model was discovered from this same log.'
+            : 'All activities conform to the reference model.'}
+        </p>
       </div>
     );
   }

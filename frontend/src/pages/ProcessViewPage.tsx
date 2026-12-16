@@ -431,8 +431,13 @@ export default function ProcessViewPage() {
         visible_nodes: visibleCounts.nodes,
         visible_edges: visibleCounts.edges,
       });
-      setNarration(r.markdown);
-      setNarrationLlmConfigured(r.llm_configured);
+      if (r.markdown) {
+        setNarration(r.markdown);
+        setNarrationLlmConfigured(r.llm_configured);
+      } else {
+        // No answer (no provider, or it failed): show why instead.
+        setNarrationError(r.unavailable?.message ?? 'The AI did not answer. Try again.');
+      }
     } catch {
       setNarrationError('Could not generate an explanation. Try again.');
     } finally {

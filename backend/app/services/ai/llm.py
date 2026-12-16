@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import json
 import logging
 import os
@@ -60,6 +61,67 @@ logger = logging.getLogger(__name__)
 
 class LLMError(Exception):
     pass
+
+
+NOT_CONFIGURED = "not_configured"
+PROVIDER_ERROR = "provider_error"
+
+
+class LLMUnavailable(LLMError):
+    """No answer from the LLM, and why.
+
+    ``reason`` is ``not_configured`` (no provider or no key) or
+    ``provider_error`` (the provider failed, timed out or could not be
+    reached). ``str(exc)`` is a sentence to show the user as is.
+    """
+
+    def __init__(self, reason: str, provider: str, detail: str | None = None) -> None:
+        self.reason = reason
+        self.provider = provider
+        self.detail = detail
+        super().__init__(unavailable_message(reason, provider, detail))
+
+    def as_dict(self) -> dict:
+        return {"reason": self.reason, "message": str(self)}
+
+
+def unavailable_message(reason: str, provider: str | None = None, detail: str | None = None) -> str:
+    """What to tell the user when the LLM gives no answer. Never includes
+    the prompt: echoing the context back read like an answer (U-003)."""
+    if reason == NOT_CONFIGURED:
+        # extract-log in app.api.ai_tools looks for this opening phrase.
+        return (
+            "No LLM provider is configured, so AI answers are off. An admin can "
+            "set one up in Settings, on the AI tab."
+        )
+    detail = (detail or "unknown error").rstrip(". ")
+    return (
+        f"The AI provider ({provider or 'unknown'}) did not answer: {detail}. "
+        "Try again later, or ask an admin to check the provider, model and key in Settings, on the AI tab."
+    )
+
+
+def not_configured_error() -> LLMUnavailable:
+    return LLMUnavailable(NOT_CONFIGURED, _provider())
+
+
+def as_unavailable(exc: BaseException) -> LLMUnavailable:
+    """Wrap an exception from a provider call (or a streaming loop around
+    one) as :class:`LLMUnavailable`."""
+    if isinstance(exc, LLMUnavailable):
+        return exc
+    return LLMUnavailable(PROVIDER_ERROR, _provider(), _describe_error(exc))
+
+
+def _describe_error(exc: BaseException) -> str:
+    """Short description of a provider failure for the user, such as
+    "APIConnectionError: Connection error." or "AuthenticationError (HTTP 401)"."""
+    name = type(exc).__name__
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    if status:
+        return f"{name} (HTTP {status})"
+    text = " ".join(str(exc).split())[:160]
+    return f"{name}: {text}" if text else name
 
 
 # ─── Usage attribution + token metering ──────────────────────────────────
@@ -75,6 +137,20 @@ _usage_ctx: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "flowminer_llm_usage_ctx", default=None
 )
 
+# The event loop of the async code that started an LLM call. A provider call
+# runs in a worker thread (acomplete, asyncio.to_thread), and its token usage
+# has to be written from this loop: the app's database pool belongs to it.
+_caller_loop: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = contextvars.ContextVar(
+    "flowminer_llm_caller_loop", default=None
+)
+
+
+def _remember_caller_loop() -> None:
+    try:
+        _caller_loop.set(asyncio.get_running_loop())
+    except RuntimeError:
+        pass
+
 
 @contextlib.contextmanager
 def usage_context(user=None, resource_id=None, resource_type: str | None = "event_log"):
@@ -85,10 +161,17 @@ def usage_context(user=None, resource_id=None, resource_type: str | None = "even
     token = _usage_ctx.set(
         {"user": user, "resource_id": resource_id, "resource_type": resource_type}
     )
+    loop_token = None
+    try:
+        loop_token = _caller_loop.set(asyncio.get_running_loop())
+    except RuntimeError:
+        pass
     try:
         yield
     finally:
         _usage_ctx.reset(token)
+        if loop_token is not None:
+            _caller_loop.reset(loop_token)
 
 
 def _extract_total_tokens(usage) -> int:
@@ -177,8 +260,18 @@ def _record_token_usage(tokens: int) -> None:
         loop.create_task(coro)
         return
 
-    # Sync caller (e.g. inside asyncio.to_thread): drive the coroutine to
-    # completion on a throwaway loop. record_usage swallows its own errors.
+    # Worker thread started from async code (acomplete, asyncio.to_thread):
+    # hand the write to that code's loop. Running it on a throwaway loop here
+    # used the app's pooled asyncpg connections from a second loop, which
+    # crashed the API process with a segfault when the answer came back.
+    caller = _caller_loop.get()
+    if caller is not None and caller.is_running():
+        asyncio.run_coroutine_threadsafe(coro, caller)
+        return
+
+    # Plain sync caller with no loop anywhere (a script, a Celery task):
+    # drive the coroutine on a throwaway loop. record_usage swallows its own
+    # errors.
     try:
         asyncio.run(coro)
     except Exception as e:  # pragma: no cover - defensive
@@ -311,6 +404,30 @@ def _openrouter_extra_body() -> dict:
     return {"provider": dict(_OPENROUTER_PROVIDER_PREFS)}
 
 
+# ─── Timeouts ─────────────────────────────────────────────────────────────
+#
+# The SDK defaults are a 600 s timeout and 2 retries, so one unreachable or
+# overloaded provider held a request for up to 30 minutes (S-015). Every
+# client below gets this timeout (per attempt) and a single retry.
+_DEFAULT_TIMEOUT_S = 60.0
+
+
+def _timeout() -> float:
+    """Seconds to wait for one provider call: FLOWMINER_LLM_TIMEOUT_SECONDS,
+    default 60."""
+    raw = os.getenv("FLOWMINER_LLM_TIMEOUT_SECONDS", "").strip()
+    try:
+        value = float(raw) if raw else _DEFAULT_TIMEOUT_S
+    except ValueError:
+        value = _DEFAULT_TIMEOUT_S
+    return value if value > 0 else _DEFAULT_TIMEOUT_S
+
+
+def _client_kwargs() -> dict:
+    """Timeout and retry settings for the anthropic and openai SDK clients."""
+    return {"timeout": _timeout(), "max_retries": 1}
+
+
 def is_llm_configured() -> bool:
     """Return True if a real LLM provider is wired up."""
     p = _provider()
@@ -339,9 +456,19 @@ def _openrouter_default_headers() -> dict[str, str]:
 
 
 def complete(
-    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
 ) -> str:
     """Synchronous single-shot completion. Returns the model's text.
+
+    Without a provider, or when the provider fails, it returns a short
+    sentence saying which (see :func:`unavailable_message`). With
+    ``strict=True`` it raises :class:`LLMUnavailable` instead, so API routes
+    can answer with a structured "AI is off" instead of fake answer text.
 
     ``model`` optionally overrides the configured model for this one call (e.g.
     force a cheap ``gpt-4.1-nano`` for a small structured-extraction task, or a
@@ -353,7 +480,10 @@ def complete(
     """
     p = _provider()
     if p == "null" or not is_llm_configured():
-        return _null_complete(system, user)
+        error = LLMUnavailable(NOT_CONFIGURED, p)
+        if strict:
+            raise error
+        return _null_complete(system, user, error)
     try:
         if p == "anthropic":
             return _anthropic_complete(system, user, temperature=temperature, model=model)
@@ -363,9 +493,36 @@ def complete(
             return _openrouter_complete(system, user, temperature=temperature, model=model)
         if p == "ollama":
             return _ollama_complete(system, user, temperature=temperature, model=model)
+        error = LLMUnavailable(PROVIDER_ERROR, p, f"unknown provider {p!r}")
     except Exception as e:
-        logger.warning("LLM provider %s failed (%s) — falling back to null provider", p, e)
-    return _null_complete(system, user)
+        logger.warning("LLM provider %s failed (%s)", p, e)
+        error = LLMUnavailable(PROVIDER_ERROR, p, _describe_error(e))
+    if strict:
+        raise error
+    return _null_complete(system, user, error)
+
+
+async def acomplete(
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
+) -> str:
+    """:func:`complete` for ``async def`` callers.
+
+    ``complete`` waits on the network synchronously; called straight from an
+    async route it stopped the event loop, so one slow provider stalled
+    every request on the worker, /health included (S-015). This runs it in
+    a worker thread. Context variables (``usage_context``) carry over.
+    """
+    _remember_caller_loop()
+    return await asyncio.to_thread(
+        functools.partial(
+            complete, system, user, temperature=temperature, model=model, strict=strict
+        )
+    )
 
 
 def _anthropic_complete(
@@ -377,7 +534,7 @@ def _anthropic_complete(
         raise LLMError("anthropic SDK not installed") from e
 
     model = model or _model("anthropic")
-    client = anthropic.Anthropic(api_key=_api_key("anthropic"))
+    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs())
     msg = client.messages.create(
         model=model,
         max_tokens=2048,
@@ -405,7 +562,7 @@ def _openai_complete(
         raise LLMError("openai SDK not installed") from e
 
     model = model or _model("openai")
-    client = OpenAI(api_key=_api_key("openai"))
+    client = OpenAI(api_key=_api_key("openai"), **_client_kwargs())
     resp = client.chat.completions.create(
         model=model,
         temperature=temperature,
@@ -436,6 +593,7 @@ def _openrouter_complete(
         api_key=_api_key("openrouter"),
         base_url="https://openrouter.ai/api/v1",
         default_headers=_openrouter_default_headers() or None,
+        **_client_kwargs(),
     )
     resp = client.chat.completions.create(
         model=model,
@@ -455,7 +613,7 @@ def _ollama_complete(
 ) -> str:
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     model = model or os.getenv("OLLAMA_MODEL", "llama3.1")
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=_timeout()) as client:
         resp = client.post(
             f"{host}/api/chat",
             json={
@@ -474,39 +632,43 @@ def _ollama_complete(
         return data.get("message", {}).get("content", "")
 
 
-def _null_complete(system: str, user: str) -> str:
-    """Deterministic templated response used when no LLM is configured.
+def _null_complete(system: str, user: str, error: LLMUnavailable | None = None) -> str:
+    """Text returned instead of an answer when there is none.
 
-    The answer includes whatever structured context was passed in the
-    user message so the UI demonstrates end-to-end flow even in the
-    no-credentials default install.
+    It says why: no provider configured, or the provider failed (S-016 used
+    to report every failure as "not configured"). It used to append the
+    first 800 characters of the prompt, which Mission Control and Ask AI then
+    showed as if it were the answer (U-003).
     """
-    preview = user[:800].strip()
-    return (
-        "⚠️ No LLM provider is configured — set FLOWMINER_LLM_PROVIDER "
-        "to anthropic / openai / openrouter / ollama and the matching "
-        "API key to enable real AI answers.\n\n"
-        "In the meantime, here's what the model would have received "
-        "as context:\n\n"
-        f"{preview}"
-    )
+    if error is None:
+        error = LLMUnavailable(NOT_CONFIGURED, _provider())
+    return str(error)
 
 
 # ─── Streaming completion (for chat UI) ──────────────────────────────────
 
 
 async def stream(
-    system: str, user: str, *, temperature: float = 0.2, model: str | None = None
+    system: str,
+    user: str,
+    *,
+    temperature: float = 0.2,
+    model: str | None = None,
+    strict: bool = False,
 ) -> AsyncIterator[str]:
     """Async generator yielding text chunks as the model produces them.
 
     ``model`` optionally overrides the configured model for this call (see
-    :func:`complete`). Falls back to yielding the full null-provider response
-    in a single chunk if streaming isn't available.
+    :func:`complete`). Without a provider, or when it fails, it yields the
+    :func:`unavailable_message` sentence, or with ``strict=True`` raises
+    :class:`LLMUnavailable`.
     """
     p = _provider()
     if p == "null" or not is_llm_configured():
-        yield _null_complete(system, user)
+        error = LLMUnavailable(NOT_CONFIGURED, p)
+        if strict:
+            raise error
+        yield _null_complete(system, user, error)
         return
 
     try:
@@ -526,9 +688,13 @@ async def stream(
             async for chunk in _ollama_stream(system, user, temperature, model):
                 yield chunk
             return
+        error = LLMUnavailable(PROVIDER_ERROR, p, f"unknown provider {p!r}")
     except Exception as e:
         logger.warning("LLM stream %s failed (%s)", p, e)
-    yield _null_complete(system, user)
+        error = LLMUnavailable(PROVIDER_ERROR, p, _describe_error(e))
+    if strict:
+        raise error
+    yield _null_complete(system, user, error)
 
 
 async def _anthropic_stream(
@@ -540,7 +706,7 @@ async def _anthropic_stream(
         yield _null_complete(system, user)
         return
     model = model or _model("anthropic")
-    client = anthropic.AsyncAnthropic(api_key=_api_key("anthropic"))
+    client = anthropic.AsyncAnthropic(api_key=_api_key("anthropic"), **_client_kwargs())
     async with client.messages.stream(
         model=model,
         max_tokens=2048,
@@ -566,7 +732,7 @@ async def _openai_stream(
         yield _null_complete(system, user)
         return
     model = model or _model("openai")
-    client = AsyncOpenAI(api_key=_api_key("openai"))
+    client = AsyncOpenAI(api_key=_api_key("openai"), **_client_kwargs())
     stream = await client.chat.completions.create(
         model=model,
         temperature=temperature,
@@ -601,6 +767,7 @@ async def _openrouter_stream(
         api_key=_api_key("openrouter"),
         base_url="https://openrouter.ai/api/v1",
         default_headers=_openrouter_default_headers() or None,
+        **_client_kwargs(),
     )
     stream = await client.chat.completions.create(
         model=model,
@@ -626,7 +793,7 @@ async def _ollama_stream(
 ) -> AsyncIterator[str]:
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     model = model or os.getenv("OLLAMA_MODEL", "llama3.1")
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with httpx.AsyncClient(timeout=_timeout()) as client:
         async with client.stream(
             "POST",
             f"{host}/api/chat",
@@ -766,7 +933,7 @@ def _anthropic_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     model = model or _model("anthropic")
-    client = anthropic.Anthropic(api_key=_api_key("anthropic"))
+    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs())
 
     messages = [{"role": "user", "content": user}]
     tool_calls: list[dict] = []
@@ -849,7 +1016,7 @@ def _openai_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     if p == "openai":
-        client = OpenAI(api_key=_api_key("openai"))
+        client = OpenAI(api_key=_api_key("openai"), **_client_kwargs())
         model = model or _model("openai")
         extra_body = None
     else:  # openrouter
@@ -857,6 +1024,7 @@ def _openai_call_with_tools(
             api_key=_api_key("openrouter"),
             base_url="https://openrouter.ai/api/v1",
             default_headers=_openrouter_default_headers() or None,
+            **_client_kwargs(),
         )
         model = model or _model("openrouter")
         extra_body = _openrouter_extra_body()
@@ -1013,7 +1181,7 @@ async def stream_with_tools(
         return
 
     if p == "openai":
-        client = AsyncOpenAI(api_key=_api_key("openai"))
+        client = AsyncOpenAI(api_key=_api_key("openai"), **_client_kwargs())
         model = model or _model("openai")
         extra_body = None
     else:  # openrouter
@@ -1021,6 +1189,7 @@ async def stream_with_tools(
             api_key=_api_key("openrouter"),
             base_url="https://openrouter.ai/api/v1",
             default_headers=_openrouter_default_headers() or None,
+            **_client_kwargs(),
         )
         model = model or _model("openrouter")
         extra_body = _openrouter_extra_body()
@@ -1129,7 +1298,8 @@ async def stream_with_tools(
             }
 
             try:
-                result = tool_runner(tc_name, tc_args)
+                # Tools run mining analyses; keep them off the event loop.
+                result = await asyncio.to_thread(tool_runner, tc_name, tc_args)
             except Exception as e:
                 result = {
                     "error": f"{type(e).__name__}: {str(e)[:180]}",

@@ -19,6 +19,7 @@ import ComplianceMatrix from '@/components/Conformance/ComplianceMatrix';
 import SideBySideConformance from '@/components/Conformance/SideBySideConformance';
 import StochasticConformancePanel from '@/components/Conformance/StochasticConformancePanel';
 import ConformanceDeviationHeatmap from '@/components/Conformance/ConformanceDeviationHeatmap';
+import AlignmentPanel, { type ConformanceView } from '@/components/Conformance/AlignmentPanel';
 import ExplainButton from '@/components/AI/ExplainButton';
 import { mining as miningApi } from '@/api/client';
 import { useUIStore } from '@/store';
@@ -36,7 +37,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import DataTable from '@/components/common/DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
-import type { Deviation } from '@/types';
+import type { ConformanceResponse, Deviation } from '@/types';
 
 const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   {
@@ -144,6 +145,10 @@ export default function ConformancePage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [activeTab, setActiveTab] = useState<ConformanceTab>('token_replay');
+  // The page loads token replay. A finished background alignment can be
+  // shown instead; AlignmentPanel runs it and reports its result here.
+  const [view, setView] = useState<ConformanceView>('token_replay');
+  const [alignmentResult, setAlignmentResult] = useState<ConformanceResponse | null>(null);
 
   const { eventLog } = useEventLogData(eventLogId);
 
@@ -163,14 +168,24 @@ export default function ConformancePage() {
       },
     });
   };
-  const { conformance, conformanceLoading, error, fetchConformance } =
-    useMiningStore();
+  const {
+    conformance: tokenReplay,
+    conformanceLoading,
+    error,
+    fetchConformance,
+  } = useMiningStore();
+  const showingAlignment = view === 'alignment' && alignmentResult !== null;
+  const conformance = showingAlignment ? alignmentResult : tokenReplay;
 
   const exportPdf = async () => {
     if (!eventLogId) return;
     setExportingPdf(true);
     try {
-      await miningApi.downloadConformancePdf(eventLogId, 'alignment');
+      // The PDF reports the same result as the one on screen.
+      await miningApi.downloadConformancePdf(
+        eventLogId,
+        showingAlignment ? 'alignment' : 'auto',
+      );
     } catch (err) {
       addNotification({
         type: 'error',
@@ -186,6 +201,8 @@ export default function ConformancePage() {
     if (eventLogId) {
       fetchConformance(eventLogId);
     }
+    setView('token_replay');
+    setAlignmentResult(null);
   }, [eventLogId, fetchConformance]);
 
   if (conformanceLoading) {
@@ -235,7 +252,11 @@ export default function ConformancePage() {
         icon={ShieldCheck}
         backTo={-1}
         description="How closely your actual process matches the expected model. Deviations may indicate problems or legitimate exceptions."
-        subtitle={`${eventLog?.name ?? 'Event Log'} — comparing actual behavior against the reference model`}
+        subtitle={`${eventLog?.name ?? 'Event Log'}: ${
+          tokenReplay?.model_source === 'discovered_from_log'
+            ? 'checked against a model discovered from the same log'
+            : 'comparing actual behavior against the reference model'
+        }`}
         actions={
           conformance ? (
             <div className="flex items-center gap-2">
@@ -276,7 +297,7 @@ export default function ConformancePage() {
           )}
         >
           <ShieldCheck size={14} />
-          Token Replay / Alignment
+          Fitness and deviations
         </button>
         <button
           type="button"
@@ -298,6 +319,32 @@ export default function ConformancePage() {
         <div className="mt-6">
           <StochasticConformancePanel eventLogId={eventLogId} />
         </div>
+      )}
+
+      {activeTab === 'token_replay' && tokenReplay?.model_source === 'discovered_from_log' && (
+        <div
+          role="note"
+          className="mt-6 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-[12px] leading-relaxed text-fg-secondary"
+        >
+          <AlertCircle size={14} className="mt-0.5 shrink-0 text-warning" />
+          <p>
+            <span className="font-semibold text-fg">No reference model is stored with this log.</span>{' '}
+            It was checked against a model the Inductive Miner discovered from the same cases, so
+            fitness near 100% is expected and says nothing about compliance with your target
+            process. Deviations here are cases the discovered model could not fit, not breaches of
+            a rule. Logs built from a process recipe carry a reference model.
+          </p>
+        </div>
+      )}
+
+      {activeTab === 'token_replay' && eventLogId && tokenReplay && (
+        <AlignmentPanel
+          eventLogId={eventLogId}
+          pageResult={tokenReplay}
+          view={view}
+          onViewChange={setView}
+          onAlignmentResult={setAlignmentResult}
+        />
       )}
 
       {activeTab === 'token_replay' && conformance && (

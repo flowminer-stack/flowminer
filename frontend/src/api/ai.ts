@@ -2,6 +2,7 @@ import api from './http';
 import type {
   ChatStreamHandlers,
   ChatStreamMessage,
+  LlmUnavailable,
   VariantExplanation,
 } from '@/types';
 
@@ -19,6 +20,7 @@ export type {
   ChatToolStartEvent,
   ChatToolResultEvent,
   ChatStreamHandlers,
+  LlmUnavailable,
   VariantExplanation,
 } from '@/types';
 
@@ -87,6 +89,11 @@ export const ai = {
           });
         } else if (msg.type === 'warning') {
           handlers.onWarning?.(msg.message ?? '');
+        } else if (msg.type === 'unavailable') {
+          handlers.onUnavailable?.({
+            reason: msg.reason ?? 'provider_error',
+            message: msg.message ?? 'The AI did not answer.',
+          });
         } else if (msg.type === 'error') {
           throw new Error(msg.message ?? 'Chat stream failed');
         }
@@ -101,7 +108,11 @@ export const ai = {
   chat: async (
     eventLogId: string,
     question: string,
-  ): Promise<{ answer: string; llm_configured: boolean }> => {
+  ): Promise<{
+    answer: string | null;
+    llm_configured: boolean;
+    unavailable: LlmUnavailable | null;
+  }> => {
     const r = await api.post('/ai/chat', {
       event_log_id: eventLogId,
       question,
@@ -140,14 +151,23 @@ export const ai = {
       visible_nodes?: number;
       visible_edges?: number;
     },
-  ): Promise<{ markdown: string; llm_configured: boolean }> => {
+  ): Promise<{
+    /** Null when the AI gave no answer; `unavailable` says why. */
+    markdown: string | null;
+    llm_configured: boolean;
+    unavailable: LlmUnavailable | null;
+  }> => {
     const r = await api.get(`/ai/narrate/${eventLogId}`, context ? { params: context } : undefined);
     return r.data;
   },
 
   suggestBestPractice: async (
     eventLogId: string,
-  ): Promise<{ recommendations: Array<{ name: string; why: string; expected_impact: string }>; raw?: string }> => {
+  ): Promise<{
+    recommendations: Array<{ name: string; why: string; expected_impact: string }>;
+    raw?: string;
+    unavailable?: LlmUnavailable;
+  }> => {
     const r = await api.get(`/ai/suggest-best-practice/${eventLogId}`);
     return r.data;
   },

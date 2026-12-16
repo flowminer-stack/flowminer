@@ -398,7 +398,9 @@ def _run_show_variants(df: pd.DataFrame, args: dict) -> dict:
             {
                 "rank": i,
                 "path": f"V{i}: {path}",
-                "case_count": int(v.get("case_count") or 0),
+                # Variant results carry "frequency"; "case_count" was never
+                # set, so every bar read 0 (A-021).
+                "case_count": int(v.get("frequency") or 0),
                 "percentage": round(float(v.get("percentage") or 0), 1),
             }
         )
