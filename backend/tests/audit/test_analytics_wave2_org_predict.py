@@ -494,3 +494,30 @@ def test_root_cause_ranks_the_slow_resource_with_a_p_value():
     assert top["p_value"] < 0.001
     # "closer" worked on every case, so there is nothing to compare it with.
     assert not any(f["value"] == "closer" for f in body["factors"])
+
+
+# ─── Causal map (A-323, U-033) ───────────────────────────────────────────────
+
+
+def test_causal_dwell_matrix_sums_the_time_to_the_next_event():
+    from app.services.causal import _build_duration_matrix
+
+    df = _events([
+        ("1", "A", 0, "r"), ("1", "B", 2, "r"), ("1", "A", 3, "r"), ("1", "C", 7, "r"),
+        ("2", "A", 0, "r"), ("2", "C", 1, "r"),
+    ])
+    matrix, acts = _build_duration_matrix(df)
+    assert set(acts) == {"A", "B", "C"}
+    assert matrix.loc["1", "A"] == 2 * HOUR + 4 * HOUR
+    assert matrix.loc["1", "B"] == HOUR and matrix.loc["1", "C"] == 0.0
+    assert matrix.loc["2", "A"] == HOUR
+
+
+def test_causal_dag_samples_large_logs_and_says_so(monkeypatch):
+    from app.services import causal
+
+    monkeypatch.setattr(causal, "MAX_CASES", 100)
+    df, exp = gt.causal_log(300)
+    body = causal.discover_causal_dag(_loaded(df))
+    assert body["sampled"] is True and body["total_cases"] == 300 and body["sample_size"] == 100
+    assert (body["edges"][0]["source"], body["edges"][0]["target"]) == exp["edge"]

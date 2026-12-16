@@ -289,5 +289,9 @@ export interface CausalDagResponse {
   nodes: string[];
   edges: CausalDagEdge[];
   method: string;
+  /** Cases the model was fitted on. */
   sample_size?: number;
+  /** Cases in the log; above 5,000 a seeded sample is used. */
+  total_cases?: number;
+  sampled?: boolean;
 }

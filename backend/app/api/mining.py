@@ -522,11 +522,13 @@ async def get_causal_dag(
 ):
     """Discover a causal DAG of activity dwell-time dependencies.
 
-    Implements Fournier et al. (KI 2025, arXiv:2310.14975) — runs
+    Implements Fournier et al. (KI 2025, arXiv:2310.14975): runs
     DirectLiNGAM over per-case activity durations to infer a DAG of
-    *true* cause-effect dependencies between activities. Each edge has
-    a standardized weight: positive means the source activity slows
-    down the target; negative means it speeds it up.
+    likely dependencies between activities. The edges are hypotheses:
+    DirectLiNGAM assumes linear effects, non-Gaussian noise and no hidden
+    common cause. Each edge has a standardized weight: positive means the
+    source activity's time goes with more time at the target. Above 5,000
+    cases a seeded sample is used (``sampled`` in the response).
 
     Unlike the control-flow DFG (which only shows "what happens after
     what") this answers *"why"* — if adding a step to an upstream

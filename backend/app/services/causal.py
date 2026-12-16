@@ -1,16 +1,18 @@
 """Causal execution-dependency discovery for event logs.
 
 Implements the approach from Fournier, Limonad, Skarbovsky & David (KI
-journal 2025, arXiv:2310.14975) — runs a LiNGAM causal discovery
-algorithm over per-case activity durations to produce a DAG of true
-cause-effect dependencies between activities. The result overlays the
-standard mined process map with a *"why"* answer: if activity A causes
-activity B to be delayed, that edge surfaces even when it doesn't appear
-in the discovered control-flow.
+journal 2025, arXiv:2310.14975): DirectLiNGAM over per-case activity
+durations gives a DAG of likely dependencies between activities. If the
+time spent after activity A tends to drive the time spent after B, that
+edge surfaces even when it doesn't appear in the discovered control-flow.
 
-This is the open-ended "WHY in business processes" feature nobody in
-the commercial market ships. The implementation depends on the
-``lingam`` Python library (pip installable, MIT licensed).
+The edges are hypotheses, not proof. DirectLiNGAM assumes the
+dependencies are linear, the noise is non-Gaussian and no hidden factor
+drives two activities at once (A-323). The implementation depends on
+the ``lingam`` Python library (pip installable, MIT licensed).
+
+Above ``MAX_CASES`` cases a seeded sample of cases is used, and the
+response says so: DirectLiNGAM's cost grows with every case.
 """
 
 from __future__ import annotations
@@ -28,6 +30,9 @@ CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
+# Cases used for the fit; above this a seeded sample is drawn.
+MAX_CASES = 5000
+
 
 def _build_duration_matrix(df: pd.DataFrame, top_k: int = 20) -> tuple[pd.DataFrame, list[str]]:
     """Build a case × activity matrix of per-activity dwell times.
@@ -42,30 +47,22 @@ def _build_duration_matrix(df: pd.DataFrame, top_k: int = 20) -> tuple[pd.DataFr
 
     # Pick the top-k activities by frequency
     activity_counts = df[ACTIVITY_COL].value_counts()
-    top_activities = activity_counts.head(top_k).index.tolist()
+    top_activities = [str(a) for a in activity_counts.head(top_k).index.tolist()]
     top_set = set(top_activities)
 
-    # For each case, compute duration per activity as (sum of gaps between
-    # start-of-activity and start-of-next-event). If the case has only one
-    # event of a given activity and no "next" event, fall back to zero —
-    # LiNGAM handles zero-columns gracefully after scaling.
-    rows: dict[str, dict[str, float]] = defaultdict(dict)
-    for case_id, group in df.groupby(CASE_COL):
-        g = group.sort_values(TIMESTAMP_COL).reset_index(drop=True)
-        for i in range(len(g)):
-            act = str(g.iloc[i][ACTIVITY_COL])
-            if act not in top_set:
-                continue
-            if i + 1 < len(g):
-                try:
-                    dt = (g.iloc[i + 1][TIMESTAMP_COL] - g.iloc[i][TIMESTAMP_COL]).total_seconds()
-                except Exception:
-                    dt = 0.0
-            else:
-                dt = 0.0
-            rows[str(case_id)][act] = rows[str(case_id)].get(act, 0.0) + max(0.0, dt)
+    # For each case, the time from each event of an activity to the next
+    # event, summed over visits. The last event of a case adds 0.
+    d = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values(
+        [CASE_COL, TIMESTAMP_COL], kind="mergesort"
+    )
+    nxt = d.groupby(CASE_COL, sort=False)[TIMESTAMP_COL].shift(-1)
+    dwell = (nxt - d[TIMESTAMP_COL]).dt.total_seconds().fillna(0.0).clip(lower=0.0)
+    d = d.assign(_dwell=dwell.to_numpy(), _act=d[ACTIVITY_COL].astype(str))
+    d = d[d["_act"].isin(top_set)]
+    matrix = d.pivot_table(index=CASE_COL, columns="_act", values="_dwell", aggfunc="sum", fill_value=0.0)
+    matrix.index = matrix.index.astype(str)
+    matrix.columns.name = None
 
-    matrix = pd.DataFrame.from_dict(rows, orient="index").fillna(0.0)
     # Ensure a stable column order (matches `top_activities`)
     matrix = matrix.reindex(columns=top_activities, fill_value=0.0)
     return matrix, top_activities
@@ -81,9 +78,16 @@ def discover_causal_dag(df: pd.DataFrame, top_k: int = 20, threshold: float = 0.
     Falls back to a simple Pearson-correlation graph if ``lingam`` is
     not installed, so the feature still works without the optional dep.
     """
+    total_cases = int(df[CASE_COL].nunique()) if CASE_COL in df.columns else 0
+    sampled = total_cases > MAX_CASES
+    if sampled:
+        rng = np.random.default_rng(42)
+        keep = rng.choice(df[CASE_COL].unique(), size=MAX_CASES, replace=False)
+        df = df[df[CASE_COL].isin(keep)]
     matrix, activities = _build_duration_matrix(df, top_k=top_k)
     if matrix.empty or len(activities) < 2:
         return {"nodes": [], "edges": [], "method": "empty"}
+    sample_info = {"total_cases": total_cases, "sampled": sampled}
 
     # Standardize columns — LiNGAM is scale-sensitive
     stddev = matrix.std(ddof=0).replace(0.0, 1.0)
@@ -103,7 +107,7 @@ def discover_causal_dag(df: pd.DataFrame, top_k: int = 20, threshold: float = 0.
             "lingam not available (%s), falling back to Pearson correlation graph",
             e,
         )
-        return _correlation_fallback(standardized, threshold)
+        return {**_correlation_fallback(standardized, threshold), **sample_info}
 
     try:
         model = DirectLiNGAM()
@@ -111,7 +115,7 @@ def discover_causal_dag(df: pd.DataFrame, top_k: int = 20, threshold: float = 0.
         adjacency = model.adjacency_matrix_  # shape (n, n), adj[i][j] = effect of j on i
     except Exception as e:
         logger.warning("DirectLiNGAM fit failed (%s), falling back to correlation", e)
-        return _correlation_fallback(standardized, threshold)
+        return {**_correlation_fallback(standardized, threshold), **sample_info}
 
     edges = []
     cols = standardized.columns.tolist()
@@ -137,6 +141,7 @@ def discover_causal_dag(df: pd.DataFrame, top_k: int = 20, threshold: float = 0.
         "edges": edges[:200],
         "method": "direct_lingam",
         "sample_size": int(len(matrix)),
+        **sample_info,
     }
 
 
