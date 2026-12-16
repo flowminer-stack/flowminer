@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { auth as authApi } from '@/api/client';
 import { AuthCard, AuthNotice } from '@/components/Auth/AuthLayout';
 import { apiErrorMessage } from '@/utils/apiError';
 import { useAuthStore } from '@/store';
+import { ButtonLink } from '@/components/ui';
 
 // /verify-email?token=... from the email sent after an address change.
 export default function VerifyEmailPage() {
@@ -31,9 +32,9 @@ export default function VerifyEmailPage() {
       {state === 'working' && <AuthNotice tone="info">Checking the link...</AuthNotice>}
       {state === 'done' && <AuthNotice tone="success">Your email address is confirmed.</AuthNotice>}
       {state === 'failed' && <AuthNotice tone="error">{error}</AuthNotice>}
-      <Link to={isAuthenticated ? '/settings' : '/login'} className="btn-primary mt-6 w-full py-2.5">
+      <ButtonLink to={isAuthenticated ? '/settings' : '/login'} variant="primary" size="lg" className="mt-6 w-full">
         {isAuthenticated ? 'Back to settings' : 'Sign in'}
-      </Link>
+      </ButtonLink>
     </AuthCard>
   );
 }

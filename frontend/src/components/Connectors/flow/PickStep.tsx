@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { Search } from 'lucide-react';
+import { Lock, Search } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { ConnectorTypeId, DiscoverResult, PreviewResult } from '@/types';
 import { Button } from '@/components/ui';
@@ -12,7 +12,9 @@ import { SQL_TYPES } from '../catalog';
 import { FOOT_BTN, StepList, WizardFooter, WizardShell } from '../WizardShell';
 import { dataPath, nextStep, prevStep, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
+import { Callout } from '@/components/patterns';
 import { ReplaceLogNotice, type SourceChange } from './ReplaceLogNotice';
+import { useWriteLock } from '@/store/authStore';
 
 // Step 3, ConnPick (databases, warehouses and REST): pick a table or write a
 // read-only query, and see its first 20 rows.
@@ -60,6 +62,7 @@ export default function PickStep() {
   const { projectId = '', type = '', connectorId = '' } = useParams();
   const navigate = useNavigate();
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const flow = useFlowData(projectId, type, connectorId);
   const { project, connector, steps, entry } = flow;
   const ctype = type as ConnectorTypeId;
@@ -89,6 +92,9 @@ export default function PickStep() {
   useEffect(() => {
     if (!connector || !flow.registry || inited.current) return;
     inited.current = true;
+    // Listing tables and previewing rows reach the source system, which a
+    // locked visitor can't do. The note above the page says why.
+    if (writeLock) return;
     const stored = objectField ? connector.config[objectField] : null;
     const storedTable = typeof stored === 'string' && stored ? stored : null;
     const storedQuery = isSql && typeof connector.config.query === 'string' ? connector.config.query : '';
@@ -117,6 +123,7 @@ export default function PickStep() {
   }, [connector, flow.registry]);
 
   const runPreview = async (t: string | null, q: string | null) => {
+    if (writeLock) return;
     setLoadingPreview(true);
     setError(null);
     try {
@@ -214,7 +221,7 @@ export default function PickStep() {
           }
           note="Next: tell us which columns are the case, activity and time."
         >
-          <Button variant="primary" className={FOOT_BTN} disabled={!canUse} onClick={useData}>
+          <Button variant="primary" className={FOOT_BTN} disabled={!canUse} title={writeLock ?? undefined} onClick={useData}>
             {saving ? 'Saving…' : 'Use this data'}
           </Button>
         </WizardFooter>
@@ -241,6 +248,7 @@ export default function PickStep() {
         </div>
 
         {connector && pendingChange && <ReplaceLogNotice connector={connector} change={pendingChange} when="later" />}
+        {writeLock && <Callout icon={<Lock size={15} />}>{writeLock}</Callout>}
         {flow.error && <FlowError message={flow.error} />}
         {discover?.error && <FlowError title="Couldn't list the tables." message={discover.error} />}
         {error && <FlowError message={error} />}

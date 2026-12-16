@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
+import { Button, Table, num } from '@/components/ui';
+import { Callout } from '@/components/patterns';
+import { MiniStats } from './MiniStats';
 import { ocel } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
@@ -61,50 +64,50 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
     URL.revokeObjectURL(url);
   };
 
+  const fmt = (v: number | null) => {
+    if (v === null) return '-';
+    if (Math.abs(v) > 86400) return `${(v / 86400).toFixed(1)}d`;
+    if (Math.abs(v) > 3600) return `${(v / 3600).toFixed(1)}h`;
+    if (Math.abs(v) > 60) return `${(v / 60).toFixed(1)}m`;
+    if (Number.isInteger(v)) return v.toLocaleString();
+    return v.toFixed(2);
+  };
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2 flex-wrap">
-        <label className="text-[11px] text-fg-muted shrink-0">Object type:</label>
-        <select
-          value={selectedType}
-          onChange={(e) => setSelectedType(e.target.value)}
-          className="rounded-md border border-line bg-surface-1 px-2 py-1 text-[11px] text-fg-secondary focus:outline-none focus:border-accent/50"
-        >
-          {objectTypes.map((t) => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-fg-secondary">Object type</span>
+          <select value={selectedType} onChange={(e) => setSelectedType(e.target.value)} className="input min-w-[180px]">
+            {objectTypes.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+        </label>
         {data && data.rows.length > 0 && (
-          <button onClick={handleDownload} className="btn-ghost ml-auto text-[11px]">
-            <Download size={12} />
+          <Button variant="secondary" size="sm" onClick={handleDownload} icon={<Download size={13} />} className="ml-auto">
             Download CSV
-          </button>
+          </Button>
         )}
       </div>
 
-      {loading && <div className="flex justify-center py-6"><LoadingSpinner size="sm" text="Extracting features…" /></div>}
-      {error && <div className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] text-danger">{error}</div>}
+      {loading && <div className="flex justify-center py-6"><LoadingSpinner size="sm" text="Working out features…" /></div>}
+      {error && <Callout tone="warning">{error}</Callout>}
 
       {data && (
         <>
-          <div className="flex gap-3 text-[11px]">
-            <div className="rounded-md border border-line bg-surface-1 px-3 py-2 text-center">
-              <p className="text-[18px] font-bold tabular-nums text-fg">{data.total_objects.toLocaleString()}</p>
-              <p className="text-[9px] uppercase tracking-wider text-fg-faint mt-0.5">objects</p>
-            </div>
-            <div className="rounded-md border border-line bg-surface-1 px-3 py-2 text-center">
-              <p className="text-[18px] font-bold tabular-nums text-fg">{data.columns.length}</p>
-              <p className="text-[9px] uppercase tracking-wider text-fg-faint mt-0.5">features</p>
-            </div>
-          </div>
+          <MiniStats
+            items={[
+              { label: 'Objects', value: data.total_objects.toLocaleString() },
+              { label: 'Features', value: data.columns.length.toLocaleString() },
+            ]}
+          />
 
           {data.columns.length > 0 && data.rows.length > 0 ? (
             <>
-              {/* Key features summary — show averages of numeric columns */}
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
                 {data.columns
                   .filter((col) => {
-                    // Only show numeric columns with interesting names
                     const lower = col.toLowerCase();
                     return KEY_FEATURE_PATTERNS.some((p) => lower.includes(p)) ||
                       (data.rows[0]?.[col] !== null && typeof data.rows[0]?.[col] === 'number');
@@ -115,61 +118,51 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
                     const avg = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
                     const min = vals.length > 0 ? Math.min(...vals) : null;
                     const max = vals.length > 0 ? Math.max(...vals) : null;
-                    const fmt = (v: number | null) => {
-                      if (v === null) return '—';
-                      if (Math.abs(v) > 86400) return `${(v / 86400).toFixed(1)}d`;
-                      if (Math.abs(v) > 3600) return `${(v / 3600).toFixed(1)}h`;
-                      if (Math.abs(v) > 60) return `${(v / 60).toFixed(1)}m`;
-                      if (Number.isInteger(v)) return v.toLocaleString();
-                      return v.toFixed(2);
-                    };
                     return (
-                      <div key={col} className="rounded-md border border-line bg-surface-1 px-3 py-2">
-                        <p className="text-[10px] text-fg-muted truncate" title={col}>{cleanColumnName(col)}</p>
-                        <p className="text-[16px] font-bold tabular-nums text-fg mt-0.5">{fmt(avg)}</p>
+                      <div key={col} className="rounded-[10px] border border-line bg-surface-1 px-3 py-2.5">
+                        <p className="m-0 truncate text-[12px] text-fg-muted" title={col}>{cleanColumnName(col)}</p>
+                        <p className="m-0 mt-0.5 font-mono text-[16px] font-medium tabular-nums text-fg">{fmt(avg)}</p>
                         {min !== null && max !== null && (
-                          <p className="text-[9px] text-fg-faint mt-0.5">min {fmt(min)} &middot; max {fmt(max)}</p>
+                          <p className="m-0 mt-0.5 font-mono text-[11px] text-fg-muted">min {fmt(min)} · max {fmt(max)}</p>
                         )}
                       </div>
                     );
                   })}
               </div>
+              <p className="m-0 text-[12px] text-fg-muted">Big numbers are averages over every object of the type.</p>
 
-              {/* All features list */}
-              <details className="mt-2">
-                <summary className="cursor-pointer text-[11px] font-medium text-fg-secondary hover:text-fg select-none">
-                  All {data.columns.length} features — preview table
+              <details className="mt-1">
+                <summary className="cursor-pointer select-none text-[13px] font-medium text-fg-secondary hover:text-fg">
+                  First 10 rows of all {data.columns.length} features
                 </summary>
-                <div className="mt-2 overflow-x-auto">
-                  <table className="w-full border-collapse text-[11px]">
+                <div className="mt-2">
+                  <Table minWidth={Math.max(480, data.columns.length * 120)}>
                     <thead>
                       <tr>
                         {data.columns.map((col) => (
-                          <th key={col} className="border-b border-line pb-1.5 px-2 text-left text-[10px] font-semibold tracking-wider text-fg-faint whitespace-nowrap">
-                            {cleanColumnName(col)}
-                          </th>
+                          <th key={col} scope="col" className="whitespace-nowrap">{cleanColumnName(col)}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       {data.rows.slice(0, 10).map((row, i) => (
-                        <tr key={i} className="hover:bg-tint/50 transition-colors">
+                        <tr key={i}>
                           {data.columns.map((col) => {
                             const v = row[col];
-                            const display = v === null || v === undefined ? '—' : typeof v === 'number' ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : String(v).slice(0, 40);
+                            const display = v === null || v === undefined ? '-' : typeof v === 'number' ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : String(v).slice(0, 40);
                             return (
-                              <td key={col} className="border-b border-line/40 py-1.5 px-2 tabular-nums text-fg-secondary whitespace-nowrap">{display}</td>
+                              <td key={col} className={typeof v === 'number' ? num : 'whitespace-nowrap'}>{display}</td>
                             );
                           })}
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </Table>
                 </div>
               </details>
             </>
           ) : (
-            <p className="text-[12px] text-fg-muted py-2 text-center">No feature data available for this type.</p>
+            <p className="m-0 py-2 text-center text-[13px] text-fg-muted">This object type has no features.</p>
           )}
         </>
       )}

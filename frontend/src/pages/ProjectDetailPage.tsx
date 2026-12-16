@@ -4,6 +4,7 @@ import { ArrowRight, ChevronRight, FolderInput, Lock, Trash2, Upload } from 'luc
 import { format } from 'date-fns';
 import { projects as projectsApi, eventLogs as eventLogsApi, mining } from '@/api/client';
 import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWrite } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import type { Project, EventLog } from '@/types';
 import { Skeleton } from '@/components/common/LoadingSpinner';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
@@ -161,6 +162,7 @@ export default function ProjectDetailPage() {
   const setCurrentProject = useProjectsStore((s) => s.setCurrentProject);
   const demoMode = useAuthStore((s) => s.demoMode);
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [project, setProject] = useState<Project | null>(null);
@@ -256,7 +258,7 @@ export default function ProjectDetailPage() {
     </Button>
   ) : demoMode ? (
     // The public demo refuses uploads. Keep the button so people see where it lives.
-    <Button variant="primary" size="lg" disabled title="Upload is off in the demo" icon={<Lock size={14} />}>
+    <Button variant="primary" size="lg" disabled title={writeLock ?? undefined} icon={<Lock size={14} />}>
       Upload log
     </Button>
   ) : null;
@@ -341,6 +343,7 @@ export default function ProjectDetailPage() {
           {!emptyProject && (canWrite || demoMode) && (
             <AddLogDropZone
               disabled={!canWrite}
+              lock={writeLock}
               onFile={(file) => navigate(`/upload/${project.id}`, { state: { file } })}
               onBrowse={() => navigate(`/upload/${project.id}`)}
             />
@@ -361,10 +364,12 @@ const ACCEPT_EXT = '.csv,.xes,.xmlocel,.json,.jsonocel';
  * the upload page, which uploads it and opens the column mapping. */
 function AddLogDropZone({
   disabled,
+  lock,
   onFile,
   onBrowse,
 }: {
   disabled: boolean;
+  lock: string | null;
   onFile: (file: File) => void;
   onBrowse: () => void;
 }) {
@@ -389,7 +394,7 @@ function AddLogDropZone({
       <button
         type="button"
         disabled={disabled}
-        title={disabled ? 'Upload is off in the demo' : undefined}
+        title={disabled ? (lock ?? undefined) : undefined}
         onClick={() => (input.current ? input.current.click() : onBrowse())}
         onDragOver={onDragOver}
         onDragLeave={() => setOver(false)}

@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import {
-  Cpu,
-  Link2,
-  Play,
-  Activity,
-  Zap,
-  AlertCircle,
-  Video,
-} from 'lucide-react';
-import clsx from 'clsx';
+import { Cpu, Link2, Play, Video } from 'lucide-react';
 import {
   taskMining as taskMiningApi,
   eventLogs as eventLogsApi,
@@ -19,7 +10,10 @@ import {
 import type { EventLog } from '@/types';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import PageHeader from '@/components/common/PageHeader';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatBar, Table, num } from '@/components/ui';
+import { Callout } from '@/components/patterns';
+import { useWriteLock } from '@/store/authStore';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import ErrorState from '@/components/common/ErrorState';
 import { describeApiError } from '@/utils/apiError';
 import InterAppGraph from '@/components/TaskMining/InterAppGraph';
@@ -37,6 +31,10 @@ type Recording = {
 export default function TaskMiningPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const addNotification = useUIStore((s) => s.addNotification);
+  // Mining stores patterns, so it is off for the demo and viewers. Matching
+  // to the process only computes and stays on.
+  const lock = useWriteLock();
+  const project = useActiveContextStore((s) => (s.project && s.project.id === projectId ? s.project : null));
 
   const [patterns, setPatterns] = useState<TaskPattern[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +55,7 @@ export default function TaskMiningPage() {
       const list = await taskMiningApi.listPatterns(projectId);
       setPatterns(list);
     } catch (err) {
-      setPatternsError(describeApiError(err, 'Could not load task patterns.').message);
+      setPatternsError(describeApiError(err, "Task patterns didn't load.").message);
     } finally {
       setLoading(false);
     }
@@ -72,7 +70,7 @@ export default function TaskMiningPage() {
         setSelectedLogId(list[0].id);
       }
     } catch {
-      // Non-fatal — user can still view patterns without cross-linking
+      // Not fatal. Patterns still show without a log to match against.
     }
   };
 
@@ -83,7 +81,7 @@ export default function TaskMiningPage() {
       const list = await taskMiningApi.listRecordings(projectId);
       setRecordings(list);
     } catch {
-      // Non-fatal — recordings panel is informational
+      // Not fatal. The recordings card is only for information.
     } finally {
       setRecordingsLoading(false);
     }
@@ -118,7 +116,7 @@ export default function TaskMiningPage() {
     } catch (err) {
       addNotification({
         type: 'error',
-        title: 'Mining failed',
+        title: "Mining didn't finish",
         message: describeApiError(err, 'Something went wrong. Try again.').message,
       });
     } finally {
@@ -134,13 +132,13 @@ export default function TaskMiningPage() {
       setCrossLinks(r.cross_links);
       addNotification({
         type: 'success',
-        title: 'Cross-link complete',
+        title: 'Matched to the process',
         message: `${r.cross_links.length} patterns matched against ${r.activities_considered} activities.`,
       });
     } catch (err) {
       addNotification({
         type: 'error',
-        title: 'Cross-link failed',
+        title: "Matching didn't work",
         message: describeApiError(err, 'Something went wrong. Try again.').message,
       });
     } finally {
@@ -155,254 +153,207 @@ export default function TaskMiningPage() {
     return crossLinks?.find((cl) => cl.pattern_id === patternId);
   };
 
+  const agentPath = <code className="rounded-[5px] bg-tint px-1 py-0.5 font-mono text-[12px] text-fg-secondary">tools/capture_agent/</code>;
+
   return (
-    <div>
+    <Page>
       <PageHeader
         title="Task mining"
-        icon={Cpu}
-        description="Find repeatable desktop-task patterns in captured recordings, then link them to the activities in your process log."
-        backTo={-1}
+        breadcrumb={project ? [{ label: 'Projects', to: '/projects' }, { label: project.name, to: `/projects/${project.id}` }] : undefined}
+        subtitle="Repeated desktop tasks found in screen recordings, matched to the steps of your process."
+        actions={
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={runMining}
+            disabled={mining || !!lock}
+            title={lock ?? 'Look for repeated task patterns in the recordings'}
+            icon={<Play size={15} />}
+          >
+            {mining ? 'Mining…' : 'Find patterns'}
+          </Button>
+        }
       />
 
-      <div className="mt-5 flex flex-wrap items-center gap-2">
-        <button onClick={runMining} disabled={mining} className="btn-primary flex items-center gap-1.5">
-          <Play size={13} />
-          {mining ? 'Mining…' : 'Run pattern mining'}
-        </button>
-
-        {logs.length > 0 && (
-          <>
-            <div className="h-6 w-px bg-line" />
-            <label className="text-[11px] text-fg-muted">Cross-link against:</label>
-            <select
-              value={selectedLogId ?? ''}
-              onChange={(e) => setSelectedLogId(e.target.value)}
-              className="input text-[11px]"
-              style={{ minWidth: 200 }}
-            >
-              {logs.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={runCrossLink}
-              disabled={linking || !selectedLogId || patterns.length === 0}
-              className="btn-secondary flex items-center gap-1.5"
-              title="Match each task pattern to its closest process-mining activity"
-            >
-              <Link2 size={13} />
-              {linking ? 'Linking…' : 'Cross-link to process'}
-            </button>
-          </>
-        )}
-      </div>
-
-      {/* Recordings summary */}
-      <div className="mt-6">
-        <div className="mb-1 flex items-center gap-2">
-          <Video size={14} className="text-fg-faint" />
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-            Captured recordings
-          </p>
-        </div>
+      <Card aria-labelledby="rec-h">
+        <CardHeader
+          id="rec-h"
+          title="Recordings"
+          subtitle="Desktop events streamed in by the capture agent."
+          action={recordings.length > 0 ? <Pill shape="count">{recordings.length}</Pill> : undefined}
+        />
         {recordingsLoading ? (
-          <div className="card flex items-center gap-2 p-4 text-[12px] text-fg-muted">
-            <div className="h-3 w-3 animate-spin rounded-full border border-line border-t-accent" />
-            Loading recordings…
-          </div>
+          <p className="m-0 px-5 py-4 text-[13px] text-fg-muted">Loading recordings…</p>
         ) : recordings.length === 0 ? (
-          <div className="card flex items-center gap-3 p-4">
-            <Video size={20} className="shrink-0 text-fg-ghost" />
-            <p className="text-[12px] text-fg-muted">
-              No recordings yet. Run the capture agent in{' '}
-              <code className="rounded bg-tint px-1 py-0.5 text-[11px] text-fg-secondary">
-                tools/capture_agent/
-              </code>{' '}
-              to start streaming desktop events into FlowMiner.
-            </p>
-          </div>
+          <EmptyState
+            variant="inline"
+            icon={Video}
+            title="No recordings yet"
+            description={<>Run the capture agent in {agentPath} to stream desktop events into this project.</>}
+          />
         ) : (
-          <div className="card overflow-hidden">
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="border-b border-line bg-surface-1 text-left">
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                    Host
-                  </th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                    Started
-                  </th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                    Events
-                  </th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                    Status
-                  </th>
+          <Table minWidth={520}>
+            <thead>
+              <tr>
+                <th scope="col">Host</th>
+                <th scope="col">Started</th>
+                <th scope="col" className={num}>Events</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recordings.map((rec) => (
+                <tr key={rec.id}>
+                  <th scope="row" className="font-mono">{rec.hostname ?? '-'}</th>
+                  <td className="font-mono">
+                    {rec.started_at
+                      ? new Date(rec.started_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+                      : '-'}
+                  </td>
+                  <td className={num}>{rec.event_count.toLocaleString()}</td>
+                  <td>{rec.ended_at ? <Pill tone="success">Complete</Pill> : <Pill tone="info" dot>Recording</Pill>}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {recordings.map((rec) => (
-                  <tr key={rec.id} className="border-b border-line last:border-b-0 hover:bg-tint">
-                    <td className="px-3 py-2.5 font-medium text-fg">
-                      {rec.hostname ?? <span className="text-fg-faint">—</span>}
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+
+      <Card aria-labelledby="pat-h">
+        <CardHeader
+          id="pat-h"
+          title="Task patterns"
+          subtitle="Sequences of app and window switches that repeat, with how easy each looks to automate."
+          action={
+            logs.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="tm-log" className="text-[12px] text-fg-muted">
+                  Match to
+                </label>
+                <select
+                  id="tm-log"
+                  value={selectedLogId ?? ''}
+                  onChange={(e) => setSelectedLogId(e.target.value)}
+                  className="input h-8 max-w-[220px] py-0 text-[13px]"
+                >
+                  {logs.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={runCrossLink}
+                  disabled={linking || !selectedLogId || patterns.length === 0}
+                  title="Match each task pattern to the closest activity in the log"
+                  icon={<Link2 size={13} />}
+                >
+                  {linking ? 'Matching…' : 'Match to process'}
+                </Button>
+              </div>
+            ) : undefined
+          }
+        />
+        {loading ? (
+          <div className="px-5 py-6">
+            <LoadingSpinner text="Loading task patterns…" />
+          </div>
+        ) : patternsError ? (
+          <div className="px-5 py-4">
+            <ErrorState message={patternsError} onRetry={loadPatterns} />
+          </div>
+        ) : patterns.length === 0 ? (
+          <EmptyState
+            variant="inline"
+            icon={Cpu}
+            title="No task patterns yet"
+            description={
+              <>
+                Patterns come from recordings made by the capture agent in {agentPath}. Once recordings arrive, click
+                Find patterns.
+              </>
+            }
+          />
+        ) : (
+          <Table minWidth={820}>
+            <thead>
+              <tr>
+                <th scope="col">Pattern</th>
+                <th scope="col" className={num}>Runs</th>
+                <th scope="col" className={num}>Steps</th>
+                <th scope="col">Automation score</th>
+                <th scope="col">Matching process steps</th>
+              </tr>
+            </thead>
+            <tbody>
+              {patterns.map((p) => {
+                const link = getCrossLinkFor(p.id);
+                const score = p.automatable_score;
+                return (
+                  <tr key={p.id}>
+                    <th scope="row" className="max-w-[320px] align-top">
+                      <p className="m-0 truncate font-medium text-fg" title={p.name}>{p.name}</p>
+                      {p.sequence.length > 0 && (
+                        <p className="m-0 mt-0.5 truncate font-mono text-[11px] font-normal text-fg-muted">
+                          {p.sequence.slice(0, 4).map(([a, t]) => `${a}::${t}`).join(' → ')}
+                          {p.sequence.length > 4 && ` +${p.sequence.length - 4}`}
+                        </p>
+                      )}
+                    </th>
+                    <td className={`${num} align-top`}>{p.frequency.toLocaleString()}</td>
+                    <td className={`${num} align-top`}>{p.sequence.length}</td>
+                    <td className="align-top">
+                      <div className="flex items-center gap-2">
+                        <div className="w-16">
+                          <StatBar value={score} tone="ink" />
+                        </div>
+                        <span className="font-mono text-[12px] text-fg-secondary">{(score * 100).toFixed(0)}%</span>
+                        {score > 0.7 && <Pill tone="success" shape="tag">Good fit</Pill>}
+                      </div>
                     </td>
-                    <td className="px-3 py-2.5 tabular-nums text-fg-secondary">
-                      {rec.started_at
-                        ? new Date(rec.started_at).toLocaleString(undefined, {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })
-                        : <span className="text-fg-faint">—</span>}
-                    </td>
-                    <td className="px-3 py-2.5 tabular-nums text-fg-secondary">
-                      {rec.event_count.toLocaleString()}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {rec.ended_at ? (
-                        <span className="badge badge-emerald">Complete</span>
+                    <td className="align-top">
+                      {!crossLinks ? (
+                        <span className="text-[12px] text-fg-muted">Click Match to process</span>
+                      ) : !link || link.top_activities.length === 0 ? (
+                        <span className="text-[12px] text-fg-muted">No close match</span>
                       ) : (
-                        <span className="badge badge-accent">Recording</span>
+                        <div className="flex flex-col gap-1">
+                          {link.top_activities.map((a) => (
+                            <div key={a.activity} className="flex items-center gap-2">
+                              <Pill tone="info" shape="tag" title={`Overall similarity ${(link.overall_similarity * 100).toFixed(0)}%`}>
+                                {a.activity}
+                              </Pill>
+                              <span className="font-mono text-[11px] text-fg-muted">{(a.score * 100).toFixed(0)}%</span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                );
+              })}
+            </tbody>
+          </Table>
         )}
-      </div>
-
-      <div className="mt-6">
-        {loading ? (
-          <LoadingSpinner text="Loading task patterns..." />
-        ) : patternsError ? (
-          <ErrorState message={patternsError} onRetry={loadPatterns} />
-        ) : patterns.length === 0 ? (
-          <div className="card flex flex-col items-center p-10 text-center">
-            <Cpu className="text-fg-ghost" size={40} />
-            <p className="mt-4 text-[14px] font-semibold text-fg">No task patterns yet</p>
-            <p className="mt-1 max-w-md text-[12px] text-fg-muted">
-              Task patterns come from desktop recordings captured by the reference capture agent in{' '}
-              <code className="rounded bg-tint px-1 py-0.5 text-[11px] text-fg-secondary">tools/capture_agent/</code>.
-              Run the agent to stream active-window events into FlowMiner, then click <b>Run pattern mining</b> above.
-            </p>
-          </div>
-        ) : (
-          <div className="card overflow-hidden">
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="border-b border-line bg-surface-1 text-left">
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Pattern</th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Frequency</th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Steps</th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Automation score</th>
-                  <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">Matched process activities</th>
-                </tr>
-              </thead>
-              <tbody>
-                {patterns.map((p) => {
-                  const link = getCrossLinkFor(p.id);
-                  return (
-                    <tr key={p.id} className="border-b border-line last:border-b-0 hover:bg-tint">
-                      <td className="px-3 py-3 align-top">
-                        <div className="flex items-start gap-2">
-                          <Activity size={14} className="mt-0.5 shrink-0 text-accent" />
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-fg" title={p.name}>
-                              {p.name}
-                            </p>
-                            {p.sequence.length > 0 && (
-                              <p className="mt-0.5 truncate text-[10px] text-fg-faint">
-                                {p.sequence.slice(0, 4).map(([a, t]) => `${a}::${t}`).join(' → ')}
-                                {p.sequence.length > 4 && ` +${p.sequence.length - 4}`}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 align-top tabular-nums text-fg-secondary">
-                        {p.frequency.toLocaleString()}
-                      </td>
-                      <td className="px-3 py-3 align-top tabular-nums text-fg-secondary">
-                        {p.sequence.length}
-                      </td>
-                      <td className="px-3 py-3 align-top">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-line">
-                            <div
-                              className={clsx(
-                                'h-full rounded-full',
-                                p.automatable_score > 0.7
-                                  ? 'bg-success'
-                                  : p.automatable_score > 0.4
-                                    ? 'bg-warning'
-                                    : 'bg-danger',
-                              )}
-                              style={{ width: `${p.automatable_score * 100}%` }}
-                            />
-                          </div>
-                          <span className="tabular-nums text-[11px] text-fg-muted">
-                            {(p.automatable_score * 100).toFixed(0)}%
-                          </span>
-                          {p.automatable_score > 0.7 && <Zap size={11} className="text-success" />}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 align-top">
-                        {!crossLinks ? (
-                          <span className="text-[10px] text-fg-faint">Click &ldquo;Cross-link to process&rdquo;</span>
-                        ) : !link || link.top_activities.length === 0 ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-fg-faint">
-                            <AlertCircle size={10} /> No strong match
-                          </span>
-                        ) : (
-                          <div className="space-y-1">
-                            {link.top_activities.map((a) => (
-                              <div key={a.activity} className="flex items-center gap-2">
-                                <span
-                                  className="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent"
-                                  title={`Overall similarity: ${(link.overall_similarity * 100).toFixed(0)}%`}
-                                >
-                                  {a.activity}
-                                </span>
-                                <span className="tabular-nums text-[10px] text-fg-faint">
-                                  {(a.score * 100).toFixed(0)}%
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      </Card>
 
       {/* Application views. They read an "application" column, so they only
           load for a log that has one. Without it the calls would answer 404. */}
-      {selectedLog && (
-        <div className="mt-8 space-y-4">
-          {hasAppColumn ? (
-            <>
-              <InterAppGraph eventLogId={selectedLog.id} />
-              {selectedLog.resource_column && <AppTeamHeatmap eventLogId={selectedLog.id} />}
-            </>
-          ) : (
-            <div className="card p-5">
-              <p className="text-[13px] font-semibold text-fg">No application data in {selectedLog.name}</p>
-              <p className="mt-1 text-[12px] text-fg-muted">
-                The application graph and the team heatmap need a log with an <code>application</code> column.
-                Pick another log above, or upload one that records which application each event happened in.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      {selectedLog &&
+        (hasAppColumn ? (
+          <>
+            <InterAppGraph eventLogId={selectedLog.id} />
+            {selectedLog.resource_column && <AppTeamHeatmap eventLogId={selectedLog.id} />}
+          </>
+        ) : (
+          <Callout>
+            <span className="font-mono">{selectedLog.name}</span> has no <code className="font-mono">application</code>{' '}
+            column, so the app switching graph and the team heatmap have nothing to show. Pick a log that records which
+            application each event happened in.
+          </Callout>
+        ))}
+    </Page>
   );
 }

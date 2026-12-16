@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { ConformanceScope } from '@/api/mining';
-import { useCanWrite } from '@/store/authStore';
+import { useCanWrite, useWriteLock } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
 import type { AlignmentJobStatus, ConformanceResponse } from '@/types';
 
@@ -66,6 +66,7 @@ export function useAlignmentJob({
   tokenReplayShown: boolean;
 }): AlignmentState {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const [job, setJob] = useState<AlignmentJobStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -141,7 +142,7 @@ export function useAlignmentJob({
       canStart = canWrite;
       status =
         'Token replay is fast and approximate. Alignment is exact but slow, minutes on logs with many variants. It runs in the background, so you can keep working.' +
-        (canWrite ? '' : ' An analyst or admin can start it.');
+        (canWrite || !writeLock ? '' : ` ${writeLock}`);
       break;
     case 'queued':
     case 'running':

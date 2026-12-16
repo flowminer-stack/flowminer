@@ -71,15 +71,15 @@ export function BarChartRender({
   const route = fullViewRoute(toolName ?? '', eventLogId);
 
   return (
-    <div className="mt-2 rounded-md border border-line bg-surface-1 p-2">
+    <div className="mt-2 rounded-[10px] border border-line bg-surface-1 p-2.5">
       <div className="mb-1 flex items-center justify-between">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+        <p className="text-[12px] font-medium text-fg-muted">
           {render.title}
         </p>
         {route && (
           <Link
             to={route}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium text-accent transition-colors hover:bg-accent/10"
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
           >
             Full view <ExternalLink size={9} />
           </Link>
@@ -92,20 +92,20 @@ export function BarChartRender({
             layout={isHorizontal ? 'vertical' : 'horizontal'}
             margin={{ top: 4, right: 12, bottom: 4, left: isHorizontal ? 4 : 4 }}
           >
-            <CartesianGrid strokeDasharray="2 2" stroke="var(--line)" vertical={false} />
+            <CartesianGrid strokeDasharray="2 2" stroke="rgb(var(--c-line))" vertical={false} />
             {isHorizontal ? (
               <>
                 <XAxis
                   type="number"
                   tickFormatter={tickFormatter}
-                  tick={{ fill: 'var(--fg-muted)', fontSize: 10 }}
+                  tick={{ fill: 'var(--chart-tick)', fontSize: 10 }}
                 />
                 <YAxis
                   dataKey={render.x_key}
                   type="category"
                   width={120}
                   tickFormatter={(v: string) => truncLabel(v)}
-                  tick={{ fill: 'var(--fg-muted)', fontSize: 9 }}
+                  tick={{ fill: 'var(--chart-tick)', fontSize: 9 }}
                 />
               </>
             ) : (
@@ -113,7 +113,7 @@ export function BarChartRender({
                 <XAxis
                   dataKey={render.x_key}
                   tickFormatter={(v: string) => truncLabel(v)}
-                  tick={{ fill: 'var(--fg-muted)', fontSize: 9 }}
+                  tick={{ fill: 'var(--chart-tick)', fontSize: 9 }}
                   interval={0}
                   angle={data.length > 3 ? -35 : 0}
                   textAnchor={data.length > 3 ? 'end' : 'middle'}
@@ -121,21 +121,21 @@ export function BarChartRender({
                 />
                 <YAxis
                   tickFormatter={tickFormatter}
-                  tick={{ fill: 'var(--fg-muted)', fontSize: 10 }}
+                  tick={{ fill: 'var(--chart-tick)', fontSize: 10 }}
                   width={45}
                 />
               </>
             )}
             <Tooltip
               contentStyle={{
-                background: 'var(--surface-2)',
-                border: '1px solid var(--line)',
+                background: 'var(--chart-tooltip-bg)',
+                border: '1px solid rgb(var(--c-line))',
                 fontSize: 11,
               }}
               formatter={(v: number) => [tickFormatter(v), render.y_label || 'Value']}
               labelFormatter={(l: string) => l}
             />
-            <Bar dataKey={render.y_key} fill="var(--accent)" radius={[2, 2, 0, 0]} />
+            <Bar dataKey={render.y_key} fill="rgb(var(--c-info))" radius={[2, 2, 0, 0]} />
           </RBarChart>
         </ResponsiveContainer>
       </div>
@@ -154,15 +154,15 @@ export function LineChartRender({
 }) {
   const route = fullViewRoute(toolName ?? '', eventLogId);
   return (
-    <div className="mt-2 rounded-md border border-line bg-surface-1 p-2">
+    <div className="mt-2 rounded-[10px] border border-line bg-surface-1 p-2.5">
       <div className="mb-1 flex items-center justify-between">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+        <p className="text-[12px] font-medium text-fg-muted">
           {render.title}
         </p>
         {route && (
           <Link
             to={route}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium text-accent transition-colors hover:bg-accent/10"
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
           >
             Full view <ExternalLink size={9} />
           </Link>
@@ -171,24 +171,24 @@ export function LineChartRender({
       <div style={{ width: '100%', height: 160 }}>
         <ResponsiveContainer>
           <RLineChart data={render.data} margin={{ top: 4, right: 12, bottom: 4, left: 4 }}>
-            <CartesianGrid strokeDasharray="2 2" stroke="var(--line)" vertical={false} />
+            <CartesianGrid strokeDasharray="2 2" stroke="rgb(var(--c-line))" vertical={false} />
             <XAxis
               dataKey={render.x_key}
-              tick={{ fill: 'var(--fg-muted)', fontSize: 10 }}
+              tick={{ fill: 'var(--chart-tick)', fontSize: 10 }}
               interval="preserveStartEnd"
             />
-            <YAxis tick={{ fill: 'var(--fg-muted)', fontSize: 10 }} />
+            <YAxis tick={{ fill: 'var(--chart-tick)', fontSize: 10 }} />
             <Tooltip
               contentStyle={{
-                background: 'var(--surface-2)',
-                border: '1px solid var(--line)',
+                background: 'var(--chart-tooltip-bg)',
+                border: '1px solid rgb(var(--c-line))',
                 fontSize: 11,
               }}
             />
             <Line
               type="monotone"
               dataKey={render.y_key}
-              stroke="var(--accent)"
+              stroke="rgb(var(--c-info))"
               strokeWidth={1.5}
               dot={false}
             />
@@ -210,15 +210,15 @@ export function MetricCardRender({
 }) {
   const route = fullViewRoute(toolName ?? '', eventLogId);
   return (
-    <div className="mt-2 rounded-md border border-line bg-surface-1 p-2">
+    <div className="mt-2 rounded-[10px] border border-line bg-surface-1 p-2.5">
       <div className="mb-1.5 flex items-center justify-between">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+        <p className="text-[12px] font-medium text-fg-muted">
           {render.title}
         </p>
         {route && (
           <Link
             to={route}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium text-accent transition-colors hover:bg-accent/10"
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
           >
             Full view <ExternalLink size={9} />
           </Link>
@@ -227,8 +227,8 @@ export function MetricCardRender({
       <div className="grid grid-cols-2 gap-2">
         {render.metrics.map((m) => (
           <div key={m.label} className="rounded bg-surface-2 px-2 py-1.5">
-            <p className="text-[10px] text-fg-faint">{m.label}</p>
-            <p className="text-[13px] font-semibold text-fg">{m.value}</p>
+            <p className="text-[11px] text-fg-muted">{m.label}</p>
+            <p className="font-mono text-[13px] font-medium text-fg">{m.value}</p>
           </div>
         ))}
       </div>
@@ -254,16 +254,16 @@ export function FilterProposalRender({
     setApplied(true);
   };
   return (
-    <div className="mt-2 rounded-md border border-accent/40 bg-accent/5 p-2">
+    <div className="mt-2 rounded-[10px] border border-line bg-surface-1 p-2.5">
       <div className="flex items-center justify-between">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-accent">
+        <p className="text-[12px] font-medium text-fg">
           {render.title}
         </p>
         <button
           type="button"
           onClick={applyAll}
           disabled={applied || render.chips.length === 0}
-          className="flex items-center gap-1 rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-accent/90 disabled:opacity-50"
+          className="flex items-center gap-1 rounded-md bg-ink px-2 py-0.5 text-[12px] font-medium text-ink-fg transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           <FilterIcon size={10} />
           {applied ? 'Applied' : 'Apply to page'}
@@ -273,7 +273,7 @@ export function FilterProposalRender({
         {render.chips.map((c, i) => (
           <span
             key={`${c.label}-${i}`}
-            className="rounded-full border border-line bg-surface-1 px-2 py-0.5 text-[10px] text-fg-secondary"
+            className="rounded-full border border-line-strong bg-surface-2 px-2 py-0.5 text-[12px] text-fg-secondary"
           >
             {c.label}
           </span>
@@ -302,16 +302,16 @@ export function ConformanceChartRender({
         : 'text-danger';
 
   return (
-    <div className="mt-2 rounded-md border border-line bg-surface-1 p-2">
+    <div className="mt-2 rounded-[10px] border border-line bg-surface-1 p-2.5">
       {/* Header row */}
       <div className="mb-2 flex items-center justify-between">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+        <p className="text-[12px] font-medium text-fg-muted">
           {render.title}
         </p>
         {route && (
           <Link
             to={route}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium text-accent transition-colors hover:bg-accent/10"
+            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
           >
             Full view <ExternalLink size={9} />
           </Link>
@@ -324,19 +324,19 @@ export function ConformanceChartRender({
           <p className={clsx('text-[13px] font-bold tabular-nums', fitnessColor)}>
             {fitnessLabel}
           </p>
-          <p className="text-[9px] text-fg-faint">Stochastic Fitness</p>
+          <p className="text-[11px] text-fg-muted">Stochastic Fitness</p>
         </div>
         <div className="rounded bg-surface-2 px-2 py-1.5 text-center">
           <p className="text-[13px] font-bold tabular-nums text-fg">
             {emd.toFixed(4)}
           </p>
-          <p className="text-[9px] text-fg-faint">EMD Distance</p>
+          <p className="text-[11px] text-fg-muted">EMD Distance</p>
         </div>
         <div className="rounded bg-surface-2 px-2 py-1.5 text-center">
           <p className="text-[13px] font-bold tabular-nums text-danger">
             {render.severity_breakdown.severe}
           </p>
-          <p className="text-[9px] text-fg-faint">Severe Variants</p>
+          <p className="text-[11px] text-fg-muted">Severe Variants</p>
         </div>
       </div>
 
@@ -349,23 +349,23 @@ export function ConformanceChartRender({
               layout="vertical"
               margin={{ top: 2, right: 10, bottom: 2, left: 4 }}
             >
-              <CartesianGrid strokeDasharray="2 2" stroke="var(--line)" horizontal={false} />
+              <CartesianGrid strokeDasharray="2 2" stroke="rgb(var(--c-line))" horizontal={false} />
               <XAxis
                 type="number"
                 tickFormatter={(v: number) => `${v}%`}
-                tick={{ fill: 'var(--fg-muted)', fontSize: 9 }}
+                tick={{ fill: 'var(--chart-tick)', fontSize: 9 }}
               />
               <YAxis
                 dataKey="label"
                 type="category"
                 width={110}
                 tickFormatter={(v: string) => (v.length > 18 ? v.slice(0, 15) + '…' : v)}
-                tick={{ fill: 'var(--fg-muted)', fontSize: 8 }}
+                tick={{ fill: 'var(--chart-tick)', fontSize: 8 }}
               />
               <Tooltip
                 contentStyle={{
-                  background: 'var(--surface-2)',
-                  border: '1px solid var(--line)',
+                  background: 'var(--chart-tooltip-bg)',
+                  border: '1px solid rgb(var(--c-line))',
                   fontSize: 10,
                 }}
                 formatter={(v: number, name: string) => [
@@ -377,8 +377,8 @@ export function ConformanceChartRender({
                 formatter={(v) => (v === 'log_pct' ? 'Log freq.' : 'Model prob.')}
                 wrapperStyle={{ fontSize: 9 }}
               />
-              <Bar dataKey="log_pct" name="log_pct" fill="var(--accent)" radius={[0, 2, 2, 0]} />
-              <Bar dataKey="model_pct" name="model_pct" fill="var(--fg-faint)" radius={[0, 2, 2, 0]} />
+              <Bar dataKey="log_pct" name="log_pct" fill="rgb(var(--c-info))" radius={[0, 2, 2, 0]} />
+              <Bar dataKey="model_pct" name="model_pct" fill="rgb(var(--c-fgg) / 0.5)" radius={[0, 2, 2, 0]} />
             </RBarChart>
           </ResponsiveContainer>
         </div>
@@ -405,8 +405,8 @@ export function ToolResultRender({
 }) {
   if (tc.result === null) {
     return (
-      <div className="mt-1 flex items-center gap-1.5 rounded-md border border-dashed border-line bg-surface-1 px-2 py-1 text-[10px] text-fg-muted">
-        <div className="h-2 w-2 animate-spin rounded-full border border-line border-t-accent" />
+      <div className="mt-1 flex items-center gap-1.5 rounded-md border border-dashed border-line-strong bg-surface-1 px-2 py-1 text-[12px] text-fg-muted">
+        <div className="h-2 w-2 animate-spin rounded-full border border-line border-t-fg-muted" />
         <Wrench size={10} />
         Running <span className="font-mono">{tc.name}</span>…
       </div>
@@ -414,7 +414,7 @@ export function ToolResultRender({
   }
   if (tc.result.error) {
     return (
-      <div className="mt-1 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[10px] text-danger">
+      <div className="mt-1 rounded-md border border-warning-line bg-warning-soft px-2 py-1 text-[12px] text-warning-strong">
         Tool <span className="font-mono">{tc.name}</span> failed: {tc.result.error}
       </div>
     );

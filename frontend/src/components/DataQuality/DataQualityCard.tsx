@@ -6,6 +6,7 @@ import type { DataQualityResponse, DataQualityIssue, TimestampRepairResult } fro
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 
 interface DataQualityCardProps {
   eventLogId: string;
@@ -51,6 +52,7 @@ const severityConfig: Record<
 };
 
 export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
+  const writeLock = useWriteLock();
   const { data, loading, error } = useAnalysisData<DataQualityResponse>(
     eventLogId, 'data_quality', miningApi.getQuality, 'Failed to load quality report.',
     // The checks run on the cases the filter chips keep (A-007).
@@ -206,7 +208,8 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
               <div className="mt-3 flex gap-2">
                 <button
                   onClick={handleApplyRepair}
-                  disabled={repairing}
+                  disabled={repairing || !!writeLock}
+                  title={writeLock ?? undefined}
                   className="btn-primary text-xs"
                 >
                   {repairing ? 'Repairing…' : 'Apply repair'}

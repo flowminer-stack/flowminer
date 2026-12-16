@@ -33,7 +33,7 @@ export default function VersionNote() {
   const mismatch = serverVersion !== null && serverVersion !== WEB_VERSION;
 
   return (
-    <p className="mt-8 text-[11px] text-fg-faint" data-testid="version-note">
+    <p className="text-[12px] text-fg-muted" data-testid="version-note">
       {serverVersion !== null ? (
         <>
           FlowMiner <span className="font-mono">{serverVersion}</span>

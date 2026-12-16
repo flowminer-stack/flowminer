@@ -5,6 +5,8 @@ import type { MfaEnrollment } from '@/types';
 import { useAuthStore, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
 import CopyField from '@/components/common/CopyField';
+import { Button, Card, CardBody, CardHeader, Pill } from '@/components/ui';
+import { Field, useSelfServiceLock } from './fields';
 
 const sixDigits = (v: string) => v.replace(/[^0-9]/g, '').slice(0, 6);
 
@@ -23,6 +25,7 @@ export default function MfaCard() {
   const [error, setError] = useState<string | null>(null);
 
   const enabled = user?.mfa_enabled === true;
+  const lock = useSelfServiceLock();
 
   const refreshUser = async () => setUser(await authApi.getMe());
 
@@ -79,108 +82,135 @@ export default function MfaCard() {
   };
 
   return (
-    <div className="card mt-6 p-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="flex items-center gap-2 text-[14px] font-semibold text-fg">
+    <Card aria-labelledby="mfa-h">
+      <CardHeader
+        id="mfa-h"
+        title={
+          <span className="flex items-center gap-2">
             Two-step sign-in
-            <span className={enabled ? 'badge badge-emerald' : 'badge badge-slate'}>{enabled ? 'On' : 'Off'}</span>
-          </h2>
-          <p className="mt-1 max-w-lg text-[12px] text-fg-muted">
-            Sign-in asks for a 6-digit code from an authenticator app (Google Authenticator,
-            1Password, Authy and others) as well as your password.
-          </p>
-        </div>
-        {!enabled && !enrollment && (
-          <button onClick={start} disabled={busy} className="btn-primary shrink-0">
-            <ShieldCheck size={15} />
-            Set up
-          </button>
-        )}
-        {enabled && !disabling && (
-          <button onClick={() => { setDisabling(true); setError(null); }} className="btn-secondary shrink-0">
-            <ShieldOff size={15} />
-            Turn off
-          </button>
-        )}
-      </div>
+            <Pill tone={enabled ? 'success' : 'neutral'} dot>
+              {enabled ? 'On' : 'Off'}
+            </Pill>
+          </span>
+        }
+        subtitle="Sign-in also asks for a 6-digit code from an authenticator app, such as 1Password or Google Authenticator."
+        action={
+          <>
+            {!enabled && !enrollment && (
+              <Button
+                onClick={start}
+                disabled={!!lock || busy}
+                title={lock ?? undefined}
+                icon={<ShieldCheck size={14} />}
+              >
+                Set up
+              </Button>
+            )}
+            {enabled && !disabling && (
+              <Button
+                onClick={() => {
+                  setDisabling(true);
+                  setError(null);
+                }}
+                disabled={!!lock}
+                title={lock ?? undefined}
+                icon={<ShieldOff size={14} />}
+              >
+                Turn off
+              </Button>
+            )}
+          </>
+        }
+        divider={!!(enrollment || disabling || error)}
+      />
 
-      {error && <p className="mt-4 text-[12px] text-danger" role="alert">{error}</p>}
+      {error && (
+        <p className="px-5 pt-4 text-[12px] text-danger" role="alert">
+          {error}
+        </p>
+      )}
 
       {enrollment && (
-        <form onSubmit={confirm} className="mt-5 grid gap-5 border-t border-line pt-5 sm:grid-cols-[auto,1fr]">
-          {enrollment.qr_svg ? (
-            <img
-              src={enrollment.qr_svg}
-              alt="QR code for your authenticator app"
-              className="h-40 w-40 rounded-lg border border-line bg-white p-1"
-            />
-          ) : null}
-          <div className="space-y-4">
-            <div>
-              <p className="text-[12px] font-medium text-fg">1. Scan the code with your authenticator app</p>
-              <p className="mt-1 text-[12px] text-fg-muted">Can't scan it? Enter this key in the app instead.</p>
-              <div className="mt-2">
-                <CopyField value={enrollment.secret} label="setup key" />
+        <CardBody>
+          <form onSubmit={confirm} className="grid gap-5 sm:grid-cols-[auto,1fr]">
+            {enrollment.qr_svg ? (
+              <img
+                src={enrollment.qr_svg}
+                alt="QR code for your authenticator app"
+                className="h-40 w-40 rounded-lg border border-line bg-white p-1"
+              />
+            ) : null}
+            <div className="flex flex-col gap-4">
+              <div>
+                <p className="text-[13px] font-medium text-fg">1. Scan the code with your authenticator app</p>
+                <p className="mt-1 text-[12px] text-fg-muted">Can't scan it? Type this key into the app instead.</p>
+                <div className="mt-2">
+                  <CopyField value={enrollment.secret} label="setup key" />
+                </div>
+              </div>
+              <Field id="mfa-setup-code" label="2. Enter the 6-digit code the app shows">
+                <input
+                  value={code}
+                  onChange={(e) => setCode(sixDigits(e.target.value))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  className="input max-w-[10rem] font-mono tracking-widest"
+                />
+              </Field>
+              <div className="flex gap-2">
+                <Button type="submit" variant="primary" disabled={busy || code.length !== 6}>
+                  Turn on
+                </Button>
+                <Button variant="ghost" onClick={() => setEnrollment(null)}>
+                  Cancel
+                </Button>
               </div>
             </div>
-            <div>
-              <label htmlFor="mfa-setup-code" className="text-[12px] font-medium text-fg">
-                2. Enter the 6-digit code the app shows
-              </label>
-              <input
-                id="mfa-setup-code"
-                value={code}
-                onChange={(e) => setCode(sixDigits(e.target.value))}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="123456"
-                className="input mt-2 max-w-[10rem] font-mono tracking-widest"
-              />
-            </div>
-            <div className="flex gap-2">
-              <button type="submit" disabled={busy || code.length !== 6} className="btn-primary">
-                Turn on
-              </button>
-              <button type="button" onClick={() => setEnrollment(null)} className="btn-ghost">
-                Cancel
-              </button>
-            </div>
-          </div>
-        </form>
+          </form>
+        </CardBody>
       )}
 
       {disabling && (
-        <form onSubmit={turnOff} className="mt-5 space-y-3 border-t border-line pt-5">
-          <label htmlFor="mfa-proof" className="block text-[12px] font-medium text-fg">
-            {usePassword ? 'Your password' : 'A code from your authenticator app'}
-          </label>
-          <input
-            id="mfa-proof"
-            type={usePassword ? 'password' : 'text'}
-            value={proof}
-            onChange={(e) => setProof(usePassword ? e.target.value : sixDigits(e.target.value))}
-            inputMode={usePassword ? undefined : 'numeric'}
-            autoComplete={usePassword ? 'current-password' : 'one-time-code'}
-            className={`input max-w-xs ${usePassword ? '' : 'font-mono tracking-widest'}`}
-          />
-          <button
-            type="button"
-            onClick={() => { setUsePassword(!usePassword); setProof(''); }}
-            className="block text-[12px] font-medium text-accent hover:text-accent-hover"
-          >
-            {usePassword ? 'Use a code instead' : 'Lost your phone? Use your password instead'}
-          </button>
-          <div className="flex gap-2">
-            <button type="submit" disabled={busy || !proof} className="btn-danger">
-              Turn off two-step sign-in
+        <CardBody>
+          <form onSubmit={turnOff} className="flex flex-col gap-3">
+            <Field id="mfa-proof" label={usePassword ? 'Your password' : 'A code from your authenticator app'}>
+              <input
+                type={usePassword ? 'password' : 'text'}
+                value={proof}
+                onChange={(e) => setProof(usePassword ? e.target.value : sixDigits(e.target.value))}
+                inputMode={usePassword ? undefined : 'numeric'}
+                autoComplete={usePassword ? 'current-password' : 'one-time-code'}
+                className={`input max-w-xs ${usePassword ? '' : 'font-mono tracking-widest'}`}
+              />
+            </Field>
+            <button
+              type="button"
+              onClick={() => {
+                setUsePassword(!usePassword);
+                setProof('');
+              }}
+              className="self-start text-[12px] font-medium text-fg-secondary underline decoration-line-strong underline-offset-2 hover:text-fg"
+            >
+              {usePassword ? 'Use a code instead' : 'Lost your phone? Use your password instead'}
             </button>
-            <button type="button" onClick={() => { setDisabling(false); setProof(''); }} className="btn-ghost">
-              Cancel
-            </button>
-          </div>
-        </form>
+            <div className="flex gap-2">
+              <button type="submit" disabled={busy || !proof} className="btn-danger">
+                Turn off two-step sign-in
+              </button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setDisabling(false);
+                  setProof('');
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </CardBody>
       )}
-    </div>
+    </Card>
   );
 }

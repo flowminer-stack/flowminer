@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
 import { ocel } from '@/api/client';
-import { useUIStore } from '@/store';
+import { Callout } from '@/components/patterns';
+import { useGraphColors } from './shared';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import type { OCPetriNetResponse } from '@/types';
@@ -28,16 +29,12 @@ export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
   const cyContainerRef = useRef<HTMLDivElement>(null);
   // Remembered zoom/pan so a theme rebuild doesn't snap back to the whole graph.
   const viewRef = useRef<{ zoom: number; pan: { x: number; y: number } } | null>(null);
-  const theme = useUIStore((s) => s.theme);
-  const isDark = theme === 'dark';
+  const colors = useGraphColors();
 
   // Build cytoscape graph from petri net data
   useEffect(() => {
     if (!data || !cyContainerRef.current || data.object_types.length === 0) return;
-    const nodeBg = isDark ? '#242428' : '#ffffff';
-    const nodeBorder = isDark ? '#44444c' : '#c8cbd4';
-    const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
-    const edgeColor = isDark ? '#4a8aaa' : '#7a9abb';
+    const { nodeBg, nodeBorder, nodeText, edge: edgeColor, info, infoSoft } = colors;
 
     // Build nodes: activities across all object types + places as small dots
     const allActivities = new Set<string>();
@@ -60,8 +57,8 @@ export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
       container: cyContainerRef.current,
       elements,
       style: [
-        { selector: 'node.activity', style: { 'label': 'data(label)', 'background-color': nodeBg, 'border-width': 1, 'border-color': nodeBorder, 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '8px', 'font-size': '10px', 'font-family': 'Manrope, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'color': nodeText } as any },
-        { selector: 'node.objtype', style: { 'label': 'data(label)', 'background-color': isDark ? '#083344' : '#ecfeff', 'border-width': 2, 'border-color': '#06b6d4', 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '12px', 'font-size': '11px', 'font-weight': 700, 'font-family': 'Manrope, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-max-width': '120px', 'color': '#06b6d4' } as any },
+        { selector: 'node.activity', style: { 'label': 'data(label)', 'background-color': nodeBg, 'border-width': 1, 'border-color': nodeBorder, 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '8px', 'font-size': '10px', 'font-family': 'Geist, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'color': nodeText } as any },
+        { selector: 'node.objtype', style: { 'label': 'data(label)', 'background-color': infoSoft, 'border-width': 1.5, 'border-color': info, 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '12px', 'font-size': '11px', 'font-weight': 700, 'font-family': 'Geist, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-max-width': '120px', 'color': info } as any },
         { selector: 'edge', style: { 'width': 1, 'line-color': edgeColor, 'target-arrow-shape': 'none', 'opacity': 0.4, 'curve-style': 'bezier' } as any },
       ],
       layout: { name: 'cose', animate: false, fit: !viewRef.current, nodeRepulsion: () => 30000, idealEdgeLength: () => 80, gravity: 0.5, padding: 30 } as any,
@@ -74,30 +71,29 @@ export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
       viewRef.current = { zoom: cy.zoom(), pan: { ...cy.pan() } };
       cy.destroy();
     };
-  }, [data, isDark]);
+  }, [data, colors]);
 
-  if (loading) return <div className="flex justify-center py-8"><LoadingSpinner size="md" text="Computing activity coverage…" /></div>;
-  if (error) return <div className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] text-danger">{error}</div>;
-  if (!data || data.object_types.length === 0) return <p className="text-[12px] text-fg-muted py-4 text-center">No activity-coverage structure found.</p>;
+  if (loading) return <div className="flex justify-center py-8"><LoadingSpinner size="md" text="Finding which types touch which activities…" /></div>;
+  if (error) return <Callout tone="warning">{error}</Callout>;
+  if (!data || data.object_types.length === 0) return <p className="m-0 py-4 text-center text-[13px] text-fg-muted">No object type has any activities.</p>;
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[11px] text-fg-muted">
-        Each object type below is linked to the activities its objects participate in (derived from the
-        discovered object-centric Petri net). This is an <b>activity-coverage</b> membership view, not the
-        full Petri-net topology.
+      <p className="m-0 text-[13px] text-fg-secondary">
+        Each object type links to the activities its objects take part in, taken from the discovered
+        object-centric Petri net. It shows membership only, not the full net.
       </p>
       {/* Stats */}
       <div className="flex flex-wrap gap-2">
         {data.object_types.map((ot) => (
-          <div key={ot.object_type} className="rounded-md border border-line bg-surface-1 px-3 py-2">
-            <p className="text-[11px] font-semibold text-accent">{ot.object_type}</p>
-            <p className="text-[10px] text-fg-muted">{ot.activity_count} activities &middot; {ot.place_count} places &middot; {ot.arc_count} arcs</p>
+          <div key={ot.object_type} className="rounded-[10px] border border-line bg-surface-1 px-3 py-2">
+            <p className="m-0 text-[13px] font-medium text-fg">{ot.object_type}</p>
+            <p className="m-0 font-mono text-[11px] text-fg-muted">{ot.activity_count} activities · {ot.place_count} places · {ot.arc_count} arcs</p>
           </div>
         ))}
       </div>
       {/* Graph */}
-      <div ref={cyContainerRef} className="h-[400px] w-full rounded-lg border border-line bg-surface-1" />
+      <div ref={cyContainerRef} className="h-[400px] w-full rounded-[10px] border border-line bg-surface-1" />
     </div>
   );
 }

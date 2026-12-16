@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { analytics as analyticsApi } from '@/api/client';
 import { Button } from '@/components/ui';
+import { useAuthStore, useWriteLock } from '@/store/authStore';
 import { AnalysisCard, Note, RequestError } from './analysisKit';
 
 interface Props {
@@ -16,8 +17,14 @@ export default function SqlSandbox({ eventLogId }: Props) {
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Viewers may run queries. The public demo may not: the backend refuses
+  // /analytics/sql-sandbox there, since a slow query would stall the API.
+  const demoMode = useAuthStore((s) => s.demoMode);
+  const writeLock = useWriteLock();
+  const lock = demoMode ? writeLock : null;
 
   const run = async () => {
+    if (lock) return;
     setLoading(true);
     setError(null);
     try {
@@ -41,7 +48,7 @@ export default function SqlSandbox({ eventLogId }: Props) {
       <AnalysisCard
         title="Query"
         action={
-          <Button variant="primary" size="sm" icon={<Play size={14} />} onClick={run} disabled={loading}>
+          <Button variant="primary" size="sm" icon={<Play size={14} />} onClick={run} disabled={loading || !!lock} title={lock ?? undefined}>
             {loading ? 'Running…' : 'Run query'}
           </Button>
         }

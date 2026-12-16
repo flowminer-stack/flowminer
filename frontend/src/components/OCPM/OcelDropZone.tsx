@@ -7,16 +7,21 @@ import clsx from 'clsx';
 export default function OcelDropZone({
   onFile,
   loading,
+  lock,
 }: {
   onFile: (file: File) => void;
   loading: boolean;
+  /** Why uploads are off for this user, from useWriteLock. */
+  lock?: string | null;
 }) {
+  const off = loading || !!lock;
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
+    if (off) return;
     const file = e.dataTransfer.files[0];
     if (file) onFile(file);
   };
@@ -26,39 +31,48 @@ export default function OcelDropZone({
       onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
-      onClick={() => !loading && inputRef.current?.click()}
+      onClick={() => !off && inputRef.current?.click()}
+      onKeyDown={(e) => {
+        if (!off && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          inputRef.current?.click();
+        }
+      }}
+      role="button"
+      tabIndex={off ? -1 : 0}
+      aria-disabled={off || undefined}
+      title={lock ?? undefined}
       className={clsx(
-        'relative flex cursor-pointer flex-col items-center gap-3 rounded-lg border border-dashed p-8 text-center transition-all',
-        dragOver
-          ? 'border-accent/60 bg-accent/5'
-          : 'border-line bg-surface-1 hover:border-accent/40 hover:bg-surface-2',
-        loading && 'cursor-not-allowed opacity-60',
+        'relative flex cursor-pointer flex-col items-center gap-3 rounded-[10px] border border-dashed p-8 text-center transition-colors',
+        dragOver ? 'border-fg-muted bg-surface-3' : 'border-line-strong bg-surface-1 hover:bg-surface-3',
+        off && 'cursor-not-allowed opacity-60 hover:bg-surface-1',
       )}
     >
       <input
         ref={inputRef}
         type="file"
         className="hidden"
+        disabled={off}
         accept=".json,.jsonocel,.xml,.xmlocel,.sqlite"
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) onFile(file);
         }}
       />
-      <div className={clsx('rounded-lg p-2.5', dragOver ? 'bg-accent/10 text-accent' : 'bg-tint text-fg-muted')}>
+      <div className="rounded-lg bg-tint p-2.5 text-fg-muted">
         {loading ? <RefreshCw size={22} className="animate-spin" /> : <UploadCloud size={22} />}
       </div>
       <div>
-        <p className="text-[13px] font-medium text-fg-secondary">
-          {loading ? 'Uploading OCEL file…' : 'Drop an OCEL file here'}
+        <p className="m-0 text-[14px] font-medium text-fg">
+          {loading ? 'Uploading the OCEL file…' : 'Drop an OCEL 2.0 file here'}
         </p>
-        <p className="mt-1 text-[11px] text-fg-muted">
-          or <span className="font-medium text-accent">browse</span>
+        <p className="m-0 mt-1 text-[12px] text-fg-muted">
+          {lock ?? 'or click to choose one'}
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-1.5">
         {['.json', '.jsonocel', '.xml', '.xmlocel', '.sqlite'].map((ext) => (
-          <span key={ext} className="rounded bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+          <span key={ext} className="rounded-[5px] bg-tint px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
             {ext}
           </span>
         ))}

@@ -5,9 +5,9 @@ import dagre from 'cytoscape-dagre';
 
 try { cytoscape.use(dagre); } catch { /* already registered */ }
 import type { Core } from 'cytoscape';
-import { useUIStore } from '@/store';
 import type { OCELSummary, OCDFGResponse } from '@/types';
-import { getTypeColor, formatNumber } from './shared';
+import { getTypeColor, formatNumber, useGraphColors, useTypeColorResolver } from './shared';
+import { Button } from '@/components/ui';
 import CyMinimap from '@/components/common/CyMinimap';
 
 // ─── OC-DFG Cytoscape graph ───────────────────────────────────────────────────
@@ -19,8 +19,8 @@ export default function OCDFGGraph({
   data: OCDFGResponse;
   summary: OCELSummary;
 }) {
-  const theme = useUIStore((s) => s.theme);
-  const isDark = theme === 'dark';
+  const colors = useGraphColors();
+  const typeColor = useTypeColorResolver(summary.object_types);
   const cyContainerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   // Bumped after each (re)build so the minimap rebinds to the new core.
@@ -40,11 +40,7 @@ export default function OCDFGGraph({
       cyRef.current = null;
     }
 
-    const nodeBg = isDark ? '#2a2a30' : '#ffffff';
-    const nodeBorder = isDark ? '#44444c' : '#c8cbd4';
-    const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
-    const edgeTextBg = isDark ? '#1e1e22' : '#f7f8fa';
-    const edgeTextColor = isDark ? '#71717a' : '#6c7283';
+    const { nodeBg, nodeBorder, nodeText, edgeTextBg, edgeText: edgeTextColor } = colors;
 
     const uniqueNodeIds = new Set<string>();
     const nodeElements: cytoscape.ElementDefinition[] = [];
@@ -68,7 +64,7 @@ export default function OCDFGGraph({
         target: edge.target,
         frequency: edge.frequency,
         label: String(edge.frequency),
-        edgeColor: getTypeColor(summary.object_types, edge.object_type),
+        edgeColor: typeColor(edge.object_type),
         object_type: edge.object_type,
       },
     }));
@@ -84,8 +80,8 @@ export default function OCDFGGraph({
             'text-wrap': 'wrap',
             'text-max-width': '90px',
             'font-size': '11px',
-            'font-family': 'Manrope, system-ui, sans-serif',
-            'font-weight': 600,
+            'font-family': 'Geist, system-ui, sans-serif',
+            'font-weight': 500,
             'background-color': nodeBg,
             'border-width': 1.5,
             'border-color': nodeBorder,
@@ -113,7 +109,7 @@ export default function OCDFGGraph({
             'label': 'data(label)',
             'min-zoomed-font-size': 9,
             'font-size': '9px',
-            'font-family': 'JetBrains Mono, monospace',
+            'font-family': 'Geist Mono, monospace',
             'text-rotation': 'autorotate',
             'text-background-color': edgeTextBg,
             'text-background-opacity': 0.85,
@@ -153,7 +149,7 @@ export default function OCDFGGraph({
     else if (cy.zoom() < 0.85) { cy.zoom(0.85); cy.center(); }
     cyRef.current = cy;
     setCyEpoch((e) => e + 1);
-  }, [data, summary, isDark]);
+  }, [data, colors, typeColor]);
 
   useEffect(() => {
     buildGraph();
@@ -167,8 +163,8 @@ export default function OCDFGGraph({
     return (
       <div className="flex h-full items-center justify-center">
         <div className="text-center">
-          <Boxes size={40} className="mx-auto mb-3 text-fg-ghost" />
-          <p className="text-[13px] text-fg-muted">No activities found in this OCEL</p>
+          <Boxes size={32} className="mx-auto mb-3 text-fg-muted" aria-hidden />
+          <p className="text-[13px] text-fg-muted">This OCEL log has no activities.</p>
         </div>
       </div>
     );
@@ -184,19 +180,19 @@ export default function OCDFGGraph({
         corner="bottom-right"
         defaultOpen={data.nodes.length > 15}
       />
-      <button
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={<Maximize2 size={13} />}
         onClick={() => cyRef.current?.fit(undefined, 50)}
-        className="btn-ghost absolute right-3 top-3 text-[11px]"
+        className="absolute right-3 top-3"
       >
-        <Maximize2 size={13} />
         Fit
-      </button>
+      </Button>
 
       {/* Legend */}
-      <div className="absolute bottom-3 left-3 rounded-lg border border-line bg-surface-2/90 px-3 py-2 backdrop-blur-sm">
-        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
-          Object Types
-        </p>
+      <div className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] rounded-[10px] border border-line bg-surface-2/95 px-3 py-2 max-sm:hidden">
+        <p className="mb-1.5 text-[12px] font-medium text-fg-muted">Object types</p>
         <div className="space-y-1">
           {summary.object_types.map((type) => (
             <div key={type} className="flex items-center gap-2">
@@ -205,13 +201,13 @@ export default function OCDFGGraph({
                 style={{ backgroundColor: getTypeColor(summary.object_types, type) }}
               />
               <span className="text-[11px] text-fg-secondary">{type}</span>
-              <span className="ml-1 text-[10px] text-fg-faint">
+              <span className="ml-1 font-mono text-[11px] text-fg-muted">
                 {formatNumber(summary.objects_per_type?.[type] ?? 0)}
               </span>
             </div>
           ))}
         </div>
-        <p className="mt-1.5 max-w-[220px] text-[10px] leading-snug text-fg-faint">
+        <p className="mt-1.5 max-w-[220px] text-[11px] leading-snug text-fg-muted">
           Edge numbers count how often an object of that type went directly from one activity to
           the next, as on the flattened map.
         </p>

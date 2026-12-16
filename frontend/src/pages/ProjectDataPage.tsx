@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
 import type { Connector, Project } from '@/types';
-import { ButtonLink, Page, PageHeader } from '@/components/ui';
+import { Button, ButtonLink, Page, PageHeader } from '@/components/ui';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageError } from '@/components/common/PageStates';
@@ -12,6 +12,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { SourceCard } from '@/components/Connectors/SourceCard';
 import { useRegistry } from '@/components/Connectors/flow/useFlowData';
 import { serverTime } from '@/components/Connectors/catalog';
+import { useWriteLock } from '@/store/authStore';
 
 // A project's data (ConnEmpty and ConnSources): the ways to get data in when
 // there is none, and the list of connected sources once there are some.
@@ -21,6 +22,7 @@ const CHIPS = ['Jira', 'GitHub', 'Zendesk', 'SAP', 'PostgreSQL'];
 function GetDataIn({ project, total }: { project: Project; total: number }) {
   const navigate = useNavigate();
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const addNotification = useUIStore((s) => s.addNotification);
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -94,6 +96,7 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
             <button
               type="button"
               disabled={!canWrite}
+              title={writeLock ?? undefined}
               onClick={() => fileRef.current?.click()}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -124,6 +127,7 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
               <button
                 type="button"
                 disabled={!canWrite || loadingSample}
+                title={writeLock ?? undefined}
                 onClick={loadSample}
                 className="flex h-10 items-center justify-between rounded-[9px] border border-line-strong bg-surface-2 px-3 text-[13.5px] text-fg hover:bg-surface-3 disabled:opacity-50"
               >
@@ -177,6 +181,7 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
 export default function ProjectDataPage() {
   const { projectId = '' } = useParams();
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const { registry } = useRegistry();
   const [project, setProject] = useState<Project | null>(null);
   const [list, setList] = useState<Connector[] | null>(null);
@@ -236,10 +241,18 @@ export default function ProjectDataPage() {
         actions={
           !empty && (
             <>
-              <ButtonLink to={`/upload/${projectId}`} variant="secondary" size="lg" aria-disabled={!canWrite || undefined}>
-                Upload a file
-              </ButtonLink>
-              <ButtonLink to={`/projects/${projectId}/connect`} variant="primary" size="lg" aria-disabled={!canWrite || undefined}>
+              {writeLock ? (
+                <Button variant="secondary" size="lg" disabled title={writeLock}>
+                  Upload a file
+                </Button>
+              ) : (
+                <ButtonLink to={`/upload/${projectId}`} variant="secondary" size="lg" aria-disabled={!canWrite || undefined}>
+                  Upload a file
+                </ButtonLink>
+              )}
+              {/* The chooser stays open to locked visitors: it shows what can
+                  be connected and says why saving is off. */}
+              <ButtonLink to={`/projects/${projectId}/connect`} variant="primary" size="lg">
                 Connect a system
               </ButtonLink>
             </>
@@ -276,9 +289,7 @@ export default function ProjectDataPage() {
           </p>
         </>
       )}
-      {empty && !canWrite && (
-        <p className="m-0 text-[13px] text-fg-muted">Your role can read this project. Ask an analyst or admin to add data.</p>
-      )}
+      {empty && !canWrite && writeLock && <p className="m-0 text-[13px] text-fg-muted">{writeLock}</p>}
     </Page>
   );
 }

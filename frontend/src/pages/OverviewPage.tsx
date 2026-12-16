@@ -7,6 +7,7 @@ import { mining } from '@/api/client';
 import type { OverviewResponse } from '@/types';
 import type { OverviewLogMetrics, OverviewMetricsResponse } from '@/types/dashboardData';
 import { useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import {
@@ -723,6 +724,7 @@ function UnlockMore({
   initiatives: OverviewResponse['initiatives'];
   alerts: OverviewResponse['alerts'];
 }) {
+  const lock = useWriteLock();
   const totalCost = metrics?.rollup.total_cost ?? null;
   const perCase = metrics?.rollup.cost_per_case ?? null;
 
@@ -787,9 +789,15 @@ function UnlockMore({
               </span>
               <span className="text-[12px] leading-[normal] text-fg-muted">{s.detail}</span>
             </span>
-            <ButtonLink to={s.to} variant={s.done ? 'ghost' : 'secondary'} size="sm">
-              {s.action}
-            </ButtonLink>
+            {lock && !s.done ? (
+              <Button variant="secondary" size="sm" disabled title={lock}>
+                {s.action}
+              </Button>
+            ) : (
+              <ButtonLink to={s.to} variant={s.done ? 'ghost' : 'secondary'} size="sm">
+                {s.action}
+              </ButtonLink>
+            )}
           </li>
         ))}
       </ul>

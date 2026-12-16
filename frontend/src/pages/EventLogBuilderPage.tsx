@@ -19,7 +19,10 @@ import {
 import { logBuilder } from '@/api/client';
 import type { ProcessRecipe, SuggestMappingResponse } from '@/api/logBuilder';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import PageHeader from '@/components/common/PageHeader';
+import { Button, Card, CardBody, CardHeader, Page, PageHeader, Pill, Table } from '@/components/ui';
+import { Callout, SetupFirst, SetupAsideCard, SetupBullets } from '@/components/patterns';
+import { useWriteLock } from '@/store/authStore';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import { useUIStore } from '@/store';
 import type {
   LogBuilderColumn,
@@ -34,7 +37,7 @@ type JoinHow = NonNullable<LogBuilderJoin['how']>;
 interface SourceTable {
   id: number;
   preview: LogBuilderUploadResponse & { file_name?: string };
-  // Join config (ignored for the primary source — index 0).
+  // Join config (ignored for the primary source, index 0).
   joinLeftOn: string;
   joinRightOn: string;
   joinHow: JoinHow;
@@ -45,7 +48,7 @@ interface SourceTable {
 interface WideColumn extends LogBuilderColumn {
   sourceId: number;
   sourceLabel: string;
-  // Original (unsuffixed) column name on its own source — used to read sample
+  // Original (unsuffixed) column name on its own source. It is used to read sample
   // values when building the joined preview.
   originalName: string;
 }
@@ -61,12 +64,38 @@ interface EventMapping {
 // object-centric event log, navigated to via /ocpm/:id.
 type BuildMode = 'standard' | 'ocel';
 
-const KIND_COLORS: Record<string, string> = {
-  datetime: 'badge-accent',
-  datetime_like: 'badge-accent',
-  numeric: 'badge-emerald',
-  text: 'badge-slate',
+const KIND_TONES: Record<string, 'info' | 'success' | 'neutral'> = {
+  datetime: 'info',
+  datetime_like: 'info',
+  numeric: 'success',
+  text: 'neutral',
 };
+
+/** Tag for one column, toned by its data kind. */
+function ColumnTag({ name, kind, title }: { name: string; kind: string; title?: string }) {
+  return (
+    <Pill tone={KIND_TONES[kind] ?? 'neutral'} shape="tag" className="font-mono" title={title}>
+      {name}
+    </Pill>
+  );
+}
+
+/** A column chip that toggles on and off. */
+function ToggleChip({ on, onClick, title, children }: { on: boolean; onClick: () => void; title?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      title={title}
+      className={`rounded-[6px] border px-2 py-0.5 font-mono text-[12px] transition-colors ${
+        on ? 'border-ink bg-ink text-ink-fg' : 'border-line-strong text-fg-secondary hover:bg-surface-3'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
 
 const JOIN_HOWS: { value: JoinHow; label: string }[] = [
   { value: 'left', label: 'Left (keep all primary rows)' },
@@ -85,6 +114,10 @@ export default function EventLogBuilderPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
+  // Uploads and builds write staging files and new logs, so the demo and
+  // viewers see the builder with those buttons off.
+  const lock = useWriteLock();
+  const project = useActiveContextStore((s) => (s.project && s.project.id === projectId ? s.project : null));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addSourceInputRef = useRef<HTMLInputElement>(null);
 
@@ -167,7 +200,7 @@ export default function EventLogBuilderPage() {
 
   // Build a client-side preview of the joined wide table from each source's
   // sample rows. This is a best-effort, in-memory left/inner join purely for
-  // the UI — the real join happens server-side at build time.
+  // the UI. the real join happens server-side at build time.
   // NOTE: preview assumes a unique right-hand key (first match wins). When the
   // right key is non-unique, the build step will validate/handle it; this
   // preview does NOT reflect that fan-out.
@@ -183,7 +216,7 @@ export default function EventLogBuilderPage() {
       const rightKey = src.joinRightOn;
       const rightRows = src.preview.sample_rows || [];
       const rightColumns = src.preview.columns.map((c) => c.name);
-      // Index right rows by the join key (first match per key — preview only).
+      // Index right rows by the join key (first match per key, preview only).
       const index = new Map<string, Record<string, unknown>>();
       if (rightKey) {
         for (const rr of rightRows) {
@@ -330,8 +363,8 @@ export default function EventLogBuilderPage() {
       setSources([newSource]);
       setNextSourceId(sid + 1);
 
-      // When a content pack is active its process scaffold takes precedence —
-      // don't overwrite the recipe's events/case-id with auto-detection.
+      // When a content pack is active its process scaffold takes precedence.
+      // Don't overwrite the recipe's events/case-id with auto-detection.
       if (selectedRecipeId) return;
 
       // Build the wide-column list for the new single source (mirrors wideColumns memo).
@@ -523,71 +556,112 @@ export default function EventLogBuilderPage() {
     }
   };
 
-  if (uploading) return <LoadingSpinner size="lg" text="Uploading..." fullPage />;
+  if (uploading) return <LoadingSpinner size="lg" text="Uploading…" fullPage />;
 
   const primary = sources[0];
+  const breadcrumb = project
+    ? [{ label: 'Projects', to: '/projects' }, { label: project.name, to: `/projects/${project.id}` }]
+    : undefined;
 
   return (
-    <div className="space-y-5">
+    <Page gap="md">
       <PageHeader
+        breadcrumb={breadcrumb}
         title="Event log builder"
-        icon={Wand2}
-        description="Turn one or more wide tables with timestamp columns into a standard or object-centric (OCEL) event log"
-        backTo={-1}
+        subtitle="Turn wide tables with a timestamp column per step into a standard or object-centric (OCEL) event log."
+        actions={
+          primary ? (
+            <Button variant="secondary" size="lg" onClick={resetAll}>
+              Start over
+            </Button>
+          ) : undefined
+        }
       />
 
       {!primary ? (
-        <div className="rounded-lg border-2 border-dashed border-line bg-surface-1 p-12 text-center">
-          <Upload size={32} className="mx-auto text-fg-faint" />
-          <p className="mt-3 text-[13px] text-fg-muted">Upload a raw table (CSV, Parquet, or Excel)</p>
-          <p className="mt-1 text-[11px] text-fg-faint">
-            Start with one row per case and timestamp columns for each step. You can join in more
-            tables afterwards.
-          </p>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.parquet,.xlsx,.xls"
-            onChange={handleUpload}
-            className="hidden"
-          />
-          <button onClick={() => fileInputRef.current?.click()} className="btn-primary mt-4">
-            Choose file
-          </button>
-        </div>
+        <SetupFirst
+          id="builder-h"
+          title="Build a log from a wide table"
+          description="Use this when your data has one row per case and a column for each step's time, like an orders export with created at, approved at and shipped at columns."
+          steps={[
+            {
+              title: 'Upload the main table',
+              hint: 'CSV, Parquet or Excel. One row per case.',
+              children: (
+                <div className="flex flex-col items-start">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.parquet,.xlsx,.xls"
+                    onChange={handleUpload}
+                    className="hidden"
+                  />
+                  <Button
+                    variant="primary"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={!!lock}
+                    title={lock ?? undefined}
+                    icon={<Upload size={14} />}
+                  >
+                    Choose file
+                  </Button>
+                  {lock && <p className="m-0 mt-2 text-[12px] text-fg-muted">{lock}</p>}
+                </div>
+              ),
+            },
+            { title: 'Join more tables', hint: 'Optional. Add line items, invoices or users and pick the key to join on.' },
+            { title: 'Map the steps', hint: 'Name each event and pick its timestamp column, or let the AI suggest a mapping.' },
+            { title: 'Build', hint: 'FlowMiner writes a new event log into this project and opens it.' },
+          ]}
+          aside={
+            <SetupAsideCard title="What you get">
+              <SetupBullets
+                items={[
+                  'A standard log with one case id, or an OCEL log with an object type per column',
+                  'Resource and extra columns carried over as attributes',
+                  'Optional content pack with ready-made alerts, KPIs and a reference model',
+                ]}
+              />
+            </SetupAsideCard>
+          }
+        />
       ) : (
         <>
           {/* ── Step 1: Sources ─────────────────────────────────────────── */}
-          <div className="rounded-lg border border-line bg-surface-1 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database size={14} className="text-accent" />
-                <h2 className="text-[13px] font-semibold text-fg">Source tables</h2>
-                {isMultiSource && (
-                  <span className="badge badge-accent">{sources.length} joined</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  ref={addSourceInputRef}
-                  type="file"
-                  accept=".csv,.parquet,.xlsx,.xls"
-                  onChange={handleAddSource}
-                  className="hidden"
-                />
-                <button
-                  onClick={() => addSourceInputRef.current?.click()}
-                  className="btn-ghost flex items-center gap-1 text-[11px]"
-                >
-                  <Plus size={12} /> Add another source
-                </button>
-                <button onClick={resetAll} className="btn-ghost text-[11px]">
-                  Start over
-                </button>
-              </div>
-            </div>
+          <Card aria-labelledby="src-h">
+            <CardHeader
+              id="src-h"
+              title={
+                <span className="inline-flex items-center gap-2">
+                  Source tables
+                  {isMultiSource && <Pill shape="count">{sources.length}</Pill>}
+                </span>
+              }
+              subtitle="The first table is the primary one. Each table after it joins onto what came before."
+              action={
+                <>
+                  <input
+                    ref={addSourceInputRef}
+                    type="file"
+                    accept=".csv,.parquet,.xlsx,.xls"
+                    onChange={handleAddSource}
+                    className="hidden"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => addSourceInputRef.current?.click()}
+                    disabled={!!lock}
+                    title={lock ?? undefined}
+                    icon={<Plus size={13} />}
+                  >
+                    Add a table
+                  </Button>
+                </>
+              }
+            />
 
-            <div className="space-y-3">
+            <CardBody className="flex flex-col gap-3">
               {sources.map((s, idx) => (
                 <div key={s.id}>
                   {idx > 0 && (
@@ -600,142 +674,107 @@ export default function EventLogBuilderPage() {
                       onChange={(field, value) => updateJoin(s.id, field, value)}
                     />
                   )}
-                  <div className="rounded border border-line bg-tint/20 p-3">
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="badge badge-slate">
-                          {idx === 0 ? 'Primary' : `Source ${idx + 1}`}
-                        </span>
-                        <div>
-                          <div className="text-[12px] font-semibold text-fg">
-                            {sourceLabel(s, idx)}
-                          </div>
-                          <div className="text-[10px] text-fg-faint">
-                            {s.preview.total_rows.toLocaleString()} rows ·{' '}
-                            {s.preview.columns.length} columns
+                  <div className="rounded-[10px] border border-line bg-surface-1 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Pill shape="tag">{idx === 0 ? 'Primary' : `Table ${idx + 1}`}</Pill>
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-[13px] text-fg">{sourceLabel(s, idx)}</div>
+                          <div className="text-[12px] text-fg-muted">
+                            <span className="font-mono">{s.preview.total_rows.toLocaleString()}</span> rows ·{' '}
+                            <span className="font-mono">{s.preview.columns.length}</span> columns
                           </div>
                         </div>
                       </div>
                       {idx > 0 && (
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          aria-label={`Remove ${sourceLabel(s, idx)}`}
+                          title="Remove this table"
                           onClick={() => removeSource(s.id)}
-                          className="btn-ghost p-1 text-danger"
-                          title="Remove this source"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                          icon={<Trash2 size={14} />}
+                        />
                       )}
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1">
+                    <div className="mt-2.5 flex flex-wrap gap-1">
                       {s.preview.columns.slice(0, 16).map((c) => (
-                        <span
-                          key={c.name}
-                          className={`badge ${KIND_COLORS[c.kind] || 'badge-slate'}`}
-                          title={`${c.kind} · ${c.nunique} unique`}
-                        >
-                          {c.name}
-                        </span>
+                        <ColumnTag key={c.name} name={c.name} kind={c.kind} title={`${c.kind} · ${c.nunique} unique`} />
                       ))}
                       {s.preview.columns.length > 16 && (
-                        <span className="badge badge-slate">
-                          +{s.preview.columns.length - 16} more
-                        </span>
+                        <Pill shape="tag">+{s.preview.columns.length - 16} more</Pill>
                       )}
                     </div>
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
+            </CardBody>
+          </Card>
 
           {/* ── Step 2: Wide-table preview ──────────────────────────────── */}
-          <div className="rounded-lg border border-line bg-surface-1 p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <GitMerge size={14} className="text-accent" />
-                <h2 className="text-[13px] font-semibold text-fg">
-                  {isMultiSource ? 'Joined wide table' : 'Table preview'}
-                </h2>
-              </div>
-              <p className="text-[11px] text-fg-faint">
-                {wideColumns.length} columns
-                {isMultiSource && (
-                  <>
-                    {' '}
-                    · joined preview from samples
-                  </>
-                )}
-              </p>
-            </div>
-            {isMultiSource && (
-              <p className="mt-1 flex items-center gap-1 text-[10px] text-fg-faint">
-                <Info size={11} /> Preview is computed from sample rows; the full join runs when you
-                build.
-                {joinedSample.nonUniqueKeys && (
-                  <span className="ml-1 text-warning">
-                    · right-key is non-unique in the sample — preview shows first match per key only
-                  </span>
-                )}
-              </p>
+          <Card aria-labelledby="wide-h">
+            <CardHeader
+              id="wide-h"
+              title={isMultiSource ? 'Joined table' : 'Table preview'}
+              subtitle={
+                <>
+                  <span className="font-mono">{wideColumns.length}</span> columns
+                  {isMultiSource && ' · joined from sample rows, the full join runs when you build'}
+                </>
+              }
+            />
+            {isMultiSource && joinedSample.nonUniqueKeys && (
+              <Callout tone="warning" className="mx-5 mt-3">
+                The join key on the right is not unique in the sample, so the preview shows only the first match per key.
+              </Callout>
             )}
-
-            <div className="mt-3 overflow-x-auto rounded border border-line">
-              <table className="w-full text-[10px]">
-                <thead className="bg-tint/40 text-fg-faint">
-                  <tr>
-                    {wideColumns.slice(0, 14).map((c) => (
-                      <th key={c.name} className="px-2 py-1.5 text-left">
-                        <div className="text-[11px] font-semibold text-fg">{c.name}</div>
-                        <div className="mt-0.5 flex items-center gap-1">
-                          <span className={`badge ${KIND_COLORS[c.kind] || 'badge-slate'}`}>
-                            {c.kind}
-                          </span>
-                          <span className="text-fg-faint">{c.nunique}u</span>
-                        </div>
-                        {isMultiSource && (
-                          <div className="mt-0.5 truncate text-[9px] text-fg-faint">
-                            {c.sourceLabel}
-                          </div>
-                        )}
-                      </th>
-                    ))}
-                    {wideColumns.length > 14 && (
-                      <th className="px-2 py-1.5 text-left text-[10px] text-fg-faint">
-                        +{wideColumns.length - 14}
-                      </th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {joinedSample.rows.slice(0, 6).map((row, i) => (
-                    <tr key={i} className="border-t border-line">
-                      {wideColumns.slice(0, 14).map((c) => (
-                        <td key={c.name} className="px-2 py-1 text-fg-muted">
-                          {String(row[c.name] ?? '').slice(0, 40)}
-                        </td>
-                      ))}
-                      {wideColumns.length > 14 && <td className="px-2 py-1 text-fg-faint">…</td>}
-                    </tr>
+            <Table minWidth={Math.min(14, wideColumns.length) * 130}>
+              <thead>
+                <tr>
+                  {wideColumns.slice(0, 14).map((c) => (
+                    <th key={c.name} scope="col" className="align-top">
+                      <div className="font-mono text-[12px] font-medium text-fg">{c.name}</div>
+                      <div className="mt-1 flex items-center gap-1 font-normal">
+                        <Pill tone={KIND_TONES[c.kind] ?? 'neutral'} shape="tag">{c.kind}</Pill>
+                        <span className="font-mono text-[11px]">{c.nunique} unique</span>
+                      </div>
+                      {isMultiSource && <div className="mt-0.5 truncate text-[11px] font-normal">{c.sourceLabel}</div>}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                  {wideColumns.length > 14 && <th scope="col">+{wideColumns.length - 14}</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {joinedSample.rows.slice(0, 6).map((row, i) => (
+                  <tr key={i}>
+                    {wideColumns.slice(0, 14).map((c) => (
+                      <td key={c.name} className="whitespace-nowrap font-mono text-[12px]">
+                        {String(row[c.name] ?? '').slice(0, 40)}
+                      </td>
+                    ))}
+                    {wideColumns.length > 14 && <td>…</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Card>
 
           {/* ── Content pack (recipe) picker ────────────────────────────── */}
           {recipesLoaded && recipes.length > 0 && (
-            <div className="rounded-lg border border-line bg-surface-1 p-4">
-              <div className="mb-2 flex items-center gap-2">
-                <Package size={14} className="text-accent" />
-                <h2 className="text-[13px] font-semibold text-fg">Start from a content pack</h2>
-                {selectedRecipe && <span className="badge badge-accent">{selectedRecipe.category}</span>}
-              </div>
-              <p className="mb-3 flex items-center gap-1 text-[11px] text-fg-faint">
-                <Info size={11} /> A pack pre-fills the process scaffold below (events, case id,
-                passthrough columns). It uses the pack's logical column names — re-point each one to
-                your uploaded columns. Picking a pack also provisions its alerts, KPIs and reference
-                model when you build.
-              </p>
+            <Card aria-labelledby="pack-h">
+              <CardHeader
+                id="pack-h"
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <Package size={15} className="text-fg-muted" aria-hidden />
+                    Start from a content pack
+                    {selectedRecipe && <Pill tone="info">{selectedRecipe.category}</Pill>}
+                  </span>
+                }
+                subtitle="A pack fills in the events, case id and extra columns below with its own column names. Point each one at your columns. The pack's alerts, KPIs and reference model are added when you build."
+              />
+              <CardBody>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   className="input min-w-[260px] flex-1"
@@ -746,7 +785,7 @@ export default function EventLogBuilderPage() {
                     else clearRecipe();
                   }}
                 >
-                  <option value="">— Build manually (no pack) —</option>
+                  <option value="">No pack, map it myself</option>
                   {recipes.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.process_name}
@@ -755,118 +794,90 @@ export default function EventLogBuilderPage() {
                   ))}
                 </select>
                 {selectedRecipe && (
-                  <button
-                    onClick={clearRecipe}
-                    className="btn-ghost flex items-center gap-1 text-[11px]"
-                    title="Clear pack and build manually"
-                  >
-                    <X size={12} /> Clear pack
-                  </button>
+                  <Button variant="ghost" size="sm" onClick={clearRecipe} title="Drop the pack and map it yourself" icon={<X size={13} />}>
+                    Clear pack
+                  </Button>
                 )}
               </div>
 
               {selectedRecipe && (
-                <div className="mt-3 space-y-2 rounded border border-accent/30 bg-accent/5 p-3">
+                <div className="mt-3 flex flex-col gap-2 rounded-[10px] border border-line bg-surface-1 p-3.5">
                   {selectedRecipe.description && (
-                    <p className="text-[11px] text-fg-muted">{selectedRecipe.description}</p>
+                    <p className="m-0 text-[13px] text-fg-secondary">{selectedRecipe.description}</p>
                   )}
                   <div>
-                    <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-fg-faint">
-                      Tables this pack expects
-                    </div>
+                    <div className="mb-1 text-[12px] font-medium text-fg-muted">Tables this pack expects</div>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedRecipe.required_tables.map((t) => (
-                        <span
+                        <Pill
                           key={t.name}
-                          className="badge badge-slate"
-                          title={`${t.role}${t.description ? ` — ${t.description}` : ''}${
-                            t.source_hint ? ` · ${t.source_hint}` : ''
-                          }`}
+                          shape="tag"
+                          className="font-mono"
+                          title={`${t.role}${t.description ? `: ${t.description}` : ''}${t.source_hint ? ` · ${t.source_hint}` : ''}`}
                         >
                           {t.name}
-                        </span>
+                        </Pill>
                       ))}
                     </div>
-                    <p className="mt-1.5 flex items-center gap-1 text-[10px] text-fg-faint">
-                      <Info size={11} /> Map your uploaded data onto these logical tables — upload the
-                      table(s) above, then adjust the case id, events and join keys to your actual
-                      column names below.
+                    <p className="m-0 mt-1.5 flex items-start gap-1.5 text-[12px] text-fg-muted">
+                      <Info size={13} className="mt-0.5 shrink-0" aria-hidden /> Upload these tables above, then point the case
+                      id, events and join keys below at your own column names.
                     </p>
                   </div>
                   {selectedRecipe.sample_kpis.length > 0 && (
-                    <div className="text-[10px] text-fg-faint">
-                      Includes KPIs: {selectedRecipe.sample_kpis.join(', ')}
-                    </div>
+                    <p className="m-0 text-[12px] text-fg-muted">KPIs in the pack: {selectedRecipe.sample_kpis.join(', ')}</p>
                   )}
                   {selectedRecipe.notes && (
-                    <p className="text-[10px] text-fg-faint">{selectedRecipe.notes}</p>
+                    <p className="m-0 text-[12px] text-fg-muted">{selectedRecipe.notes}</p>
                   )}
                 </div>
               )}
-            </div>
+              </CardBody>
+            </Card>
           )}
 
           {/* ── Step 3: Mapping + events ────────────────────────────────── */}
-          <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-            <div className="rounded-lg border border-line bg-surface-1 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-[13px] font-semibold text-fg">Configuration</h2>
-                {/* AI suggest button — standard mode only, no active recipe */}
+          <div className="flex flex-wrap items-start gap-3.5">
+            <Card aria-labelledby="cfg-h" className="flex-[1_1_420px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-divider px-5 py-3.5">
+                <h2 id="cfg-h" className="m-0 text-[16px] font-semibold text-fg">Settings</h2>
+                {/* AI suggest button, standard mode only, no active recipe */}
                 {!isOcel && !selectedRecipeId && sources.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      callSuggestMapping(
-                        sources[0].preview.staging_path,
-                        wideColumns,
-                        true,
-                      )
-                    }
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => callSuggestMapping(sources[0].preview.staging_path, wideColumns, true)}
                     disabled={aiSuggesting}
-                    className="btn-ghost flex items-center gap-1 text-[11px] disabled:opacity-50"
-                    title="Let AI pre-fill the column mapping"
+                    title="Let the AI fill in the column mapping"
+                    icon={aiSuggesting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
                   >
-                    {aiSuggesting ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <Sparkles size={12} className="text-accent" />
-                    )}
-                    {aiSuggesting ? 'Suggesting…' : 'Suggest mapping with AI'}
-                  </button>
+                    {aiSuggesting ? 'Suggesting…' : 'Suggest a mapping'}
+                  </Button>
                 )}
               </div>
 
               {/* AI suggestion feedback strip */}
               {!isOcel && !selectedRecipeId && (aiSuggestion || aiSuggestError) && (
-                <div
-                  className={`mb-3 flex items-start gap-2 rounded border px-2.5 py-2 text-[11px] ${
-                    aiSuggestError
-                      ? 'border-danger/30 bg-danger/5 text-danger'
-                      : 'border-accent/30 bg-accent/5 text-fg-muted'
-                  }`}
+                <Callout
+                  tone={aiSuggestError ? 'warning' : 'info'}
+                  icon={aiSuggestError ? <Info size={14} /> : <Sparkles size={14} />}
+                  className="mx-5 mt-3"
                 >
-                  {aiSuggestError ? (
-                    <Info size={12} className="mt-0.5 shrink-0 text-danger" />
-                  ) : (
-                    <Sparkles size={12} className="mt-0.5 shrink-0 text-accent" />
-                  )}
-                  <span>
-                    {aiSuggestError
-                      ? `AI suggestion failed: ${aiSuggestError}`
-                      : aiSuggestion
-                        ? `${aiSuggestion.source === 'llm' ? 'AI' : 'Heuristic'} suggested (confidence ${Math.round((aiSuggestion.confidence ?? 0) * 100)}%): ${aiSuggestion.rationale}`
-                        : null}
-                  </span>
-                </div>
+                  {aiSuggestError
+                    ? `The suggestion didn't work. ${aiSuggestError}`
+                    : aiSuggestion
+                      ? `${aiSuggestion.source === 'llm' ? 'The AI' : 'A rule of thumb'} suggested this, ${Math.round((aiSuggestion.confidence ?? 0) * 100)}% sure. ${aiSuggestion.rationale}`
+                      : null}
+                </Callout>
               )}
 
-              <div className="space-y-3">
+              <div className="flex flex-col gap-3.5 px-5 py-4">
                 <Field label="Log type">
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
-                        { mode: 'standard' as const, icon: Database, label: 'Standard event log', hint: 'One case id' },
-                        { mode: 'ocel' as const, icon: Boxes, label: 'Object-centric (OCEL)', hint: 'Multiple object types' },
+                        { mode: 'standard' as const, icon: Database, label: 'Standard log', hint: 'One case id' },
+                        { mode: 'ocel' as const, icon: Boxes, label: 'Object-centric (OCEL)', hint: 'Several object types' },
                       ]
                     ).map(({ mode, icon: Icon, label, hint }) => {
                       const active = buildMode === mode;
@@ -876,51 +887,43 @@ export default function EventLogBuilderPage() {
                           type="button"
                           onClick={() => setBuildMode(mode)}
                           aria-pressed={active}
-                          className={`flex flex-col items-start gap-0.5 rounded border px-3 py-2 text-left transition-colors ${
+                          className={`flex flex-col items-start gap-0.5 rounded-[10px] border px-3 py-2.5 text-left transition-colors ${
                             active
-                              ? 'border-accent bg-accent/10 text-accent'
-                              : 'border-line text-fg-muted hover:border-accent/40'
+                              ? 'border-ink bg-tint text-fg'
+                              : 'border-line-strong text-fg-secondary hover:bg-surface-3'
                           }`}
                         >
-                          <span className="flex items-center gap-1.5 text-[11px] font-semibold">
-                            <Icon size={13} /> {label}
+                          <span className="flex items-center gap-1.5 text-[13px] font-medium">
+                            <Icon size={14} aria-hidden /> {label}
                           </span>
-                          <span className="text-[10px] text-fg-faint">{hint}</span>
+                          <span className="text-[12px] text-fg-muted">{hint}</span>
                         </button>
                       );
                     })}
                   </div>
                 </Field>
-                <Field label="New event log name">
+                <Field label="Name of the new log">
                   <input className="input w-full" value={logName} onChange={(e) => setLogName(e.target.value)} />
                 </Field>
                 {isOcel ? (
-                  <Field label="Object types (one per column)">
-                    <p className="mb-1.5 flex items-center gap-1 text-[10px] text-fg-faint">
-                      <Info size={11} /> Each selected column becomes one OCEL object type. The case id
-                      is not used in object-centric mode.
-                    </p>
+                  <Field label="Object types" help="Each column you pick becomes one object type. OCEL logs have no single case id.">
                     <div className="flex flex-wrap gap-1">
                       {wideColumns.map((c) => {
                         const sel = objectTypeColumns.includes(c.name);
                         return (
-                          <button
+                          <ToggleChip
                             key={c.name}
-                            type="button"
+                            on={sel}
                             onClick={() => toggleObjectType(c.name)}
-                            aria-pressed={sel}
-                            className={`rounded border px-2 py-0.5 text-[10px] ${
-                              sel ? 'border-accent bg-accent/10 text-accent' : 'border-line text-fg-muted'
-                            }`}
                             title={isMultiSource ? c.sourceLabel : undefined}
                           >
                             {c.name}
-                          </button>
+                          </ToggleChip>
                         );
                       })}
                     </div>
                     {objectTypeColumns.length > 0 && (
-                      <p className="mt-1.5 text-[10px] text-fg-faint">
+                      <p className="m-0 mt-1.5 text-[12px] text-fg-muted">
                         {objectTypeColumns.length} object type
                         {objectTypeColumns.length === 1 ? '' : 's'} selected
                       </p>
@@ -928,7 +931,7 @@ export default function EventLogBuilderPage() {
                   </Field>
                 ) : (
                   <Field
-                    label="Case ID column"
+                    label="Case id column"
                     hint={
                       aiSuggestion?.case_id_column === caseIdColumn && caseIdColumn
                         ? 'AI suggested'
@@ -940,7 +943,7 @@ export default function EventLogBuilderPage() {
                       value={caseIdColumn}
                       onChange={(e) => setCaseIdColumn(e.target.value)}
                     >
-                      <option value="">— Select —</option>
+                      <option value="">Choose a column</option>
                       {wideColumns.map((c) => (
                         <option key={c.name} value={c.name}>
                           {c.name}
@@ -951,7 +954,8 @@ export default function EventLogBuilderPage() {
                   </Field>
                 )}
                 <Field
-                  label="Resource column (optional)"
+                  label="Resource column"
+                  help="Optional. Who or what did the step."
                   hint={
                     aiSuggestion?.resource_column === resourceColumn && resourceColumn
                       ? 'AI suggested'
@@ -963,7 +967,7 @@ export default function EventLogBuilderPage() {
                     value={resourceColumn}
                     onChange={(e) => setResourceColumn(e.target.value)}
                   >
-                    <option value="">— None —</option>
+                    <option value="">None</option>
                     {wideColumns.map((c) => (
                       <option key={c.name} value={c.name}>
                         {c.name}
@@ -972,7 +976,7 @@ export default function EventLogBuilderPage() {
                     ))}
                   </select>
                 </Field>
-                <Field label="Passthrough columns (optional)">
+                <Field label="Extra columns" help="Optional. Carried over to every event as attributes.">
                   <div className="flex flex-wrap gap-1">
                     {wideColumns
                       .filter(
@@ -981,48 +985,48 @@ export default function EventLogBuilderPage() {
                       .map((c) => {
                         const sel = passthrough.includes(c.name);
                         return (
-                          <button
-                            key={c.name}
-                            onClick={() => togglePassthrough(c.name)}
-                            className={`rounded border px-2 py-0.5 text-[10px] ${
-                              sel ? 'border-accent bg-accent/10 text-accent' : 'border-line text-fg-muted'
-                            }`}
-                          >
+                          <ToggleChip key={c.name} on={sel} onClick={() => togglePassthrough(c.name)}>
                             {c.name}
-                          </button>
+                          </ToggleChip>
                         );
                       })}
                   </div>
                 </Field>
               </div>
-            </div>
+            </Card>
 
-            <div className="rounded-lg border border-line bg-surface-1 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-[13px] font-semibold text-fg">Events</h2>
-                <button onClick={addEvent} className="btn-ghost flex items-center gap-1 text-[11px]">
-                  <Plus size={12} /> Add event
-                </button>
-              </div>
-              <div className="space-y-2">
+            <Card aria-labelledby="ev-h" className="flex-[1_1_420px]">
+              <CardHeader
+                id="ev-h"
+                title="Events"
+                subtitle="One per step: its name and the column with its time."
+                action={
+                  <Button variant="secondary" size="sm" onClick={addEvent} icon={<Plus size={13} />}>
+                    Add event
+                  </Button>
+                }
+              />
+              <div className="flex flex-col gap-2 px-5 py-4">
                 {events.length === 0 && (
-                  <p className="py-4 text-center text-[11px] text-fg-faint">No events mapped yet</p>
+                  <p className="m-0 py-4 text-center text-[13px] text-fg-muted">No events yet. Add one for each step.</p>
                 )}
                 {events.map((ev) => (
-                  <div key={ev.id} className="flex items-center gap-2 rounded border border-line bg-tint/20 p-2">
+                  <div key={ev.id} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface-1 p-2">
                     <input
-                      className="input flex-1 text-[11px]"
+                      className="input min-w-[140px] flex-1"
+                      aria-label="Activity name"
                       placeholder="Activity name"
                       value={ev.activity_name}
                       onChange={(e) => updateEvent(ev.id, 'activity_name', e.target.value)}
                     />
-                    <ArrowRight size={13} className="text-fg-faint" />
+                    <ArrowRight size={14} className="text-fg-muted" aria-hidden />
                     <select
-                      className="input flex-1 text-[11px]"
+                      className="input min-w-[140px] flex-1"
+                      aria-label="Timestamp column"
                       value={ev.timestamp_column}
                       onChange={(e) => updateEvent(ev.id, 'timestamp_column', e.target.value)}
                     >
-                      <option value="">— Timestamp column —</option>
+                      <option value="">Timestamp column</option>
                       {datetimeColumns.map((c) => (
                         <option key={c.name} value={c.name}>
                           {c.name}
@@ -1030,38 +1034,41 @@ export default function EventLogBuilderPage() {
                         </option>
                       ))}
                     </select>
-                    <button onClick={() => removeEvent(ev.id)} className="btn-ghost p-1 text-danger">
-                      <Trash2 size={12} />
-                    </button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      aria-label={`Remove ${ev.activity_name || 'event'}`}
+                      onClick={() => removeEvent(ev.id)}
+                      icon={<Trash2 size={14} />}
+                    />
                   </div>
                 ))}
               </div>
-            </div>
+            </Card>
           </div>
 
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-3">
             {!joinsConfigured && (
-              <span className="text-[11px] text-warning">Set join keys for every added source</span>
+              <span className="text-[13px] text-warning">Set the join keys for every added table.</span>
             )}
             {joinsConfigured && isOcel && objectTypeColumns.length === 0 && (
-              <span className="text-[11px] text-warning">Select at least one object-type column</span>
+              <span className="text-[13px] text-warning">Pick at least one object type column.</span>
             )}
-            <button
+            <Button
+              variant="primary"
+              size="lg"
               onClick={handleBuild}
-              disabled={!canBuild || building}
-              className="btn-primary flex items-center gap-2 disabled:opacity-50"
+              disabled={!canBuild || building || !!lock}
+              title={lock ?? undefined}
+              icon={isOcel ? <Boxes size={15} /> : <Wand2 size={15} />}
             >
-              {isOcel ? <Boxes size={14} /> : <Wand2 size={14} />}
-              {building
-                ? 'Building...'
-                : isOcel
-                  ? 'Build as OCEL'
-                  : 'Build event log'}
-            </button>
+              {building ? 'Building…' : isOcel ? 'Build OCEL log' : 'Build event log'}
+            </Button>
           </div>
         </>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -1076,19 +1083,20 @@ function JoinEditor({
   onChange: (field: 'joinLeftOn' | 'joinRightOn' | 'joinHow', value: string) => void;
 }) {
   return (
-    <div className="relative my-1 ml-3 rounded border border-dashed border-accent/40 bg-accent/5 p-2.5">
-      <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-accent">
-        <GitMerge size={12} /> Join on
+    <div className="relative mb-2 ml-3 rounded-[10px] border border-dashed border-line-strong bg-surface-1 p-3">
+      <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-fg-secondary">
+        <GitMerge size={13} aria-hidden /> Join on
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1">
-          <span className="text-[10px] text-fg-faint">Assembled table</span>
+          <span className="text-[12px] text-fg-muted">Tables above</span>
           <select
-            className="input text-[11px]"
+            className="input"
+            aria-label="Join column on the tables above"
             value={source.joinLeftOn}
             onChange={(e) => onChange('joinLeftOn', e.target.value)}
           >
-            <option value="">— Column —</option>
+            <option value="">Column</option>
             {leftColumns.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.name}
@@ -1096,17 +1104,18 @@ function JoinEditor({
             ))}
           </select>
         </div>
-        <Link2 size={13} className="text-fg-faint" />
+        <Link2 size={14} className="text-fg-muted" aria-hidden />
         <div className="flex items-center gap-1">
-          <span className="max-w-[120px] truncate text-[10px] text-fg-faint">
-            {source.preview.file_name || 'New source'}
+          <span className="max-w-[140px] truncate font-mono text-[12px] text-fg-muted">
+            {source.preview.file_name || 'New table'}
           </span>
           <select
-            className="input text-[11px]"
+            className="input"
+            aria-label="Join column on this table"
             value={source.joinRightOn}
             onChange={(e) => onChange('joinRightOn', e.target.value)}
           >
-            <option value="">— Column —</option>
+            <option value="">Column</option>
             {source.preview.columns.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.name}
@@ -1115,7 +1124,8 @@ function JoinEditor({
           </select>
         </div>
         <select
-          className="input ml-auto text-[11px]"
+          className="input ml-auto"
+          aria-label="Join type"
           value={source.joinHow}
           onChange={(e) => onChange('joinHow', e.target.value)}
         >
@@ -1133,24 +1143,29 @@ function JoinEditor({
 function Field({
   label,
   hint,
+  help,
   children,
 }: {
   label: string;
+  /** Short badge after the label, such as "AI suggested". */
   hint?: string;
+  /** Help line under the control. */
+  help?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div>
-      <div className="mb-1 flex items-center gap-1.5">
-        <label className="text-[11px] font-medium text-fg-muted">{label}</label>
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[12px] font-medium text-fg-secondary">{label}</span>
         {hint && (
-          <span className="flex items-center gap-0.5 rounded bg-accent/10 px-1 py-0.5 text-[9px] font-medium text-accent">
-            <Sparkles size={9} />
+          <Pill tone="info" shape="tag" className="gap-1">
+            <Sparkles size={10} aria-hidden />
             {hint}
-          </span>
+          </Pill>
         )}
       </div>
       {children}
+      {help && <p className="m-0 text-[12px] text-fg-muted">{help}</p>}
     </div>
   );
 }

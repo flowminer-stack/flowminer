@@ -23,6 +23,7 @@ import {
   SummaryStrip,
   rankedRowClass,
 } from '@/components/patterns';
+import { useWriteLock } from '@/store/authStore';
 
 /** rework_rate arrives as a percentage (65.9), not a share. */
 function pct(v: number): string {
@@ -78,6 +79,7 @@ function downloadCsv(name: string, rows: ActivityRework[], expected: Record<stri
 }
 
 export default function ReworkPage() {
+  const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
   const { eventLog } = useEventLogData(eventLogId);
@@ -373,8 +375,8 @@ export default function ReworkPage() {
                       key="track"
                       variant="secondary"
                       onClick={() => trackFix(current)}
-                      disabled={!eventLog?.project_id}
-                      title="Start an initiative to bring this rework down"
+                      disabled={!eventLog?.project_id || !!writeLock}
+                      title={writeLock ?? 'Start an initiative to bring this rework down'}
                     >
                       Track fix
                     </Button>,

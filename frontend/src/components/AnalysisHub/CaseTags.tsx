@@ -5,6 +5,7 @@ import advancedAnalyses, { type CaseTag } from '@/api/advancedAnalyses';
 import { useCanWrite } from '@/store';
 import { Button, EmptyState } from '@/components/ui';
 import { AnalysisCard, Note, RequestError, RequestProgress, requestErrorText, useRequest } from './analysisKit';
+import { useWriteLock } from '@/store/authStore';
 
 interface Props { eventLogId: string; }
 
@@ -12,6 +13,7 @@ const LIST_CAP = 500;
 
 export default function CaseTags({ eventLogId }: Props) {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const req = useRequest<CaseTag[]>(eventLogId, 'r006_case_tags');
   const [caseId, setCaseId] = useState('');
   const [tag, setTag] = useState('');
@@ -74,16 +76,16 @@ export default function CaseTags({ eventLogId }: Props) {
         the log.
       </Note>
 
-      {canWrite && (
+      {(canWrite || writeLock) && (
         <AnalysisCard title="Tag a case">
           <div className="flex flex-wrap items-end gap-2.5">
             <label htmlFor="r006-tag-case" className={fieldLabel}>
               Case ID
-              <input id="r006-tag-case" value={caseId} onChange={(e) => setCaseId(e.target.value)} className={field + ' w-36 font-mono'} />
+              <input id="r006-tag-case" disabled={!canWrite} value={caseId} onChange={(e) => setCaseId(e.target.value)} className={field + ' w-36 font-mono'} />
             </label>
             <label htmlFor="r006-tag-name" className={fieldLabel}>
               Tag
-              <input id="r006-tag-name" value={tag} onChange={(e) => setTag(e.target.value)} list="r006-tag-names" className={field + ' w-40'} />
+              <input id="r006-tag-name" disabled={!canWrite} value={tag} onChange={(e) => setTag(e.target.value)} list="r006-tag-names" className={field + ' w-40'} />
               <datalist id="r006-tag-names">
                 {groups.map(([name]) => <option key={name} value={name} />)}
               </datalist>
@@ -92,13 +94,14 @@ export default function CaseTags({ eventLogId }: Props) {
               Note (optional)
               <input
                 id="r006-tag-note"
+                disabled={!canWrite}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && add()}
                 className={field}
               />
             </label>
-            <Button variant="primary" size="md" icon={<Plus size={14} />} onClick={add} disabled={saving || !caseId.trim() || !tag.trim()}>
+            <Button variant="primary" size="md" icon={<Plus size={14} />} onClick={add} disabled={!canWrite || saving || !caseId.trim() || !tag.trim()} title={writeLock ?? undefined}>
               Add tag
             </Button>
           </div>

@@ -2,9 +2,6 @@ import { useEffect, useState } from 'react';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { Markdown } from '@/components/common/Markdown';
 import {
-  AlertCircle,
-  AlertTriangle,
-  Info,
   Lightbulb,
   TrendingDown,
   ChevronDown,
@@ -17,7 +14,8 @@ import {
   FileDown,
   RotateCcw,
 } from 'lucide-react';
-import clsx from 'clsx';
+import { Button, Card, CardBody, CardHeader, Pill, StatCard } from '@/components/ui';
+import { Callout } from '@/components/patterns';
 import { ocel as ocelApi } from '@/api/client';
 import type {
   OCPMImprovementFinding,
@@ -33,12 +31,19 @@ const REPORT_POLL_MS = 3000;
 
 // ── Presentation helpers ──────────────────────────────────────────────
 
-function SeverityIcon({ severity }: { severity: OCPMImprovementFinding['severity'] }) {
-  if (severity === 'critical')
-    return <AlertCircle size={14} className="shrink-0 text-danger" />;
-  if (severity === 'warning')
-    return <AlertTriangle size={14} className="shrink-0 text-warning" />;
-  return <Info size={14} className="shrink-0 text-accent" />;
+const SEVERITY = {
+  critical: { tone: 'critical', label: 'Critical' },
+  warning: { tone: 'warning', label: 'Warning' },
+  info: { tone: 'neutral', label: 'Info' },
+} as const;
+
+function SeverityTag({ severity }: { severity: OCPMImprovementFinding['severity'] }) {
+  const s = SEVERITY[severity as keyof typeof SEVERITY] ?? SEVERITY.info;
+  return (
+    <Pill tone={s.tone} shape="tag" className="mt-[3px]">
+      {s.label}
+    </Pill>
+  );
 }
 
 function FindingCard({
@@ -49,48 +54,45 @@ function FindingCard({
   onExplain?: (finding: OCPMImprovementFinding) => void;
 }) {
   return (
-    <div className="flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
-      <div className="mt-0.5">
-        <SeverityIcon severity={finding.severity} />
-      </div>
+    <div className="flex items-start gap-3 border-b border-line-divider py-3 last:border-b-0">
+      <SeverityTag severity={finding.severity} />
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <p className="text-[13px] font-semibold leading-tight text-fg">
+          <p className="m-0 text-[14px] font-medium leading-snug text-fg">
             {finding.title}
           </p>
           {onExplain && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => onExplain(finding)}
-              className="shrink-0 rounded border border-line bg-surface-0 px-2 py-0.5 text-[10px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent"
+              icon={<Sparkles size={13} />}
               title="Explain this with AI"
+              className="shrink-0"
             >
-              <Sparkles size={10} className="mr-1 inline" />
               Explain
-            </button>
+            </Button>
           )}
         </div>
-        <p className="mt-0.5 text-[12px] text-fg-muted">{finding.description}</p>
+        <p className="m-0 mt-0.5 text-[12px] text-fg-muted">{finding.description}</p>
         {finding.recommendation && (
-          <div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-tint px-2 py-1.5">
-            <Lightbulb size={11} className="mt-0.5 shrink-0 text-fg-faint" />
-            <p className="text-[11px] text-fg-secondary">{finding.recommendation}</p>
-          </div>
+          <p className="m-0 mt-1.5 flex items-start gap-1.5 text-[12px] text-fg-secondary">
+            <Lightbulb size={12} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+            {finding.recommendation}
+          </p>
         )}
         {finding.impact_estimate && (
-          <div className="mt-1 flex items-start gap-1.5 rounded-md bg-accent/5 px-2 py-1.5">
-            <TrendingDown size={11} className="mt-0.5 shrink-0 text-accent" />
-            <p className="text-[11px] font-medium text-accent">
-              {finding.impact_estimate}
-            </p>
-          </div>
+          <p className="m-0 mt-1 flex items-start gap-1.5 text-[12px] font-medium text-accent-strong">
+            <TrendingDown size={12} className="mt-0.5 shrink-0" aria-hidden />
+            {finding.impact_estimate}
+          </p>
         )}
         {finding.related_activities && finding.related_activities.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1">
             {finding.related_activities.slice(0, 4).map((a) => (
               <span
                 key={a}
-                className="rounded border border-line bg-surface-0 px-1.5 py-0.5 text-[10px] text-fg-muted"
+                className="rounded-[5px] bg-tint px-1.5 py-0.5 text-[11px] text-fg-secondary"
               >
                 {a}
               </span>
@@ -135,12 +137,12 @@ function NarrativeBlock({ ocelId }: { ocelId: string }) {
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-line bg-surface-1 p-4">
-        <div className="flex items-center gap-2 text-[12px] text-fg-muted">
-          <div className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
-          Generating AI summary…
-        </div>
-      </div>
+      <Card padding="md">
+        <p className="m-0 flex items-center gap-2 text-[13px] text-fg-muted">
+          <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-fg-muted" aria-hidden />
+          Writing the summary…
+        </p>
+      </Card>
     );
   }
 
@@ -152,21 +154,29 @@ function NarrativeBlock({ ocelId }: { ocelId: string }) {
   // "AI summary" card.
   if (!available) {
     return (
-      <p className="flex items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2 text-[11px] text-fg-muted">
-        <Sparkles size={12} className="shrink-0 text-fg-faint" />
+      <p className="m-0 flex items-center gap-2 rounded-[10px] border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-muted">
+        <Sparkles size={13} className="shrink-0" aria-hidden />
         {narrative}
       </p>
     );
   }
 
   return (
-    <div className="rounded-lg border border-accent/30 bg-accent/5 p-4">
-      <div className="mb-2 flex items-center gap-2">
-        <Sparkles size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">AI summary</h3>
-      </div>
-      <Markdown text={narrative} />
-    </div>
+    <Card aria-labelledby="ocpm-sum-h">
+      <CardHeader
+        id="ocpm-sum-h"
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Sparkles size={15} className="text-fg-muted" aria-hidden />
+            Summary
+          </span>
+        }
+        subtitle="Written by the AI from the findings below."
+      />
+      <CardBody className="text-[13px] leading-relaxed text-fg-secondary">
+        <Markdown text={narrative} />
+      </CardBody>
+    </Card>
   );
 }
 
@@ -209,7 +219,7 @@ function ExplainDrawer({
     return () => {
       cancelled = true;
     };
-    // finding is intentionally not in the dep list — we only fetch
+    // finding is left out of the deps on purpose. We fetch only
     // once per open. The parent unmounts the drawer when the user
     // picks a different finding.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -224,84 +234,44 @@ function ExplainDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Improvement finding explanation"
-        className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+        className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface-2 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between border-b border-line px-4 py-3">
+        <div className="flex items-start justify-between gap-3 border-b border-line-divider px-5 py-4">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Sparkles size={13} className="text-accent" />
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-                AI explanation
-              </span>
-            </div>
-            <p className="mt-1 text-[13px] font-semibold leading-tight text-fg">
+            <p className="m-0 flex items-center gap-1.5 text-[12px] font-medium text-fg-muted">
+              <Sparkles size={13} aria-hidden />
+              AI explanation
+            </p>
+            <p className="m-0 mt-1 text-[16px] font-semibold leading-snug text-fg">
               {finding.title}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-            aria-label="Close"
-          >
-            <X size={14} />
-          </button>
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close" onClick={onClose} icon={<X size={15} />} />
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4">
           {loading ? (
-            <div className="flex items-center gap-2 text-[12px] text-fg-muted">
-              <div className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
+            <p className="m-0 flex items-center gap-2 text-[13px] text-fg-muted">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-fg-muted" aria-hidden />
               Thinking…
-            </div>
+            </p>
           ) : error ? (
-            <p className="text-[12px] text-danger">{error}</p>
+            <Callout tone="warning">{error}</Callout>
           ) : (
             <>
               {llmConfigured === false && (
-                <div className="mb-3 rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[11px] text-warning-strong">
-                  No LLM provider is configured — showing the structured
-                  context the model would have received. Set
-                  <code className="mx-1 rounded bg-tint px-1 py-0.5 text-fg">
-                    OPENROUTER_API_KEY
-                  </code>
-                  on the backend to enable real explanations.
-                </div>
+                <Callout tone="warning" className="mb-3">
+                  No AI model is set up, so this is the context the model would have read. Set{' '}
+                  <code className="font-mono">OPENROUTER_API_KEY</code> on the backend to get real explanations.
+                </Callout>
               )}
-              <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-fg-secondary">
+              <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg-secondary">
                 {explanation}
               </div>
             </>
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function SummaryStat({
-  label,
-  value,
-  tone = 'neutral',
-}: {
-  label: string;
-  value: string | number;
-  tone?: 'neutral' | 'danger' | 'warning' | 'accent';
-}) {
-  const toneClasses =
-    tone === 'danger'
-      ? 'text-danger'
-      : tone === 'warning'
-        ? 'text-warning'
-        : tone === 'accent'
-          ? 'text-accent'
-          : 'text-fg';
-  return (
-    <div className="flex flex-col gap-0.5 rounded-lg border border-line bg-surface-1 px-4 py-3">
-      <span className="text-[10px] uppercase tracking-wide text-fg-faint">{label}</span>
-      <span className={clsx('text-[20px] font-bold tabular-nums', toneClasses)}>
-        {value}
-      </span>
     </div>
   );
 }
@@ -319,52 +289,40 @@ function ObjectTypeSection({
   const hasIssues = section.critical_count > 0 || section.warning_count > 0;
 
   return (
-    <div className="rounded-lg border border-line bg-surface-1">
+    <Card>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-surface-2"
+        aria-expanded={open}
+        className="flex w-full flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-left transition-colors hover:bg-row-hover"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           {open ? (
-            <ChevronDown size={14} className="shrink-0 text-fg-faint" />
+            <ChevronDown size={14} className="shrink-0 text-fg-muted" aria-hidden />
           ) : (
-            <ChevronRight size={14} className="shrink-0 text-fg-faint" />
+            <ChevronRight size={14} className="shrink-0 text-fg-muted" aria-hidden />
           )}
-          <Layers size={13} className="shrink-0 text-fg-muted" />
-          <span className="truncate text-[13px] font-semibold text-fg">
+          <span className="truncate text-[14px] font-medium text-fg">
             {section.object_type}
           </span>
-          <span className="text-[11px] text-fg-muted">
+          <span className="font-mono text-[12px] text-fg-muted max-sm:hidden">
             {section.total_cases.toLocaleString()} cases · {section.total_events.toLocaleString()} events · {section.total_activities} activities
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {section.critical_count > 0 && (
-            <span className="rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-semibold text-danger">
-              {section.critical_count} critical
-            </span>
-          )}
-          {section.warning_count > 0 && (
-            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
-              {section.warning_count} warning
-            </span>
-          )}
-          {!hasIssues && !section.error && (
-            <span className="rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success">
-              clean
-            </span>
-          )}
+          {section.critical_count > 0 && <Pill tone="critical">{section.critical_count} critical</Pill>}
+          {section.warning_count > 0 && <Pill tone="warning">{section.warning_count} warning{section.warning_count > 1 ? 's' : ''}</Pill>}
+          {!hasIssues && !section.error && <Pill tone="success">Clean</Pill>}
         </div>
       </button>
       {open && (
-        <div className="border-t border-line px-4 py-3">
+        <div className="border-t border-line-divider px-5 pb-1">
           {section.error ? (
-            <p className="text-[11px] italic text-fg-muted">{section.error}</p>
+            <p className="m-0 py-3 text-[13px] text-fg-muted">{section.error}</p>
           ) : section.findings.length === 0 ? (
-            <p className="text-[11px] italic text-fg-muted">No findings for this object type.</p>
+            <p className="m-0 py-3 text-[13px] text-fg-muted">Nothing to fix for this object type.</p>
           ) : (
-            <div className="divide-y divide-line">
+            <div>
               {section.findings.map((f, i) => (
                 <FindingCard key={i} finding={f} onExplain={onExplain} />
               ))}
@@ -372,7 +330,7 @@ function ObjectTypeSection({
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -470,7 +428,7 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
         ? `Building the report for every object type, started ${since ? formatRelativeTime(since) : 'just now'}. A large log can take a minute or more. You can leave this page; the report is kept for 12 hours.`
         : job?.status === 'queued'
           ? 'The report is waiting for a background worker to pick it up.'
-          : 'Loading the improvement report.';
+          : 'Loading the report.';
     return (
       <div className="flex h-64 items-center justify-center">
         <LoadingSpinner size="lg" text={text} />
@@ -480,131 +438,93 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
 
   if (error) {
     return (
-      <div className="flex items-start justify-between gap-3 rounded-lg border border-danger/30 bg-danger/5 p-4">
-        <p className="text-[12px] text-danger">{error}</p>
-        <button
-          type="button"
-          onClick={() => setAttempt((n) => n + 1)}
-          className="btn-secondary flex shrink-0 items-center gap-1.5 text-[12px]"
-        >
-          <RotateCcw size={13} />
-          Try again
-        </button>
-      </div>
+      <Callout
+        tone="warning"
+        action={
+          <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)} icon={<RotateCcw size={13} />}>
+            Try again
+          </Button>
+        }
+      >
+        {error}
+      </Callout>
     );
   }
 
   if (!report) return null;
 
   return (
-    <div className="space-y-4">
-      {/* ── Header summary ─────────────────────────────────────────── */}
-      <div className="rounded-lg border border-line bg-surface-2 p-4">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 rounded-lg bg-accent/10 p-2">
-            <Sparkles size={18} className="text-accent" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="text-[14px] font-semibold text-fg">
-                Improvement recommendations
-              </h2>
-              <button
-                type="button"
-                onClick={handleExportReport}
-                disabled={exportingReport}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface-0 px-2.5 py-1.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
-                title="Generate a printable HTML report covering every finding"
-              >
-                <FileDown size={11} />
-                {exportingReport ? 'Generating…' : 'Generate report'}
-              </button>
-            </div>
-            <p className="mt-0.5 text-[12px] text-fg-muted">{report.summary}</p>
-          </div>
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-fg">What to improve</h2>
+          <p className="m-0 mt-1 max-w-[720px] text-[13px] text-fg-secondary">{report.summary}</p>
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <SummaryStat label="Total findings" value={report.total_findings} />
-          <SummaryStat
-            label="Critical"
-            value={report.critical_count}
-            tone={report.critical_count > 0 ? 'danger' : 'neutral'}
-          />
-          <SummaryStat
-            label="Warnings"
-            value={report.warning_count}
-            tone={report.warning_count > 0 ? 'warning' : 'neutral'}
-          />
-          <SummaryStat
-            label="Object perspectives"
-            value={report.per_object_type.length}
-            tone="accent"
-          />
-        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={handleExportReport}
+          disabled={exportingReport}
+          icon={<FileDown size={13} />}
+          title="Download a printable HTML report with every finding"
+        >
+          {exportingReport ? 'Building…' : 'Download report'}
+        </Button>
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
+        <StatCard label="Findings" value={report.total_findings} />
+        <StatCard label="Critical" value={report.critical_count} emphasis={report.critical_count > 0} />
+        <StatCard label="Warnings" value={report.warning_count} />
+        <StatCard label="Object types checked" value={report.per_object_type.length} />
       </div>
 
-      {/* ── AI narrative (runs alongside structured report) ─────────── */}
       <NarrativeBlock ocelId={ocelId} />
 
-      {/* ── Cross-object patterns (the big value) ──────────────────── */}
       {report.cross_object_findings.length > 0 && (
-        <div className="rounded-lg border border-accent/30 bg-accent/5 p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <Network size={14} className="text-accent" />
-            <h3 className="text-[13px] font-semibold text-fg">
-              Cross-object patterns
-            </h3>
-            <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent">
-              {report.cross_object_findings.length}
-            </span>
-          </div>
-          <p className="mb-3 text-[11px] text-fg-muted">
-            Findings that span multiple object-type perspectives — these are the
-            highest-leverage fixes because one change compounds across every view.
+        <Card aria-labelledby="ocpm-cross-h" className="px-5 pb-1 pt-4">
+          <h3 id="ocpm-cross-h" className="m-0 flex items-center gap-2 text-[16px] font-semibold text-fg">
+            <Network size={15} className="text-fg-muted" aria-hidden />
+            Across object types
+            <Pill shape="count">{report.cross_object_findings.length}</Pill>
+          </h3>
+          <p className="m-0 mt-0.5 text-[12px] text-fg-muted">
+            These show up in more than one object type, so one fix pays off in every view. Start here.
           </p>
-          <div className="divide-y divide-line">
+          <div className="mt-1">
             {report.cross_object_findings.map((f, i) => (
               <FindingCard key={i} finding={f} onExplain={setExplainTarget} />
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* ── OCEL-level structural findings ─────────────────────────── */}
       {report.ocel_findings.length > 0 && (
-        <div className="rounded-lg border border-line bg-surface-1 p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <Layers size={14} className="text-fg-muted" />
-            <h3 className="text-[13px] font-semibold text-fg">
-              OCEL structural findings
-            </h3>
-            <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] font-semibold text-fg-muted">
-              {report.ocel_findings.length}
-            </span>
-          </div>
-          <p className="mb-3 text-[11px] text-fg-muted">
-            Observations that only make sense at the OCEL level — object-type
-            balance, lifecycle spread, interactions, universal coordinators.
+        <Card aria-labelledby="ocpm-struct-h" className="px-5 pb-1 pt-4">
+          <h3 id="ocpm-struct-h" className="m-0 flex items-center gap-2 text-[16px] font-semibold text-fg">
+            <Layers size={15} className="text-fg-muted" aria-hidden />
+            Log structure
+            <Pill shape="count">{report.ocel_findings.length}</Pill>
+          </h3>
+          <p className="m-0 mt-0.5 text-[12px] text-fg-muted">
+            Things only visible in the OCEL log as a whole, like how balanced the object types are and which objects
+            take part in everything.
           </p>
-          <div className="divide-y divide-line">
+          <div className="mt-1">
             {report.ocel_findings.map((f, i) => (
               <FindingCard key={i} finding={f} onExplain={setExplainTarget} />
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* ── Per-object-type sections ───────────────────────────────── */}
       <div>
-        <h3 className="mb-2 text-[13px] font-semibold text-fg">
-          Per object type
-        </h3>
-        <p className="mb-3 text-[11px] text-fg-muted">
-          Each object type's flattened log is analysed by the full standard rule
-          set (bottlenecks, variants, rework, conformance, and more). Sections
-          with the most critical findings are expanded by default.
+        <h3 className="m-0 text-[16px] font-semibold text-fg">Per object type</h3>
+        <p className="m-0 mb-2.5 mt-0.5 text-[12px] text-fg-muted">
+          FlowMiner flattens the log for each object type and runs the usual checks on it: bottlenecks, variants, rework,
+          conformance and more. Types with critical findings start open.
         </p>
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           {report.per_object_type.map((section, i) => (
             <ObjectTypeSection
               key={section.object_type}
@@ -617,20 +537,10 @@ export default function ImprovementReport({ ocelId }: { ocelId: string }) {
       </div>
 
       {/* ── Ask AI hint ────────────────────────────────────────────── */}
-      <div className="rounded-lg border border-line bg-surface-1 p-4">
-        <div className="flex items-start gap-3">
-          <MessageSquare size={16} className="mt-0.5 shrink-0 text-fg-muted" />
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-semibold text-fg">Need a deeper look?</p>
-            <p className="mt-0.5 text-[11px] text-fg-muted">
-              Flatten any object type from the Overview tab and use the Ask-AI panel
-              in its process view to chat with your data — same LLM, full log context,
-              follow-up questions. Click "Explain" on any finding above for an instant
-              plain-English breakdown with three concrete next steps.
-            </p>
-          </div>
-        </div>
-      </div>
+      <Callout icon={<MessageSquare size={16} />}>
+        Want to dig further? Click Explain on a finding for a plain-English breakdown with next steps. Or open one object
+        type from the Overview tab and ask the AI about its process.
+      </Callout>
 
       {/* ── Explain drawer (conditional, z-50) ─────────────────────── */}
       {explainTarget && (

@@ -1,20 +1,24 @@
 import { useState } from 'react';
-import { User, Mail, Save, Key } from 'lucide-react';
 import { auth as authApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
+import { Button, Card, CardBody, CardHeader, Pill } from '@/components/ui';
+import { CardActions, Field, FactRow, useSelfServiceLock } from './fields';
 
 export default function ProfileTab() {
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useSelfServiceLock();
 
   const [fullName, setFullName] = useState(user?.full_name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; email?: string; password?: string }>({});
 
   const emailChanged = email.trim().toLowerCase() !== (user?.email ?? '').toLowerCase();
+  const dirty = fullName !== (user?.full_name ?? '') || emailChanged;
 
   const initials = user?.full_name
     ? user.full_name
@@ -26,31 +30,12 @@ export default function ProfileTab() {
     : '??';
 
   const handleSaveProfile = async () => {
-    if (!fullName.trim()) {
-      addNotification({
-        type: 'error',
-        title: 'Validation error',
-        message: 'Full name cannot be empty.',
-      });
-      return;
-    }
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      addNotification({
-        type: 'error',
-        title: 'Validation error',
-        message: 'Please enter a valid email address.',
-      });
-      return;
-    }
-
-    if (emailChanged && !currentPassword) {
-      addNotification({
-        type: 'error',
-        title: 'Enter your current password',
-        message: 'Changing your email needs your current password.',
-      });
-      return;
-    }
+    const next: typeof errors = {};
+    if (!fullName.trim()) next.name = 'Enter your name.';
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) next.email = 'Enter a valid email address.';
+    if (emailChanged && !currentPassword) next.password = 'Changing your email needs your current password.';
+    setErrors(next);
+    if (Object.keys(next).length) return;
 
     setSaving(true);
     try {
@@ -60,15 +45,7 @@ export default function ProfileTab() {
         body.email = email.trim();
         body.current_password = currentPassword;
       }
-
-      if (Object.keys(body).length === 0) {
-        addNotification({
-          type: 'info',
-          title: 'No changes',
-          message: 'Your profile is already up to date.',
-        });
-        return;
-      }
+      if (Object.keys(body).length === 0) return;
 
       const updated = await authApi.updateMe(body);
       setUser(updated);
@@ -76,128 +53,117 @@ export default function ProfileTab() {
       setCurrentPassword('');
       addNotification({
         type: 'success',
-        title: 'Profile updated',
-        message: emailChanged
-          ? `We sent a confirmation link to ${updated.email}.`
-          : 'Your profile has been saved.',
+        title: 'Profile saved',
+        message: emailChanged ? `We sent a confirmation link to ${updated.email}.` : undefined,
       });
     } catch (error) {
       addNotification({
         type: 'error',
-        title: 'Update failed',
-        message: apiErrorMessage(error, 'Failed to update profile.'),
+        title: "Couldn't save your profile",
+        message: apiErrorMessage(error, 'Try again in a moment.'),
       });
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <div className="mt-6">
-      <div className="card p-6">
-        {/* Avatar */}
-        <div className="flex items-center gap-4">
-          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-tint text-xl font-bold text-fg-secondary">
-            {initials}
-          </div>
-          <div>
-            <p className="text-[14px] font-semibold text-fg">
-              {user?.full_name}
-            </p>
-            <p className="text-[12px] text-fg-muted">{user?.email}</p>
-            <span className="badge badge-accent mt-1">
-              {user?.role
-                ? user.role.charAt(0).toUpperCase() + user.role.slice(1)
-                : 'User'}
-            </span>
-          </div>
-        </div>
+  const role = user?.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : 'User';
 
-        <div className="mt-8 space-y-5">
-          <div>
-            <label htmlFor="profile-full-name" className="block text-[12px] font-medium text-fg-muted">
-              Full name
-            </label>
-            <div className="relative mt-1.5">
-              <User
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
-              />
+  return (
+    <div className="flex flex-col gap-6">
+      <Card aria-labelledby="profile-h">
+        <CardHeader id="profile-h" title="Profile" subtitle="Your name and email show on comments, tasks and the audit log." />
+        <CardBody className="flex flex-col gap-5">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-ink text-[15px] font-semibold text-ink-fg">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-semibold text-fg">{user?.full_name}</p>
+              <p className="truncate text-[13px] text-fg-muted">{user?.email}</p>
+            </div>
+            <Pill className="ml-auto">{role}</Pill>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="profile-full-name" label="Full name" error={errors.name}>
               <input
-                id="profile-full-name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="input pl-9"
+                autoComplete="name"
+                disabled={!!lock}
+                className="input disabled:opacity-60"
               />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="profile-email" className="block text-[12px] font-medium text-fg-muted">
-              Email address
-            </label>
-            <div className="relative mt-1.5">
-              <Mail
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
-              />
+            </Field>
+            <Field
+              id="profile-email"
+              label="Email address"
+              help={emailChanged ? 'We send a confirmation link to the new address.' : undefined}
+              error={errors.email}
+            >
               <input
-                id="profile-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="input pl-9"
+                autoComplete="email"
+                disabled={!!lock}
+                className="input disabled:opacity-60"
               />
-            </div>
+            </Field>
           </div>
 
           {emailChanged && (
-            <div>
-              <label htmlFor="profile-current-password" className="block text-[12px] font-medium text-fg-muted">
-                Current password
-              </label>
-              <div className="relative mt-1.5">
-                <Key
-                  size={16}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-faint"
-                />
-                <input
-                  id="profile-current-password"
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  autoComplete="current-password"
-                  className="input pl-9"
-                />
-              </div>
-              <p className="mt-1 text-[11px] text-fg-faint">
-                Needed to change your email. We send a confirmation link to the new address.
-              </p>
-            </div>
-          )}
-
-          <div className="flex justify-end pt-2">
-            <button
-              onClick={handleSaveProfile}
-              disabled={saving}
-              className="btn-primary"
+            <Field
+              id="profile-current-password"
+              label="Current password"
+              help="Needed to change your email."
+              error={errors.password}
+              className="sm:max-w-[calc(50%-8px)]"
             >
-              {saving ? (
-                <div className="flex items-center gap-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  Saving...
-                </div>
-              ) : (
-                <>
-                  <Save size={16} />
-                  Save changes
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                autoComplete="current-password"
+                className="input"
+              />
+            </Field>
+          )}
+        </CardBody>
+        <CardActions note={lock ?? undefined}>
+          <Button
+            variant="primary"
+            onClick={handleSaveProfile}
+            disabled={!!lock || saving || !dirty}
+            title={lock ?? undefined}
+          >
+            {saving ? 'Saving...' : 'Save changes'}
+          </Button>
+        </CardActions>
+      </Card>
+
+      <Card aria-labelledby="account-h" id="account-info">
+        <CardHeader id="account-h" title="Account" />
+        <CardBody className="py-1.5">
+          <dl className="m-0 divide-y divide-line-divider">
+            <FactRow label="Role">{role}</FactRow>
+            <FactRow label="Status">
+              <Pill tone={user?.is_active ? 'success' : 'neutral'} dot>
+                {user?.is_active ? 'Active' : 'Inactive'}
+              </Pill>
+            </FactRow>
+            <FactRow label="Member since">
+              {user?.created_at
+                ? new Date(user.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                : '-'}
+            </FactRow>
+            <FactRow label="Account id">
+              <span className="break-all font-mono text-[12px] text-fg-secondary">{user?.id ?? '-'}</span>
+            </FactRow>
+          </dl>
+        </CardBody>
+      </Card>
     </div>
   );
 }

@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Map, Plus, Trash2, Pencil, ChevronRight, X, GripVertical } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
+import { Map, Plus, Trash2, Pencil, ChevronRight, X } from 'lucide-react';
+import clsx from 'clsx';
+import { Button, Card, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
+import { useWriteLock } from '@/store/authStore';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
+import ErrorState from '@/components/common/ErrorState';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
@@ -12,25 +16,22 @@ import { confirmDialog } from '@/components/common/ConfirmDialog';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Convert a 0-100 sentiment score to a colour class and label. */
-function sentimentMeta(score: number): { label: string; ring: string; fill: string; text: string } {
-  if (score >= 70) return { label: 'Positive', ring: 'border-emerald-500/60', fill: 'bg-emerald-500/20', text: 'text-emerald-400' };
-  if (score >= 40) return { label: 'Neutral', ring: 'border-yellow-500/60', fill: 'bg-yellow-500/10', text: 'text-yellow-400' };
-  return { label: 'Negative', ring: 'border-red-500/60', fill: 'bg-red-500/15', text: 'text-red-400' };
+/** Label, pill tone and bar colour for a 0 to 100 sentiment score. */
+function sentimentMeta(score: number): { label: string; tone: 'success' | 'warning' | 'accent'; bar: string } {
+  if (score >= 70) return { label: 'Positive', tone: 'success', bar: 'bg-success' };
+  if (score >= 40) return { label: 'Neutral', tone: 'warning', bar: 'bg-warning' };
+  return { label: 'Negative', tone: 'accent', bar: 'bg-accent' };
 }
 
-/** Visual sentiment arc drawn as a thin inline bar. */
+/** Sentiment as a thin bar with the score. */
 function SentimentBar({ value }: { value: number }) {
-  const { fill, text } = sentimentMeta(value);
+  const { bar } = sentimentMeta(value);
   return (
-    <div className="mt-2 flex items-center gap-1.5">
-      <div className="h-1 flex-1 overflow-hidden rounded-full bg-tint">
-        <div
-          className={`h-full rounded-full ${fill.replace('/20', '').replace('/10', '').replace('/15', '')} bg-current ${text} transition-all`}
-          style={{ width: `${value}%` }}
-        />
+    <div className="mt-2 flex items-center gap-2">
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-tint">
+        <div className={clsx('h-full rounded-full', bar)} style={{ width: `${value}%` }} />
       </div>
-      <span className={`text-[9px] tabular-nums font-medium ${text}`}>{value}</span>
+      <span className="font-mono text-[12px] tabular-nums text-fg-secondary">{value}</span>
     </div>
   );
 }
@@ -41,62 +42,61 @@ interface StageCardProps {
   stage: JourneyStage;
   index: number;
   total: number;
+  lock: string | null;
   onEdit: (stage: JourneyStage) => void;
   onDelete: (id: string) => void;
 }
 
-function StageCard({ stage, index, total, onEdit, onDelete }: StageCardProps) {
-  const { ring, fill, label } = sentimentMeta(stage.sentiment);
+function StageCard({ stage, index, total, lock, onEdit, onDelete }: StageCardProps) {
+  const { tone, label } = sentimentMeta(stage.sentiment);
   return (
-    <div className="relative flex flex-col" style={{ minWidth: 200, maxWidth: 240 }}>
-      {/* Connector arrow (all except last) */}
+    <div className="relative flex shrink-0 flex-col" style={{ width: 220 }}>
       {index < total - 1 && (
-        <div className="absolute right-0 top-1/2 z-10 translate-x-1/2 -translate-y-1/2">
-          <ChevronRight size={16} className="text-fg-faint" />
+        <div className="absolute right-0 top-1/2 z-10 -translate-y-1/2 translate-x-[calc(50%+6px)]" aria-hidden>
+          <ChevronRight size={16} className="text-fg-muted" />
         </div>
       )}
-      <div className={`flex flex-1 flex-col rounded-xl border ${ring} ${fill} p-3`}>
-        {/* Header row */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <GripVertical size={11} className="shrink-0 text-fg-ghost" />
-            <span className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">
-              Stage {index + 1}
-            </span>
-          </div>
-          <div className="flex gap-1">
-            <button
+      <div className="flex flex-1 flex-col rounded-[10px] border border-line bg-surface-2 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[11px] text-fg-muted">Stage {index + 1}</span>
+          <div className="flex gap-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              aria-label={`Edit ${stage.label}`}
+              title={lock ?? 'Edit stage'}
+              disabled={!!lock}
               onClick={() => onEdit(stage)}
-              className="rounded p-0.5 text-fg-ghost hover:text-fg-muted transition-colors"
-              title="Edit stage"
-            >
-              <Pencil size={10} />
-            </button>
-            <button
+              icon={<Pencil size={13} />}
+              className="h-7 w-7"
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              aria-label={`Remove ${stage.label}`}
+              title={lock ?? 'Remove stage'}
+              disabled={!!lock}
               onClick={() => onDelete(stage.id)}
-              className="rounded p-0.5 text-fg-ghost hover:text-danger transition-colors"
-              title="Remove stage"
-            >
-              <X size={10} />
-            </button>
+              icon={<X size={13} />}
+              className="h-7 w-7"
+            />
           </div>
         </div>
 
-        {/* Label */}
-        <p className="mt-1.5 text-[13px] font-semibold leading-snug text-fg">{stage.label}</p>
+        <p className="m-0 mt-1 text-[14px] font-medium leading-snug text-fg">{stage.label}</p>
 
-        {/* Sentiment */}
         <SentimentBar value={stage.sentiment} />
-        <p className="mt-0.5 text-[9px] text-fg-faint">{label}</p>
+        <Pill tone={tone} className="mt-1.5 self-start">{label}</Pill>
 
-        {/* Touchpoints */}
         {stage.touchpoints.length > 0 && (
-          <div className="mt-3 space-y-1">
-            <p className="text-[9px] font-medium uppercase tracking-wider text-fg-ghost">Touchpoints</p>
-            <ul className="space-y-0.5">
+          <div className="mt-3">
+            <p className="m-0 text-[12px] font-medium text-fg-muted">Touchpoints</p>
+            <ul className="m-0 mt-1 list-disc space-y-0.5 pl-4">
               {stage.touchpoints.map((tp, i) => (
-                <li key={i} className="text-[10px] text-fg-secondary leading-snug">
-                  · {tp}
+                <li key={i} className="text-[12px] leading-snug text-fg-secondary">
+                  {tp}
                 </li>
               ))}
             </ul>
@@ -152,28 +152,29 @@ function StageEditor({ isOpen, initial, onClose, onSave }: StageEditorProps) {
             className="input w-full"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="e.g. Awareness"
+            placeholder="Awareness"
             autoFocus
           />
         </Field>
 
-        <Field label={`Sentiment — ${sentiment} / 100`}>
+        <Field label={`Sentiment, ${sentiment} of 100`}>
           <input
             type="range"
             min={0}
             max={100}
             value={sentiment}
             onChange={(e) => setSentiment(Number(e.target.value))}
-            className="w-full accent-cyan-500"
+            className="w-full accent-fg"
+            aria-label="Sentiment"
           />
-          <div className="mt-1 flex justify-between text-[9px] text-fg-ghost">
+          <div className="mt-1 flex justify-between text-[11px] text-fg-muted">
             <span>Negative</span>
             <span>Neutral</span>
             <span>Positive</span>
           </div>
         </Field>
 
-        <Field label="Touchpoints (one per line)">
+        <Field label="Touchpoints" help="One per line.">
           <textarea
             className="input w-full resize-none"
             rows={4}
@@ -184,17 +185,12 @@ function StageEditor({ isOpen, initial, onClose, onSave }: StageEditorProps) {
         </Field>
 
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-ghost text-[12px]" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="button"
-            className="btn-primary text-[12px]"
-            onClick={handleSave}
-            disabled={!label.trim()}
-          >
+          </Button>
+          <Button variant="primary" onClick={handleSave} disabled={!label.trim()}>
             {initial?.id ? 'Save changes' : 'Add stage'}
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>
@@ -250,7 +246,7 @@ function JourneyEditor({ isOpen, projectId, initial, onClose, onSaved }: Journey
       onSaved(saved);
       onClose();
     } catch {
-      addNotification({ type: 'error', title: initial ? 'Failed to update journey' : 'Failed to create journey' });
+      addNotification({ type: 'error', title: initial ? "The journey didn't save" : "The journey wasn't created" });
     } finally {
       setSaving(false);
     }
@@ -264,16 +260,15 @@ function JourneyEditor({ isOpen, projectId, initial, onClose, onSaved }: Journey
             className="input w-full"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Customer Onboarding"
+            placeholder="Customer onboarding"
             autoFocus
           />
         </Field>
-        <Field label="Description (optional)">
+        <Field label="Description" help="Optional. One line on what the journey covers.">
           <input
             className="input w-full"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Brief description"
           />
         </Field>
         {!initial && (
@@ -290,17 +285,12 @@ function JourneyEditor({ isOpen, projectId, initial, onClose, onSaved }: Journey
           </Field>
         )}
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-ghost text-[12px]" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="button"
-            className="btn-primary text-[12px]"
-            onClick={handleSave}
-            disabled={saving || !name.trim()}
-          >
-            {saving ? 'Saving…' : initial ? 'Save changes' : 'Create'}
-          </button>
+          </Button>
+          <Button variant="primary" onClick={handleSave} disabled={saving || !name.trim()}>
+            {saving ? 'Saving…' : initial ? 'Save changes' : 'Create journey'}
+          </Button>
         </div>
       </div>
     </Modal>
@@ -311,10 +301,11 @@ function JourneyEditor({ isOpen, projectId, initial, onClose, onSaved }: Journey
 
 interface StageMapProps {
   journey: Journey;
+  lock: string | null;
   onStagesChange: (stages: JourneyStage[]) => void;
 }
 
-function StageMap({ journey, onStagesChange }: StageMapProps) {
+function StageMap({ journey, lock, onStagesChange }: StageMapProps) {
   const addNotification = useUIStore((s) => s.addNotification);
   const [stageEditorOpen, setStageEditorOpen] = useState(false);
   const [editingStage, setEditingStage] = useState<Partial<JourneyStage> | null>(null);
@@ -326,7 +317,7 @@ function StageMap({ journey, onStagesChange }: StageMapProps) {
       const updated = await journeysApi.update(journey.id, { stages: newStages });
       onStagesChange(updated.stages);
     } catch {
-      addNotification({ type: 'error', title: 'Failed to save stages' });
+      addNotification({ type: 'error', title: "The stages didn't save" });
     } finally {
       setSaving(false);
     }
@@ -343,7 +334,7 @@ function StageMap({ journey, onStagesChange }: StageMapProps) {
   };
 
   const handleDeleteStage = async (stageId: string) => {
-    const ok = await confirmDialog({ title: 'Remove this stage?', message: 'The stage and its touchpoints will be permanently deleted from this journey.', confirmLabel: 'Remove stage', danger: true });
+    const ok = await confirmDialog({ title: 'Remove this stage?', message: 'The stage and its touchpoints are deleted from this journey for good.', confirmLabel: 'Remove stage', danger: true });
     if (!ok) return;
     await persistStages(journey.stages.filter((s) => s.id !== stageId));
   };
@@ -359,39 +350,39 @@ function StageMap({ journey, onStagesChange }: StageMapProps) {
 
   return (
     <>
-      <div className="mt-4 flex items-start gap-3 overflow-x-auto pb-4">
-        {journey.stages.length === 0 ? (
-          <div className="flex min-h-[140px] w-full items-center justify-center rounded-xl border border-dashed border-line bg-surface-1 text-center">
-            <div>
-              <p className="text-[12px] text-fg-muted">No stages yet</p>
-              <p className="mt-0.5 text-[10px] text-fg-ghost">Click "Add stage" to start building this journey</p>
-            </div>
+      {journey.stages.length === 0 ? (
+        <EmptyState
+          title="No stages yet"
+          description="Add the first stage, such as Awareness or Sign-up, then give it a sentiment score and touchpoints."
+          action={
+            <Button variant="secondary" onClick={handleAddStage} disabled={saving || !!lock} title={lock ?? undefined} icon={<Plus size={14} />}>
+              Add stage
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <div className="flex items-stretch gap-5 overflow-x-auto pb-2">
+            {journey.stages.map((stage, i) => (
+              <StageCard
+                key={stage.id}
+                stage={stage}
+                index={i}
+                total={journey.stages.length}
+                lock={lock}
+                onEdit={handleEditStage}
+                onDelete={handleDeleteStage}
+              />
+            ))}
           </div>
-        ) : (
-          journey.stages.map((stage, i) => (
-            <StageCard
-              key={stage.id}
-              stage={stage}
-              index={i}
-              total={journey.stages.length}
-              onEdit={handleEditStage}
-              onDelete={handleDeleteStage}
-            />
-          ))
-        )}
-      </div>
-
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          onClick={handleAddStage}
-          className="btn-secondary flex items-center gap-1.5 text-[11px]"
-          disabled={saving}
-        >
-          <Plus size={12} />
-          Add stage
-        </button>
-        {saving && <LoadingSpinner size="sm" text="Saving…" />}
-      </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={handleAddStage} disabled={saving || !!lock} title={lock ?? undefined} icon={<Plus size={13} />}>
+              Add stage
+            </Button>
+            {saving && <LoadingSpinner size="sm" text="Saving…" />}
+          </div>
+        </>
+      )}
 
       <StageEditor
         isOpen={stageEditorOpen}
@@ -408,73 +399,62 @@ function StageMap({ journey, onStagesChange }: StageMapProps) {
 interface JourneyListProps {
   journeys: Journey[];
   selected: Journey | null;
+  lock: string | null;
   onSelect: (j: Journey) => void;
   onEdit: (j: Journey) => void;
   onDelete: (id: string) => void;
 }
 
-function JourneyList({ journeys: list, selected, onSelect, onEdit, onDelete }: JourneyListProps) {
-  if (list.length === 0) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center">
-        <Map size={22} className="text-fg-ghost" />
-        <p className="text-[11px] text-fg-muted">No journeys yet</p>
-        <p className="text-[10px] text-fg-ghost">Create one to start mapping</p>
-      </div>
-    );
-  }
-
+function JourneyList({ journeys: list, selected, lock, onSelect, onEdit, onDelete }: JourneyListProps) {
   return (
-    <ul className="space-y-1">
-      {list.map((j) => (
-        <li key={j.id}>
-          <button
-            type="button"
-            onClick={() => onSelect(j)}
-            className={`group w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-tint ${
-              selected?.id === j.id ? 'bg-accent/10 ring-1 ring-inset ring-accent/30' : ''
-            }`}
-          >
-            <div className="flex items-start justify-between gap-1">
-              <div className="min-w-0 flex-1">
-                <p
-                  className={`truncate text-[12px] font-medium ${
-                    selected?.id === j.id ? 'text-accent' : 'text-fg'
-                  }`}
-                >
-                  {j.name}
-                </p>
-                {j.description && (
-                  <p className="mt-0.5 truncate text-[10px] text-fg-faint">{j.description}</p>
-                )}
-                <div className="mt-1 flex items-center gap-2 text-[9px] text-fg-ghost">
-                  <span className="capitalize">{j.journey_type}</span>
-                  <span>·</span>
-                  <span>{j.stages.length} stage{j.stages.length !== 1 ? 's' : ''}</span>
-                </div>
-              </div>
-              <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); onEdit(j); }}
-                  className="rounded p-1 text-fg-ghost hover:text-fg-muted"
-                  title="Rename"
-                >
-                  <Pencil size={10} />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); onDelete(j.id); }}
-                  className="rounded p-1 text-fg-ghost hover:text-danger"
-                  title="Delete"
-                >
-                  <Trash2 size={10} />
-                </button>
-              </div>
+    <ul className="m-0 list-none p-0">
+      {list.map((j) => {
+        const active = selected?.id === j.id;
+        return (
+          <li key={j.id} className="group relative border-b border-line-divider last:border-b-0">
+            <button
+              type="button"
+              onClick={() => onSelect(j)}
+              aria-current={active ? 'true' : undefined}
+              className={clsx(
+                'w-full px-4 py-3 pr-20 text-left transition-colors',
+                active ? 'bg-tint' : 'hover:bg-row-hover',
+              )}
+            >
+              <p className="m-0 truncate text-[14px] font-medium text-fg">{j.name}</p>
+              {j.description && <p className="m-0 mt-0.5 truncate text-[12px] text-fg-muted">{j.description}</p>}
+              <p className="m-0 mt-1 text-[12px] text-fg-muted">
+                <span className="capitalize">{j.journey_type}</span> ·{' '}
+                <span className="font-mono">{j.stages.length}</span> stage{j.stages.length !== 1 ? 's' : ''}
+              </p>
+            </button>
+            <div className="absolute right-2 top-2.5 flex gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                aria-label={`Rename ${j.name}`}
+                title={lock ?? 'Rename'}
+                disabled={!!lock}
+                onClick={() => onEdit(j)}
+                icon={<Pencil size={13} />}
+                className="h-7 w-7"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                aria-label={`Delete ${j.name}`}
+                title={lock ?? 'Delete'}
+                disabled={!!lock}
+                onClick={() => onDelete(j.id)}
+                icon={<Trash2 size={13} />}
+                className="h-7 w-7"
+              />
             </div>
-          </button>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -484,6 +464,8 @@ function JourneyList({ journeys: list, selected, onSelect, onEdit, onDelete }: J
 export default function JourneyMapPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useWriteLock();
+  const project = useActiveContextStore((s) => (s.project && s.project.id === projectId ? s.project : null));
 
   const [list, setList] = useState<Journey[]>([]);
   const [selected, setSelected] = useState<Journey | null>(null);
@@ -509,7 +491,7 @@ export default function JourneyMapPage() {
         setSelected(data[0]);
       }
     } catch {
-      setError('Failed to load journeys');
+      setError("Journeys didn't load.");
     } finally {
       setLoading(false);
     }
@@ -539,14 +521,14 @@ export default function JourneyMapPage() {
 
   const handleDeleteJourney = async (id: string) => {
     const journeyName = list.find((j) => j.id === id)?.name ?? 'this journey';
-    const ok = await confirmDialog({ title: `Delete "${journeyName}"?`, message: 'All stages in this journey will be permanently removed.', confirmLabel: 'Delete journey', danger: true });
+    const ok = await confirmDialog({ title: `Delete "${journeyName}"?`, message: 'Every stage in this journey is deleted for good.', confirmLabel: 'Delete journey', danger: true });
     if (!ok) return;
     try {
       await journeysApi.delete(id);
       setList((prev) => prev.filter((j) => j.id !== id));
       setSelected((prev) => (prev?.id === id ? list.find((j) => j.id !== id) ?? null : prev));
     } catch {
-      addNotification({ type: 'error', title: 'Failed to delete journey' });
+      addNotification({ type: 'error', title: "The journey wasn't deleted" });
     }
   };
 
@@ -563,123 +545,90 @@ export default function JourneyMapPage() {
 
   if (loading) return <LoadingSpinner size="lg" text="Loading journeys…" fullPage />;
 
-  if (error) {
-    return (
-      <div>
-        <PageHeader title="Journey maps" icon={Map} description="Customer and employee journey stage maps" />
-        <div className="mt-8 rounded-xl border border-line bg-surface-1 py-14 text-center">
-          <p className="text-[13px] text-danger">{error}</p>
-          <button onClick={load} className="btn-secondary mt-3 text-[11px]">
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const newJourneyButton = (
+    <Button
+      variant="primary"
+      size="lg"
+      onClick={handleNewJourney}
+      disabled={!!lock}
+      title={lock ?? undefined}
+      icon={<Plus size={15} />}
+    >
+      New journey
+    </Button>
+  );
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <Page gap="md">
       <PageHeader
+        breadcrumb={project ? [{ label: 'Projects', to: '/projects' }, { label: project.name, to: `/projects/${project.id}` }] : undefined}
         title="Journey maps"
-        icon={Map}
-        description="Design customer and employee journeys — map stages, touchpoints, and sentiment scores in one visual canvas."
-        actions={
-          <button onClick={handleNewJourney} className="btn-primary flex items-center gap-1.5 text-[12px]">
-            <Plus size={13} />
-            New journey
-          </button>
-        }
+        subtitle="Map a customer or employee journey stage by stage, with touchpoints and how each stage feels."
+        actions={newJourneyButton}
       />
       {projectId && <ProjectSubnav projectId={projectId} active="journeys" />}
 
-      <div className="mt-6 flex flex-1 min-h-0 gap-5">
-        {/* ── Sidebar list ──────────────────────────────────────────────── */}
-        <aside className="flex w-60 shrink-0 flex-col rounded-xl border border-line bg-surface-1 p-2">
-          <p className="px-2 pb-2 pt-1 text-[9px] font-semibold uppercase tracking-widest text-fg-ghost">
-            Journeys ({list.length})
-          </p>
-          <div className="flex-1 overflow-y-auto">
+      {error ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={Map}
+          title="No journeys yet"
+          description="A journey map lays out the stages someone goes through, like awareness, sign-up and first use, with what they touch and how they feel at each one."
+          action={lock ? <p className="m-0 text-[12px] text-fg-muted">{lock}</p> : newJourneyButton}
+        />
+      ) : (
+        <div className="flex flex-wrap items-start gap-3.5">
+          <Card aria-label="Journeys" className="flex-[1_1_240px] md:max-w-[280px]">
+            <p className="m-0 border-b border-line-divider px-4 py-2.5 text-[12px] font-medium text-fg-muted">
+              Journeys · <span className="font-mono">{list.length}</span>
+            </p>
             <JourneyList
               journeys={list}
               selected={selected}
+              lock={lock}
               onSelect={setSelected}
               onEdit={handleEditJourney}
               onDelete={handleDeleteJourney}
             />
-          </div>
-        </aside>
+          </Card>
 
-        {/* ── Main canvas ───────────────────────────────────────────────── */}
-        <main className="flex min-w-0 flex-1 flex-col">
-          {selected ? (
-            <div className="rounded-xl border border-line bg-surface-1 p-5">
-              {/* Journey header */}
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[16px] font-bold text-fg">{selected.name}</h2>
-                    <span className="rounded-full border border-line bg-tint px-2 py-0.5 text-[9px] font-medium capitalize text-fg-muted">
-                      {selected.journey_type}
-                    </span>
+          <div className="min-w-0 flex-[3_1_560px]">
+            {selected ? (
+              <Card aria-labelledby="journey-h" className="flex flex-col gap-4 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 id="journey-h" className="m-0 text-[18px] font-semibold text-fg">{selected.name}</h2>
+                      <Pill className="capitalize">{selected.journey_type}</Pill>
+                    </div>
+                    {selected.description && <p className="m-0 mt-1 text-[13px] text-fg-secondary">{selected.description}</p>}
+                    <p className="m-0 mt-1 text-[12px] text-fg-muted">
+                      <span className="font-mono">{selected.stages.length}</span> stage{selected.stages.length !== 1 ? 's' : ''}
+                      {selected.updated_at && <> · updated {new Date(selected.updated_at).toLocaleDateString()}</>}
+                    </p>
                   </div>
-                  {selected.description && (
-                    <p className="mt-0.5 text-[11px] text-fg-muted">{selected.description}</p>
-                  )}
-                  <p className="mt-1 text-[9px] text-fg-ghost">
-                    {selected.stages.length} stage{selected.stages.length !== 1 ? 's' : ''}
-                    {selected.updated_at && (
-                      <>
-                        {' · '}Updated {new Date(selected.updated_at).toLocaleDateString()}
-                      </>
-                    )}
-                  </p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleEditJourney(selected)}
+                    disabled={!!lock}
+                    title={lock ?? undefined}
+                    icon={<Pencil size={13} />}
+                  >
+                    Edit
+                  </Button>
                 </div>
-                <button
-                  onClick={() => handleEditJourney(selected)}
-                  className="btn-ghost flex items-center gap-1 text-[11px]"
-                >
-                  <Pencil size={11} /> Edit
-                </button>
-              </div>
 
-              {/* Sentiment summary row */}
-              {selected.stages.length > 0 && (
-                <div className="mt-4 flex items-center gap-1 overflow-x-auto pb-1">
-                  {selected.stages.map((s, i) => {
-                    const { text } = sentimentMeta(s.sentiment);
-                    return (
-                      <div key={s.id} className="flex items-center gap-1 shrink-0">
-                        <div className={`h-2 w-2 rounded-full bg-current ${text}`} />
-                        <span className="text-[9px] text-fg-ghost">{s.label}</span>
-                        {i < selected.stages.length - 1 && (
-                          <ChevronRight size={9} className="text-fg-ghost" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                <StageMap journey={selected} lock={lock} onStagesChange={handleStagesChange} />
+              </Card>
+            ) : (
+              <EmptyState icon={Map} title="Pick a journey" description="Choose a journey on the left to see its stages." />
+            )}
+          </div>
+        </div>
+      )}
 
-              {/* Stage map */}
-              <StageMap journey={selected} onStagesChange={handleStagesChange} />
-            </div>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-line bg-surface-1 py-20 text-center">
-              <Map size={30} className="text-fg-ghost" />
-              <p className="mt-3 text-[13px] font-medium text-fg-muted">No journey selected</p>
-              <p className="mt-1 text-[11px] text-fg-ghost">
-                Select a journey from the sidebar or create a new one.
-              </p>
-              <button onClick={handleNewJourney} className="btn-primary mt-5 flex items-center gap-1.5 text-[12px]">
-                <Plus size={13} />
-                New journey
-              </button>
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* Journey create/edit modal */}
       <JourneyEditor
         isOpen={journeyEditorOpen}
         projectId={projectId ?? ''}
@@ -687,17 +636,18 @@ export default function JourneyMapPage() {
         onClose={() => setJourneyEditorOpen(false)}
         onSaved={handleJourneySaved}
       />
-    </div>
+    </Page>
   );
 }
 
 // ─── Shared Field helper ──────────────────────────────────────────────────────
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
   return (
-    <div>
-      <label className="mb-1 block text-[11px] font-medium text-fg-muted">{label}</label>
+    <label className="flex flex-col gap-1">
+      <span className="text-[12px] font-medium text-fg-secondary">{label}</span>
       {children}
-    </div>
+      {help && <span className="text-[12px] text-fg-muted">{help}</span>}
+    </label>
   );
 }

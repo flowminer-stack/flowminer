@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Button, ButtonLink, Pill } from '@/components/ui';
 import { formatDuration } from '@/utils/format';
 import type { Bottleneck, ProcessEdge, ProcessNode } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 /* The map's right-hand panel. With nothing selected it lists the log's
    findings; with a step or a path selected it shows that step's numbers,
@@ -112,6 +113,7 @@ export function StepInspector({
   onDetails,
   footer,
 }: StepInspectorProps) {
+  const writeLock = useWriteLock();
   const name = (id: string) => nodes.find((n) => n.id === id)?.label ?? id;
   const ins = edges
     .filter((e) => e.target === node.id && e.source !== node.id)
@@ -152,8 +154,8 @@ export function StepInspector({
             size="lg"
             className="flex-1 text-[13px]"
             onClick={onTrackFix}
-            disabled={!onTrackFix}
-            title="Start an initiative to cut the wait before this step"
+            disabled={!onTrackFix || !!writeLock}
+            title={writeLock ?? 'Start an initiative to cut the wait before this step'}
           >
             Track fix
           </Button>

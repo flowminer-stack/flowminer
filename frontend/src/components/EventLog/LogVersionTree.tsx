@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, Plus, Trash2, Download } from 'lucide-react';
 import { governance, type LogVersion } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
+import { useWriteLock } from '@/store/authStore';
 import { confirmDialog, promptDialog } from '@/components/common/ConfirmDialog';
 
 // Apromore-style log version tree. Users snapshot the current filter
@@ -32,6 +33,7 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
   const [versions, setVersions] = useState<LogVersion[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedParent, setSelectedParent] = useState<string | null>(null);
+  const lock = useWriteLock();
   const serialise = useFilterStore((s) => s.serialise);
   const deserialise = useFilterStore((s) => s.deserialise);
 
@@ -122,7 +124,10 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
         <button
           type="button"
           onClick={() => handleDelete(node.id)}
-          className="rounded border border-line bg-surface-0 px-1.5 py-0.5 text-[9px] text-fg-muted hover:border-danger hover:text-danger"
+          disabled={!!lock}
+          title={lock ?? 'Delete this version'}
+          aria-label="Delete this version"
+          className="rounded border border-line bg-surface-0 px-1.5 py-0.5 text-[9px] text-fg-muted hover:border-danger hover:text-danger disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-fg-muted"
         >
           <Trash2 size={9} />
         </button>
@@ -139,8 +144,9 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
         <button
           type="button"
           onClick={handleSnapshot}
-          className="ml-auto flex items-center gap-1 rounded border border-line bg-surface-0 px-2 py-0.5 text-[10px] font-medium text-fg-muted hover:border-accent hover:text-accent"
-          title="Snapshot current filters as a new version"
+          disabled={!!lock}
+          className="ml-auto flex items-center gap-1 rounded border border-line bg-surface-0 px-2 py-0.5 text-[10px] font-medium text-fg-muted hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-fg-muted"
+          title={lock ?? 'Snapshot current filters as a new version'}
         >
           <Plus size={9} />
           Snapshot

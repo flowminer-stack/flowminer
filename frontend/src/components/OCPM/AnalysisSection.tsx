@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowRightLeft, Clock, Table2 } from 'lucide-react';
+import { Card, CardBody, CardHeader } from '@/components/ui';
+import { Callout } from '@/components/patterns';
 import { ocel } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
@@ -53,7 +54,7 @@ export default function AnalysisSection({
       if (actRes.status === 'fulfilled') { setCached(ocelId, 'ocel_activity_types', actRes.value); setActivityTypes(actRes.value); }
       const anyFailed = [intRes, lcRes, actRes].some((r) => r.status === 'rejected');
       if (anyFailed && !interactions && !lifecycle && !activityTypes) {
-        setError('Some analysis endpoints failed. Results may be partial.');
+        setError("Some of these analyses didn't load, so parts may be missing.");
       }
       setLoading(false);
     });
@@ -62,78 +63,59 @@ export default function AnalysisSection({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-10">
-        <LoadingSpinner size="md" text="Computing OCEL analysis…" />
+        <LoadingSpinner size="md" text="Working out how objects relate…" />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <div className="rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[11px] text-warning-strong">
-          {error}
-        </div>
-      )}
+    <div className="flex flex-col gap-3.5">
+      {error && <Callout tone="warning">{error}</Callout>}
 
-      {/* Object Interactions */}
-      <div className="card p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="rounded-md bg-accent/10 p-1.5">
-            <ArrowRightLeft size={13} className="text-accent" />
-          </div>
-          <div>
-            <h3 className="text-[13px] font-semibold text-fg">Object Interactions</h3>
-            <p className="text-[10px] text-fg-muted">
-              Co-occurrence frequency between object type pairs across events
-            </p>
-          </div>
-        </div>
-        {interactions ? (
-          <ObjectInteractionsPanel data={interactions} objectTypes={objectTypes} />
-        ) : (
-          <p className="text-[12px] text-fg-muted">Not available.</p>
-        )}
-      </div>
+      <Card aria-labelledby="ocpm-int-h">
+        <CardHeader
+          id="ocpm-int-h"
+          title="Object interactions"
+          subtitle="How often objects of two types take part in the same event."
+        />
+        <CardBody>
+          {interactions ? (
+            <ObjectInteractionsPanel data={interactions} objectTypes={objectTypes} />
+          ) : (
+            <p className="m-0 text-[13px] text-fg-muted">This analysis didn't load.</p>
+          )}
+        </CardBody>
+      </Card>
 
-      {/* Object Lifecycle */}
-      <div className="card p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="rounded-md bg-accent/10 p-1.5">
-            <Clock size={13} className="text-accent" />
-          </div>
-          <div>
-            <h3 className="text-[13px] font-semibold text-fg">Object Lifecycle</h3>
-            <p className="text-[10px] text-fg-muted">
-              Per-type object counts, average lifecycle duration, and associated activities
-            </p>
-          </div>
-        </div>
-        {lifecycle ? (
-          <ObjectLifecyclePanel data={lifecycle} objectTypes={objectTypes} />
-        ) : (
-          <p className="text-[12px] text-fg-muted">Not available.</p>
-        )}
-      </div>
+      <Card aria-labelledby="ocpm-lc-h">
+        <CardHeader
+          id="ocpm-lc-h"
+          title="Object lifecycles"
+          subtitle="Per object type: how many there are, how long one lives, and the activities it goes through."
+        />
+        <CardBody>
+          {lifecycle ? (
+            <ObjectLifecyclePanel data={lifecycle} objectTypes={objectTypes} />
+          ) : (
+            <p className="m-0 text-[13px] text-fg-muted">This analysis didn't load.</p>
+          )}
+        </CardBody>
+      </Card>
 
-      {/* Activity × Object Type */}
-      <div className="card p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="rounded-md bg-accent/10 p-1.5">
-            <Table2 size={13} className="text-accent" />
-          </div>
-          <div>
-            <h3 className="text-[13px] font-semibold text-fg">Activity × Object Type</h3>
-            <p className="text-[10px] text-fg-muted">
-              Average number of objects of each type involved per activity execution
-            </p>
-          </div>
-        </div>
-        {activityTypes ? (
-          <ActivityObjectTypesPanel data={activityTypes} objectTypes={objectTypes} />
-        ) : (
-          <p className="text-[12px] text-fg-muted">Not available.</p>
-        )}
-      </div>
+      <Card aria-labelledby="ocpm-act-h">
+        <CardHeader
+          id="ocpm-act-h"
+          title="Objects per activity"
+          subtitle="Average number of objects of each type in one event of the activity."
+        />
+        <CardBody>
+          {activityTypes ? (
+            <ActivityObjectTypesPanel data={activityTypes} objectTypes={objectTypes} />
+          ) : (
+            <p className="m-0 text-[13px] text-fg-muted">This analysis didn't load.</p>
+          )}
+        </CardBody>
+      </Card>
     </div>
   );
 }

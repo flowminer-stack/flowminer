@@ -1,54 +1,22 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts';
-import { BarChart2, ArrowLeft, Download, RefreshCw } from 'lucide-react';
+import { BarChart2, Download, RefreshCw } from 'lucide-react';
 import { usage as usageApi } from '@/api/usage';
 import { useAuthStore, useUIStore } from '@/store';
 import type { UsageSummary } from '@/types/usage';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-
-// ─── Constants ────────────────────────────────────────────────────────────────
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, StatBar, StatCard, Table, num } from '@/components/ui';
 
 const WINDOW_OPTIONS = [
-  { label: '7 d', value: 7 },
-  { label: '30 d', value: 30 },
-  { label: '90 d', value: 90 },
-  { label: '1 y', value: 365 },
-] as const;
-
-// Stable colour per kind — cycles through a palette for unknown kinds.
-const KIND_PALETTE = [
-  'var(--color-accent)',
-  '#f59e0b',
-  '#8b5cf6',
-  '#10b981',
-  '#ef4444',
-  '#3b82f6',
-  '#ec4899',
-  '#84cc16',
+  { label: '7d', value: '7' },
+  { label: '30d', value: '30' },
+  { label: '90d', value: '90' },
+  { label: '1y', value: '365' },
 ];
 
-function kindColor(kind: string, index: number): string {
-  const fixed: Record<string, string> = {
-    llm_tokens: 'var(--color-accent)',
-    connector_sync: '#f59e0b',
-    mining: '#8b5cf6',
-    api_call: '#10b981',
-  };
-  return fixed[kind] ?? KIND_PALETTE[index % KIND_PALETTE.length];
-}
-
 function formatKind(kind: string): string {
-  return kind.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const words = kind.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function formatQuantity(value: number): string {
@@ -57,23 +25,11 @@ function formatQuantity(value: number): string {
   return value.toLocaleString();
 }
 
-// ─── Stat card (mirrors AuditLogPage pattern) ─────────────────────────────────
-
-function StatCard({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="rounded-lg border border-line bg-surface-1 p-3">
-      <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{label}</p>
-      <p className="mt-1 text-[18px] font-bold tabular-nums text-fg">{value}</p>
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function UsageAdminPage() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
-  const theme = useUIStore((s) => s.theme);
   const addNotification = useUIStore((s) => s.addNotification);
 
   const [sinceDays, setSinceDays] = useState(30);
@@ -81,11 +37,6 @@ export default function UsageAdminPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-
-  const isDark = theme === 'dark';
-  const gridColor = isDark ? '#2a2a30' : '#e8eaed';
-  const tickColor = isDark ? '#71717a' : '#6c7283';
-  const tooltipBg = isDark ? '#1e1e22' : '#fff';
 
   // Admin guard
   useEffect(() => {
@@ -104,8 +55,8 @@ export default function UsageAdminPage() {
       const status = e?.response?.status;
       setError(
         status === 403
-          ? 'Admin access required'
-          : 'Failed to load usage data',
+          ? 'Only admins can see usage.'
+          : "Couldn't load usage. Try Refresh.",
       );
     } finally {
       setLoading(false);
@@ -121,7 +72,7 @@ export default function UsageAdminPage() {
     try {
       await usageApi.exportCsv(sinceDays);
     } catch {
-      addNotification({ type: 'error', title: 'Export failed' });
+      addNotification({ type: 'error', title: "Couldn't export the CSV" });
     } finally {
       setExporting(false);
     }
@@ -135,213 +86,94 @@ export default function UsageAdminPage() {
     : null;
 
   return (
-    <div>
-      {/* Back nav */}
-      <button
-        onClick={() => navigate('/settings')}
-        className="btn-ghost mb-4 -ml-3"
-      >
-        <ArrowLeft size={16} />
-        Back to Settings
-      </button>
+    <Page gap="lg">
+      <PageHeader
+        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Usage' }]}
+        title="Usage"
+        subtitle={
+          sinceDate ? (
+            <>
+              AI tokens, connector syncs and mining runs since <span className="font-mono">{sinceDate}</span>.
+            </>
+          ) : (
+            'AI tokens, connector syncs and mining runs on this server.'
+          )
+        }
+        actions={
+          <>
+            <SegmentedControl
+              label="Window"
+              value={String(sinceDays)}
+              onChange={(v) => setSinceDays(Number(v))}
+              options={WINDOW_OPTIONS}
+            />
+            <Button size="lg" onClick={load} disabled={loading} icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />}>
+              Refresh
+            </Button>
+            <Button size="lg" onClick={handleExport} disabled={exporting || loading} icon={<Download size={15} />}>
+              {exporting ? 'Exporting...' : 'Export CSV'}
+            </Button>
+          </>
+        }
+      />
 
-      {/* Header row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight text-fg">
-            <BarChart2 size={20} />
-            Usage Metering
-          </h1>
-          <p className="mt-0.5 text-[12px] text-fg-muted">
-            {sinceDate ? `Since ${sinceDate}` : 'Consumption by kind, admin-only'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Window selector */}
-          <div className="flex items-center rounded-md border border-line bg-surface-1 p-0.5 text-[11px]">
-            {WINDOW_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                onClick={() => setSinceDays(opt.value)}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                  sinceDays === opt.value
-                    ? 'bg-accent text-white'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={load}
-            disabled={loading}
-            className="btn-ghost flex items-center gap-1.5"
-            aria-label="Refresh"
-          >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-
-          <button
-            onClick={handleExport}
-            disabled={exporting || loading}
-            className="btn-ghost flex items-center gap-1.5"
-            aria-label="Download CSV"
-          >
-            <Download size={13} />
-            {exporting ? 'Exporting…' : 'CSV'}
-          </button>
-        </div>
-      </div>
-
-      {/* Body */}
       {loading ? (
-        <div className="mt-10">
-          <LoadingSpinner size="lg" text="Loading usage data…" fullPage />
+        <div className="py-16">
+          <LoadingSpinner size="lg" text="Loading usage..." />
         </div>
       ) : error ? (
-        <p className="mt-6 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-[12px] text-danger">
-          {error}
-        </p>
+        <p className="text-[13px] text-danger" role="alert">{error}</p>
       ) : !summary || summary.by_kind.length === 0 ? (
-        <div className="mt-10 flex flex-col items-center py-16 text-center">
-          <BarChart2 size={28} className="text-fg-ghost" />
-          <p className="mt-3 text-[13px] font-medium text-fg-muted">No usage recorded yet</p>
-          <p className="mt-1 text-[11px] text-fg-faint">
-            Usage events are written when LLM calls, connector syncs, and mining jobs run.
-          </p>
-        </div>
+        <EmptyState
+          icon={BarChart2}
+          title="No usage in this window"
+          description="FlowMiner records usage when someone asks the AI, a connector syncs or a mining job runs."
+        />
       ) : (
-        <div className="mt-5 space-y-5">
-          {/* Stat cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard label="Total events" value={formatQuantity(grandTotal)} />
-            <StatCard label="Kinds tracked" value={chartData.length} />
+        <>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+            <StatCard label="Units used" value={<span className="tabular-nums">{formatQuantity(grandTotal)}</span>} footnote={`Last ${sinceDays} days.`} />
+            <StatCard label="Kinds of usage" value={<span className="tabular-nums">{chartData.length}</span>} />
             <StatCard
-              label="Largest kind"
-              value={chartData[0] ? formatKind(chartData[0].kind) : '—'}
-            />
-            <StatCard
-              label="Window"
-              value={`${sinceDays}d`}
+              label="Largest"
+              value={<span className="text-[26px]">{chartData[0] ? formatKind(chartData[0].kind) : '-'}</span>}
+              footnote={chartData[0] ? `${((chartData[0].total / grandTotal) * 100).toFixed(0)}% of the total.` : undefined}
             />
           </div>
 
-          {/* Bar chart */}
-          <div className="rounded-lg border border-line bg-surface-1 p-5">
-            <p className="mb-4 text-[13px] font-semibold text-fg">
-              Consumption by kind
-            </p>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={chartData}
-                  margin={{ top: 4, right: 16, bottom: 4, left: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis
-                    dataKey="kind"
-                    tickFormatter={formatKind}
-                    tick={{ fontSize: 10, fill: tickColor }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    tickFormatter={(v) => formatQuantity(v)}
-                    tick={{ fontSize: 10, fill: tickColor }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={44}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: tooltipBg,
-                      border: `1px solid ${gridColor}`,
-                      borderRadius: 6,
-                      fontSize: 11,
-                    }}
-                    labelFormatter={(v) => formatKind(String(v))}
-                    formatter={(v: number) => [v.toLocaleString(), 'Total']}
-                  />
-                  <Bar dataKey="total" radius={[3, 3, 0, 0]}>
-                    {chartData.map((entry, index) => (
-                      <Cell key={entry.kind} fill={kindColor(entry.kind, index)} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Table breakdown */}
-          <div className="overflow-hidden rounded-lg border border-line">
-            <table className="w-full">
+          <Card aria-labelledby="usage-h">
+            <CardHeader id="usage-h" title="By kind" subtitle="Largest first." />
+            <Table minWidth={560}>
               <thead>
-                <tr className="border-b border-line bg-surface-2">
-                  <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Kind
-                  </th>
-                  <th className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Total
-                  </th>
-                  <th className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Share
-                  </th>
-                  <th className="px-4 py-2.5 pr-5 text-right text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Bar
-                  </th>
+                <tr>
+                  <th scope="col">Kind</th>
+                  <th scope="col" className="!text-right">Total</th>
+                  <th scope="col" className="!text-right">Share</th>
+                  <th scope="col" className="w-[30%]"><span className="sr-only">Share bar</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line/60">
-                {chartData.map((row, index) => {
-                  const share = grandTotal > 0 ? (row.total / grandTotal) * 100 : 0;
-                  const color = kindColor(row.kind, index);
+              <tbody>
+                {chartData.map((row) => {
+                  const share = grandTotal > 0 ? row.total / grandTotal : 0;
                   return (
-                    <tr key={row.kind} className="transition-colors hover:bg-tint/50">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: color }}
-                          />
-                          <span className="text-[12px] font-medium text-fg">
-                            {formatKind(row.kind)}
-                          </span>
-                          <span className="text-[10px] font-mono text-fg-faint">
-                            {row.kind}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-[12px] tabular-nums text-fg">
-                        {row.total.toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-right text-[12px] tabular-nums text-fg-muted">
-                        {share.toFixed(1)}%
-                      </td>
-                      <td className="py-3 pl-4 pr-5">
-                        <div className="flex justify-end">
-                          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-surface-3">
-                            <div
-                              className="h-full rounded-full transition-all"
-                              style={{
-                                width: `${share}%`,
-                                backgroundColor: color,
-                              }}
-                            />
-                          </div>
-                        </div>
+                    <tr key={row.kind}>
+                      <th scope="row">
+                        <span className="font-medium text-fg">{formatKind(row.kind)}</span>
+                        <span className="ml-2 font-mono text-[12px] font-normal text-fg-muted">{row.kind}</span>
+                      </th>
+                      <td className={num}>{row.total.toLocaleString()}</td>
+                      <td className={`${num} text-fg-secondary`}>{(share * 100).toFixed(1)}%</td>
+                      <td>
+                        <StatBar value={share} tone="ink" />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-            </table>
-          </div>
-        </div>
+            </Table>
+          </Card>
+        </>
       )}
-    </div>
+    </Page>
   );
 }

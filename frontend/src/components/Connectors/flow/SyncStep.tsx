@@ -12,6 +12,7 @@ import { StepList, WizardShell } from '../WizardShell';
 import { dataPath, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
 import { ScheduleChooser } from '../ScheduleChooser';
+import { useWriteLock } from '@/store/authStore';
 
 // Step 5, ConnSync: the first sync with its stages, then the summary with
 // the schedule choice. The run lives on the server, so leaving and coming
@@ -72,6 +73,7 @@ export default function SyncStep() {
   const flow = useFlowData(projectId, type, connectorId);
   const { project, steps } = flow;
 
+  const writeLock = useWriteLock();
   const [run, setRun] = useState<SyncRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<Connector | null>(null);
@@ -82,6 +84,12 @@ export default function SyncStep() {
   const notified = useRef<string | null>(null);
 
   const start = useCallback(async () => {
+    // A locked visitor may open this page by its address. Don't fire a sync
+    // the server will refuse; say why instead.
+    if (writeLock) {
+      setError(writeLock);
+      return;
+    }
     setError(null);
     setRun(null);
     setSummary(null);
@@ -93,7 +101,7 @@ export default function SyncStep() {
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not start the sync.'));
     }
-  }, [connectorId, setSearch]);
+  }, [connectorId, setSearch, writeLock]);
 
   // Start the sync on arrival, or pick up the run named in the URL.
   useEffect(() => {

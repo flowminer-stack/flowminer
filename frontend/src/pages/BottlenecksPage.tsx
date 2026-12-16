@@ -16,6 +16,7 @@ import { Button, ButtonLink, Card, CardHeader, EmptyState, Pill, Table, num } fr
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
 import type { Bottleneck } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low';
 
@@ -63,6 +64,7 @@ function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
 }
 
 export default function BottlenecksPage() {
+  const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
   useFilterUrlSync(eventLogId);
@@ -360,7 +362,8 @@ export default function BottlenecksPage() {
                   size="lg"
                   className="w-full text-[13px]"
                   onClick={() => trackAsInitiative(current)}
-                  disabled={!eventLog?.project_id}
+                  disabled={!eventLog?.project_id || !!writeLock}
+                  title={writeLock ?? undefined}
                 >
                   Track as initiative
                 </Button>

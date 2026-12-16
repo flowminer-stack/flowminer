@@ -18,6 +18,7 @@ import {
   DetailActions,
 } from '@/components/patterns';
 import { buildPathColors, hasRepeat, repeatedSteps, splitPath, OTHER_COLOR, type PathColors } from './pathColors';
+import { useWriteLock } from '@/store/authStore';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -97,6 +98,7 @@ function CaseDetail({
   onClose?: () => void;
 }) {
   const navigate = useNavigate();
+  const writeLock = useWriteLock();
   const addChip = useFilterStore((s) => s.addChip);
   const caseId = row.info.case_id;
   const [detail, setDetail] = useState<CaseDetailResponse | null>(null);
@@ -202,9 +204,15 @@ function CaseDetail({
           <Button key="replay" size="lg" onClick={replay} title="Scope to this case and replay it">
             Replay on map
           </Button>,
-          <ButtonLink key="tag" size="lg" to={`/process/${eventLogId}?tab=analysis&analysis=case-tags`}>
-            Tag case
-          </ButtonLink>,
+          writeLock ? (
+            <Button key="tag" size="lg" disabled title={writeLock}>
+              Tag case
+            </Button>
+          ) : (
+            <ButtonLink key="tag" size="lg" to={`/process/${eventLogId}?tab=analysis&analysis=case-tags`}>
+              Tag case
+            </ButtonLink>
+          ),
         ]}
       />
     </>

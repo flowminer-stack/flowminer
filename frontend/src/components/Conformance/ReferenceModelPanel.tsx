@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent } from 'react';
 import { FileUp, Trash2, Loader2, FileCheck2 } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
-import { useCanWrite } from '@/store/authStore';
+import { useCanWrite, useWriteLock } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
 import { Button, Card, CardHeader, CardBody, Pill } from '@/components/ui';
 import type { ReferenceModelInfo } from '@/types';
@@ -84,6 +84,7 @@ export function ReferenceModelDropZone({
   onModelChanged: (info: ReferenceModelInfo) => void;
 }) {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const { busy, error, upload } = useReferenceModelActions(eventLogId, onModelChanged);
@@ -146,9 +147,9 @@ export function ReferenceModelDropZone({
           </span>
         </>
       ) : (
-        <span className="mt-1.5 max-w-[520px] text-[13px] text-fg-muted">
-          Your role can view this log but not change it. Ask an analyst or admin to upload the model.
-        </span>
+        <Button variant="primary" size="lg" className="mt-1.5" disabled title={writeLock ?? undefined}>
+          Choose a file
+        </Button>
       )}
       <ErrorLine error={error} />
     </section>
@@ -170,6 +171,7 @@ export default function ReferenceModelPanel({
   onModelChanged: (info: ReferenceModelInfo) => void;
 }) {
   const canWrite = useCanWrite();
+  const writeLock = useWriteLock();
   const fileRef = useRef<HTMLInputElement>(null);
   const { busy, error, upload, remove } = useReferenceModelActions(eventLogId, onModelChanged);
 
@@ -195,7 +197,7 @@ export default function ReferenceModelPanel({
           .filter(Boolean)
           .join(' ')}
         action={
-          canWrite && (
+          canWrite ? (
             <>
               <input
                 ref={fileRef}
@@ -224,6 +226,15 @@ export default function ReferenceModelPanel({
                 icon={busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                 onClick={() => void remove()}
               >
+                Remove
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" disabled title={writeLock ?? undefined} icon={<FileUp size={14} />}>
+                Replace model
+              </Button>
+              <Button size="sm" variant="ghost" disabled title={writeLock ?? undefined} icon={<Trash2 size={14} />}>
                 Remove
               </Button>
             </>

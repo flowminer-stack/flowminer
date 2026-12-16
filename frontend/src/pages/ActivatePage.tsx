@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, AlertCircle } from 'lucide-react';
 import { auth as authApi } from '@/api/client';
 import { useAuthStore } from '@/store';
+import { AuthCard, AuthField, AuthFooter, AuthNotice, authLinkClass } from '@/components/Auth/AuthLayout';
+import { Button } from '@/components/ui';
 
 // Set-password page for the emailed activation link
 // (/activate?token=…). Used by the bootstrap-admin flow and any operator who
@@ -17,13 +18,15 @@ export default function ActivatePage() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [mismatch, setMismatch] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setMismatch(false);
     if (password !== confirm) {
-      setError("Passwords don't match.");
+      setMismatch(true);
       return;
     }
     setLoading(true);
@@ -42,81 +45,51 @@ export default function ActivatePage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface-0 px-6">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent">
-            <Activity className="text-surface-0" size={16} />
-          </div>
-          <span className="text-[15px] font-bold tracking-tight text-fg">FlowMiner</span>
-        </div>
+    <AuthCard title="Set your password" subtitle="Choose a password to finish setting up your account. You're signed in straight after.">
+      {!token && (
+        <AuthNotice tone="error">This link is missing its token. Open the link from your email again.</AuthNotice>
+      )}
+      {error && <AuthNotice tone="error">{error}</AuthNotice>}
 
-        <h2 className="text-xl font-bold tracking-tight text-fg">Set your password</h2>
-        <p className="mt-1 text-[13px] text-fg-muted">
-          Choose a strong password to activate your account.
-        </p>
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <AuthField
+          id="password"
+          label="New password"
+          help="At least 10 characters."
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoComplete="new-password"
+        />
+        <AuthField
+          id="confirm"
+          label="Confirm password"
+          error={mismatch ? "The two passwords don't match." : null}
+          type="password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          required
+          autoComplete="new-password"
+          placeholder="Type it again"
+        />
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          disabled={loading || !token || !password || !confirm}
+        >
+          {loading ? 'Activating...' : 'Activate account'}
+        </Button>
+      </form>
 
-        {!token && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-danger/20 bg-danger/5 px-3.5 py-3">
-            <AlertCircle size={14} className="shrink-0 text-danger" />
-            <p className="text-[13px] text-danger">This link is missing its token. Use the link from your email.</p>
-          </div>
-        )}
-
-        {error && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-danger/20 bg-danger/5 px-3.5 py-3">
-            <AlertCircle size={14} className="shrink-0 text-danger" />
-            <p className="text-[13px] text-danger">{error}</p>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-7 space-y-4">
-          <div>
-            <label htmlFor="password" className="block text-[12px] font-medium text-fg-muted">
-              New password
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete="new-password"
-              placeholder="At least 10 characters"
-              className="input mt-1.5"
-            />
-          </div>
-          <div>
-            <label htmlFor="confirm" className="block text-[12px] font-medium text-fg-muted">
-              Confirm password
-            </label>
-            <input
-              id="confirm"
-              type="password"
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              required
-              autoComplete="new-password"
-              placeholder="Re-enter password"
-              className="input mt-1.5"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading || !token || !password || !confirm}
-            className="btn-primary w-full py-2.5"
-          >
-            {loading ? 'Activating…' : 'Activate account'}
-          </button>
-        </form>
-
-        <p className="mt-7 text-center text-[12px] text-fg-muted">
-          Already activated?{' '}
-          <Link to="/login" className="font-medium text-accent hover:text-accent-hover">
-            Sign in
-          </Link>
-        </p>
-      </div>
-    </div>
+      <AuthFooter>
+        Already activated?{' '}
+        <Link to="/login" className={authLinkClass}>
+          Sign in
+        </Link>
+      </AuthFooter>
+    </AuthCard>
   );
 }

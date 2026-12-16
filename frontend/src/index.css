@@ -209,21 +209,22 @@
 
   /* ─── Buttons ──────────────────────────────────────────────────────── */
   /* The same look as components/ui/Button. Primary is near-black ink, not
-     the accent: the accent marks findings, not actions. */
+     the accent: the accent marks findings, not actions. Disabled buttons keep
+     pointer events so their title (why they are off) shows on hover. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors duration-100 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 select-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors duration-100 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 select-none;
   }
   .btn-primary {
-    @apply btn bg-ink text-ink-fg hover:bg-ink/85;
+    @apply btn bg-ink text-ink-fg hover:bg-ink/85 disabled:hover:bg-ink;
   }
   .btn-secondary {
-    @apply btn border border-line-strong bg-surface-2 text-fg hover:bg-surface-3;
+    @apply btn border border-line-strong bg-surface-2 text-fg hover:bg-surface-3 disabled:hover:bg-surface-2;
   }
   .btn-danger {
-    @apply btn bg-danger/10 text-danger hover:bg-danger/15;
+    @apply btn bg-danger/10 text-danger hover:bg-danger/15 disabled:hover:bg-danger/10;
   }
   .btn-ghost {
-    @apply btn text-fg-secondary hover:bg-tint hover:text-fg;
+    @apply btn text-fg-secondary hover:bg-tint hover:text-fg disabled:hover:bg-transparent disabled:hover:text-fg-secondary;
   }
 
   /* ─── Inputs ───────────────────────────────────────────────────────── */

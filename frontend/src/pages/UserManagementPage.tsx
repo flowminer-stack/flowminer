@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, ShieldCheck, ArrowLeft, UserPlus, Link2, KeyRound, X, UsersRound } from 'lucide-react';
+import { ShieldCheck, UserPlus, Link2, KeyRound, X, UsersRound, Users } from 'lucide-react';
 import clsx from 'clsx';
+import { Button, ButtonLink, Card, EmptyState, Page, PageHeader, Pill, Table } from '@/components/ui';
+import { Field } from '@/components/Settings/fields';
+import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, absoluteAppLink, auth as authApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
 import type { InviteResult, RegistrationState, Team, User } from '@/types';
@@ -13,12 +16,6 @@ import { apiErrorMessage } from '@/utils/apiError';
 
 const ROLES = ['admin', 'analyst', 'viewer'] as const;
 type Role = (typeof ROLES)[number];
-
-const roleColors: Record<Role, string> = {
-  admin: 'bg-danger/10 text-danger border border-danger/20',
-  analyst: 'bg-accent/10 text-accent border border-accent/20',
-  viewer: 'bg-surface-3 text-fg-muted border border-line',
-};
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users, teams and server settings',
@@ -50,40 +47,48 @@ function RegistrationCard({ state, onChange }: { state: RegistrationState; onCha
     }
   };
 
+  const lock = useWriteLock();
   return (
-    <div className="card mt-5 flex flex-wrap items-center justify-between gap-4 p-4">
+    <Card padding="md" className="flex flex-wrap items-center justify-between gap-4" aria-label="Sign-up">
       <div className="max-w-xl">
-        <p className="text-[13px] font-semibold text-fg">Self-registration</p>
-        <p className="mt-0.5 text-[12px] text-fg-muted">
+        <p className="flex items-center gap-2 text-[14px] font-semibold text-fg">
+          Sign-up
+          <Pill tone={state.registration_open ? 'success' : 'neutral'} dot>
+            {state.registration_open ? 'Open' : 'Invitation only'}
+          </Pill>
+        </p>
+        <p className="mt-1 text-[13px] text-fg-muted">
           {state.registration_open
-            ? 'Open. Anyone who can reach this server can create an account on the register page.'
-            : 'Closed. People join when you invite them.'}
-          {state.locked_by_env && ' The server setting ALLOW_REGISTRATION decides this, so it can only be changed there.'}
+            ? 'Anyone who can reach this server can create an account.'
+            : 'People join when you invite them.'}
+          {state.locked_by_env && ' The ALLOW_REGISTRATION server setting decides this, so change it there.'}
         </p>
       </div>
-      <div className="flex items-center gap-3">
-        <label className="flex items-center gap-2 text-[12px] text-fg-secondary">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           New accounts get
           <select
             value={state.default_role}
-            disabled={saving}
+            disabled={saving || !!lock}
+            title={lock ?? undefined}
             onChange={(e) => save({ default_role: e.target.value as RegistrationState['default_role'] })}
-            className="input w-auto py-1 text-[12px]"
-            aria-label="Role for self-registered accounts"
+            className="select h-8 w-auto py-0 text-[13px]"
+            aria-label="Role for new sign-ups"
           >
             <option value="viewer">Viewer</option>
             <option value="analyst">Analyst</option>
           </select>
         </label>
-        <button
+        <Button
+          size="sm"
           onClick={() => save({ registration_open: !state.registration_open })}
-          disabled={saving || state.locked_by_env}
-          className={state.registration_open ? 'btn-secondary' : 'btn-primary'}
+          disabled={saving || state.locked_by_env || !!lock}
+          title={lock ?? undefined}
         >
-          {state.registration_open ? 'Close registration' : 'Open registration'}
-        </button>
+          {state.registration_open ? 'Close sign-up' : 'Open sign-up'}
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -117,38 +122,31 @@ function InviteForm({
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      {error && <p className="text-[12px] text-danger" role="alert">{error}</p>}
-      <div>
-        <label htmlFor="invite-email" className="block text-[12px] font-medium text-fg-muted">Email address</label>
-        <input id="invite-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-          placeholder="colleague@company.com" className="input mt-1.5" />
-      </div>
-      <div>
-        <label htmlFor="invite-name" className="block text-[12px] font-medium text-fg-muted">Name (optional)</label>
-        <input id="invite-name" value={fullName} onChange={(e) => setFullName(e.target.value)}
-          placeholder="They can change it later" className="input mt-1.5" />
-      </div>
-      <div>
-        <label htmlFor="invite-role" className="block text-[12px] font-medium text-fg-muted">Role</label>
-        <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Role)} className="input mt-1.5">
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      {error && <p className="text-[13px] text-danger" role="alert">{error}</p>}
+      <Field id="invite-email" label="Email address">
+        <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+          placeholder="colleague@company.com" className="input" />
+      </Field>
+      <Field id="invite-name" label="Name" help="Optional. They can change it later.">
+        <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="input" />
+      </Field>
+      <Field id="invite-role" label="Role" help={ROLE_HELP[role]}>
+        <select value={role} onChange={(e) => setRole(e.target.value as Role)} className="select">
           {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
         </select>
-        <p className="mt-1 text-[11px] text-fg-faint">{ROLE_HELP[role]}</p>
-      </div>
-      <div>
-        <label htmlFor="invite-team" className="block text-[12px] font-medium text-fg-muted">Team</label>
-        <select id="invite-team" value={teamId} onChange={(e) => setTeamId(e.target.value)} className="input mt-1.5">
+      </Field>
+      <Field id="invite-team" label="Team" help="Team members can open every project shared with the team.">
+        <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="select">
           <option value="">No team</option>
           {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
-        <p className="mt-1 text-[11px] text-fg-faint">Team members can open every project shared with the team.</p>
-      </div>
+      </Field>
       <div className="flex justify-end gap-2 pt-1">
-        <button type="button" onClick={onCancel} className="btn-ghost">Cancel</button>
-        <button type="submit" disabled={busy || !email.trim()} className="btn-primary">
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={busy || !email.trim()}>
           {busy ? 'Inviting...' : 'Send invitation'}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -158,6 +156,7 @@ export default function UserManagementPage() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useWriteLock();
 
   const [users, setUsers] = useState<User[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -271,168 +270,156 @@ export default function UserManagementPage() {
   const pendingCount = users.filter((u) => u.invite_pending).length;
 
   return (
-    <div>
-      <button
-        onClick={() => navigate('/settings')}
-        className="btn-ghost mb-4 -ml-3"
-      >
-        <ArrowLeft size={16} />
-        Back to Settings
-      </button>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight text-fg">
-            <Users size={20} />
-            Users
-          </h1>
-          <p className="mt-0.5 text-[12px] text-fg-muted">
-            {users.length} user{users.length !== 1 ? 's' : ''} on this server
-            {pendingCount > 0 && `, ${pendingCount} invited and not signed up yet`}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => navigate('/admin/teams')} className="btn-secondary">
-            <UsersRound size={14} />
-            Teams
-          </button>
-          <button onClick={() => setInviting(true)} className="btn-primary">
-            <UserPlus size={14} />
-            Invite user
-          </button>
-        </div>
-      </div>
+    <Page gap="lg">
+      <PageHeader
+        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Users' }]}
+        title="Users"
+        subtitle={
+          <>
+            <span className="font-mono">{users.length}</span> {users.length === 1 ? 'person' : 'people'} on this server
+            {pendingCount > 0 && (
+              <>
+                , <span className="font-mono">{pendingCount}</span> invited and not signed up yet
+              </>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink to="/admin/teams" size="lg" icon={<UsersRound size={15} />}>
+              Teams
+            </ButtonLink>
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<UserPlus size={15} />}
+              onClick={() => setInviting(true)}
+              disabled={!!lock}
+              title={lock ?? undefined}
+            >
+              Invite user
+            </Button>
+          </>
+        }
+      />
 
       {registration && <RegistrationCard state={registration} onChange={setRegistration} />}
 
-      <div className="mt-5 overflow-x-auto rounded-lg border border-line">
-        <table className="w-full">
-          <thead>
-            <tr className="border-b border-line bg-surface-2">
-              {['Name', 'Email', 'Team', 'Role', 'Status'].map((h) => (
-                <th key={h} className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                  {h}
-                </th>
-              ))}
-              <th className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line/60">
-            {users.map((user) => {
-              const isCurrentUser = user.id === currentUser?.id;
-              const busy = updatingId === user.id;
-              const pending = user.invite_pending === true;
+      {users.length === 0 ? (
+        <EmptyState icon={Users} title="No users yet" description="Invite someone to give them an account." />
+      ) : (
+        <Card>
+          <Table minWidth={820}>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Email</th>
+                <th scope="col">Team</th>
+                <th scope="col">Role</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="!text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => {
+                const isCurrentUser = user.id === currentUser?.id;
+                const busy = updatingId === user.id;
+                const pending = user.invite_pending === true;
 
-              return (
-                <tr key={user.id} className={clsx('transition-colors hover:bg-tint/50', busy && 'opacity-60')}>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-tint text-[10px] font-bold text-fg-secondary">
-                        {user.full_name
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
+                return (
+                  <tr key={user.id} className={clsx(busy && 'opacity-60')}>
+                    <th scope="row">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-tint text-[11px] font-semibold text-fg-secondary">
+                          {user.full_name
+                            .split(' ')
+                            .map((n) => n[0])
+                            .join('')
+                            .toUpperCase()
+                            .slice(0, 2)}
+                        </div>
+                        <span className="font-medium text-fg">
+                          {user.full_name}
+                          {isCurrentUser && <span className="ml-1.5 text-[12px] font-normal text-fg-muted">(you)</span>}
+                          {user.mfa_enabled && (
+                            <ShieldCheck size={13} className="ml-1.5 inline text-success" aria-label="Two-step sign-in on" />
+                          )}
+                        </span>
                       </div>
-                      <p className="text-[12px] font-medium text-fg">
-                        {user.full_name}
-                        {isCurrentUser && <span className="ml-1.5 text-[10px] text-fg-faint">(you)</span>}
-                        {user.mfa_enabled && (
-                          <ShieldCheck size={12} className="ml-1.5 inline text-success" aria-label="Two-step sign-in on" />
-                        )}
-                      </p>
-                    </div>
-                  </td>
+                    </th>
 
-                  <td className="px-4 py-3 text-[12px] text-fg-muted">{user.email}</td>
+                    <td className="text-fg-secondary">{user.email}</td>
 
-                  <td className="px-4 py-3 text-[12px] text-fg-muted">
-                    {user.team_id ? teamName.get(user.team_id) ?? 'Unknown team' : <span className="text-fg-faint">None</span>}
-                  </td>
+                    <td className="text-fg-secondary">
+                      {user.team_id ? teamName.get(user.team_id) ?? 'Unknown team' : <span className="text-fg-muted">None</span>}
+                    </td>
 
-                  <td className="px-4 py-3">
-                    <select
-                      aria-label={`Role for ${user.email}`}
-                      value={user.role}
-                      onChange={(e) => handleRoleChange(user, e.target.value)}
-                      disabled={busy || isCurrentUser}
-                      title={ROLE_HELP[user.role as Role]}
-                      className={clsx(
-                        'rounded px-2 py-1 text-[11px] font-semibold outline-none transition-colors',
-                        roleColors[user.role as Role] ?? roleColors.viewer,
-                        'cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
-                      )}
-                    >
-                      {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
-                    </select>
-                  </td>
-
-                  <td className="px-4 py-3">
-                    {pending ? (
-                      <span className="badge badge-amber">Invited</span>
-                    ) : (
-                      <button
-                        onClick={() => handleStatusToggle(user)}
-                        disabled={busy || isCurrentUser}
-                        title={user.is_active ? 'Deactivate' : 'Activate'}
-                        className={clsx(
-                          'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
-                          user.is_active
-                            ? 'bg-success/10 text-success hover:bg-success/20'
-                            : 'bg-surface-3 text-fg-faint hover:bg-tint',
-                          'disabled:cursor-not-allowed disabled:opacity-50',
-                        )}
+                    <td>
+                      <select
+                        aria-label={`Role for ${user.email}`}
+                        value={user.role}
+                        onChange={(e) => handleRoleChange(user, e.target.value)}
+                        disabled={busy || isCurrentUser || !!lock}
+                        title={lock ?? (isCurrentUser ? "You can't change your own role." : ROLE_HELP[user.role as Role])}
+                        className="select h-8 w-auto py-0 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        <span className={clsx('h-1.5 w-1.5 rounded-full', user.is_active ? 'bg-success' : 'bg-fg-faint')} />
-                        {user.is_active ? 'Active' : 'Inactive'}
-                      </button>
-                    )}
-                  </td>
+                        {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
+                      </select>
+                    </td>
 
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-1">
+                    <td>
                       {pending ? (
-                        <>
-                          <button onClick={() => handleRenew(user)} disabled={busy} className="btn-ghost px-2 py-1 text-[11px]">
-                            <Link2 size={12} />
-                            New link
-                          </button>
-                          <button
-                            onClick={() => handleCancelInvite(user)}
-                            disabled={busy}
-                            aria-label={`Cancel the invitation for ${user.email}`}
-                            title="Cancel invitation"
-                            className="rounded p-1.5 text-fg-faint transition-colors hover:bg-danger/10 hover:text-danger"
-                          >
-                            <X size={13} />
-                          </button>
-                        </>
+                        <Pill tone="warning">Invited</Pill>
                       ) : (
-                        user.is_active && !isCurrentUser && (
-                          <button onClick={() => handleResetLink(user)} disabled={busy} className="btn-ghost px-2 py-1 text-[11px]">
-                            <KeyRound size={12} />
-                            Reset link
-                          </button>
-                        )
+                        <button
+                          onClick={() => handleStatusToggle(user)}
+                          disabled={busy || isCurrentUser || !!lock}
+                          title={lock ?? (user.is_active ? 'Deactivate' : 'Activate')}
+                          className="rounded-full disabled:cursor-not-allowed"
+                        >
+                          <Pill tone={user.is_active ? 'success' : 'neutral'} dot className="hover:opacity-80">
+                            {user.is_active ? 'Active' : 'Inactive'}
+                          </Pill>
+                        </button>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    </td>
 
-        {users.length === 0 && (
-          <div className="flex flex-col items-center py-12 text-center">
-            <ShieldCheck size={24} className="text-fg-ghost" />
-            <p className="mt-3 text-[13px] text-fg-muted">No users found.</p>
-          </div>
-        )}
-      </div>
+                    <td>
+                      <div className="flex justify-end gap-1">
+                        {pending ? (
+                          <>
+                            <Button variant="ghost" size="sm" onClick={() => handleRenew(user)} disabled={busy || !!lock}
+                              title={lock ?? undefined} icon={<Link2 size={13} />}>
+                              New link
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              iconOnly
+                              icon={<X size={14} />}
+                              onClick={() => handleCancelInvite(user)}
+                              disabled={busy || !!lock}
+                              aria-label={`Cancel the invitation for ${user.email}`}
+                              title={lock ?? 'Cancel invitation'}
+                            />
+                          </>
+                        ) : (
+                          user.is_active && !isCurrentUser && (
+                            <Button variant="ghost" size="sm" onClick={() => handleResetLink(user)} disabled={busy || !!lock}
+                              title={lock ?? undefined} icon={<KeyRound size={13} />}>
+                              Reset link
+                            </Button>
+                          )
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </Card>
+      )}
 
       <Modal isOpen={inviting} onClose={() => setInviting(false)} title="Invite a user" disableBackdropClose>
         <InviteForm teams={teams} onInvited={handleInvited} onCancel={() => setInviting(false)} />
@@ -444,11 +431,11 @@ export default function UserManagementPage() {
             <p className="text-[13px] text-fg-secondary">{notice.body}</p>
             <CopyField value={notice.link} label="link" />
             <div className="flex justify-end">
-              <button onClick={() => setNotice(null)} className="btn-primary">Done</button>
+              <Button variant="primary" onClick={() => setNotice(null)}>Done</Button>
             </div>
           </div>
         )}
       </Modal>
-    </div>
+    </Page>
   );
 }
