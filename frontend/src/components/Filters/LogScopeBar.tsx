@@ -7,6 +7,7 @@ import { useFilterStore, useActiveProcessFilter } from '@/store/filterStore';
 import { useProcessFilters } from '@/hooks/useProcessFilters';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 import { promptDialog } from '@/components/common/ConfirmDialog';
 import { formatDuration } from '@/utils/format';
 import { describeApiError } from '@/utils/apiError';
@@ -88,6 +89,7 @@ export default function LogScopeBar({
   const [statsTry, setStatsTry] = useState(0);
   const [toZero, setToZero] = useState(false);
   const [saving, setSaving] = useState(false);
+  const writeLock = useWriteLock();
   const fileInput = useRef<HTMLInputElement>(null);
   useEscapeKey(() => setOpen(false), open);
 
@@ -162,6 +164,7 @@ export default function LogScopeBar({
   }
 
   const saveView = async () => {
+    if (writeLock) return;
     const result = await promptDialog({
       title: 'Save view',
       message: 'Saves the current filters under a name, so you or a colleague can open the same scope later.',
@@ -214,7 +217,13 @@ export default function LogScopeBar({
       actions={
         <div className="flex items-center gap-2">
           {actions}
-          <Button size="sm" onClick={saveView} disabled={saving} className="h-[30px] rounded-[7px] px-2.5">
+          <Button
+            size="sm"
+            onClick={saveView}
+            disabled={saving || !!writeLock}
+            title={writeLock ?? undefined}
+            className="h-[30px] rounded-[7px] px-2.5"
+          >
             {saving ? 'Saving…' : 'Save view'}
           </Button>
         </div>

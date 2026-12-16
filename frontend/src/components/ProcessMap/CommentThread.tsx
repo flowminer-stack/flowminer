@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { MessageSquare, Send, Trash2 } from 'lucide-react';
 import { annotations as annotationsApi } from '@/api/client';
 import type { Annotation } from '@/types';
+import { useWriteLock } from '@/store/authStore';
 
 // Signavio-style threaded comments anchored to a specific activity
 // node or DFG edge. Uses the existing /annotations endpoint — we
@@ -27,6 +28,7 @@ export default function CommentThread({
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState('');
   const [posting, setPosting] = useState(false);
+  const lock = useWriteLock();
 
   const reload = () => {
     setLoading(true);
@@ -48,7 +50,7 @@ export default function CommentThread({
   useEffect(reload, [eventLogId, activityName, edgeSource, edgeTarget]);
 
   const post = async () => {
-    if (!text.trim() || !projectId) return;
+    if (lock || !text.trim() || !projectId) return;
     setPosting(true);
     try {
       await annotationsApi.create({
@@ -67,6 +69,7 @@ export default function CommentThread({
   };
 
   const remove = async (id: string) => {
+    if (lock) return;
     await annotationsApi.delete(id);
     reload();
   };
@@ -98,8 +101,10 @@ export default function CommentThread({
                 <button
                   type="button"
                   onClick={() => remove(a.id)}
-                  className="shrink-0 text-fg-ghost opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
-                  title="Delete comment"
+                  disabled={!!lock}
+                  className="shrink-0 text-fg-ghost opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:text-fg-ghost"
+                  title={lock ?? 'Delete comment'}
+                  aria-label="Delete comment"
                 >
                   <Trash2 size={10} />
                 </button>
@@ -117,18 +122,21 @@ export default function CommentThread({
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
+            disabled={!!lock}
+            title={lock ?? undefined}
             onKeyDown={(e) => {
               if (e.key === 'Enter') post();
             }}
-            placeholder="Add a comment"
+            placeholder={lock ? 'Comments are read-only here' : 'Add a comment'}
             className="flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-ghost"
           />
           <button
             type="button"
             onClick={post}
-            disabled={!text.trim() || posting}
+            disabled={!!lock || !text.trim() || posting}
             className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-accent disabled:opacity-40"
-            title="Post comment (Enter)"
+            title={lock ?? 'Post comment (Enter)'}
+            aria-label="Post comment"
           >
             <Send size={11} />
           </button>
