@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Download, RefreshCw, Search } from 'lucide-react';
+import { Download, RefreshCw, ScrollText, Search } from 'lucide-react';
 import { format } from 'date-fns';
 import api from '@/api/client';
 import { useAuthStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { csvCell } from '@/utils/csv';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, mono, num } from '@/components/ui';
+
+const label = (v: string) => (v ? (v.charAt(0).toUpperCase() + v.slice(1)).replace(/_/g, ' ') : '');
 
 interface AuditEntry {
   id: string;
@@ -75,7 +78,7 @@ export default function AuditLogPage() {
       setEntries(list);
       setSummary(sum);
     } catch (e: any) {
-      setError(e?.response?.status === 403 ? 'Admin access required' : 'Failed to load audit log');
+      setError(e?.response?.status === 403 ? 'Only admins can see the audit log.' : "Couldn't load the audit log. Try Refresh.");
     } finally {
       setLoading(false);
     }
@@ -108,143 +111,127 @@ export default function AuditLogPage() {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button onClick={() => navigate(-1)} className="btn-ghost p-2">←</button>
-          <div className="flex items-center gap-2">
-            <Shield size={18} className="text-accent" />
-            <div>
-              <h1 className="text-lg font-semibold text-fg">Audit log</h1>
-              <p className="text-[11px] text-fg-faint">Every mutating API call, with who / what / when</p>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="btn-ghost flex items-center gap-1.5" aria-label="Refresh">
-            <RefreshCw size={14} />
-            Refresh
-          </button>
-          <button onClick={downloadCsv} className="btn-ghost flex items-center gap-1.5" aria-label="Download CSV">
-            <Download size={14} />
-            CSV
-          </button>
-        </div>
-      </div>
+    <Page gap="lg">
+      <PageHeader
+        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Audit log' }]}
+        title="Audit log"
+        subtitle="Every change made through the API: who, what and when."
+        actions={
+          <>
+            <Button size="lg" onClick={load} icon={<RefreshCw size={15} />}>
+              Refresh
+            </Button>
+            <Button size="lg" onClick={downloadCsv} disabled={filtered.length === 0} icon={<Download size={15} />}>
+              Export CSV
+            </Button>
+          </>
+        }
+      />
 
       {summary && (
-        <div className="grid grid-cols-4 gap-3">
-          <StatCard label="Total events" value={summary.total} />
-          <StatCard label="Actions" value={summary.by_action.length} />
-          <StatCard label="Resource types" value={summary.by_resource.length} />
-          <StatCard label="Active users" value={summary.top_users.length} />
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+          <StatCard label="Events" value={<span className="tabular-nums">{summary.total.toLocaleString()}</span>} />
+          <StatCard label="Kinds of action" value={<span className="tabular-nums">{summary.by_action.length}</span>} />
+          <StatCard label="Kinds of record" value={<span className="tabular-nums">{summary.by_resource.length}</span>} />
+          <StatCard label="People" value={<span className="tabular-nums">{summary.top_users.length}</span>} footnote="Who made at least one change." />
         </div>
       )}
 
-      <div className="rounded-lg border border-line bg-surface-1 p-3">
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-fg-muted">Resource type</label>
+      <Card aria-labelledby="audit-h">
+        <CardHeader
+          id="audit-h"
+          title="Entries"
+          subtitle={
+            <>
+              <span className="font-mono">{filtered.length}</span> of <span className="font-mono">{entries.length}</span> shown, newest first
+            </>
+          }
+        />
+        <div className="grid gap-3 border-b border-line-divider bg-surface-1 px-5 py-3.5 sm:grid-cols-3">
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
+            Record type
             <select
-              aria-label="Resource type"
-              className="input w-full text-[11px]"
+              className="select h-9 py-0 text-[13px]"
               value={filters.resource_type}
               onChange={(e) => setFilters({ ...filters, resource_type: e.target.value })}
             >
               {RESOURCE_OPTIONS.map((r) => (
-                <option key={r || 'all'} value={r}>{r || 'All'}</option>
+                <option key={r || 'all'} value={r}>{r ? label(r) : 'All records'}</option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-fg-muted">Action</label>
+          </label>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
+            Action
             <select
-              aria-label="Action"
-              className="input w-full text-[11px]"
+              className="select h-9 py-0 text-[13px]"
               value={filters.action}
               onChange={(e) => setFilters({ ...filters, action: e.target.value })}
             >
               {ACTION_OPTIONS.map((a) => (
-                <option key={a || 'all'} value={a}>{a || 'All'}</option>
+                <option key={a || 'all'} value={a}>{a ? label(a) : 'All actions'}</option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-fg-muted">User email</label>
-            <div className="relative">
-              <Search size={12} className="pointer-events-none absolute left-2 top-2.5 text-fg-faint" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
+            Person
+            <span className="relative">
+              <Search size={14} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
               <input
-                className="input w-full pl-6 text-[11px]"
-                placeholder="filter@example.com"
+                className="input h-9 py-0 pl-8 text-[13px]"
+                placeholder="Filter by email"
                 value={filters.user_email}
                 onChange={(e) => setFilters({ ...filters, user_email: e.target.value })}
               />
-            </div>
-          </div>
+            </span>
+          </label>
         </div>
-      </div>
 
-      {loading ? (
-        <LoadingSpinner size="md" text="Loading audit trail..." />
-      ) : error ? (
-        <p className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[12px] text-danger">{error}</p>
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-line bg-surface-1">
-          <table className="w-full text-[11px]">
-            <thead className="bg-tint/40 text-fg-faint">
+        {loading ? (
+          <div className="py-10">
+            <LoadingSpinner size="md" text="Loading the audit log..." />
+          </div>
+        ) : error ? (
+          <p className="px-5 py-4 text-[13px] text-danger" role="alert">{error}</p>
+        ) : filtered.length === 0 ? (
+          <EmptyState variant="inline" icon={ScrollText} title="No entries match" description="Clear a filter to see more." />
+        ) : (
+          <Table minWidth={900}>
+            <thead>
               <tr>
-                <th className="px-3 py-2 text-left">Time</th>
-                <th className="px-3 py-2 text-left">User</th>
-                <th className="px-3 py-2 text-left">IP</th>
-                <th className="px-3 py-2 text-left">Action</th>
-                <th className="px-3 py-2 text-left">Resource</th>
-                <th className="px-3 py-2 text-left">Path</th>
-                <th className="px-3 py-2 text-right">Status</th>
+                <th scope="col">Time</th>
+                <th scope="col">Person</th>
+                <th scope="col">Action</th>
+                <th scope="col">Record</th>
+                <th scope="col">Path</th>
+                <th scope="col">IP</th>
+                <th scope="col" className="!text-right">Status</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-3 py-6 text-center text-fg-faint">No entries match the current filter</td>
+              {filtered.map((e) => (
+                <tr key={e.id}>
+                  <td className={`${mono} whitespace-nowrap text-fg-secondary`}>
+                    {e.created_at ? format(new Date(e.created_at), 'MMM d HH:mm:ss') : '-'}
+                  </td>
+                  <th scope="row" className="font-normal">{e.user_email || <span className="text-fg-muted">Anonymous</span>}</th>
+                  <td>
+                    <Pill shape="tag" tone={e.action === 'delete' ? 'accent' : e.action === 'create' ? 'success' : 'neutral'}>
+                      {label(e.action || e.method.toLowerCase())}
+                    </Pill>
+                  </td>
+                  <td className="text-fg-secondary">
+                    {e.resource_type ? label(e.resource_type) : '-'}
+                    {e.resource_id && <span className="ml-1.5 font-mono text-[12px] text-fg-muted">{e.resource_id.slice(0, 8)}</span>}
+                  </td>
+                  <td className={`${mono} max-w-[320px] truncate text-[12px] text-fg-muted`} title={e.path}>{e.path}</td>
+                  <td className={`${mono} text-[12px] text-fg-muted`}>{e.ip_address || '-'}</td>
+                  <td className={num}>{e.status_code ?? '-'}</td>
                 </tr>
-              ) : (
-                filtered.map((e) => (
-                  <tr key={e.id} className="border-t border-line text-fg">
-                    <td className="px-3 py-1.5 text-fg-muted tabular-nums">
-                      {e.created_at ? format(new Date(e.created_at), 'MMM d HH:mm:ss') : '--'}
-                    </td>
-                    <td className="px-3 py-1.5">{e.user_email || <span className="text-fg-faint">anonymous</span>}</td>
-                    <td className="px-3 py-1.5 text-fg-faint tabular-nums">{e.ip_address || '--'}</td>
-                    <td className="px-3 py-1.5">
-                      <span className={`badge ${e.action === 'delete' ? 'badge-rose' : e.action === 'create' ? 'badge-emerald' : 'badge-slate'}`}>
-                        {e.action || e.method}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 text-fg-muted">
-                      {e.resource_type || '--'}
-                      {e.resource_id && <span className="ml-1 text-fg-faint">{e.resource_id.slice(0, 8)}</span>}
-                    </td>
-                    <td className="px-3 py-1.5 text-fg-faint">{e.path}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{e.status_code ?? '--'}</td>
-                  </tr>
-                ))
-              )}
+              ))}
             </tbody>
-          </table>
-          <p className="border-t border-line px-3 py-1.5 text-[10px] text-fg-faint">
-            {filtered.length} of {entries.length} entries shown
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function StatCard({ label, value }: { label: string; value: any }) {
-  return (
-    <div className="rounded-lg border border-line bg-surface-1 p-3">
-      <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{label}</p>
-      <p className="mt-1 text-[18px] font-bold tabular-nums text-fg">{value}</p>
-    </div>
+          </Table>
+        )}
+      </Card>
+    </Page>
   );
 }

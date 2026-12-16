@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus, Trash2, UserMinus, UsersRound } from 'lucide-react';
+import { Pencil, Plus, Trash2, UserMinus, UsersRound } from 'lucide-react';
 import clsx from 'clsx';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
+import { Field } from '@/components/Settings/fields';
+import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
 import type { Team, TeamMember, User } from '@/types';
@@ -18,9 +20,9 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * changing a role here changes it everywhere.
  */
 export default function TeamsPage() {
-  const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
+  const lock = useWriteLock();
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -181,152 +183,158 @@ export default function TeamsPage() {
 
   if (loading) return <LoadingSpinner size="lg" text="Loading teams..." fullPage />;
 
-  return (
-    <div>
-      <button onClick={() => navigate('/admin/users')} className="btn-ghost mb-4 -ml-3">
-        <ArrowLeft size={16} />
-        Back to Users
-      </button>
-      <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight text-fg">
-        <UsersRound size={20} />
-        Teams
-      </h1>
-      <p className="mt-0.5 max-w-2xl text-[12px] text-fg-muted">
-        Members of a team open every project shared with it. A person is in one team at a time.
-        A project's creator shares it from the project page.
-      </p>
+  const lockTitle = lock ?? undefined;
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[18rem,1fr]">
-        <div>
-          <div className="overflow-hidden rounded-lg border border-line">
-            {teams.length === 0 && (
-              <p className="px-4 py-6 text-center text-[12px] text-fg-muted">No teams yet. Create the first one below.</p>
-            )}
-            {teams.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => { setSelectedId(t.id); setRenaming(null); }}
-                className={clsx(
-                  'flex w-full items-center justify-between border-b border-line/60 px-4 py-3 text-left last:border-b-0 transition-colors',
-                  t.id === selectedId ? 'bg-accent/10' : 'hover:bg-tint',
-                )}
-                aria-current={t.id === selectedId}
-              >
-                <span className="text-[13px] font-medium text-fg">{t.name}</span>
-                <span className="text-[11px] text-fg-faint">
-                  {t.member_count} {t.member_count === 1 ? 'person' : 'people'}
-                </span>
-              </button>
-            ))}
-          </div>
-          <form onSubmit={createTeam} className="mt-3 flex gap-2">
+  return (
+    <Page gap="lg">
+      <PageHeader
+        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Users', to: '/admin/users' }, { label: 'Teams' }]}
+        title="Teams"
+        subtitle="Members of a team open every project shared with it. A person is in one team at a time."
+        actions={
+          <ButtonLink to="/admin/users" size="lg">
+            Invite someone new
+          </ButtonLink>
+        }
+      />
+
+      <div className="flex flex-wrap items-start gap-5">
+        <Card className="flex-[1_1_280px]" aria-labelledby="teams-h">
+          <CardHeader id="teams-h" title="All teams" subtitle={<span className="font-mono">{teams.length}</span>} />
+          {teams.length === 0 ? (
+            <p className="px-5 py-6 text-center text-[13px] text-fg-muted">No teams yet. Create the first one below.</p>
+          ) : (
+            <ul className="divide-y divide-line-divider">
+              {teams.map((t) => (
+                <li key={t.id}>
+                  <button
+                    onClick={() => {
+                      setSelectedId(t.id);
+                      setRenaming(null);
+                    }}
+                    className={clsx(
+                      'flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors',
+                      t.id === selectedId ? 'bg-tint' : 'hover:bg-row-hover',
+                    )}
+                    aria-current={t.id === selectedId}
+                  >
+                    <span className="text-[14px] font-medium text-fg">{t.name}</span>
+                    <span className="font-mono text-[12px] text-fg-muted">
+                      {t.member_count} {t.member_count === 1 ? 'person' : 'people'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form onSubmit={createTeam} className="flex gap-2 border-t border-line-divider bg-surface-1 px-5 py-3.5">
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="New team name"
               maxLength={120}
               aria-label="New team name"
-              className="input flex-1 text-[12px]"
+              disabled={!!lock}
+              className="input h-8 flex-1 py-0 text-[13px] disabled:opacity-60"
             />
-            <button type="submit" disabled={busy || !newName.trim()} className="btn-primary">
-              <Plus size={14} />
+            <Button type="submit" size="sm" disabled={busy || !newName.trim() || !!lock} title={lockTitle} icon={<Plus size={14} />}>
               Create
-            </button>
+            </Button>
           </form>
-        </div>
+        </Card>
 
         {selected ? (
-          <div className="card p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              {renaming !== null ? (
-                <form onSubmit={renameTeam} className="flex gap-2">
-                  <input
-                    value={renaming}
-                    onChange={(e) => setRenaming(e.target.value)}
-                    autoFocus
-                    maxLength={120}
-                    aria-label="Team name"
-                    className="input text-[13px]"
-                  />
-                  <button type="submit" disabled={busy || !renaming.trim()} className="btn-primary">Save</button>
-                  <button type="button" onClick={() => setRenaming(null)} className="btn-ghost">Cancel</button>
-                </form>
-              ) : (
-                <div>
-                  <h2 className="text-[15px] font-semibold text-fg">{selected.name}</h2>
-                  <p className="mt-0.5 text-[12px] text-fg-muted">
-                    {selected.member_count} {selected.member_count === 1 ? 'member' : 'members'},{' '}
-                    {selected.project_count ?? 0} shared {selected.project_count === 1 ? 'project' : 'projects'}
-                  </p>
-                </div>
-              )}
-              {renaming === null && (
-                <div className="flex gap-1">
-                  <button onClick={() => setRenaming(selected.name)} className="btn-ghost px-2 py-1 text-[12px]">
-                    <Pencil size={12} />
-                    Rename
-                  </button>
-                  <button onClick={deleteTeam} className="btn-ghost px-2 py-1 text-[12px] text-danger hover:bg-danger/10 hover:text-danger">
-                    <Trash2 size={12} />
-                    Delete
-                  </button>
-                </div>
-              )}
-            </div>
+          <Card className="flex-[2_1_520px]" aria-labelledby="team-h">
+            {renaming !== null ? (
+              <form onSubmit={renameTeam} className="flex flex-wrap gap-2 border-b border-line-divider px-5 py-4">
+                <input
+                  value={renaming}
+                  onChange={(e) => setRenaming(e.target.value)}
+                  autoFocus
+                  maxLength={120}
+                  aria-label="Team name"
+                  className="input h-9 flex-1 py-0"
+                />
+                <Button type="submit" variant="primary" disabled={busy || !renaming.trim()}>Save</Button>
+                <Button variant="ghost" onClick={() => setRenaming(null)}>Cancel</Button>
+              </form>
+            ) : (
+              <CardHeader
+                id="team-h"
+                title={selected.name}
+                subtitle={
+                  <>
+                    <span className="font-mono">{selected.member_count}</span> {selected.member_count === 1 ? 'member' : 'members'},{' '}
+                    <span className="font-mono">{selected.project_count ?? 0}</span> shared{' '}
+                    {selected.project_count === 1 ? 'project' : 'projects'}
+                  </>
+                }
+                action={
+                  <>
+                    <Button variant="ghost" size="sm" onClick={() => setRenaming(selected.name)} disabled={!!lock} title={lockTitle} icon={<Pencil size={13} />}>
+                      Rename
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={deleteTeam} disabled={!!lock} title={lockTitle} icon={<Trash2 size={13} />} className="text-danger hover:text-danger">
+                      Delete
+                    </Button>
+                  </>
+                }
+              />
+            )}
 
-            <div className="mt-5">
-              {membersLoading ? (
+            {membersLoading ? (
+              <div className="px-5 py-6">
                 <LoadingSpinner size="sm" text="Loading members..." />
-              ) : members.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-[12px] text-fg-muted">
-                  Nobody is in this team yet.
-                </p>
-              ) : (
-                <div className="divide-y divide-line/60 rounded-lg border border-line">
-                  {members.map((m) => (
-                    <div key={m.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                      <div className="min-w-0">
-                        <p className="text-[12px] font-medium text-fg">
-                          {m.full_name}
-                          {m.invite_pending && <span className="badge badge-amber ml-2">Invited</span>}
-                          {!m.is_active && !m.invite_pending && <span className="badge badge-slate ml-2">Inactive</span>}
-                        </p>
-                        <p className="text-[11px] text-fg-faint">{m.email}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={m.role}
-                          onChange={(e) => changeRole(m, e.target.value)}
-                          disabled={m.id === currentUser?.id}
-                          aria-label={`Role of ${m.full_name}`}
-                          className="input w-auto py-1 text-[12px]"
-                        >
-                          {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
-                        </select>
-                        <button
-                          onClick={() => removeMember(m)}
-                          aria-label={`Remove ${m.full_name} from the team`}
-                          title="Remove from team"
-                          className="rounded p-1.5 text-fg-faint transition-colors hover:bg-danger/10 hover:text-danger"
-                        >
-                          <UserMinus size={14} />
-                        </button>
-                      </div>
+              </div>
+            ) : members.length === 0 ? (
+              <EmptyState variant="inline" title="Nobody in this team yet" description="Add a person below." />
+            ) : (
+              <ul className="divide-y divide-line-divider">
+                {members.map((m) => (
+                  <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-fg">
+                        {m.full_name}
+                        {m.invite_pending && <Pill tone="warning">Invited</Pill>}
+                        {!m.is_active && !m.invite_pending && <Pill>Inactive</Pill>}
+                      </p>
+                      <p className="text-[12px] text-fg-muted">{m.email}</p>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={m.role}
+                        onChange={(e) => changeRole(m, e.target.value)}
+                        disabled={m.id === currentUser?.id || !!lock}
+                        title={lockTitle}
+                        aria-label={`Role of ${m.full_name}`}
+                        className="select h-8 w-auto py-0 text-[13px] disabled:opacity-60"
+                      >
+                        {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
+                      </select>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        icon={<UserMinus size={14} />}
+                        onClick={() => removeMember(m)}
+                        disabled={!!lock}
+                        aria-label={`Remove ${m.full_name} from the team`}
+                        title={lock ?? 'Remove from team'}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-            <form onSubmit={addMember} className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
-              <div className="min-w-[16rem] flex-1">
-                <label htmlFor="add-member" className="block text-[12px] font-medium text-fg-muted">Add a person</label>
-                <select
-                  id="add-member"
-                  value={addEmail}
-                  onChange={(e) => setAddEmail(e.target.value)}
-                  className="input mt-1.5 text-[12px]"
-                >
+            <form onSubmit={addMember} className="flex flex-wrap items-end gap-2 border-t border-line-divider bg-surface-1 px-5 py-4">
+              <Field
+                id="add-member"
+                label="Add a person"
+                help="Someone already in a team moves to this one."
+                className="min-w-[16rem] flex-1"
+              >
+                <select value={addEmail} onChange={(e) => setAddEmail(e.target.value)} disabled={!!lock} className="select disabled:opacity-60">
                   <option value="">Choose someone</option>
                   {candidates.map((u) => (
                     <option key={u.id} value={u.email}>
@@ -334,22 +342,21 @@ export default function TeamsPage() {
                     </option>
                   ))}
                 </select>
-              </div>
-              <button type="submit" disabled={busy || !chosen} className="btn-primary">
-                <Plus size={14} />
+              </Field>
+              <Button type="submit" variant="primary" disabled={busy || !chosen || !!lock} title={lockTitle} icon={<Plus size={14} />} className="mb-[26px] h-[38px]">
                 Add to team
-              </button>
-              <button type="button" onClick={() => navigate('/admin/users')} className="btn-ghost text-[12px]">
-                Invite someone new
-              </button>
+              </Button>
             </form>
-          </div>
+          </Card>
         ) : (
-          <div className="card flex items-center justify-center p-10 text-[13px] text-fg-muted">
-            Create a team to start sharing projects.
-          </div>
+          <EmptyState
+            className="flex-[2_1_520px]"
+            icon={UsersRound}
+            title="No team picked"
+            description="Create a team to start sharing projects with a group of people."
+          />
         )}
       </div>
-    </div>
+    </Page>
   );
 }
