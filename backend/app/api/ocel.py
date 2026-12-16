@@ -36,6 +36,7 @@ from app.schemas.ocel import (
 from app.api.deps import assert_event_log_access, get_current_active_user
 from app.services.mining_engine import mining_engine
 from app.services.infra.result_cache import cache_get as _raw_cache_get, cache_set as _raw_cache_set
+from app.api._mining_deps import _run_in_thread
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ from app.services.ocel_store import (
     _ocel_counts,
     _ocel_load_locks,  # noqa: F401
     _ocel_load_locks_guard,  # noqa: F401
-    _ocel_owners,
+    _ocel_owners,  # noqa: F401  (nothing writes it any more; kept for importers)
     _ocel_store,
     _read_ocel,
     write_ocel_to_disk,
@@ -107,25 +108,30 @@ async def upload_ocel(
     project_id: UUID | None = Form(
         None,
         description=(
-            "Project to attach the uploaded OCEL to. When supplied the OCEL is "
-            "persisted as an EventLog row so it survives a worker restart; when "
-            "omitted it is kept in-memory only (legacy behaviour)."
+            "Project to save the OCEL log in. Required: the log becomes an event "
+            "log of the project (log_type 'ocel'), so it survives restarts, works "
+            "on every worker and can be flattened. Without it the upload is a 400."
         ),
     ),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Upload an OCEL file.  The file is saved to the upload directory, read with
-    pm4py, and cached in memory.  Returns basic stats about the log.
+    Upload an OCEL file into a project. The file is saved under the
+    project's upload directory, read with pm4py, and registered as an
+    ``EventLog`` row (``log_type='ocel'``) whose UUID is the returned ``id``.
+    ``_get_ocel_or_404`` re-parses ``file_path`` after a restart, an eviction
+    from the in-memory store, or on another worker.
 
-    When ``project_id`` is supplied an ``EventLog`` row (``log_type='ocel'``)
-    is created and its UUID becomes the returned ``id``. This is what makes the
-    OCEL reloadable after a worker restart: ``_get_ocel_or_404`` looks the row
-    up by id and re-parses ``file_path`` from disk on a cache miss. Without a
-    persisted row the in-memory cache is the only copy and a restart 404s every
-    subsequent OCPM call — the bug this fix closes.
+    Uploads without a project used to live only in process memory: they
+    404'd after a restart and flatten crashed on them (A-413, A-414).
     """
+    if project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose a project for this OCEL log: send project_id with the upload.",
+        )
+
     if file.filename is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -142,19 +148,12 @@ async def upload_ocel(
             ),
         )
 
-    # If a project is named, confirm write access before any disk I/O.
-    if project_id is not None:
-        from app.api.deps import assert_project_access
+    # Confirm access to the project before any disk I/O.
+    from app.api.deps import assert_project_access
 
-        await assert_project_access(project_id, db, current_user)
+    await assert_project_access(project_id, db, current_user)
 
-    # Persist alongside other project files when attached to a project so the
-    # reload-from-disk path lines up with the rest of the upload pipeline;
-    # otherwise fall back to the shared UPLOAD_DIR/ocel staging dir.
-    if project_id is not None:
-        ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
-    else:
-        ocel_dir = os.path.join(settings.UPLOAD_DIR, "ocel")
+    ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
     os.makedirs(ocel_dir, exist_ok=True)
     safe_filename = os.path.basename(file.filename).replace("\x00", "")
     unique_filename = f"{uuid_mod.uuid4().hex}_{safe_filename}"
@@ -167,9 +166,9 @@ async def upload_ocel(
                 break
             await out_file.write(chunk)
 
-    # Parse and cache
+    # Parse in a worker thread: a large OCEL takes seconds (A-416).
     try:
-        ocel = _read_ocel(file_path)
+        ocel = await _run_in_thread(_read_ocel, file_path)
     except ValueError as e:
         os.unlink(file_path)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -181,44 +180,26 @@ async def upload_ocel(
             detail=f"Could not parse OCEL file: {e}",
         )
 
-    import pm4py
+    object_types, event_count, object_count, activities_count = _ocel_stats(ocel)
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = []
-
-    event_count, object_count = _ocel_counts(ocel)
-
-    if project_id is not None:
-        # Persist as a real EventLog row so the OCEL is reloadable after a
-        # restart. Mirrors the OCEL branch of api/event_logs.py upload: the
-        # row id IS the ocel_id, log_type='ocel', file_path on disk.
-        try:
-            activities_count = len(set(ocel.get_extended_table()["ocel:activity"].tolist())) if event_count > 0 else 0
-        except Exception:
-            activities_count = 0
-
-        event_log = EventLog(
-            project_id=project_id,
-            name=safe_filename,
-            file_path=file_path,
-            source_type=SourceType.upload,
-            log_type=LogType.ocel.value,
-            status=EventLogStatus.ready,
-            object_types=list(object_types),
-            total_events=event_count,
-            total_cases=object_count,  # objects as "cases" for OCEL
-            total_activities=activities_count,
-        )
-        db.add(event_log)
-        await db.commit()
-        await db.refresh(event_log)
-        ocel_id = str(event_log.id)
-    else:
-        ocel_id = str(uuid_mod.uuid4())
-        _ocel_owners[ocel_id] = current_user.id
-
+    # The row id IS the ocel_id. Mirrors the OCEL branch of
+    # api/event_logs.py upload and the log builder.
+    event_log = EventLog(
+        project_id=project_id,
+        name=safe_filename,
+        file_path=file_path,
+        source_type=SourceType.upload,
+        log_type=LogType.ocel.value,
+        status=EventLogStatus.ready,
+        object_types=list(object_types),
+        total_events=event_count,
+        total_cases=object_count,  # OCEL rows keep the object count here; the UI labels it "objects"
+        total_activities=activities_count,
+    )
+    db.add(event_log)
+    await db.commit()
+    await db.refresh(event_log)
+    ocel_id = str(event_log.id)
     _ocel_store[ocel_id] = ocel
 
     return OCELUploadResponse(
@@ -244,8 +225,11 @@ async def convert_event_log_to_ocel(
     """
     Convert a traditional event log to OCEL format.
 
-    The caller specifies which columns in the log represent object types.
-    The resulting OCEL is cached in memory.
+    The caller names the columns that hold object ids; each becomes an
+    object type. The result is saved as an OCEL event log in the source
+    log's project (A-414), so it survives restarts and can be flattened
+    (A-413). Converting the same log with the same columns again updates
+    that log instead of adding another.
     """
     event_log = await assert_event_log_access(event_log_id, db, current_user)
 
@@ -271,7 +255,8 @@ async def convert_event_log_to_ocel(
         )
 
     try:
-        df = mining_engine.load_event_log(
+        df = await _run_in_thread(
+            mining_engine.load_event_log,
             file_path=event_log.file_path,
             case_id_col=event_log.case_id_column,
             activity_col=event_log.activity_column,
@@ -296,7 +281,8 @@ async def convert_event_log_to_ocel(
     import pm4py
 
     try:
-        ocel = pm4py.convert_log_to_ocel(
+        ocel = await _run_in_thread(
+            pm4py.convert_log_to_ocel,
             df,
             activity_column="concept:name",
             timestamp_column="time:timestamp",
@@ -309,23 +295,112 @@ async def convert_event_log_to_ocel(
             detail=f"OCEL conversion failed: {e}",
         )
 
-    try:
-        object_types = pm4py.ocel_get_object_types(ocel)
-    except Exception:
-        object_types = list(body.object_type_columns)
-
-    event_count, object_count = _ocel_counts(ocel)
-
-    ocel_id = str(uuid_mod.uuid4())
-    _ocel_store[ocel_id] = ocel
-    _ocel_owners[ocel_id] = current_user.id
+    saved = await _save_generated_ocel(
+        db,
+        project_id=event_log.project_id,
+        name=f"{event_log.name} (OCEL: {', '.join(body.object_type_columns)})",
+        ocel_obj=ocel,
+    )
 
     return OCELConvertResponse(
-        ocel_id=ocel_id,
-        object_types=object_types,
-        event_count=event_count,
-        object_count=object_count,
+        ocel_id=str(saved.id),
+        object_types=list(saved.object_types or []),
+        event_count=saved.total_events,
+        object_count=saved.total_cases,
     )
+
+
+# ---------------------------------------------------------------------------
+# Helpers: OCEL stats, and saving an OCEL FlowMiner generated
+# ---------------------------------------------------------------------------
+
+# Files FlowMiner writes itself end in this suffix. Only such files are ever
+# replaced or deleted when a generated log is rewritten; an uploaded file is
+# never touched.
+_GENERATED_SUFFIX = "_generated.jsonocel"
+
+
+def _ocel_stats(ocel) -> tuple[list[str], int, int, int]:
+    """(object types, events, objects, activities) for an EventLog row."""
+    import pm4py
+
+    try:
+        object_types = [str(t) for t in pm4py.ocel_get_object_types(ocel)]
+    except Exception:
+        object_types = []
+    event_count, object_count = _ocel_counts(ocel)
+    try:
+        activities_count = int(ocel.events["ocel:activity"].nunique())
+    except Exception:
+        activities_count = 0
+    return object_types, event_count, object_count, activities_count
+
+
+async def _save_generated_ocel(db: AsyncSession, *, project_id, name: str, ocel_obj) -> EventLog:
+    """Write an OCEL that FlowMiner made (a conversion, a state-aware log)
+    to disk and register it as an OCEL event log in ``project_id``.
+
+    A generated log with the same name in the same project is updated in
+    place: new file, new counts, cached results dropped. Repeating the
+    action therefore never piles up copies, and never serves results
+    computed on the old content.
+    """
+    from app.services.infra.result_cache import cache_clear_event_log
+
+    ocel_dir = os.path.join(settings.UPLOAD_DIR, str(project_id))
+    os.makedirs(ocel_dir, exist_ok=True)
+    file_path = os.path.join(ocel_dir, f"{uuid_mod.uuid4().hex}{_GENERATED_SUFFIX}")
+    await _run_in_thread(write_ocel_to_disk, ocel_obj, file_path)
+    object_types, event_count, object_count, activities_count = _ocel_stats(ocel_obj)
+
+    result = await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == project_id,
+            EventLog.name == name,
+            EventLog.log_type == LogType.ocel.value,
+        )
+    )
+    existing = next(
+        (row for row in result.scalars().all() if (row.file_path or "").endswith(_GENERATED_SUFFIX)),
+        None,
+    )
+    if existing is not None:
+        old_path = existing.file_path
+        existing.file_path = file_path
+        existing.object_types = object_types
+        existing.total_events = event_count
+        existing.total_cases = object_count
+        existing.total_activities = activities_count
+        existing.status = EventLogStatus.ready
+        event_log = existing
+    else:
+        old_path = None
+        event_log = EventLog(
+            project_id=project_id,
+            name=name,
+            file_path=file_path,
+            source_type=SourceType.upload,
+            log_type=LogType.ocel.value,
+            status=EventLogStatus.ready,
+            object_types=object_types,
+            total_events=event_count,
+            total_cases=object_count,
+            total_activities=activities_count,
+        )
+        db.add(event_log)
+    await db.commit()
+    await db.refresh(event_log)
+
+    ocel_id = str(event_log.id)
+    _ocel_store[ocel_id] = ocel_obj
+    cache_clear_event_log(ocel_id)
+    _cc_cache.pop(ocel_id, None)
+    if old_path and old_path != file_path and old_path.endswith(_GENERATED_SUFFIX):
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass
+    return event_log
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +459,7 @@ def _assert_ocel_access_sync(ocel_id: str, user) -> None:
     from sqlalchemy.orm import Session as SyncSession
     from app.api.deps import _user_can_access_project
     from app.database import sync_engine
-    from app.models import Project, UserRole
+    from app.models import Project
 
     try:
         uid = UUID(ocel_id)
@@ -396,20 +471,13 @@ def _assert_ocel_access_sync(ocel_id: str, user) -> None:
             event_log = session.get(EventLog, uid)
             if event_log is not None:
                 project = session.get(Project, event_log.project_id)
-                if project is None or not _user_can_access_project(user, project):
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-                return
-    except HTTPException:
-        raise
+                if project is not None and _user_can_access_project(user, project):
+                    return
     except Exception as e:
         logger.warning("OCEL access-check db lookup failed for %s: %s", ocel_id, e)
 
-    # Synthetic conversion id
-    owner_id = _ocel_owners.get(ocel_id)
-    if owner_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-    if user.role == UserRole.admin or owner_id == user.id:
-        return
+    # Every OCEL is an EventLog row (uploads need a project, conversions and
+    # state-aware logs are saved), so no row means no OCEL.
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
 
 
@@ -419,7 +487,7 @@ async def _assert_ocel_access(ocel_id: str, db, user) -> None:
     from sqlalchemy import select
 
     from app.api.deps import _user_can_access_project
-    from app.models import Project, UserRole
+    from app.models import Project
 
     try:
         uid = UUID(ocel_id)
@@ -431,15 +499,8 @@ async def _assert_ocel_access(ocel_id: str, db, user) -> None:
     if event_log is not None:
         proj_result = await db.execute(select(Project).where(Project.id == event_log.project_id))
         project = proj_result.scalar_one_or_none()
-        if project is None or not _user_can_access_project(user, project):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-        return
-
-    owner_id = _ocel_owners.get(ocel_id)
-    if owner_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
-    if user.role == UserRole.admin or owner_id == user.id:
-        return
+        if project is not None and _user_can_access_project(user, project):
+            return
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="OCEL not found")
 
 
@@ -1599,15 +1660,17 @@ async def flatten_ocel(
             detail=f"Flattened log for '{object_type}' is empty.",
         )
 
-    # Find the parent event log to get the project_id
-    parent_log = None
-    try:
-        result = await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))
-        parent_log = result.scalar_one_or_none()
-    except Exception as e:
-        logger.warning("OCEL flatten: parent event-log lookup failed for %s: %s", ocel_id, e)
-
-    project_id = parent_log.project_id if parent_log else None
+    # The flattened log goes into the OCEL's project. An OCEL without a
+    # project row can't have one; say so instead of failing the insert on
+    # the NOT NULL project_id with a 500 (A-413).
+    result = await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))
+    parent_log = result.scalar_one_or_none()
+    if parent_log is None or parent_log.project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This OCEL isn't saved in a project, so it can't be flattened. Upload it into a project first.",
+        )
+    project_id = parent_log.project_id
 
     # Save flattened CSV to disk
     flat_dir = os.path.join(settings.UPLOAD_DIR, "flattened")
@@ -1625,20 +1688,18 @@ async def flatten_ocel(
     total_events = len(flat_df)
     total_activities = int(flat_df[act_col].nunique())
 
-    flat_name = f"{parent_log.name if parent_log else 'OCEL'} — {object_type} (flattened)"
+    flat_name = f"{parent_log.name} — {object_type} (flattened)"
 
     # Reuse an existing hidden flattened log for the same (project, name) so
     # repeat clicks don't create orphan files on disk.
-    existing = None
-    if project_id is not None:
-        existing_result = await db.execute(
-            select(EventLog).where(
-                EventLog.project_id == project_id,
-                EventLog.name == flat_name,
-                EventLog.hidden == True,  # noqa: E712
-            )
+    existing_result = await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == project_id,
+            EventLog.name == flat_name,
+            EventLog.hidden == True,  # noqa: E712
         )
-        existing = existing_result.scalar_one_or_none()
+    )
+    existing = existing_result.scalars().first()
 
     if existing is not None:
         # Replace the file contents and refresh stats

@@ -382,28 +382,63 @@ async def test_opera_501_does_not_recommend_breaking_install(planted):
     assert "pip install ocpa" not in r.json()["detail"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-413: flatten crashes for OCELs uploaded from the OCPM page (no project)")
 @pytest.mark.asyncio
 async def test_flatten_after_ocpm_page_upload(audit, ocel_upload_dir):
-    up = await upload_ocel(audit, PLANTED, with_project=False)
-    try:
-        r = await audit.raw("POST", f"/ocel/{up['id']}/flatten/order")
-    except Exception as e:  # the IntegrityError escapes the handler
-        pytest.fail(f"flatten raised {type(e).__name__}")
+    """A-413. The OCPM page posted uploads without a project, the OCEL lived
+    only in memory, and flatten then crashed on the NOT NULL project_id.
+    The page now sends the project, and the API refuses an upload without
+    one with a 400 before it writes anything."""
+    refused = await upload_ocel(audit, PLANTED, with_project=False, expect=400)
+    assert "project" in refused["detail"]
+    assert not [p for p in ocel_upload_dir.rglob("*") if p.is_file()]
+    up = await upload_ocel(audit, PLANTED)
+    r = await audit.raw("POST", f"/ocel/{up['id']}/flatten/order")
     assert r.status_code == 200, r.text
 
 
-@pytest.mark.xfail(strict=True, reason="A-414: OCPM-page uploads and conversions live only in process memory")
 @pytest.mark.asyncio
-async def test_ocpm_page_upload_survives_restart(audit, ocel_upload_dir, monkeypatch):
+async def test_flatten_after_convert(audit, ocel_upload_dir):
+    """A-413, the conversion half: a converted OCEL lands in the source
+    log's project, so its flattened log has a project too."""
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "case": ["c1", "c1", "c2"], "activity": ["A", "B", "A"],
+        "timestamp": ["2024-01-01T09:00:00Z", "2024-01-01T10:00:00Z", "2024-01-02T09:00:00Z"],
+        "resource": ["r", "r", "r"], "order_ref": ["o1", "o1", "o2"],
+    })
+    lid = await audit.add_log(df, name="to-convert.csv")
+    conv = await audit.post(f"/ocel/convert/{lid}", {"object_type_columns": ["order_ref"]})
+    fl = await audit.post(f"/ocel/{conv['ocel_id']}/flatten/order_ref")
+    assert (fl["total_cases"], fl["total_events"]) == (2, 3)
+
+
+@pytest.mark.asyncio
+async def test_ocpm_page_upload_survives_restart(audit, ocel_upload_dir, mirrored_sync_db, monkeypatch):
+    """A-414. OCPM-page uploads and conversions were kept in process memory
+    only, so a restart, an eviction or a second worker answered 404. Both
+    are now event logs with a file on disk and reload from it."""
+    import pandas as pd
+
     from app.services import ocel_store
 
-    up = await upload_ocel(audit, PLANTED, with_project=False)
+    up = await upload_ocel(audit, PLANTED)
+    df = pd.DataFrame({
+        "case": ["c1", "c1", "c2"], "activity": ["A", "B", "A"],
+        "timestamp": ["2024-01-01T09:00:00Z", "2024-01-01T10:00:00Z", "2024-01-02T09:00:00Z"],
+        "resource": ["r", "r", "r"], "order_ref": ["o1", "o1", "o2"],
+    })
+    lid = await audit.add_log(df, name="to-convert.csv")
+    conv = await audit.post(f"/ocel/convert/{lid}", {"object_type_columns": ["order_ref"]})
+    await mirror_rows(audit, mirrored_sync_db, up["id"], conv["ocel_id"])
     # A backend restart (or a second worker) starts with empty in-process maps.
     monkeypatch.setattr(ocel_store._ocel_store, "_data", {})
     monkeypatch.setattr("app.api.ocel._ocel_owners", {})
-    r = await audit.raw("GET", f"/ocel/{up['id']}/discover")
-    assert r.status_code == 200, r.text
+    for oid in (up["id"], conv["ocel_id"]):
+        r = await audit.raw("GET", f"/ocel/{oid}/discover")
+        assert r.status_code == 200, r.text
+    g = (await audit.raw("GET", f"/ocel/{conv['ocel_id']}/discover")).json()
+    assert {n["label"]: n["frequency"] for n in g["nodes"]} == {"A": 2, "B": 1}
 
 
 @pytest.mark.asyncio

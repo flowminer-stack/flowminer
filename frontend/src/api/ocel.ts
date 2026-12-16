@@ -1,6 +1,8 @@
 import api from './http';
 import type {
   OCELSummary,
+  OCELUploadResponse,
+  OCELConvertResponse,
   OCDFGResponse,
   ObjectInteractionsResponse,
   ObjectLifecycleResponse,
@@ -28,17 +30,22 @@ export type {
 // ─── OCEL ────────────────────────────────────────────────────────────────────
 
 export const ocel = {
-  upload: async (file: File): Promise<OCELSummary> => {
+  // The OCEL is saved as an event log of `projectId`, so it survives
+  // restarts and can be flattened. The API refuses an upload without one.
+  upload: async (file: File, projectId: string): Promise<OCELUploadResponse> => {
     const formData = new FormData();
     formData.append('file', file);
-    const r = await api.post<OCELSummary>('/ocel/upload', formData, {
+    formData.append('project_id', projectId);
+    const r = await api.post<OCELUploadResponse>('/ocel/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return r.data;
   },
 
-  convert: async (eventLogId: string, objectTypeColumns: string[]): Promise<OCELSummary> => {
-    const r = await api.post<OCELSummary>(`/ocel/convert/${eventLogId}`, {
+  // Saves the OCEL in the source log's project. Converting again with the
+  // same columns updates that OCEL log.
+  convert: async (eventLogId: string, objectTypeColumns: string[]): Promise<OCELConvertResponse> => {
+    const r = await api.post<OCELConvertResponse>(`/ocel/convert/${eventLogId}`, {
       object_type_columns: objectTypeColumns,
     });
     return r.data;

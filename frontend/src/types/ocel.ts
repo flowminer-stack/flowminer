@@ -9,6 +9,22 @@ export interface OCELSummary {
   objects_per_type: Record<string, number>;
 }
 
+/** POST /ocel/upload. ``id`` is the new OCEL event log's id. */
+export interface OCELUploadResponse {
+  id: string;
+  object_types: string[];
+  event_count: number;
+  object_count: number;
+}
+
+/** POST /ocel/convert/{id}. The OCEL is saved in the source log's project. */
+export interface OCELConvertResponse {
+  ocel_id: string;
+  object_types: string[];
+  event_count: number;
+  object_count: number;
+}
+
 export interface OCDFGNode {
   id: string;
   label: string;
