@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Network } from 'lucide-react';
+import { Card, CardBody, CardHeader } from '@/components/ui';
+import { vizColor } from '@/components/viz/vizKit';
 import { competitive } from '@/api/client';
 import type { InterAppGraphResponse } from '@/api/client';
 import ErrorState from '@/components/common/ErrorState';
 import { describeApiError } from '@/utils/apiError';
 
-// Workfellow-style inter-application path graph. Shows every app as a
-// node and every observed "user switched from A to B" transition as
-// an edge, with weight = count and avg dwell time on the source app.
-// Rendered as a simple force-free circular layout so it works without
-// any graph library setup. Nodes are keyed by app name.
+// How people move between applications. Every app is a node and every
+// observed switch from A to B is an edge, as thick as the number of
+// switches. A plain circle layout, so it needs no graph library.
 
 function fmtDur(s: number): string {
   if (s < 60) return `${s.toFixed(0)}s`;
@@ -52,44 +51,36 @@ export default function InterAppGraph({
     return { positions, size: s };
   }, [data]);
 
-  if (loading) return <p className="text-[11px] text-fg-muted">Computing…</p>;
+  if (loading) return <p className="m-0 text-[13px] text-fg-muted">Loading the app switching graph…</p>;
   if (error) {
     return (
-      <div className="card p-5">
+      <Card padding="md">
         <ErrorState compact message={error} />
-      </div>
+      </Card>
     );
   }
   if (!data || data.apps.length === 0) {
     return (
-      <div className="card p-5">
-        <p className="text-[11px] text-fg-muted">
-          No application-switching data for this log. Enable task mining to
-          populate an <code>application</code> column.
+      <Card padding="md">
+        <p className="m-0 text-[13px] text-fg-muted">
+          No application switches in this log. Task mining fills the <code className="font-mono">application</code>{' '}
+          column.
         </p>
-      </div>
+      </Card>
     );
   }
 
   const maxCount = Math.max(...data.edges.map((e) => e.count), 1);
 
   return (
-    <div className="card p-5">
-      <div className="mb-2 flex items-center gap-2">
-        <Network size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">
-          Inter-application path graph
-        </h3>
-      </div>
-      <p className="text-[11px] text-fg-muted">
-        Directed graph of worker navigation between applications. Edge
-        thickness = number of switches. The tooltip shows the average time
-        on the source app before the switch, from the first event there to
-        the first event on the target app.
-      </p>
-      <div className="mt-4 overflow-auto">
-        <svg width={size} height={size} className="rounded-lg bg-surface-1">
-          {/* Edges */}
+    <Card aria-labelledby="tm-graph-h">
+      <CardHeader
+        id="tm-graph-h"
+        title="Switches between applications"
+        subtitle="Thicker lines mean more switches. Hover a line for the average time spent in the first app before switching."
+      />
+      <CardBody className="overflow-auto">
+        <svg width={size} height={size} className="mx-auto block rounded-[10px] bg-surface-1" role="img" aria-label="Application switching graph">
           {data.edges.map((e, i) => {
             const p1 = positions.get(e.source_app);
             const p2 = positions.get(e.target_app);
@@ -102,36 +93,29 @@ export default function InterAppGraph({
                 y1={p1.y}
                 x2={p2.x}
                 y2={p2.y}
-                stroke="#06b6d4"
+                style={{ stroke: vizColor.info }}
                 strokeWidth={w}
                 strokeOpacity={0.5}
               >
                 <title>
-                  {e.source_app} → {e.target_app} · {e.count} switches · avg {fmtDur(e.avg_dwell_seconds)} on {e.source_app} before switching
+                  {e.source_app} → {e.target_app} · {e.count} switches · average {fmtDur(e.avg_dwell_seconds)} in {e.source_app} first
                 </title>
               </line>
             );
           })}
-          {/* Nodes */}
           {data.apps.map((app) => {
             const p = positions.get(app)!;
             return (
               <g key={app}>
-                <circle cx={p.x} cy={p.y} r={18} fill="#242428" stroke="#06b6d4" strokeWidth={1.5} />
-                <text
-                  x={p.x}
-                  y={p.y + 34}
-                  textAnchor="middle"
-                  fontSize={10}
-                  fill="#e0e0e4"
-                >
+                <circle cx={p.x} cy={p.y} r={18} style={{ fill: vizColor.surface, stroke: vizColor.info }} strokeWidth={1.5} />
+                <text x={p.x} y={p.y + 34} textAnchor="middle" fontSize={12} style={{ fill: vizColor.fgSecondary }}>
                   {app}
                 </text>
               </g>
             );
           })}
         </svg>
-      </div>
-    </div>
+      </CardBody>
+    </Card>
   );
 }
