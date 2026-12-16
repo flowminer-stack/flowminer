@@ -86,6 +86,23 @@ export default function LogScopeBar({
     };
   }, [eventLogId, stableFilters]);
 
+  // The log's own case count, computed like the scope numbers. The count
+  // stored at ingest can be off by one from what the analyses count, so the
+  // stored figure is only a fallback.
+  const [logCases, setLogCases] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setLogCases(null);
+    miningApi
+      .getStatistics(eventLogId)
+      .then((s) => !cancelled && setLogCases(s.total_cases))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [eventLogId]);
+  const allCases = logCases ?? totalCases;
+
   const ownChips = filterLogId === eventLogId || filterLogId == null ? chips : [];
   const activeCount = ownChips.filter((c) => !disabled[c.id]).length;
   const scopeCases = toZero ? 0 : stats?.total_cases;
@@ -159,15 +176,15 @@ export default function LogScopeBar({
     >
       {activeCount === 0 ? (
         <Pill className="px-2.5 py-1 text-[13px] text-fg">
-          All <span className="font-mono">{(totalCases ?? stats?.total_cases ?? 0).toLocaleString()}</span> cases
+          All <span className="font-mono">{(stats?.total_cases ?? allCases ?? 0).toLocaleString()}</span> cases
         </Pill>
       ) : (
         <Pill tone="accent" className="px-2.5 py-1 text-[13px]">
           <span className="font-mono">{scopeCases == null ? '…' : scopeCases.toLocaleString()}</span>
-          {totalCases != null && (
+          {allCases != null && (
             <>
               {' '}
-              of <span className="font-mono">{totalCases.toLocaleString()}</span>
+              of <span className="font-mono">{allCases.toLocaleString()}</span>
             </>
           )}{' '}
           cases
