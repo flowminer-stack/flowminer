@@ -35,6 +35,12 @@ const DashboardViewPage = lazy(() => import('@/pages/DashboardViewPage'));
 const SharedDashboardPage = lazy(() => import('@/pages/SharedDashboardPage'));
 const AlertsPage = lazy(() => import('@/pages/AlertsPage'));
 const ConnectorsPage = lazy(() => import('@/pages/ConnectorsPage'));
+const ProjectDataPage = lazy(() => import('@/pages/ProjectDataPage'));
+const ConnectChooseStep = lazy(() => import('@/components/Connectors/flow/ChooseStep'));
+const ConnectConnectStep = lazy(() => import('@/components/Connectors/flow/ConnectStep'));
+const ConnectPickStep = lazy(() => import('@/components/Connectors/flow/PickStep'));
+const ConnectMapStep = lazy(() => import('@/components/Connectors/flow/MapStep'));
+const ConnectSyncStep = lazy(() => import('@/components/Connectors/flow/SyncStep'));
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const DottedChartPage = lazy(() => import('@/pages/DottedChartPage'));
@@ -268,6 +274,14 @@ export default function App() {
           {/* Shared dashboard (public access) */}
           <Route path="/dashboards/shared/:shareToken" element={<SharedDashboardPage />} />
 
+          {/* Connect a system: a full-screen flow started from a project */}
+          <Route path="/projects/:projectId/connect" element={<ProtectedRoute><ConnectChooseStep /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/connect/:type" element={<ProtectedRoute><ConnectConnectStep /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/connect/:type/:connectorId" element={<ProtectedRoute><ConnectConnectStep /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/connect/:type/:connectorId/pick" element={<ProtectedRoute><ConnectPickStep /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/connect/:type/:connectorId/map" element={<ProtectedRoute><ConnectMapStep /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/connect/:type/:connectorId/sync" element={<ProtectedRoute><ConnectSyncStep /></ProtectedRoute>} />
+
           {/* Protected routes with layout */}
           <Route
             element={
@@ -280,6 +294,7 @@ export default function App() {
             <Route path="/inbox" element={<InboxPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+            <Route path="/projects/:projectId/data" element={<ProjectDataPage />} />
             <Route path="/upload/:projectId" element={<UploadPage />} />
             {/* Log pages with the shared log header and tab bar
                 (components/Layout/LogFrame). The process view fills the
