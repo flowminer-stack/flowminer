@@ -210,7 +210,7 @@ class ConnectorResponse(BaseModel):
 
 
 def _connector_out(connector: Connector, event_log: EventLog | None = None,
-                   run: ConnectorSyncRun | None = None) -> ConnectorResponse:
+                   run: ConnectorSyncRun | None = None, last_attempt: datetime | None = None) -> ConnectorResponse:
     """The API view of a connector. Secrets are masked, never decrypted:
     the UI gets "***" (plus the last four characters of long values) and
     sends that back unchanged to keep the stored secret."""
@@ -223,9 +223,15 @@ def _connector_out(connector: Connector, event_log: EventLog | None = None,
         sync_status = "healthy"
     else:
         sync_status = "never_synced"
-    next_at = None
+    now = datetime.now(timezone.utc)
     if connector.status != ConnectorStatus.error:
-        next_at = next_run_at(connector.schedule, connector.last_sync, datetime.now(timezone.utc))
+        next_at = next_run_at(connector.schedule, connector.last_sync, now)
+    elif last_attempt is not None:
+        # The scheduler tries a failing connector again one interval after
+        # its last attempt (see scan_connector_schedules).
+        next_at = next_run_at(connector.schedule, last_attempt, now)
+    else:
+        next_at = None
     return ConnectorResponse(
         id=connector.id,
         project_id=connector.project_id,
@@ -272,7 +278,17 @@ async def _connectors_out(db: AsyncSession, connectors: list[Connector]) -> list
             if started and now - started > sync_runner.STALE_AFTER:
                 continue
             runs.setdefault(run.connector_id, run)
-    return [_connector_out(c, logs.get(c.event_log_id), runs.get(c.id)) for c in connectors]
+    attempts: dict = {}
+    failing = [c.id for c in connectors if c.status == ConnectorStatus.error and c.schedule]
+    if failing:
+        from sqlalchemy import func
+
+        attempts = dict((await db.execute(
+            select(ConnectorSyncRun.connector_id, func.max(ConnectorSyncRun.created_at))
+            .where(ConnectorSyncRun.connector_id.in_(failing))
+            .group_by(ConnectorSyncRun.connector_id)
+        )).all())
+    return [_connector_out(c, logs.get(c.event_log_id), runs.get(c.id), attempts.get(c.id)) for c in connectors]
 
 
 class UnsavedConfig(BaseModel):

@@ -580,8 +580,13 @@ def _task_db_engine():
     return create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
 
 
+# A scheduled sync tries a fetch this many more times after a network blip
+# (connection refused or reset, timeout, HTTP 5xx) before it fails.
+SCHEDULED_SYNC_RETRIES = 2
+
+
 async def _run_sync_in_task(run_id: str | None = None, connector_id: str | None = None,
-                            trigger: str = "manual") -> dict:
+                            trigger: str = "manual", transient_retries: int = 0) -> dict:
     """Open a session and run one connector sync through the shared runner
     (app.services.connectors.sync_runner), the same code the API runs when
     no worker is available."""
@@ -601,7 +606,7 @@ async def _run_sync_in_task(run_id: str | None = None, connector_id: str | None 
                     return {"status": "skipped", "message": "A sync is already running"}
                 run = await sync_runner.create_run(db, connector, trigger=trigger)
                 run_id = str(run.id)
-            run = await sync_runner.run_sync(db, run_id)
+            run = await sync_runner.run_sync(db, run_id, transient_retries=transient_retries)
             return sync_runner.run_payload(run)
     finally:
         await engine.dispose()
@@ -625,9 +630,13 @@ def sync_connector(connector_id: str):
     same runner as a manual sync, so both apply the column mapping (falling
     back to the connector's default) and refresh the connector's one event
     log. Connector types resolve through get_connector_class in the runner,
-    the same registry the API uses."""
+    the same registry the API uses.
+
+    A fetch that fails on a network blip is retried twice with a wait in
+    between before the run is marked failed."""
     try:
-        return _run_async(_run_sync_in_task(connector_id=connector_id, trigger="scheduled"))
+        return _run_async(_run_sync_in_task(
+            connector_id=connector_id, trigger="scheduled", transient_retries=SCHEDULED_SYNC_RETRIES))
     except Exception as e:
         logger.error("sync_connector %s crashed: %s", connector_id, e, exc_info=True)
         return {"status": "failed", "message": type(e).__name__}
@@ -1083,26 +1092,47 @@ def _connector_schedule_due(schedule: str, last_sync, now: datetime) -> bool:
 @celery_app.task(name="app.workers.tasks.scan_connector_schedules")
 def scan_connector_schedules():
     """Periodic task: enqueue ``sync_connector`` for each scheduled connector
-    that is due. Only active connectors count: one never tested or synced
-    (inactive) waits for a person to run it first, and one whose last sync
-    failed (error) waits until someone fixes it.
+    that is due.
+
+    Active connectors are due by their last successful sync. A connector
+    whose sync failed (error) keeps its schedule too, counted from its last
+    attempt, so a blip doesn't stop it for good but a broken source is tried
+    once per interval, not on every scan. One that never synced and failed
+    its test (error, no runs) and one never tested (inactive) wait for a
+    person to run it first.
     """
-    from app.models import Connector, ConnectorStatus
+    from sqlalchemy import func
+
+    from app.models import Connector, ConnectorStatus, ConnectorSyncRun
 
     session = _get_sync_session()
     try:
         connectors = session.execute(
             select(Connector).where(
                 Connector.schedule.is_not(None),
-                Connector.status == ConnectorStatus.active,
+                Connector.status.in_((ConnectorStatus.active, ConnectorStatus.error)),
             )
         ).scalars().all()
+
+        failing = [c.id for c in connectors if c.status == ConnectorStatus.error]
+        last_attempt: dict = {}
+        if failing:
+            last_attempt = dict(session.execute(
+                select(ConnectorSyncRun.connector_id, func.max(ConnectorSyncRun.created_at))
+                .where(ConnectorSyncRun.connector_id.in_(failing))
+                .group_by(ConnectorSyncRun.connector_id)
+            ).all())
 
         now = datetime.now(timezone.utc)
         dispatched = 0
         for connector in connectors:
             try:
-                if _connector_schedule_due(connector.schedule, connector.last_sync, now):
+                base = connector.last_sync
+                if connector.status == ConnectorStatus.error:
+                    base = last_attempt.get(connector.id)
+                    if base is None:
+                        continue
+                if _connector_schedule_due(connector.schedule, base, now):
                     sync_connector.delay(str(connector.id))
                     dispatched += 1
             except Exception as e:

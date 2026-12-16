@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import EventLog
+from app.models import ConnectorType, EventLog
 from app.services.connectors import sync_runner
 from tests.conftest import auth_header
 from tests.connectors.test_connection_flow_api import DB_CONFIG, _add_rows, _create, source_db  # noqa: F401
@@ -270,3 +270,108 @@ async def test_empty_incremental_sync_succeeds_and_keeps_the_log(client, make_us
     row = (await client.get(f"/api/v1/connectors/{c['id']}", headers=auth_header(token))).json()
     assert row["sync_status"] == "healthy" and row["next_sync_at"]
     assert (await _log(test_engine, first["event_log_id"])).total_events == 6
+
+
+# ─── 7. Scheduled syncs retry blips and keep trying after a failure ──────────
+
+from tests.connectors.test_sync_runner import worker_db  # noqa: E402,F401
+
+
+def _flaky_csv(monkeypatch, failures: list[Exception]):
+    from app.services.connectors.csv_connector import CsvConnector
+
+    real = CsvConnector.fetch_data
+    calls = []
+
+    async def fetch(self, config, column_mapping, **kw):
+        calls.append(1)
+        if failures:
+            raise failures.pop(0)
+        return await real(self, config, column_mapping, **kw)
+
+    monkeypatch.setattr(CsvConnector, "fetch_data", fetch)
+    monkeypatch.setattr(sync_runner, "TRANSIENT_RETRY_DELAYS", (0.0, 0.0))
+    return calls
+
+
+def test_scheduled_sync_retries_a_network_blip(worker_db, monkeypatch):
+    import httpx
+
+    from app.models import Connector, ConnectorStatus
+    from app.workers.tasks import sync_connector
+
+    Session, connector_id = worker_db
+    request = httpx.Request("GET", "https://api.example.com")
+    calls = _flaky_csv(monkeypatch, [
+        httpx.ConnectError("reset", request=request),
+        httpx.HTTPStatusError("bad gateway", request=request, response=httpx.Response(502, request=request)),
+    ])
+    result = sync_connector(str(connector_id))
+    assert result["status"] == "succeeded", result
+    assert len(calls) == 3
+    with Session() as s:
+        assert s.get(Connector, connector_id).status == ConnectorStatus.active
+
+
+def test_scheduled_sync_gives_up_after_two_retries_and_skips_real_errors(worker_db, monkeypatch):
+    from app.workers.tasks import sync_connector
+
+    Session, connector_id = worker_db
+    calls = _flaky_csv(monkeypatch, [TimeoutError(), TimeoutError(), TimeoutError()])
+    assert sync_connector(str(connector_id))["status"] == "failed"
+    assert len(calls) == 3
+    calls = _flaky_csv(monkeypatch, [ValueError("Column 'x' not found")])
+    assert sync_connector(str(connector_id))["status"] == "failed"
+    assert len(calls) == 1  # a config error is not retried
+
+
+def test_scan_retries_failing_connectors_once_per_interval(worker_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Connector, ConnectorStatus, ConnectorSyncRun
+    from app.workers import tasks
+
+    Session, connector_id = worker_db
+    sent = []
+    monkeypatch.setattr(tasks.sync_connector, "delay", lambda cid: sent.append(cid))
+    now = datetime.now(timezone.utc)
+    with Session() as s:
+        base = s.get(Connector, connector_id)
+        base.status = ConnectorStatus.error
+        base.last_sync = now - timedelta(days=1)
+        s.add(ConnectorSyncRun(connector_id=connector_id, status="failed", trigger="scheduled",
+                               created_at=now - timedelta(hours=2), finished_at=now - timedelta(hours=2)))
+        recent = Connector(project_id=base.project_id, name="recent", connector_type=ConnectorType.csv_watch,
+                           config={}, column_mapping={}, schedule="hourly", status=ConnectorStatus.error,
+                           created_by=base.created_by, last_sync=now - timedelta(days=1))
+        s.add(recent)
+        s.flush()
+        s.add(ConnectorSyncRun(connector_id=recent.id, status="failed", trigger="scheduled",
+                               created_at=now - timedelta(minutes=10), finished_at=now - timedelta(minutes=10)))
+        # Never synced and failed its test: waits for a person.
+        s.add(Connector(project_id=base.project_id, name="untested", connector_type=ConnectorType.csv_watch,
+                        config={}, column_mapping={}, schedule="hourly", status=ConnectorStatus.error,
+                        created_by=base.created_by))
+        s.add(Connector(project_id=base.project_id, name="off", connector_type=ConnectorType.csv_watch,
+                        config={}, column_mapping={}, schedule="hourly", status=ConnectorStatus.inactive,
+                        created_by=base.created_by))
+        s.commit()
+    tasks.scan_connector_schedules()
+    assert sent == [str(connector_id)]
+
+
+async def test_failing_scheduled_connector_shows_its_next_retry(client, make_user, source_db):
+    from datetime import datetime, timedelta
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid, schedule="hourly", config={**DB_CONFIG, "table": "no_such_table"})
+    run = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert run["status"] == "failed"
+    row = (await client.get(f"/api/v1/connectors/{c['id']}", headers=auth_header(token))).json()
+    assert row["sync_status"] == "failing"
+    created = datetime.fromisoformat(run["created_at"])
+    nxt = datetime.fromisoformat(row["next_sync_at"].replace("Z", "+00:00"))
+    if nxt.tzinfo and not created.tzinfo:
+        created = created.replace(tzinfo=nxt.tzinfo)
+    assert abs((nxt - created) - timedelta(hours=1)) < timedelta(seconds=5)

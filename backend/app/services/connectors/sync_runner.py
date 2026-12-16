@@ -52,6 +52,9 @@ ACTIVE = (SyncRunStatus.queued.value, SyncRunStatus.running.value)
 STALE_AFTER = timedelta(hours=2)
 # Progress writes at most this often while rows come in.
 _PROGRESS_EVERY_SECONDS = 1.0
+# Waits before each retry of a fetch that hit a network blip, for runs that
+# retry (scheduled ones). Two retries, then the run fails.
+TRANSIENT_RETRY_DELAYS = (10.0, 60.0)
 
 
 class SyncRefused(ValueError):
@@ -278,12 +281,46 @@ def _is_empty_result(err: Exception) -> bool:
     return isinstance(err, EmptyResultError) or bool(_EMPTY_WORDING.search(str(err)))
 
 
+def is_transient(err: BaseException) -> bool:
+    """A failure that may pass on its own: a refused or dropped connection,
+    a timeout, an HTTP 5xx or 429, a database connection lost mid-query.
+    Config errors, sign-in refusals (4xx) and empty results are not."""
+    if isinstance(err, ValueError):
+        return False
+    if isinstance(err, (ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return True
+    try:
+        import httpx
+
+        if isinstance(err, httpx.TransportError):
+            return True
+        if isinstance(err, httpx.HTTPStatusError):
+            code = err.response.status_code
+            return code >= 500 or code == 429
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        from sqlalchemy.exc import DBAPIError, OperationalError
+
+        if isinstance(err, OperationalError):
+            return True
+        if isinstance(err, DBAPIError) and err.connection_invalidated:
+            return True
+    except ImportError:  # pragma: no cover
+        pass
+    return False
+
+
 # ─── The run ──────────────────────────────────────────────────────────────────
 
 
-async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
+async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> ConnectorSyncRun:
     """Run one queued sync to the end. Never raises for a sync failure: the
-    run row records it. Returns the run."""
+    run row records it. Returns the run.
+
+    With ``transient_retries`` a fetch that fails on a network blip (see
+    ``is_transient``) is tried again that many times, waiting
+    ``TRANSIENT_RETRY_DELAYS`` in between, before the run fails."""
     run = await db.get(ConnectorSyncRun, run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id)))
     if run is None:
         raise LookupError(f"sync run {run_id} not found")
@@ -334,15 +371,30 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
                 await db.commit()
 
         incremental = since is not None and has_data
-        try:
-            with progress_callback(on_rows):
-                fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
-        except ValueError as e:
-            # Connectors refuse an empty result. On an incremental sync that
-            # just means nothing changed since the last one.
-            if not (incremental and _is_empty_result(e)):
-                raise
-            fetched_path = None
+        attempt = 0
+        while True:
+            try:
+                with progress_callback(on_rows):
+                    fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
+                break
+            except ValueError as e:
+                # Connectors refuse an empty result. On an incremental sync
+                # that just means nothing changed since the last one.
+                if not (incremental and _is_empty_result(e)):
+                    raise
+                fetched_path = None
+                break
+            except Exception as e:
+                if attempt >= transient_retries or not is_transient(e):
+                    raise
+                delay = TRANSIENT_RETRY_DELAYS[min(attempt, len(TRANSIENT_RETRY_DELAYS) - 1)]
+                attempt += 1
+                logger.warning("Connector %s fetch failed (%s), retry %d of %d in %.0fs",
+                               connector_pk, type(e).__name__, attempt, transient_retries, delay)
+                run.message = f"The source didn't answer. Trying again ({attempt} of {transient_retries})."
+                run.rows_fetched = 0
+                await db.commit()
+                await asyncio.sleep(delay)
 
         await stage("building_log")
         new_rows = await asyncio.to_thread(_load, fetched_path) if fetched_path else pd.DataFrame()

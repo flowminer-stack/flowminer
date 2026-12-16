@@ -173,7 +173,7 @@ def test_queued_run_is_finished_by_the_worker_task(worker_db):
     assert result["stage"] == "done"
 
 
-def test_scan_skips_inactive_and_failing_connectors(worker_db, monkeypatch):
+def test_scan_skips_inactive_and_never_synced_failing_connectors(worker_db, monkeypatch):
     from app.workers import tasks
 
     Session, connector_id = worker_db
@@ -190,4 +190,6 @@ def test_scan_skips_inactive_and_failing_connectors(worker_db, monkeypatch):
                         created_by=user_id))
         s.commit()
     result = tasks.scan_connector_schedules()
-    assert result["scanned"] == 1 and sent == [str(connector_id)]
+    # The failing one is looked at (it has a schedule) but has no sync
+    # attempt to count from, so it waits for a person.
+    assert result["scanned"] == 2 and sent == [str(connector_id)]

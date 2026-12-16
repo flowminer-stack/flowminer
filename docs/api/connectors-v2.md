@@ -157,8 +157,19 @@ Each item has the old fields (`status` stays `active|inactive|error`) plus:
 ```
 
 `sync_status` is `healthy`, `failing`, `syncing` or `never_synced`.
-`next_sync_at` is null with no schedule and while failing (scheduled syncs
-pause until someone fixes the connector). `current_run` is the run in
+`next_sync_at` is null with no schedule. While failing it is the next retry:
+the scheduler keeps trying a failing connector, once per schedule interval
+counted from its last attempt, so one bad hour doesn't stop it for good. A
+connector that failed its test before ever syncing, or was never tested
+(`inactive`), is not synced on schedule until someone runs it; its
+`next_sync_at` is null too.
+
+A scheduled sync retries a fetch twice, waiting in between, when it fails on
+something that may pass on its own: a refused or dropped connection, a
+timeout, an HTTP 5xx or 429, a database connection lost mid-query. While it
+waits the run's `message` reads "The source didn't answer. Trying again (1 of
+2)." Config errors, sign-in refusals and other 4xx answers fail at once.
+Manual syncs don't retry. `current_run` is the run in
 progress, in the shape below. `GET /{id}` returns the same item.
 
 ## Sync: `POST /{id}/sync`
