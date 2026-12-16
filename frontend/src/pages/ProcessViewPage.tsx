@@ -680,8 +680,8 @@ export default function ProcessViewPage() {
               <X size={13} />
             </button>
           </div>
-          {/* Quality checks always read the whole log. */}
-          <FilterScopeNotice eventLogId={eventLogId} subject="Data quality" className="mb-2 mt-2" />
+          {/* Quality checks run on the cases the chips keep. */}
+          <FilterScopeNotice eventLogId={eventLogId} applied className="mb-2 mt-2" />
           <DataQualityCard eventLogId={eventLogId} />
         </div>
       )}

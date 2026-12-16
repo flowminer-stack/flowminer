@@ -53,6 +53,8 @@ const severityConfig: Record<
 export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
   const { data, loading, error } = useAnalysisData<DataQualityResponse>(
     eventLogId, 'data_quality', miningApi.getQuality, 'Failed to load quality report.',
+    // The checks run on the cases the filter chips keep (A-007).
+    { applyFilters: true },
   );
   const addNotification = useUIStore((s) => s.addNotification);
   const [repairPreview, setRepairPreview] = useState<TimestampRepairResult | null>(null);
