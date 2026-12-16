@@ -4,10 +4,12 @@ import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
-import type { ClusterResponse } from '@/types';
+import type { ClusterResponse, VariantResponse } from '@/types';
 import { Button, SegmentedControl } from '@/components/ui';
 import { SetupAsideCard, SetupBullets } from '@/components/patterns';
 import { RequestError, useRequest } from './analysisKit';
+import { useAnalysisSubtitle } from './analysisHeader';
+import { useAnalysisData } from '@/hooks/useAnalysisData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { CATEGORY_COLORS, VizCard, fmtInt, shortDuration } from '@/components/viz/vizKit';
 
@@ -44,6 +46,19 @@ export default function CaseClustering({ eventLogId }: Props) {
   const [k, setK] = useState('3');
   const [custom, setCustom] = useState('');
   const [asked, setAsked] = useState<number | null>(null);
+  // The variant count for the header line. Same cache key as the other
+  // variant views, so it is usually there already.
+  const { data: variants } = useAnalysisData<VariantResponse>(eventLogId, 'variants', miningApi.getVariants, undefined, {
+    applyFilters: true,
+  });
+  const nv = variants?.total_variants ?? null;
+  useAnalysisSubtitle(
+    nv == null
+      ? null
+      : nv <= 6
+        ? `${fmtInt(nv)} ${nv === 1 ? 'variant' : 'variants'}, few enough to read one by one. Clustering still shows how the cases split.`
+        : `${fmtInt(nv)} variants is too many to read. Clustering folds near-identical cases into a few process families.`,
+  );
 
   const key = asked ? `cluster::${asked}::${fKey}` : 'cluster::none';
   const req = useRequest<ClusterResponse>(eventLogId, key);
