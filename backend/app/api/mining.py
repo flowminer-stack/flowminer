@@ -1916,7 +1916,7 @@ async def predict_remaining_time(
 ):
     """Predict remaining time for each case based on prefix analysis."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_remaining_time")
+    cached = _get_cached(event_log_id, "predict_remaining_time_v2")
     if cached is not None:
         return cached
 
@@ -1924,7 +1924,7 @@ async def predict_remaining_time(
     # predict_remaining_time trains a model synchronously; run it in the
     # threadpool so it doesn't block the event loop during the fit+predict.
     result = await _run_in_thread(predictive_service.predict_remaining_time, df)
-    _set_cached(event_log_id, "predict_remaining_time", result)
+    _set_cached(event_log_id, "predict_remaining_time_v2", result)
     return result
 
 
@@ -1938,13 +1938,13 @@ async def predict_outcome(
     """Predict case outcome (fast/slow) with risk scoring."""
     cache_params = {"sla_threshold": sla_threshold}
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_outcome", cache_params)
+    cached = _get_cached(event_log_id, "predict_outcome_v2", cache_params)
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
     result = await _run_in_thread(predictive_service.predict_outcome, df, sla_threshold)
-    _set_cached(event_log_id, "predict_outcome", result, cache_params)
+    _set_cached(event_log_id, "predict_outcome_v2", result, cache_params)
     return result
 
 
@@ -2033,13 +2033,13 @@ async def predict_next_activity(
 ):
     """Predict the next activity for each running case (top-3 with probabilities)."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "predict_next_activity")
+    cached = _get_cached(event_log_id, "predict_next_activity_v2")
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
     result = await _run_in_thread(predictive_service.predict_next_activity, df)
-    _set_cached(event_log_id, "predict_next_activity", result)
+    _set_cached(event_log_id, "predict_next_activity_v2", result)
     return result
 
 
@@ -2060,7 +2060,7 @@ async def predict_suffix(
     """
     await _assert_event_log_access(event_log_id, db, current_user)
     cache_params = {"max_suffix_length": max_suffix_length}
-    cached = _get_cached(event_log_id, "predict_suffix", cache_params)
+    cached = _get_cached(event_log_id, "predict_suffix_v2", cache_params)
     if cached is not None:
         return cached
 
@@ -2068,7 +2068,7 @@ async def predict_suffix(
     result = await _run_in_thread(
         predictive_service.predict_suffix, df, max_suffix_length,
     )
-    _set_cached(event_log_id, "predict_suffix", result, cache_params)
+    _set_cached(event_log_id, "predict_suffix_v2", result, cache_params)
     return result
 
 
@@ -2089,10 +2089,15 @@ class CaseAtRisk(BaseModel):
     case_id: str
     prefix_length: int
     last_activity: str
-    elapsed_seconds: float
+    elapsed_seconds: float = Field(..., description="Seconds from the case's first event to as_of")
+    waiting_since_last_event_seconds: float | None = Field(
+        default=None, description="Seconds from the case's last event before as_of to as_of"
+    )
     breach_probability: float = Field(..., description="P(case finishes over SLA)")
     risk_label: str
-    predicted_remaining_seconds: float | None = None
+    predicted_remaining_seconds: float | None = Field(
+        default=None, description="Predicted seconds left after as_of"
+    )
     predicted_total_seconds: float | None = None
     predicted_finish_over_sla: bool | None = None
     top_next_activities: list[NextActivityPrediction] = Field(default_factory=list)
@@ -2103,6 +2108,18 @@ class CasesAtRiskResponse(BaseModel):
     sla_hours: float
     sla_seconds: float
     risk_threshold: float
+    as_of: str | None = Field(
+        default=None,
+        description="The cutoff used as 'now': cases open at this moment were scored",
+    )
+    as_of_source: str = Field(
+        default="default",
+        description="'request' when the caller gave as_of, 'default' when the service picked it",
+    )
+    log_start: str | None = Field(default=None, description="First event in the log")
+    log_end: str | None = Field(default=None, description="Last event in the log")
+    open_cases: int = Field(default=0, description="Cases open at as_of (all scored)")
+    reason: str | None = Field(default=None, description="Why no case was scored, if none was")
     count: int
     cases_at_risk: list[CaseAtRisk] = Field(default_factory=list)
 
@@ -2118,6 +2135,7 @@ class ExplainResponse(BaseModel):
     reason: str | None = None
     case_id: str | None = None
     kind: str | None = None
+    as_of: str | None = Field(default=None, description="Cutoff the case was taken at")
     prefix_length: int | None = None
     current_activity: str | None = None
     base_value: float | None = Field(
@@ -2154,9 +2172,9 @@ async def predict_cases_at_risk(
         default=None,
         description=(
             "ISO datetime cutoff defining 'now'. Only cases open at this moment "
-            "(started but not finished) are scored, on their truncated in-progress "
-            "prefix. Defaults to the ~0.6 quantile of case end times so a meaningful "
-            "subset of a fully-historical log is still in-flight."
+            "(started but not finished) are scored, on every event they had by then. "
+            "Defaults to the ~0.6 quantile of case end times so part of a historical "
+            "log is still in flight; the response returns the cutoff used."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -2182,13 +2200,13 @@ async def predict_cases_at_risk(
         "risk_threshold": risk_threshold,
         "as_of": as_of.isoformat() if as_of is not None else None,
     }
-    cached = _get_cached(event_log_id, "predict_cases_at_risk", cache_params)
+    cached = _get_cached(event_log_id, "predict_cases_at_risk_v2", cache_params)
     if cached is not None:
         return cached
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
-    at_risk = await _run_in_thread(
-        predictive_service.score_cases_for_alarm,
+    scored = await _run_in_thread(
+        predictive_service.score_open_cases,
         df,
         sla_seconds,
         risk_threshold,
@@ -2200,10 +2218,16 @@ async def predict_cases_at_risk(
         "sla_hours": sla_hours,
         "sla_seconds": sla_seconds,
         "risk_threshold": risk_threshold,
-        "count": len(at_risk),
-        "cases_at_risk": at_risk,
+        "as_of": scored["as_of"],
+        "as_of_source": scored["as_of_source"],
+        "log_start": scored["log_start"],
+        "log_end": scored["log_end"],
+        "open_cases": scored["open_cases"],
+        "reason": scored["reason"],
+        "count": len(scored["cases"]),
+        "cases_at_risk": scored["cases"],
     }
-    _set_cached(event_log_id, "predict_cases_at_risk", result, cache_params)
+    _set_cached(event_log_id, "predict_cases_at_risk_v2", result, cache_params)
     return result
 
 
@@ -2214,19 +2238,26 @@ async def predict_explain(
     kind: str = Query("outcome", description="Which model to explain: outcome | remaining_time | next_activity."),
     top_n: int = Query(8, ge=1, le=50, description="Number of top signed feature contributions to return."),
     sla_threshold: float | None = Query(default=None, description="SLA threshold in seconds for the outcome model (defaults to median)."),
+    as_of: datetime | None = Query(
+        default=None,
+        description="Take the case as it was at this cutoff. Defaults to the same cutoff as cases-at-risk.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Explain a single case's prediction via SHAP feature attributions.
 
-    Returns the top-N signed feature contributions for the case's current
-    prefix. When SHAP isn't installed (or the model/case can't be resolved)
-    the service returns ``{"available": false, "reason": ...}`` and we pass
-    that through unchanged.
+    Returns the top-N signed feature contributions for the case as it was at
+    ``as_of`` (the cases-at-risk cutoff by default), on the same model that
+    scored it in the list. When SHAP isn't installed (or the model/case
+    can't be resolved) the service returns ``{"available": false, ...}``.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cache_params = {"case_id": case_id, "kind": kind, "top_n": top_n, "sla_threshold": sla_threshold}
-    cached = _get_cached(event_log_id, "predict_explain", cache_params)
+    cache_params = {
+        "case_id": case_id, "kind": kind, "top_n": top_n, "sla_threshold": sla_threshold,
+        "as_of": as_of.isoformat() if as_of is not None else None,
+    }
+    cached = _get_cached(event_log_id, "predict_explain_v2", cache_params)
     if cached is not None:
         return cached
 
@@ -2239,8 +2270,9 @@ async def predict_explain(
         top_n,
         sla_threshold,
         str(event_log_id),
+        as_of,
     )
-    _set_cached(event_log_id, "predict_explain", result, cache_params)
+    _set_cached(event_log_id, "predict_explain_v2", result, cache_params)
     return result
 
 

@@ -39,12 +39,44 @@ function riskTone(p: number): { bar: string; text: string } {
 }
 
 function metricLabel(kind: string, metrics: ModelHealthEntry['metrics']): string {
-  // Outcome/classification models report AUC; regression (remaining-time) reports MAE.
-  if (metrics.auc !== undefined) return `AUC ${metrics.auc.toFixed(3)}`;
-  if (metrics.mae !== undefined) return `MAE ${formatDuration(metrics.mae)}`;
-  if (metrics.accuracy !== undefined) return `Acc ${(metrics.accuracy * 100).toFixed(1)}%`;
+  // The API sends validation_auc / validation_mae_seconds / validation_accuracy
+  // (plus short aliases). Reading only `auc` and `mae` showed "no AUC" on
+  // every trained model (A-320).
+  const auc = metrics.validation_auc ?? metrics.auc;
+  const mae = metrics.validation_mae_seconds ?? metrics.mae;
+  const acc = metrics.validation_accuracy ?? metrics.accuracy;
+  if (auc !== undefined) return `AUC ${auc.toFixed(2)}`;
+  if (mae !== undefined) return `typically off by ${formatDuration(mae)}`;
+  if (acc !== undefined) return `right ${(acc * 100).toFixed(0)}% of the time`;
   if (metrics.rmse !== undefined) return `RMSE ${formatDuration(metrics.rmse)}`;
-  return kind.includes('time') || kind.includes('remaining') ? 'no MAE' : 'no AUC';
+  return kind.includes('time') || kind.includes('remaining') ? 'no error measured' : 'no AUC measured';
+}
+
+function metricHint(kind: string): string {
+  if (kind.startsWith('outcome')) {
+    return 'AUC: how well the model ranks breaching cases above the rest, measured on cases it never saw. 0.5 is a coin flip, 1.0 is perfect.';
+  }
+  if (kind.includes('remaining')) {
+    return 'Mean absolute error of the predicted time left, measured on cases the model never saw.';
+  }
+  return 'Share of next steps predicted right, measured on cases the model never saw.';
+}
+
+/** A person-readable name for a stored model kind ("outcome__sla259200"). */
+function modelName(kind: string): string {
+  if (kind === 'remaining_time') return 'Remaining time';
+  if (kind === 'next_activity') return 'Next activity';
+  if (kind === 'outcome__median') return 'Slower than the median case';
+  const sla = /^outcome__sla([0-9.e+]+)$/.exec(kind);
+  if (sla) return `Breaches ${formatDuration(parseFloat(sla[1]))} SLA`;
+  if (kind === 'outcome') return 'SLA breach';
+  return kind.replace(/_/g, ' ');
+}
+
+function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 // ─── Model-health strip ──────────────────────────────────────────────────────
@@ -69,8 +101,8 @@ function ModelHealthStrip({ health }: { health: ModelHealthResponse | null }) {
           />
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-medium capitalize text-fg-secondary">
-                {m.kind.replace(/_/g, ' ')}
+              <span className="font-medium text-fg-secondary">
+                {modelName(m.kind)}
               </span>
               <span
                 className={clsx(
@@ -84,7 +116,11 @@ function ModelHealthStrip({ health }: { health: ModelHealthResponse | null }) {
               </span>
             </div>
             <div className="mt-0.5 flex items-center gap-2 text-fg-faint">
-              {m.trained && <span className="tabular-nums">{metricLabel(m.kind, m.metrics)}</span>}
+              {m.trained && (
+                <HintTooltip text={metricHint(m.kind)}>
+                  <span className="tabular-nums">{metricLabel(m.kind, m.metrics)}</span>
+                </HintTooltip>
+              )}
               {m.n_cases != null && (
                 <span className="tabular-nums">{m.n_cases.toLocaleString()} cases</span>
               )}
@@ -109,6 +145,8 @@ export default function CasesAtRiskPage() {
   const [slaHours, setSlaHours] = useState<number>(DEFAULT_SLA_HOURS);
   const [riskThreshold, setRiskThreshold] = useState<number>(DEFAULT_RISK_THRESHOLD);
   const [slaInput, setSlaInput] = useState<string>(String(DEFAULT_SLA_HOURS));
+  // Empty = let the server choose the cutoff (and tell us which it chose).
+  const [asOf, setAsOf] = useState<string>('');
 
   const [data, setData] = useState<CasesAtRiskResponse | null>(null);
   const [health, setHealth] = useState<ModelHealthResponse | null>(null);
@@ -124,6 +162,7 @@ export default function CasesAtRiskPage() {
       const res = await predictive.getCasesAtRisk(eventLogId, {
         slaHours,
         riskThreshold,
+        asOf: asOf ? new Date(asOf).toISOString() : undefined,
       });
       setData(res);
     } catch (err) {
@@ -133,7 +172,7 @@ export default function CasesAtRiskPage() {
     } finally {
       setLoading(false);
     }
-  }, [eventLogId, slaHours, riskThreshold]);
+  }, [eventLogId, slaHours, riskThreshold, asOf]);
 
   useEffect(() => {
     fetchData();
@@ -168,6 +207,10 @@ export default function CasesAtRiskPage() {
   );
   const overSlaCount = cases.filter((c) => c.predicted_finish_over_sla).length;
   const slaSeconds = data?.sla_seconds;
+  // A cutoff before the log's last event means the log is history and the
+  // "open" cases are the ones running at that past moment (U-034).
+  const historical =
+    !!data?.as_of && !!data?.log_end && new Date(data.as_of).getTime() < new Date(data.log_end).getTime();
 
   return (
     <div>
@@ -175,8 +218,8 @@ export default function CasesAtRiskPage() {
         title="Cases at Risk"
         icon={ShieldAlert}
         backTo={-1}
-        description="Open cases predicted to breach their SLA, ranked by breach probability. Click a row to see why the model flagged it, and what is likely to happen next."
-        subtitle={`${eventLog?.name ?? 'Event Log'} — live SLA-breach prediction`}
+        description="Cases open at a cutoff, ranked by their predicted chance of breaching the SLA. Click a row to see why the model flagged it, and what is likely to happen next."
+        subtitle={`${eventLog?.name ?? 'Event Log'} — SLA-breach prediction`}
         actions={
           <button
             onClick={fetchData}
@@ -193,7 +236,7 @@ export default function CasesAtRiskPage() {
         storageKey="cases-at-risk"
         icon={ShieldAlert}
         title="Predicting SLA breaches before they happen"
-        lead="A model trained on your completed cases scores each in-flight case for its probability of breaching the SLA, so you can intervene on the risky ones now. Expand a case to see the factors driving its score."
+        lead="A model trained on the log's cases scores each case that is open at the cutoff, using every event it had by then, for its chance of breaching the SLA. Each case is scored by a model that never saw it. Expand a case to see the factors driving its score."
         steps={[
           { label: 'Sort by risk', detail: 'the highest breach-probability cases sit at the top' },
           { label: 'Open the explanation', detail: 'the SHAP waterfall shows what pushes each case\'s risk up or down' },
@@ -217,8 +260,11 @@ export default function CasesAtRiskPage() {
         });
         return (
           <InsightBanner icon={ShieldAlert} tone="danger">
-            <strong className="text-fg">{data.count.toLocaleString()}</strong> open case
-            {data.count === 1 ? ' is' : 's are'} predicted to breach the{' '}
+            <strong className="text-fg">{data.count.toLocaleString()}</strong>
+            {data.open_cases ? ` of ${data.open_cases.toLocaleString()}` : ''} case
+            {data.count === 1 && !data.open_cases ? '' : 's'} open on{' '}
+            <strong className="text-fg">{formatWhen(data.as_of)}</strong>{' '}
+            {data.count === 1 ? 'is' : 'are'} predicted to breach the{' '}
             <strong className="text-fg">{slaHours}h</strong> SLA
             {topAct ? (
               <>
@@ -229,6 +275,21 @@ export default function CasesAtRiskPage() {
           </InsightBanner>
         );
       })()}
+
+      {/* The cutoff, said out loud: on a historical log it is a past moment. */}
+      {data?.as_of && (
+        <div className="mt-6 rounded-lg border border-line bg-surface-2 px-4 py-3 text-[12px] text-fg-secondary">
+          Scored as of <strong className="text-fg">{formatWhen(data.as_of)}</strong>
+          {data.as_of_source === 'default' ? ' (chosen automatically)' : ''}:{' '}
+          {(data.open_cases ?? 0).toLocaleString()} case{data.open_cases === 1 ? ' was' : 's were'} open then.
+          {historical && (
+            <span className="text-fg-muted">
+              {' '}This log runs to {formatWhen(data.log_end)}, so the cutoff is a point in its past. The
+              cases counted as open are the ones still running at that moment; pick another cutoff below.
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Controls */}
       <div className="card mt-6 flex flex-wrap items-end gap-5 p-4">
@@ -275,6 +336,27 @@ export default function CasesAtRiskPage() {
             onChange={(e) => setRiskThreshold(parseFloat(e.target.value))}
             className="w-full accent-accent"
           />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-fg-muted">
+            <HintTooltip text="The moment treated as 'now'. Cases that had started but not finished by then are scored on the events they had. Leave empty for the automatic cutoff.">
+              Cutoff (as of)
+            </HintTooltip>
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="datetime-local"
+              value={asOf}
+              onChange={(e) => setAsOf(e.target.value)}
+              className="input py-1.5 text-[12px]"
+            />
+            {asOf && (
+              <button onClick={() => setAsOf('')} className="btn-secondary text-[12px]">
+                Automatic
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -340,7 +422,11 @@ export default function CasesAtRiskPage() {
           className="mt-10"
           icon={ShieldAlert}
           title="No cases at risk"
-          description="No open case currently exceeds the risk threshold for this SLA target. Lower the threshold or shorten the SLA to widen the net."
+          description={
+            data.reason
+              ? `Nothing was scored: ${data.reason}.`
+              : 'No case open at the cutoff reaches the risk threshold for this SLA target. Lower the threshold, shorten the SLA or move the cutoff to widen the net.'
+          }
         />
       )}
 
@@ -357,7 +443,7 @@ export default function CasesAtRiskPage() {
                   Last activity
                 </th>
                 <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  <HintTooltip text="Wall-clock time elapsed since the case started.">
+                  <HintTooltip text="Time from the case's first event to the cutoff.">
                     Elapsed
                   </HintTooltip>
                 </th>
@@ -367,7 +453,7 @@ export default function CasesAtRiskPage() {
                   </HintTooltip>
                 </th>
                 <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-                  <HintTooltip text="Predicted time remaining until the case completes.">
+                  <HintTooltip text="Predicted time left after the cutoff until the case completes.">
                     Predicted remaining
                   </HintTooltip>
                 </th>
@@ -488,6 +574,7 @@ export default function CasesAtRiskPage() {
                             eventLogId={eventLogId!}
                             caseId={c.case_id}
                             slaThreshold={slaSeconds}
+                            asOf={data?.as_of ?? undefined}
                             onClose={() => setSelectedCase(null)}
                           />
                         </td>

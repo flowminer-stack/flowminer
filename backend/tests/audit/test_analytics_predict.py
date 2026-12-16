@@ -155,9 +155,12 @@ async def test_next_activity_on_deterministic_log(audit):
     info = body["model_info"]
     assert info["validation_accuracy"] == 1.0
     assert info["validation_samples"] > 0  # measured on a held-out split, not training rows
+    # Every case has finished (A, B, C, D). Scored at its current state
+    # (A-318), what comes next is the end of the case. Mid-trace scoring
+    # (after C, D is next) is covered in test_analytics_wave2_org_predict.py.
     for p in body["predictions"]:
-        assert p["current_activity"] == "C"
-        assert p["top_predictions"][0]["activity"] == "D"
+        assert p["current_activity"] == "D"
+        assert p["top_predictions"][0]["activity"] == "(case ends)"
         assert p["top_predictions"][0]["probability"] >= 0.9
 
 
@@ -165,8 +168,10 @@ async def test_suffix_on_deterministic_log(audit):
     df, _ = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")
     body = await audit.get(f"/mining/predict/suffix/{lid}")
+    # Every case has finished, so nothing is left to predict (A-318).
     for p in body["predictions"]:
-        assert [s["activity"] for s in p["predicted_suffix"]] == ["D"]
+        assert p["current_activity"] == "D"
+        assert p["predicted_suffix"] == []
         assert p["reached_sink"] is True
     assert body["model_info"]["sink_activities"] == ["D"]
 
@@ -178,11 +183,11 @@ async def test_remaining_time_on_deterministic_log(audit):
     info = body["model_info"]
     assert info["oof"] is True and info["cv_splits"] >= 2  # out-of-fold MAE, not in-sample
     for p in body["predictions"]:
-        # Scored after C, one hour (the C -> D gap) remains.
-        assert p["predicted_remaining_seconds"] == pytest.approx(HOUR, rel=0.1)
+        # Scored at its current state (after D, A-318) a finished case has
+        # nothing left; the boosted trees leave a residue of about 100 s.
+        assert p["predicted_remaining_seconds"] == pytest.approx(0.0, abs=0.05 * HOUR)
 
 
-@pytest.mark.xfail(strict=True, reason="A-318: predictions score each case at its second-to-last event, never its current state")
 async def test_remaining_time_scores_current_state(audit):
     df, _ = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")
@@ -222,7 +227,6 @@ async def test_cases_at_risk_selects_cases_open_at_as_of(audit):
     assert sorted(c["case_id"] for c in body["cases_at_risk"]) == exp["open_cases"]
 
 
-@pytest.mark.xfail(strict=True, reason="A-318: cases-at-risk scores each open case without its latest event, so certain breaches score ~0.5")
 async def test_cases_at_risk_flags_certain_breaches(audit):
     df, exp = gt.outcome_log()
     lid = await audit.add_log(df, name="outcome.csv")
@@ -256,7 +260,6 @@ async def test_explain_unknown_case(audit):
     assert body["available"] is False
 
 
-@pytest.mark.xfail(strict=True, reason="A-319: the SHAP card explains the in-sample model, the list shows out-of-fold scores; the numbers differ")
 async def test_explain_matches_listed_risk(audit):
     df, _ = gt.noise_outcome_log()
     lid = await audit.add_log(df, name="noise.csv")
@@ -267,7 +270,6 @@ async def test_explain_matches_listed_risk(audit):
         assert body["predicted_value"] == pytest.approx(risk[cid], abs=0.02), cid
 
 
-@pytest.mark.xfail(strict=True, reason="A-319: explain ignores as_of and explains a later prefix than the one cases-at-risk scored")
 async def test_explain_matches_cases_at_risk_prefix(audit):
     df, exp = gt.outcome_log()
     lid = await audit.add_log(df, name="outcome.csv")
@@ -281,7 +283,6 @@ async def test_explain_matches_cases_at_risk_prefix(audit):
     assert body["predicted_value"] == pytest.approx(row["breach_probability"], abs=0.02)
 
 
-@pytest.mark.xfail(strict=True, reason="A-320: model-health returns validation_auc / validation_mae_seconds; the page reads auc / mae and shows 'no AUC'")
 async def test_model_health_metric_keys_match_ui(audit):
     df, exp = gt.outcome_log()
     lid = await audit.add_log(df, name="outcome.csv")
@@ -312,7 +313,6 @@ async def test_model_health_reports_models_after_scoring(audit):
     assert 0.5 <= outcome["metrics"]["validation_auc"] <= 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="A-322: cases-at-risk picks a hidden past cutoff on historical logs and never returns it")
 async def test_cases_at_risk_reports_the_cutoff_it_used(audit):
     df, exp = gt.outcome_log()
     lid = await audit.add_log(df, name="outcome.csv")

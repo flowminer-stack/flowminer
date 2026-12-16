@@ -12,7 +12,10 @@ export interface CaseAtRisk {
   case_id: string;
   prefix_length: number;
   last_activity: string;
+  /** Seconds from the case's first event to the cutoff (`as_of`). */
   elapsed_seconds: number;
+  /** Seconds from the case's last event before the cutoff to the cutoff. */
+  waiting_since_last_event_seconds?: number | null;
   breach_probability: number;
   risk_label: string;
   predicted_remaining_seconds?: number | null;
@@ -27,6 +30,16 @@ export interface CasesAtRiskResponse {
   sla_hours: number;
   sla_seconds: number;
   risk_threshold: number;
+  /** The cutoff used as "now": the cases open at this moment were scored. */
+  as_of?: string | null;
+  /** 'request' when the page chose the cutoff, 'default' when the server did. */
+  as_of_source?: 'request' | 'default';
+  log_start?: string | null;
+  log_end?: string | null;
+  /** Cases open at the cutoff (all scored; only those over the threshold are listed). */
+  open_cases?: number;
+  /** Why nothing was scored, when nothing was. */
+  reason?: string | null;
   count: number;
   cases_at_risk: CaseAtRisk[];
 }
@@ -44,6 +57,8 @@ export interface ExplainResponse {
   reason?: string;
   case_id?: string;
   kind?: string;
+  /** The cutoff the case was taken at. */
+  as_of?: string | null;
   prefix_length?: number;
   current_activity?: string;
   /** Model expected value — the waterfall's starting point. */
@@ -56,6 +71,10 @@ export interface ExplainResponse {
 
 /** Per-kind model metrics — shape varies by model kind, kept open. */
 export interface ModelMetrics {
+  /** The backend sends both the validation_* names and these short ones. */
+  validation_auc?: number;
+  validation_mae_seconds?: number;
+  validation_accuracy?: number;
   auc?: number;
   mae?: number;
   accuracy?: number;
@@ -86,10 +105,14 @@ export interface ModelHealthResponse {
 export interface CasesAtRiskParams {
   slaHours: number;
   riskThreshold?: number;
+  /** ISO datetime; omit to let the server pick (and return) a cutoff. */
+  asOf?: string;
 }
 
 export interface ExplainParams {
   kind?: string;
   topN?: number;
   slaThreshold?: number;
+  /** ISO datetime: explain the case as it was at this cutoff. */
+  asOf?: string;
 }

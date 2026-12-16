@@ -18,7 +18,7 @@ export const predictive = {
    */
   getCasesAtRisk: async (
     eventLogId: string,
-    { slaHours, riskThreshold }: CasesAtRiskParams,
+    { slaHours, riskThreshold, asOf }: CasesAtRiskParams,
   ): Promise<CasesAtRiskResponse> => {
     const response = await api.get<CasesAtRiskResponse>(
       `/mining/predict/cases-at-risk/${eventLogId}`,
@@ -26,6 +26,7 @@ export const predictive = {
         params: {
           sla_hours: slaHours,
           ...(riskThreshold !== undefined ? { risk_threshold: riskThreshold } : {}),
+          ...(asOf ? { as_of: asOf } : {}),
         },
       },
     );
@@ -39,7 +40,7 @@ export const predictive = {
   explainCase: async (
     eventLogId: string,
     caseId: string,
-    { kind = 'outcome', topN, slaThreshold }: ExplainParams = {},
+    { kind = 'outcome', topN, slaThreshold, asOf }: ExplainParams = {},
   ): Promise<ExplainResponse> => {
     const response = await api.get<ExplainResponse>(
       `/mining/predict/explain/${eventLogId}/${encodeURIComponent(caseId)}`,
@@ -48,6 +49,7 @@ export const predictive = {
           kind,
           ...(topN !== undefined ? { top_n: topN } : {}),
           ...(slaThreshold !== undefined ? { sla_threshold: slaThreshold } : {}),
+          ...(asOf ? { as_of: asOf } : {}),
         },
       },
     );

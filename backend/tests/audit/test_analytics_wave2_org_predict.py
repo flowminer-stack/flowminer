@@ -269,3 +269,119 @@ def test_des_less_capacity_than_observed_builds_a_queue():
     res = sim.simulate(params, {"resource_pool_overrides": {"bob": 2}}, runs=2, max_cases=100)
     assert res["delta"]["avg_case_duration_pct"] > 100
     assert res["summary"]["throughput_cases_per_day"] < res["baseline"]["throughput_cases_per_day"]
+
+
+# ─── Predictive monitoring (A-318, A-319, A-322, A-324, A-017) ───────────────
+
+
+def _bottleneck_with_open_cases() -> pd.DataFrame:
+    """The bottleneck log plus four cases that stop after C and two after A."""
+    df, _ = syn.bottleneck_log(30)
+    frame = _loaded(df)
+    extra = []
+    for i, stop in enumerate(["C"] * 4 + ["A"] * 2):
+        t = T0 + timedelta(days=100 + i)
+        steps = [("A", 0), ("B", HOUR), ("C", 5 * DAY + HOUR)]
+        for act, off in steps:
+            extra.append({CASE_COL: f"open{i}", ACTIVITY_COL: act,
+                          TIMESTAMP_COL: t + timedelta(seconds=off), RESOURCE_COL: "x"})
+            if act == stop:
+                break
+    return pd.concat([frame, pd.DataFrame(extra)], ignore_index=True)
+
+
+def test_predictions_score_each_case_at_its_latest_event():
+    from app.services.predictive import END_LABEL, PredictiveService
+
+    df = _bottleneck_with_open_cases()
+    svc = PredictiveService()
+    rt = {p["case_id"]: p for p in svc.predict_remaining_time(df)["predictions"]}
+    for i in range(4):
+        assert rt[f"open{i}"]["last_activity"] == "C" and rt[f"open{i}"]["prefix_length"] == 3
+        assert rt[f"open{i}"]["predicted_remaining_seconds"] == pytest.approx(HOUR, rel=0.2)
+    # Cases with a single event are scored too (they used to be dropped).
+    assert rt["open4"]["prefix_length"] == 1 and rt["open4"]["last_activity"] == "A"
+    nxt = {p["case_id"]: p for p in svc.predict_next_activity(df)["predictions"]}
+    assert nxt["open0"]["top_predictions"][0]["activity"] == "D"
+    assert nxt["c000"]["top_predictions"][0]["activity"] == END_LABEL
+    suffix = {p["case_id"]: p for p in svc.predict_suffix(df)["predictions"]}
+    assert [s["activity"] for s in suffix["open0"]["predicted_suffix"]] == ["D"]
+    assert suffix["open0"]["reached_sink"] is True
+    assert [s["activity"] for s in suffix["open4"]["predicted_suffix"]] == ["B", "C", "D"]
+
+
+def test_suffix_counts_a_repeated_activity_as_rework(monkeypatch):
+    """A-324: a predicted step that repeats an activity raised the distinct
+    count instead of the rework count."""
+    from app.services import predictive
+
+    rows = []
+    for i in range(30):
+        for j, act in enumerate(["A", "B", "A", "C"]):
+            rows.append((f"c{i:02d}", act, i * 24 + j, "r"))
+    rows += [("open", "A", 2000, "r"), ("open", "B", 2001, "r")]
+    df = _events(rows)
+    seen: list[pd.DataFrame] = []
+    real = predictive._assemble_X
+    monkeypatch.setattr(predictive, "_assemble_X", lambda f, a: (seen.append(f.copy()), real(f, a))[1])
+    body = predictive.PredictiveService().predict_suffix(df, max_cases=1)
+    assert [s["activity"] for s in body["predictions"][0]["predicted_suffix"]] == ["A", "C"]
+    after_repeat = [f for f in seen if len(f) == 1 and f.iloc[0]["prefix_length"] == 3]
+    assert after_repeat, "the unroll never reached the step after the repeated A"
+    assert after_repeat[-1].iloc[0]["unique_activities_so_far"] == 2
+    assert after_repeat[-1].iloc[0]["rework_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_cases_at_risk_measures_time_at_the_cutoff(audit, tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    df, exp = gt.outcome_log()
+    lid = await audit.add_log(df, name="outcome.csv")
+    body = await audit.get(f"/mining/predict/cases-at-risk/{lid}", sla_hours=exp["sla_hours"],
+                           as_of=exp["as_of"].isoformat())
+    assert body["as_of_source"] == "request"
+    assert pd.Timestamp(body["as_of"]) == pd.Timestamp(exp["as_of"])
+    assert body["open_cases"] == len(exp["open_cases"])
+    assert pd.Timestamp(body["log_end"]) > pd.Timestamp(body["as_of"])
+    for c in body["cases_at_risk"]:
+        assert c["elapsed_seconds"] == exp["elapsed_at_as_of"][c["case_id"]]
+        # The last event before the cutoff is Slow, an hour after the start.
+        assert c["waiting_since_last_event_seconds"] == c["elapsed_seconds"] - HOUR
+    default = await audit.get(f"/mining/predict/cases-at-risk/{lid}", sla_hours=exp["sla_hours"])
+    assert default["as_of_source"] == "default" and default["as_of"]
+    # The explain card takes the case at the same cutoff.
+    c040 = await audit.get(f"/mining/predict/explain/{lid}/c040", sla_threshold=exp["sla_hours"] * HOUR,
+                           as_of=exp["as_of"].isoformat())
+    assert c040["prefix_length"] == 2 and pd.Timestamp(c040["as_of"]) == pd.Timestamp(exp["as_of"])
+
+
+def test_explain_uses_the_fold_model_that_scored_the_case():
+    from app.services.predictive import PredictiveService
+
+    df, _ = gt.noise_outcome_log()
+    frame = _loaded(df)
+    svc = PredictiveService()
+    listed = {p["case_id"]: p["risk_score"] for p in svc.predict_outcome(frame)["predictions"]}
+    for cid in ["n010", "n050", "n100"]:
+        if cid not in listed:
+            continue
+        body = svc.explain_case(frame, cid, top_n=50)
+        assert body["model_info"]["explained_model"] == "fold model that held this case out"
+        assert body["predicted_value"] == pytest.approx(listed[cid], abs=1e-3)
+        total = body["base_value"] + sum(c["contribution"] for c in body["top_contributions"])
+        assert total == pytest.approx(body["predicted_value"], abs=1e-4)
+
+
+def test_large_logs_train_on_a_sample_of_cases(monkeypatch):
+    from app.services import predictive
+
+    monkeypatch.setattr(predictive, "MAX_TRAINING_CASES", 12)
+    df, _ = gt.outcome_log()
+    body = predictive.PredictiveService().predict_outcome(_loaded(df), sla_threshold=5 * DAY)
+    info = body["model_info"]
+    assert info["training_sampled"] is True
+    assert info["training_cases"] == 12 and info["log_cases"] == 60
+    # Every case is still scored, not only the sampled ones.
+    assert len(body["predictions"]) == 60
