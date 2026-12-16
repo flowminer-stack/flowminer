@@ -2,6 +2,8 @@
 Process template router: list, retrieve, create, and seed built-in templates.
 """
 
+import asyncio
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import ProcessTemplate, User
 from app.api.deps import get_current_active_user, require_admin, require_analyst
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -922,6 +926,65 @@ class InstallFromUrlRequest(BaseModel):
     url: str = Field(..., description="HTTPS URL to a JSON manifest")
 
 
+_MANIFEST_MAX_BYTES = 1024 * 1024
+_MANIFEST_MAX_REDIRECTS = 3
+
+
+class _ManifestFetchError(Exception):
+    """A manifest fetch failed. ``detail`` is safe to show the user."""
+
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+async def _fetch_manifest(url: str) -> bytes:
+    """GET ``url`` and return at most ``_MANIFEST_MAX_BYTES`` of body.
+
+    Every hop, redirects included, must be a public https URL: the URL guard
+    checks it before the request, and the client connects only to the address
+    the guard approved. Redirects are followed by hand, at most
+    ``_MANIFEST_MAX_REDIRECTS`` of them.
+    """
+    from app.services.infra.url_guard import (
+        UnsafeUrlError,
+        public_async_client,
+        validate_public_url,
+    )
+
+    current = url.strip()
+    async with public_async_client(timeout=30) as client:
+        for _ in range(_MANIFEST_MAX_REDIRECTS + 1):
+            try:
+                await asyncio.to_thread(validate_public_url, current, allow_schemes={"https"})
+                async with client.stream("GET", current) as resp:
+                    if resp.is_redirect:
+                        current = str(resp.url.join(resp.headers.get("location", "")))
+                        continue
+                    if resp.status_code >= 400:
+                        raise _ManifestFetchError(
+                            502, f"The manifest server answered with status {resp.status_code}."
+                        )
+                    body = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > _MANIFEST_MAX_BYTES:
+                            raise _ManifestFetchError(400, "The manifest is larger than 1 MB.")
+                    return bytes(body)
+            except UnsafeUrlError as e:
+                logger.warning("Template install refused %s: %s", current, e)
+                raise _ManifestFetchError(
+                    400, "The manifest URL and every redirect must be a public https address."
+                ) from None
+            except _ManifestFetchError:
+                raise
+            except Exception as e:  # network errors, TLS failures, timeouts
+                logger.warning("Template install could not fetch %s: %s", current, e)
+                raise _ManifestFetchError(502, "Could not fetch the manifest.") from None
+    raise _ManifestFetchError(502, "The manifest URL redirected too many times.")
+
+
 @router.post("/install-from-url", status_code=status.HTTP_201_CREATED)
 async def install_template_from_url(
     body: InstallFromUrlRequest,
@@ -935,23 +998,21 @@ async def install_template_from_url(
     GitHub-backed marketplace instead of a centralized one. The manifest
     must be a JSON document with the same shape as the builtin_templates
     entries: {name, category, description, expected_activities, kpis,
-    anti_patterns}. URLs are restricted to https:// to avoid local-file
-    or insecure-http fetches.
+    anti_patterns}. The URL and every redirect must be a public https
+    address, and errors don't repeat what the remote server sent.
     """
-    import httpx
+    import json
 
-    if not body.url.startswith("https://"):
+    if not body.url.strip().lower().startswith("https://"):
         raise HTTPException(status_code=400, detail="Only https:// URLs are allowed")
 
     try:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            resp = await client.get(body.url)
-            resp.raise_for_status()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch manifest: {e}")
+        raw = await _fetch_manifest(body.url)
+    except _ManifestFetchError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from None
 
     try:
-        manifest = resp.json()
+        manifest = json.loads(raw)
     except ValueError:
         raise HTTPException(status_code=400, detail="Manifest is not valid JSON")
 
@@ -960,8 +1021,8 @@ async def install_template_from_url(
 
     created = 0
     for entry in entries:
-        name = entry.get("name")
-        if not name:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not name or not isinstance(name, str):
             continue
         existing = await db.execute(select(ProcessTemplate).where(ProcessTemplate.name == name))
         if existing.scalar_one_or_none():
