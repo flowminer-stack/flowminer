@@ -246,7 +246,6 @@ def test_safe_eval_blocks_classic_escapes():
 # ─── X-024: a crafted SQLite OCEL never finishes parsing ─────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-024: OCEL parsing has no time limit; a recursive view hangs the worker")
 def test_x024_sqlite_ocel_parse_has_no_time_limit(tmp_path):
     import sqlite3
 
