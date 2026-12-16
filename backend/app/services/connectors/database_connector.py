@@ -16,7 +16,7 @@ import pandas as pd
 from sqlalchemy import bindparam, column as sa_column, create_engine, inspect, literal_column, select, table as sa_table, text
 from sqlalchemy.engine import URL
 
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.net_policy import acheck_host
 
 # Safe SQL identifier: letters, digits, underscores, optional single dot
@@ -503,7 +503,7 @@ class DatabaseConnector(BaseConnector):
             engine.dispose()
 
             if df.empty:
-                raise ValueError("Query returned no results.")
+                raise EmptyResultError("Query returned no results.")
 
             # Ensure upload directory exists
             os.makedirs(UPLOAD_DIR, exist_ok=True)

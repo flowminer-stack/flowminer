@@ -13,7 +13,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.progress import report_rows
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import (
     guarded_client,
     http_error_message,
@@ -230,7 +230,7 @@ class JiraConnector(BaseConnector):
             raise
 
         if not issues:
-            raise ValueError(f"No issues found for project '{config['project_key']}'.")
+            raise EmptyResultError(f"No issues found for project '{config['project_key']}'.")
 
         all_events: list[dict] = []
         for issue in issues:

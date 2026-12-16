@@ -190,7 +190,11 @@ Every sync refreshes the connector's one event log, whose id never changes. A
 full sync replaces its rows. An incremental sync (sources that support it,
 after the first sync) appends the new rows, leaving out any new row that
 matches a row already in the log in every column. Rows already in the log, and
-rows within one batch, are never dropped. Analysis caches for the log are cleared and its
+rows within one batch, are never dropped. When an incremental sync finds nothing
+new (Shopify's "No orders found ... since ...", a query with no rows after
+`:since`) the run succeeds with `rows: 0` and a message starting "Added 0 new
+rows", the log is left as it was, and the schedule carries on. An empty
+result on a full sync is still a failure. Analysis caches for the log are cleared and its
 counts recomputed.
 
 ## Config fixes

@@ -223,3 +223,50 @@ def test_warehouses_read_a_picked_table():
             sf_sql({}, bad)
         with pytest.raises(ValueError):
             bq_sql({"project_id": "p", "dataset": "d"}, bad)
+
+
+# ─── 6. An empty incremental fetch is a successful run with nothing new ──────
+
+
+async def test_shopify_raises_the_empty_result_error(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.services.connectors.base import EmptyResultError
+    from app.services.connectors.shopify_connector import ShopifyConnector
+
+    async def no_orders(self, *a, **k):
+        return []
+
+    monkeypatch.setattr(ShopifyConnector, "_fetch_orders", no_orders)
+    with pytest.raises(EmptyResultError):
+        await ShopifyConnector().fetch_data(
+            {"shop_domain": "acme.myshopify.com", "access_token": "shpat_x"}, {},
+            since=datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+
+@pytest.mark.parametrize("error", [
+    "No orders found for Shopify store 'acme.myshopify.com' (since 2026-12-16T06:00:00+00:00).",
+    "EMPTY",
+])
+async def test_empty_incremental_sync_succeeds_and_keeps_the_log(client, make_user, source_db, test_engine,
+                                                                 monkeypatch, error):
+    from app.services.connectors import database_connector
+    from app.services.connectors.base import EmptyResultError
+
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    c = await _create(client, token, pid, column_mapping=MAPPING, schedule="hourly",
+                      config={**DB_CONFIG, "table": "order_events", "incremental_column": "changed_at"})
+    first = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert first["status"] == "succeeded"
+
+    async def nothing_new(self, config, column_mapping, since=None):
+        raise EmptyResultError("Nothing new.") if error == "EMPTY" else ValueError(error)
+
+    monkeypatch.setattr(database_connector.DatabaseConnector, "fetch_data", nothing_new)
+    second = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert second["status"] == "succeeded", second
+    assert second["rows"] == 0 and second["message"].startswith("Added 0 new rows")
+    row = (await client.get(f"/api/v1/connectors/{c['id']}", headers=auth_header(token))).json()
+    assert row["sync_status"] == "healthy" and row["next_sync_at"]
+    assert (await _log(test_engine, first["event_log_id"])).total_events == 6

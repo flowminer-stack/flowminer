@@ -20,7 +20,7 @@ import uuid
 
 import pandas as pd
 
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import (
     guarded_client,
     http_error_message,
@@ -105,7 +105,7 @@ class AribaConnector(BaseConnector):
             )
 
         if not rows:
-            raise ValueError("Ariba returned no rows")
+            raise EmptyResultError("Ariba returned no rows")
 
         df = pd.DataFrame(rows)
         spec = spec_from_config(config)

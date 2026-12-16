@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -263,9 +264,18 @@ async def compute_stats(event_log: EventLog) -> None:
     _set_stats(event_log, await log_stats(event_log.file_path, mapping))
 
 
+_EMPTY_WORDING = re.compile(
+    r"no results|no records|no rows|returned no|\bno\b[^.]*\bfound\b", re.IGNORECASE
+)
+
+
 def _is_empty_result(err: Exception) -> bool:
-    msg = str(err).lower()
-    return "no results" in msg or "no records" in msg or "no rows" in msg or "returned no" in msg
+    """True when a fetch found nothing. Connectors raise EmptyResultError;
+    the wording check covers a connector (or a plugin) that still raises a
+    plain ValueError such as "No orders found for ..."."""
+    from app.services.connectors.base import EmptyResultError
+
+    return isinstance(err, EmptyResultError) or bool(_EMPTY_WORDING.search(str(err)))
 
 
 # ─── The run ──────────────────────────────────────────────────────────────────
@@ -340,7 +350,13 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         await db.commit()
 
         old_path = event_log.file_path if event_log else None
-        if incremental:
+        if incremental and not len(new_rows):
+            # Nothing new: the log keeps its file as it is.
+            old_rows = await asyncio.to_thread(_load, old_path)
+            log_rows = int(len(old_rows))
+            _remove_file(fetched_path, keep=old_path)
+            fetched_path = old_path
+        elif incremental:
             old_rows = await asyncio.to_thread(_load, old_path)
             merged = merge_rows(old_rows, new_rows, mapping)
             target = os.path.join(

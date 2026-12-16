@@ -12,7 +12,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.progress import report_rows
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
@@ -330,7 +330,7 @@ class GitHubConnector(BaseConnector):
             raise
 
         if not events:
-            raise ValueError(f"No {event_type} events found for {config['owner']}/{config['repo']}.")
+            raise EmptyResultError(f"No {event_type} events found for {config['owner']}/{config['repo']}.")
 
         df = pd.DataFrame(events)
 

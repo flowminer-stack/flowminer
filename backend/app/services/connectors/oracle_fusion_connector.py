@@ -26,7 +26,7 @@ import uuid
 
 import pandas as pd
 
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import guarded_client, http_error_message, BasicAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
@@ -108,7 +108,7 @@ class OracleFusionConnector(BaseConnector):
             )
 
         if not rows:
-            raise ValueError("Oracle Fusion returned no rows for the configured resource/query")
+            raise EmptyResultError("Oracle Fusion returned no rows for the configured resource/query")
 
         df = pd.DataFrame(rows[:limit])
         spec = spec_from_config(config)

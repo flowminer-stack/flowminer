@@ -12,7 +12,7 @@ import uuid
 import pandas as pd
 from sqlalchemy import text
 
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.database_connector import (
     CONNECT_FAILED_MESSAGE,
     DatabaseConnectError,
@@ -154,7 +154,7 @@ class OdooConnector(BaseConnector):
             raise
 
         if df.empty:
-            raise ValueError(f"No tracking events found for Odoo model '{model}'.")
+            raise EmptyResultError(f"No tracking events found for Odoo model '{model}'.")
 
         # Rename to process-mining-friendly column names
         df = df.rename(columns={
