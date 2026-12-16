@@ -94,8 +94,9 @@ def unavailable_message(reason: str, provider: str | None = None, detail: str | 
             "No LLM provider is configured, so AI answers are off. An admin can "
             "set one up in Settings, on the AI tab."
         )
+    detail = (detail or "unknown error").rstrip(". ")
     return (
-        f"The AI provider ({provider or 'unknown'}) did not answer: {detail or 'unknown error'}. "
+        f"The AI provider ({provider or 'unknown'}) did not answer: {detail}. "
         "Try again later, or ask an admin to check the provider, model and key in Settings, on the AI tab."
     )
 
@@ -136,6 +137,20 @@ _usage_ctx: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "flowminer_llm_usage_ctx", default=None
 )
 
+# The event loop of the async code that started an LLM call. A provider call
+# runs in a worker thread (acomplete, asyncio.to_thread), and its token usage
+# has to be written from this loop: the app's database pool belongs to it.
+_caller_loop: contextvars.ContextVar[asyncio.AbstractEventLoop | None] = contextvars.ContextVar(
+    "flowminer_llm_caller_loop", default=None
+)
+
+
+def _remember_caller_loop() -> None:
+    try:
+        _caller_loop.set(asyncio.get_running_loop())
+    except RuntimeError:
+        pass
+
 
 @contextlib.contextmanager
 def usage_context(user=None, resource_id=None, resource_type: str | None = "event_log"):
@@ -146,10 +161,17 @@ def usage_context(user=None, resource_id=None, resource_type: str | None = "even
     token = _usage_ctx.set(
         {"user": user, "resource_id": resource_id, "resource_type": resource_type}
     )
+    loop_token = None
+    try:
+        loop_token = _caller_loop.set(asyncio.get_running_loop())
+    except RuntimeError:
+        pass
     try:
         yield
     finally:
         _usage_ctx.reset(token)
+        if loop_token is not None:
+            _caller_loop.reset(loop_token)
 
 
 def _extract_total_tokens(usage) -> int:
@@ -238,8 +260,18 @@ def _record_token_usage(tokens: int) -> None:
         loop.create_task(coro)
         return
 
-    # Sync caller (e.g. inside asyncio.to_thread): drive the coroutine to
-    # completion on a throwaway loop. record_usage swallows its own errors.
+    # Worker thread started from async code (acomplete, asyncio.to_thread):
+    # hand the write to that code's loop. Running it on a throwaway loop here
+    # used the app's pooled asyncpg connections from a second loop, which
+    # crashed the API process with a segfault when the answer came back.
+    caller = _caller_loop.get()
+    if caller is not None and caller.is_running():
+        asyncio.run_coroutine_threadsafe(coro, caller)
+        return
+
+    # Plain sync caller with no loop anywhere (a script, a Celery task):
+    # drive the coroutine on a throwaway loop. record_usage swallows its own
+    # errors.
     try:
         asyncio.run(coro)
     except Exception as e:  # pragma: no cover - defensive
@@ -485,6 +517,7 @@ async def acomplete(
     every request on the worker, /health included (S-015). This runs it in
     a worker thread. Context variables (``usage_context``) carry over.
     """
+    _remember_caller_loop()
     return await asyncio.to_thread(
         functools.partial(
             complete, system, user, temperature=temperature, model=model, strict=strict

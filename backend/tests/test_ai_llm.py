@@ -173,3 +173,30 @@ async def test_narrate_and_chat_with_an_unreachable_provider(
         assert "unavailable" in kinds and kinds[-1] == "done", kinds
         msg = next(x for x in lines if x["type"] == "unavailable")
         assert msg["reason"] == "provider_error" and "ConnectionError" in msg["message"]
+
+
+async def test_token_usage_from_a_worker_thread_is_written_on_the_callers_loop(monkeypatch):
+    """The provider call runs in a thread. Its usage used to be written with
+    asyncio.run() in that thread, driving the app's pooled database
+    connections from a second loop, which segfaulted the API process."""
+    import threading
+
+    from app.services.ai import llm
+    from app.services.infra import usage
+
+    seen = []
+
+    async def fake_record_usage(*_a, **_k):
+        seen.append((asyncio.get_running_loop(), threading.get_ident()))
+
+    monkeypatch.setattr(usage, "record_usage", fake_record_usage)
+
+    def complete_in_thread(*_a, **_k):
+        llm._record_token_usage(42)
+        return "answer"
+
+    monkeypatch.setattr(llm, "complete", complete_in_thread)
+    with llm.usage_context(user=None, resource_id="x"):
+        assert await llm.acomplete("s", "u") == "answer"
+    await asyncio.sleep(0.05)
+    assert seen == [(asyncio.get_running_loop(), threading.get_ident())]
