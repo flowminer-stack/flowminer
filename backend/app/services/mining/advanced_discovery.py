@@ -131,43 +131,59 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     Unlike KMeans which partitions into a fixed number of groups,
     DBSCAN finds naturally-shaped clusters and flags outliers as
     noise. Better for irregular behavioural distributions.
+
+    Memory (A-017): cases with the same activity profile are the same
+    point, so DBSCAN runs on the distinct points with each one weighted by
+    how many cases share it. That gives the same labels as clustering every
+    case, without the neighbour lists that took an 8 GiB backend down on
+    BPIC2019 (251k cases, a few thousand distinct profiles). When there are
+    more than ``_MAX_CASES_FOR_ML`` distinct points, a seeded sample of
+    cases is clustered and the response says so.
     """
     import numpy as np
     from sklearn.cluster import DBSCAN
     from sklearn.decomposition import PCA
 
-    # One-hot encode the (case, activity) presence matrix
-    sorted_df = df.sort_values(TIMESTAMP_COL)
-    cases = list(sorted_df[CASE_COL].unique())
-    activities = sorted(sorted_df[ACTIVITY_COL].unique().tolist())
-    act_to_idx = {a: i for i, a in enumerate(activities)}
-
-    if not cases or len(activities) < 2:
+    cases_all = pd.unique(df[CASE_COL])
+    activities = sorted(df[ACTIVITY_COL].unique().tolist())
+    if len(cases_all) == 0 or len(activities) < 2:
         return {"clusters": [], "noise_cases": 0, "method": "dbscan"}
 
-    # (case x activity) occurrence-count matrix via a single groupby pivot.
-    # The previous per-case `sorted_df[sorted_df[CASE]==case_id]` scan was
-    # O(cases x events) — ~400B ops on a 251k-case log; this is one O(events) pass.
+    # (case x activity) occurrence counts, one row per case, rows normalised
+    # so long cases don't dominate.
     counts = (
-        sorted_df.groupby([CASE_COL, ACTIVITY_COL]).size()
+        df.groupby([CASE_COL, ACTIVITY_COL]).size()
         .unstack(fill_value=0)
-        .reindex(index=cases, columns=activities, fill_value=0)
+        .reindex(index=cases_all, columns=activities, fill_value=0)
     )
     X = counts.to_numpy(dtype=float)
-
-    # Normalize rows (so long cases don't dominate)
     row_sums = X.sum(axis=1, keepdims=True)
     row_sums[row_sums == 0] = 1
     X = X / row_sums
 
-    # PCA-reduce to min(10, len(activities))
+    # Deduplicate the profiles before PCA: PCA adds float noise in the
+    # near-zero components, so identical cases would no longer match after.
+    cases = cases_all
+    unique_x, inverse, weights = np.unique(X, axis=0, return_inverse=True, return_counts=True)
+    sampled = False
+    if len(unique_x) > _MAX_CASES_FOR_ML:
+        rng = np.random.default_rng(42)
+        pick = np.sort(rng.choice(len(cases_all), size=_MAX_CASES_FOR_ML, replace=False))
+        cases = cases_all[pick]
+        unique_x, inverse, weights = np.unique(X[pick], axis=0, return_inverse=True, return_counts=True)
+        sampled = True
+    inverse = np.asarray(inverse).reshape(-1)
+
+    # PCA is fitted on every case, so the projection is the one the full
+    # log gives; only the distinct profiles are projected and clustered.
     n_components = min(10, X.shape[1], X.shape[0])
     if n_components < 2:
-        pca_out = X
+        unique_pts = unique_x
     else:
-        pca_out = PCA(n_components=n_components).fit_transform(X)
+        unique_pts = PCA(n_components=n_components, random_state=0).fit(X).transform(unique_x)
 
-    labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(pca_out)
+    point_labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(unique_pts, sample_weight=weights)
+    labels = point_labels[inverse]
 
     clusters_by_label: dict[int, list[str]] = {}
     for case_id, label in zip(cases, labels):
@@ -188,7 +204,10 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     return {
         "clusters": clusters,
         "noise_cases": noise_count,
-        "total_cases": len(cases),
+        "total_cases": int(len(cases_all)),
+        "clustered_cases": int(len(cases)),
+        "distinct_profiles": int(len(unique_pts)),
+        "sampled": sampled,
         "method": "dbscan",
         "parameters": {"eps": eps, "min_samples": min_samples},
     }

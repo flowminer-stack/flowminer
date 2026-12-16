@@ -521,3 +521,23 @@ def test_causal_dag_samples_large_logs_and_says_so(monkeypatch):
     body = causal.discover_causal_dag(_loaded(df))
     assert body["sampled"] is True and body["total_cases"] == 300 and body["sample_size"] == 100
     assert (body["edges"][0]["source"], body["edges"][0]["target"]) == exp["edge"]
+
+
+# ─── DBSCAN memory (A-017) ───────────────────────────────────────────────────
+
+
+def test_dbscan_clusters_distinct_profiles_with_weights(monkeypatch):
+    from app.services.mining import advanced_discovery as ad
+
+    df, exp = gt.two_cluster_log()
+    frame = _loaded(df)
+    body = ad.cluster_log_dbscan(frame)
+    assert body["distinct_profiles"] == 2 and body["sampled"] is False
+    assert sorted(c["case_count"] for c in body["clusters"]) == [15, 15]
+    # Weights matter: a profile shared by 15 cases is dense, so a
+    # min_samples of 15 still finds both groups, and 16 finds none.
+    assert sorted(c["case_count"] for c in ad.cluster_log_dbscan(frame, min_samples=15)["clusters"]) == [15, 15]
+    assert ad.cluster_log_dbscan(frame, min_samples=16)["noise_cases"] == 30
+    monkeypatch.setattr(ad, "_MAX_CASES_FOR_ML", 1)
+    sampled = ad.cluster_log_dbscan(frame, min_samples=2)
+    assert sampled["sampled"] is True and sampled["clustered_cases"] == 1 and sampled["total_cases"] == 30
