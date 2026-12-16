@@ -79,6 +79,11 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     total_events = len(df)
     total_activities = int(df[ACTIVITY_COL].nunique())
 
+    # An empty log has nothing to say. Running the blocks anyway produced a
+    # critical "Low process conformance (0%)" alarm (A-207).
+    if total_cases == 0:
+        return {'insights': [], 'summary': 'The log has no cases, so there is nothing to analyse.'}
+
     # Case durations — computed early so downstream blocks can reference it
     try:
         _cd_grp = df.groupby(CASE_COL)[TIMESTAMP_COL]
@@ -104,20 +109,21 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             dur_str = _fmt_dur(avg_dur)
             median_all = sorted([b['avg_duration'] for b in bottlenecks])
             median_val = median_all[len(median_all) // 2] if median_all else avg_dur
-            pct_above = ((avg_dur - median_val) / median_val * 100) if median_val > 0 else 0
             half_saved = avg_dur * 0.5
 
+            # avg_duration is the gap from the previous event to this
+            # activity: the wait for it plus the work on it.
             insights.append({
                 'category': 'bottleneck',
                 'severity': 'critical',
                 'title': f'"{worst["activity"]}" is your biggest bottleneck',
                 # Two durations side by side read better than a ratio like
                 # "38365% longer" (U-004).
-                'description': f'This activity takes {dur_str} on average, against a median of {_fmt_dur(median_val)} across all activities.',
+                'description': f'Cases take {dur_str} on average to get from the previous step to "{worst["activity"]}" (waiting plus work), against a median of {_fmt_dur(median_val)} across all activities.',
                 'metric_value': avg_dur,
-                'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Consider automating parts of this step, adding resources, or redesigning the workflow to reduce time spent here.',
+                'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Find out how much of that time cases sit in a queue before it and how much is the work itself, then add capacity, automate or redesign the step.',
                 'related_activities': [worst['activity']],
-                'impact_estimate': f'Reducing duration by 50% would save ~{_fmt_dur(half_saved)} per occurrence.',
+                'impact_estimate': f'Halving the time before "{worst["activity"]}" would save ~{_fmt_dur(half_saved)} per occurrence.',
             })
 
         if len(critical) > 1:
@@ -125,7 +131,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'bottleneck',
                 'severity': 'warning',
                 'title': f'{len(critical)} activities flagged as bottlenecks',
-                'description': f'Activities {", ".join(b["activity"] for b in critical[:3])} are all taking significantly longer than average.',
+                'description': f'Cases take much longer than usual to reach {", ".join(b["activity"] for b in critical[:3])}.',
                 'metric_value': len(critical),
                 'recommendation': 'Prioritize the slowest bottleneck first, then work through the list.',
                 'related_activities': [b['activity'] for b in critical[:5]],
@@ -202,8 +208,11 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 })
 
             if len(variants) >= 2:
-                fast = variants[0].get('avg_duration')
-                slow = max((v.get('avg_duration') or 0 for v in variants), default=0)
+                # variants[0] is the most frequent variant, not the fastest
+                # (A-205). Zero-length variants (one event) have no ratio.
+                timed = [v.get('avg_duration') or 0 for v in variants]
+                fast = min((d for d in timed if d > 0), default=0)
+                slow = max(timed, default=0)
                 if fast and slow and fast > 0 and slow / fast > 3:
                     insights.append({
                         'category': 'duration',
@@ -299,7 +308,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             raise RuntimeError("large log — skip conformance in quick insights")
         conf_result = engine.run_conformance(df)
         fitness = conf_result.get('fitness', 1.0)
-        if fitness < 0.8:
+        if fitness < 0.8 and conf_result.get('total_cases', total_cases):
             conformant = conf_result.get('conformant_cases', 0)
             total = conf_result.get('total_cases', total_cases)
             dev_pct = ((total - conformant) / total * 100) if total > 0 else 0
@@ -392,6 +401,8 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
         pass
 
     # ── 11. Concurrent case load ─────────────────────────────────────────
+    # max_overlap / avg_overlap are cases open at the same time (peak and
+    # time-weighted average), not pm4py's per-case overlap counts (A-208).
     try:
         overlap_result = engine.get_case_overlap(df)
         max_overlap = overlap_result.get('max_overlap', 0)
@@ -402,7 +413,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'workload',
                 'severity': 'warning',
                 'title': f'Peak concurrent load reaches {ratio:.1f}x the average',
-                'description': f'The process typically handles {avg_overlap:.0f} cases simultaneously, but peaks at {max_overlap} concurrent cases. This workload spike likely contributes to bottlenecks and waiting times.',
+                'description': f'On average {avg_overlap:.1f} cases are open at the same time, but at the peak {max_overlap} are. This workload spike likely contributes to bottlenecks and waiting times.',
                 'metric_value': max_overlap,
                 'recommendation': 'Investigate whether these spikes are predictable (e.g., month-end). If so, pre-emptive resource allocation or case prioritization could smooth throughput.',
             })
@@ -742,12 +753,25 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     # first-half vs second-half avg case duration. If the delta is
     # large it's worth flagging because most downstream analysis treats
     # the log as stationary.
+    #
+    # Cases that started shortly before the extract ends are still open:
+    # their "duration" is only the part seen so far, which made a
+    # stationary process look faster in the second half (A-206). Only
+    # cases that started at least a typical case length (the 95th
+    # percentile of first-half durations) before the end take part.
     try:
         if len(case_durations) >= 40:
             case_starts = df.groupby(CASE_COL)[TIMESTAMP_COL].min().sort_values()
-            midpoint = case_starts.iloc[len(case_starts) // 2]
-            earlier = case_starts[case_starts <= midpoint].index
-            later = case_starts[case_starts > midpoint].index
+            log_end = df[TIMESTAMP_COL].max()
+            first_half = case_starts.index[: len(case_starts) // 2]
+            settle = float(case_durations.reindex(first_half).quantile(0.95))
+            settled = case_starts[case_starts <= log_end - pd.Timedelta(seconds=settle)]
+            if len(settled) >= 40:
+                midpoint = settled.iloc[len(settled) // 2]
+                earlier = settled[settled <= midpoint].index
+                later = settled[settled > midpoint].index
+            else:
+                earlier = later = settled.index[:0]
             if len(earlier) > 10 and len(later) > 10:
                 dur_early = float(case_durations.reindex(earlier).mean())
                 dur_late = float(case_durations.reindex(later).mean())
@@ -755,13 +779,16 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     drift = (dur_late - dur_early) / dur_early
                     if abs(drift) > 0.3:  # 30% shift
                         direction = 'slower' if drift > 0 else 'faster'
+                        left_out = len(case_starts) - len(settled)
                         insights.append({
                             'category': 'drift',
                             'severity': 'warning' if abs(drift) > 0.5 else 'info',
                             'title': f'Process is getting {direction} over time',
                             'description': (
-                                f'The second half of the log averages {_fmt_dur(dur_late)} per case, '
-                                f'compared to {_fmt_dur(dur_early)} in the first half — a {abs(drift)*100:.0f}% shift.'
+                                f'Cases in the second half of the log average {_fmt_dur(dur_late)}, '
+                                f'compared to {_fmt_dur(dur_early)} in the first half — a {abs(drift)*100:.0f}% shift. '
+                                f'The {left_out} case{"s" if left_out != 1 else ""} that started within '
+                                f'{_fmt_dur(settle)} of the end of the log are left out, since they may still be open.'
                             ),
                             'metric_value': drift,
                             'recommendation': 'Concept drift means the mining results mix two different process realities. Consider re-running the analyses on the later half only to see what the current process actually looks like.',
@@ -787,8 +814,10 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             _sorted = _slim.sort_values([CASE_COL, '_ts'])
             ties = int((_sorted.groupby(CASE_COL)['_ts'].diff() == pd.Timedelta(0)).sum())
 
-            # Inversions: detect on the ORIGINAL row order (the user may have
-            # uploaded an unsorted log). Again, vectorised groupby().diff().
+            # Inversions: only visible if the frame kept the file's row order.
+            # The loader sorts each case by timestamp, so on a loaded log this
+            # is 0 and the file order is checked by the data quality report
+            # instead (A-215). Don't claim "0 out of order" from it.
             inversions = int((_slim.groupby(CASE_COL)['_ts'].diff() < pd.Timedelta(0)).sum())
             if ties + inversions > 0 and (ties + inversions) / max(len(ts), 1) > 0.01:
                 pct = (ties + inversions) / max(len(ts), 1) * 100
@@ -797,8 +826,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     'severity': 'warning' if pct > 5 else 'info',
                     'title': f'Timestamp issues affect {pct:.1f}% of events',
                     'description': (
-                        f'{ties:,} events share a timestamp with the previous event in the same case, '
-                        f'and {inversions:,} events appear out of chronological order.'
+                        f'{ties:,} events share a timestamp with the previous event in the same case'
+                        + (f', and {inversions:,} events appear out of chronological order.' if inversions else '.')
+                        + ' The data quality report lists events that are out of order in the source file.'
                     ),
                     'metric_value': pct,
                     'recommendation': 'Run the timestamp-repair tool from the event log settings before trusting ordering-sensitive analyses (EFG, bottlenecks, temporal profile).',

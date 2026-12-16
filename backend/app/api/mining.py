@@ -1370,9 +1370,14 @@ async def get_data_quality(
 
     event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
 
-    from app.services.data_quality import compute_data_quality
+    from app.services.data_quality import compute_data_quality, file_load_report
 
-    result = compute_data_quality(df)
+    def _quality() -> dict:
+        # The source file shows what the loader dropped or reordered.
+        report = file_load_report(event_log.file_path, event_log.case_id_column, event_log.timestamp_column)
+        return compute_data_quality(df, report)
+
+    result = await _run_in_thread(_quality)
     _set_cached(event_log_id, "quality", result)
     return DataQualityResponse(**result)
 
@@ -1939,10 +1944,15 @@ async def get_drift(
 
     _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user)
 
+    from app.services.drift import InvalidWindowError
+
     try:
         result = await _run_in_thread(
             mining_engine.detect_drifts, df, window, sensitivity
         )
+    except InvalidWindowError as e:
+        # An unknown window spec is the caller's mistake, not a server error.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Drift detection failed: {e}", exc_info=True)
         raise HTTPException(

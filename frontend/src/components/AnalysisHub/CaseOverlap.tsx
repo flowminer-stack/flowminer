@@ -13,25 +13,32 @@ export default function CaseOverlap({ eventLogId }: Props) {
 
   if (loading) return <div className="flex items-center justify-center py-16"><LoadingSpinner size="md" /></div>;
   if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
-  if (!data || !data.overlaps || data.overlaps.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No overlap data available.</p>;
+  const series = data?.concurrency ?? [];
+  if (!data || series.length === 0) return <p className="py-10 text-center text-[12px] text-fg-muted">No overlap data available.</p>;
 
-  // Downsample to at most 300 points for performance
-  const raw = data.overlaps;
-  const step = Math.max(1, Math.floor(raw.length / 300));
-  const chartData = raw
-    .filter((_, i) => i % step === 0)
-    .map((v, i) => ({ index: i * step, overlap: v }));
+  const chartData = series.map((p) => ({
+    label: new Date(p.timestamp).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }),
+    open: p.open_cases,
+  }));
 
   return (
     <div className="space-y-4">
-      <p className="mb-3 text-[11px] text-fg-muted">Number of cases being processed simultaneously over time. Peaks indicate high workload periods.</p>
+      <p className="mb-3 text-[11px] text-fg-muted">
+        Cases open at the same time (from their first to their last event) across the log. Peaks indicate high
+        workload periods.
+      </p>
       {/* Stats */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-3 gap-3">
         {[
-          { label: 'Max Concurrent Cases', value: data.max_overlap.toLocaleString() },
-          { label: 'Avg Concurrent Cases', value: data.avg_overlap.toFixed(1) },
+          { label: 'Peak open cases', value: data.max_overlap.toLocaleString(), hint: 'Most cases open at one moment' },
+          { label: 'Avg open cases', value: data.avg_overlap.toFixed(1), hint: 'Averaged over the time the log covers' },
+          {
+            label: 'Max cases one case overlaps',
+            value: (data.max_case_overlap ?? 0).toLocaleString(),
+            hint: 'For the busiest case: how many cases, itself included, were open at some point during its lifetime',
+          },
         ].map((s) => (
-          <div key={s.label} className="rounded-lg border border-line bg-surface-1 p-3">
+          <div key={s.label} className="rounded-lg border border-line bg-surface-1 p-3" title={s.hint}>
             <p className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">{s.label}</p>
             <p className="mt-1 text-[18px] font-bold tabular-nums text-fg">{s.value}</p>
           </div>
@@ -40,7 +47,7 @@ export default function CaseOverlap({ eventLogId }: Props) {
 
       {/* Chart */}
       <div>
-        <p className="mb-2 text-[11px] text-fg-faint">Number of concurrently active cases over time (time-sorted events).</p>
+        <p className="mb-2 text-[11px] text-fg-faint">Open cases over time, sampled at {chartData.length} evenly spaced moments.</p>
         <div className="h-48 rounded-lg border border-line bg-surface-1 p-3">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
@@ -51,17 +58,17 @@ export default function CaseOverlap({ eventLogId }: Props) {
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" strokeOpacity={0.5} />
-              <XAxis dataKey="index" tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} tickLine={false} axisLine={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} tickLine={false} axisLine={false} minTickGap={24} />
               <YAxis tick={{ fontSize: 10, fill: 'var(--color-fg-faint)' }} tickLine={false} axisLine={false} width={28} />
               <Tooltip
                 contentStyle={{ background: 'var(--color-surface-2)', border: '1px solid var(--color-line)', borderRadius: 6, fontSize: 11 }}
                 labelStyle={{ color: 'var(--color-fg-muted)' }}
                 itemStyle={{ color: 'var(--color-fg)' }}
-                formatter={(v: number) => [v, 'Concurrent cases']}
+                formatter={(v: number) => [v, 'Open cases']}
               />
               <Area
-                type="monotone"
-                dataKey="overlap"
+                type="stepAfter"
+                dataKey="open"
                 stroke="var(--color-accent)"
                 strokeWidth={1.5}
                 fill="url(#overlapGrad)"

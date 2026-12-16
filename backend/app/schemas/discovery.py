@@ -344,6 +344,9 @@ class ActivityDetailResponse(BaseModel):
     activity: str
     frequency: int
     case_count: int  # how many unique cases contain this activity
+    # Durations: seconds from the previous event in the same case to this
+    # activity (the same measure as GET /mining/bottlenecks). None when the
+    # activity only ever starts a case.
     avg_duration: float | None
     median_duration: float | None
     min_duration: float | None
@@ -381,7 +384,10 @@ class DataQualityResponse(BaseModel):
     overall_score: float = Field(
         ..., description="Overall data quality score (0-100)"
     )
-    total_events: int = Field(..., description="Total number of events in the log")
+    total_events: int = Field(..., description="Events the analyses use (after the loader drops unusable rows)")
+    rows_read: int | None = Field(
+        default=None, description="Rows in the source file before the loader dropped any"
+    )
     issues: list[DataQualityIssue] = Field(
         default=[], description="List of identified data quality issues"
     )
@@ -430,14 +436,23 @@ class ClusterRequest(BaseModel):
     n_clusters: int = Field(default=3, ge=2, le=20)
 
 
-class ClusterResponse(BaseModel):
+class SamplingInfo(BaseModel):
+    """Whether a slow analysis ran on the whole log or on a sample of cases."""
+
+    sampled: bool = Field(default=False, description="True when only the first cases_used cases were analysed")
+    cases_used: int | None = Field(default=None, description="Cases the analysis ran on")
+    cases_in_log: int | None = Field(default=None, description="Cases in the (filtered) log")
+    sample_note: str | None = Field(default=None, description="Plain-language note shown when sampled")
+
+
+class ClusterResponse(SamplingInfo):
     clusters: list[ClusterInfo]
 
 
 # --- Feature Export ---
 
 
-class FeatureExportResponse(BaseModel):
+class FeatureExportResponse(SamplingInfo):
     columns: list[str]
     rows: list[dict]
     total_cases: int

@@ -184,11 +184,17 @@ export interface VariantResponse {
 
 export interface Bottleneck {
   activity: string;
+  /** Seconds from the previous event in the same case to this activity (wait plus work). */
   avg_duration: number;
   median_duration: number;
+  p95_duration?: number | null;
+  max_duration?: number | null;
+  /** Number of measured gaps: occurrences that follow another event in the case. */
   frequency: number;
   is_bottleneck: boolean;
   severity: 'low' | 'medium' | 'high' | 'critical';
+  /** Fewer gaps than min_events_to_rate: listed, but not rated. */
+  too_few_events?: boolean;
 }
 
 export interface WaitingTime {
@@ -213,6 +219,7 @@ export interface BottleneckResponse {
   bottlenecks: Bottleneck[];
   waiting_times: WaitingTime[];
   dbsm_scores?: DBSMScore[];
+  min_events_to_rate?: number | null;
 }
 
 export interface ConformanceResponse {

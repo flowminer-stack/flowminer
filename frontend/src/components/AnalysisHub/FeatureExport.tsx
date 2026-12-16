@@ -51,6 +51,9 @@ export default function FeatureExport({ eventLogId }: Props) {
             {data.total_cases.toLocaleString()} cases × {data.columns.length} features.
             {data.total_cases > 10 && ` Showing first 10 rows.`}
           </p>
+          {data.sampled && data.sample_note && (
+            <p className="mt-1 text-[11px] text-warning">{data.sample_note}</p>
+          )}
         </div>
         <button
           onClick={downloadCsv}

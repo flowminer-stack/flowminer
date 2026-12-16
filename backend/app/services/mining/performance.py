@@ -61,11 +61,12 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
         seen[a] = (count, sum_of_timestamps)
     For each new event b at time t_b, every prior occurrence of any
     activity a contributes a delta `t_b - t_a`. Summing those gives
-    `count(a)*t_b - sum(t_a)`. We accumulate per-pair
-        count, sum_dt, sum_dt²
-    which is enough to compute mean and stdev in one pass.
+    `count(a)*t_b - sum(t_a)`. One walk accumulates per-pair count and
+    sum_dt, which gives the mean. A second walk sums (dt - mean)² the same
+    way, which gives the stdev without the cancellation of the one-pass
+    Σx² - n·mean² formula. Times are relative to each case's first event.
 
-    For deviation detection we walk each case a SECOND time, and for
+    For deviation detection we walk each case a THIRD time, and for
     every pair (a, b) where a precedes b we compute
         |delta - mean| / stdev
     and flag if > zeta (= 2.0). To keep the output bounded and the
@@ -88,67 +89,58 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
     import math
     from collections import defaultdict
 
-    # ── pass 1: accumulate per-pair count, sum_dt, sum_dt² ────────
-    # per_pair[(a, b)] = [count, sum_dt, sum_dt2]
-    per_pair: dict[tuple[str, str], list[float]] = defaultdict(
-        lambda: [0, 0.0, 0.0]
-    )
-    # per_case_lists groups events for the second pass below.
+    # Timestamps are seconds since the case's first event. Squaring epoch
+    # seconds (~1.7e9) lost the precision of the deltas: gaps of exactly
+    # 30 s came out with a stdev of 7.77 s (A-123).
     per_case_lists: dict[str, list[tuple[str, float]]] = {}
-
     for case_id, group in df.groupby(CASE_COL, sort=False):
         acts = group[ACTIVITY_COL].tolist()
-        ts = group[TIMESTAMP_COL].tolist()
-        # Convert timestamps to seconds-since-epoch floats once. Using
-        # pandas Timestamp.timestamp() is faster than per-pair subtraction.
-        ts_sec = [float(pd.Timestamp(t).timestamp()) for t in ts]
+        ts = group[TIMESTAMP_COL]
+        rel = (ts - ts.min()).dt.total_seconds().tolist()
+        per_case_lists[str(case_id)] = list(zip(acts, rel))
 
-        # seen[a] = [count, sum_t, sum_t²] over occurrences of activity a
-        # observed BEFORE the current position.
-        seen: dict[str, list[float]] = defaultdict(
-            lambda: [0, 0.0, 0.0]
-        )
-        for i in range(len(acts)):
-            b = acts[i]
-            tb = ts_sec[i]
-            # For every prior activity a, each prior occurrence
-            # contributes (tb - t_a). Sum across occurrences =
-            # count_a * tb - sum_t_a. Sum of squares uses the identity
-            # Σ(tb - t_a)² = count_a*tb² - 2*tb*Σt_a + Σt_a².
-            for a, (cnt, sum_t, sum_t2) in seen.items():
-                if cnt == 0:
-                    continue
-                sum_dt = cnt * tb - sum_t
-                sum_dt2 = cnt * tb * tb - 2.0 * tb * sum_t + sum_t2
-                cell = per_pair[(a, b)]
-                cell[0] += cnt
-                cell[1] += sum_dt
-                cell[2] += sum_dt2
-            # Now record this event in `seen` for future iterations.
-            cell_b = seen[b]
-            cell_b[0] += 1
-            cell_b[1] += tb
-            cell_b[2] += tb * tb
+    def _accumulate(shift: dict | None) -> dict:
+        """Walk every case once. Per (a, b), sum over all a-before-b pairs:
+        count and Σ(dt - shift) and Σ(dt - shift)², with dt = t_b - t_a.
 
-        per_case_lists[str(case_id)] = list(zip(acts, ts_sec))
+        For each new event b at time t_b, every prior occurrence of a
+        contributes; with x = t_b - shift(a, b), the sums over the prior
+        occurrences are cnt*x - Σt_a and cnt*x² - 2x*Σt_a + Σt_a²."""
+        out: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0, 0.0, 0.0])
+        for events in per_case_lists.values():
+            # seen[a] = [count, sum_t, sum_t²] over earlier occurrences of a
+            seen: dict[str, list[float]] = defaultdict(lambda: [0, 0.0, 0.0])
+            for b, tb in events:
+                for a, (cnt, sum_t, sum_t2) in seen.items():
+                    if cnt == 0:
+                        continue
+                    x = tb - (shift[(a, b)] if shift is not None else 0.0)
+                    cell = out[(a, b)]
+                    cell[0] += cnt
+                    cell[1] += cnt * x - sum_t
+                    cell[2] += cnt * x * x - 2.0 * x * sum_t + sum_t2
+                cell_b = seen[b]
+                cell_b[0] += 1
+                cell_b[1] += tb
+                cell_b[2] += tb * tb
+        return out
+
+    # ── pass 1: per-pair count and mean ───────────────────────────
+    per_pair = _accumulate(None)
+    means: dict[tuple[str, str], float] = {
+        pair: sum_dt / cnt for pair, (cnt, sum_dt, _sq) in per_pair.items() if cnt > 0
+    }
+    # ── pass 1b: Σ(dt - mean)², the two-pass variance ─────────────
+    centred = _accumulate(means)
 
     # Build the profile output.
     profiles: list[dict] = []
-    means: dict[tuple[str, str], float] = {}
     stdevs: dict[tuple[str, str], float] = {}
-    for (a, b), (cnt, sum_dt, sum_dt2) in per_pair.items():
-        if cnt <= 0:
-            continue
-        mean = sum_dt / cnt
+    for (a, b), mean in means.items():
+        cnt, _sum, sum_sq = centred[(a, b)]
         # SAMPLE stdev (matches pm4py's default — they use
-        # statistics.stdev which is Bessel-corrected):
-        #   var = (Σx² − n·mean²) / (n − 1)
-        if cnt > 1:
-            var = max(0.0, (sum_dt2 - cnt * mean * mean) / (cnt - 1))
-            stdev = math.sqrt(var)
-        else:
-            stdev = 0.0
-        means[(a, b)] = mean
+        # statistics.stdev which is Bessel-corrected).
+        stdev = math.sqrt(max(0.0, sum_sq / (cnt - 1))) if cnt > 1 else 0.0
         stdevs[(a, b)] = stdev
         profiles.append(
             {
@@ -214,11 +206,78 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
     return _cap_temporal_deviations({"profiles": profiles, "deviations": deviations})
 
 
+_BATCH_MERGE_SECONDS = 15 * 60
+_BATCH_MIN_EVENTS = 2
+
+
+def _sort_batches(batches: list[dict]) -> list[dict]:
+    """Most cases first, then activity, resource and start time."""
+    batches.sort(key=lambda b: (-b["num_cases"], b["activity"], b["resource"], b["start_time"]))
+    return batches
+
+
+def _batches_by_gap(df: pd.DataFrame, merge_seconds: int = _BATCH_MERGE_SECONDS,
+                    min_events: int = _BATCH_MIN_EVENTS) -> list[dict]:
+    """Batch detection for single-timestamp logs, the rule the Rust
+    ``compute_batches`` uses.
+
+    Events of the same activity and resource are ordered by time (ties by
+    case id). Consecutive events no more than ``merge_seconds`` apart form
+    one cluster, and a cluster of at least ``min_events`` events is a batch:
+    "Simultaneous" when every event has the same timestamp, else
+    "Concurrent batching". Events without a resource are ignored.
+
+    pm4py's ``discover_batches`` merged intervals in heap order, so events
+    hours apart could land in one batch: 53 batches on sepsis where this
+    rule finds 1,466 (A-013).
+    """
+    d = df[[CASE_COL, ACTIVITY_COL, RESOURCE_COL, TIMESTAMP_COL]].dropna(subset=[RESOURCE_COL, TIMESTAMP_COL])
+    if d.empty:
+        return []
+    ts = d[TIMESTAMP_COL]
+    if ts.dt.tz is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    d = pd.DataFrame({
+        "act": d[ACTIVITY_COL].astype(str).to_numpy(),
+        "res": d[RESOURCE_COL].astype(str).to_numpy(),
+        "case": d[CASE_COL].astype(str).to_numpy(),
+        "ts": ts.to_numpy().astype("datetime64[ns]").astype(np.int64),
+    }).sort_values(["act", "res", "ts", "case"], kind="stable", ignore_index=True)
+
+    same_group = (d["act"].eq(d["act"].shift())) & (d["res"].eq(d["res"].shift()))
+    close = d["ts"].diff().le(merge_seconds * 1_000_000_000)
+    d["cluster"] = (~(same_group & close)).cumsum()
+
+    agg = d.groupby("cluster", sort=False).agg(
+        activity=("act", "first"),
+        resource=("res", "first"),
+        num_events=("ts", "size"),
+        num_cases=("case", "nunique"),
+        start_ns=("ts", "min"),
+        end_ns=("ts", "max"),
+    )
+    agg = agg[agg["num_events"] >= min_events]
+    return [
+        {
+            "activity": row.activity,
+            "resource": row.resource,
+            "batch_type": "Simultaneous" if row.start_ns == row.end_ns else "Concurrent batching",
+            "num_cases": int(row.num_cases),
+            "start_time": pd.Timestamp(int(row.start_ns), tz="UTC").isoformat(),
+            "end_time": pd.Timestamp(int(row.end_ns), tz="UTC").isoformat(),
+        }
+        for row in agg.itertuples()
+    ]
+
+
 def get_batches(df: pd.DataFrame) -> dict:
     """
-    Detect batch execution patterns (activities performed in batches by a
-    resource). Returns an empty list if no resource column is present or if
-    pm4py raises an error.
+    Detect batch execution patterns: an activity a resource performs for
+    several cases within 15 minutes of each other. Returns an empty list if
+    no resource column is present.
+
+    Both code paths apply the rule in ``_batches_by_gap`` and order the
+    batches the same way.
 
     Returns:
         dict with key: batches (list of {activity, resource, batch_type,
@@ -227,9 +286,6 @@ def get_batches(df: pd.DataFrame) -> dict:
     if RESOURCE_COL not in df.columns:
         return {"batches": []}
 
-    # Rust fast path (also fixes the previous pm4py-output mis-parse, which made
-    # this endpoint always return []). Faithful to pm4py's batch detection for
-    # single-timestamp logs.
     rs = _rs_batches(df)
     if rs is not None:
         batches = []
@@ -244,67 +300,83 @@ def get_batches(df: pd.DataFrame) -> dict:
                 "start_time": start_time,
                 "end_time": end_time,
             })
-        return {"batches": batches}
+        return {"batches": _sort_batches(batches)}
 
-    # Pure-Python fallback via pm4py (only when Rust is unavailable).
-    import pm4py
-    try:
-        raw = pm4py.discover_batches(
-            df, activity_key=ACTIVITY_COL, timestamp_key=TIMESTAMP_COL,
-            case_id_key=CASE_COL, resource_key=RESOURCE_COL,
-        )
-    except Exception:
-        return {"batches": []}
+    return {"batches": _sort_batches(_batches_by_gap(df))}
 
-    batches = []
-    for item in raw:
-        # pm4py returns ((activity, resource), count, {batch_type: [batches]})
-        if not (isinstance(item, (tuple, list)) and len(item) == 3):
-            continue
-        (activity, resource), _count, by_type = item
-        for batch_type, blist in (by_type or {}).items():
-            for b in blist:
-                events = b[2] if len(b) >= 3 else []
-                cases = {e[2] for e in events}
-                batches.append({
-                    "activity": str(activity),
-                    "resource": str(resource),
-                    "batch_type": str(batch_type),
-                    "num_cases": len(cases),
-                    "start_time": pd.Timestamp(b[0], unit="s", tz="UTC").isoformat(),
-                    "end_time": pd.Timestamp(b[1], unit="s", tz="UTC").isoformat(),
-                })
-    batches.sort(key=lambda x: -x["num_cases"])
-    return {"batches": batches}
+
+_CONCURRENCY_POINTS = 300
+
+
+def _concurrency(df: pd.DataFrame) -> dict:
+    """Work in progress over time: how many cases are open at once.
+
+    A case is open from its first to its last event, both included. Returns
+    the peak, the time-weighted average over the log's span and a series of
+    up to ``_CONCURRENCY_POINTS`` evenly spaced samples for a chart.
+    """
+    if df.empty:
+        return {"max_overlap": 0, "avg_overlap": 0.0, "concurrency": []}
+    grp = df.groupby(CASE_COL, sort=False)[TIMESTAMP_COL]
+
+    def _ns(ts: pd.Series) -> np.ndarray:
+        if ts.dt.tz is not None:
+            ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+        return np.sort(ts.to_numpy().astype("datetime64[ns]").astype(np.int64))
+
+    starts = _ns(grp.min())
+    ends = _ns(grp.max())
+
+    # Peak: sweep the start and end instants. At equal times starts come
+    # first, so a case that ends exactly when another starts overlaps it
+    # (the same inclusive rule as pm4py's per-case overlap).
+    times = np.concatenate([starts, ends])
+    steps = np.concatenate([np.ones(len(starts), dtype=np.int64), -np.ones(len(ends), dtype=np.int64)])
+    order = np.lexsort((-steps, times))
+    peak = int(np.cumsum(steps[order]).max())
+
+    span_ns = int(ends.max() - starts.min())
+    total_open_ns = float((ends - starts).sum())
+    avg = total_open_ns / span_ns if span_ns > 0 else float(peak)
+
+    samples = np.linspace(starts.min(), ends.max(), num=min(_CONCURRENCY_POINTS, max(2, len(starts))))
+    open_at = np.searchsorted(starts, samples, side="right") - np.searchsorted(ends, samples, side="left")
+    series = [
+        {"timestamp": pd.Timestamp(int(t), tz="UTC").isoformat(), "open_cases": int(n)}
+        for t, n in zip(samples, open_at)
+    ]
+    return {"max_overlap": peak, "avg_overlap": round(avg, 3), "concurrency": series}
 
 
 def get_case_overlap(df: pd.DataFrame) -> dict:
     """
-    Compute the number of concurrently active cases at each point in time.
+    Concurrency of cases.
 
-    Returns:
-        dict with keys: overlaps (list[int]), max_overlap (int),
-        avg_overlap (float)
+    - ``max_overlap``, ``avg_overlap`` and ``concurrency``: the number of
+      cases open at the same time (work in progress), its peak, its
+      time-weighted average and a sampled series over the log's span.
+    - ``overlaps``: for each case, how many cases (itself included) were open
+      at some point during its lifetime (pm4py's ``get_case_overlap``), with
+      ``max_case_overlap`` and ``avg_case_overlap``. These are not
+      concurrency: a case that runs for a year overlaps every case in it.
+
+    The per-case numbers were labelled "concurrent cases over time" before
+    (A-208); on a log where at most 6 cases are ever open they said 11.
     """
-    # Rust fast path
     rs_result = _rs_case_overlap(df)
     if rs_result is not None:
-        return rs_result
+        overlap_list = [int(x) for x in rs_result.get("overlaps") or []]
+    else:
+        import pm4py
+        overlap_list = [int(x) for x in pm4py.get_case_overlap(
+            df,
+            activity_key=ACTIVITY_COL,
+            timestamp_key=TIMESTAMP_COL,
+            case_id_key=CASE_COL,
+        )]
 
-    import pm4py
-    overlap = pm4py.get_case_overlap(
-        df,
-        activity_key=ACTIVITY_COL,
-        timestamp_key=TIMESTAMP_COL,
-        case_id_key=CASE_COL,
-    )
-
-    overlap_list = [int(x) for x in overlap]
-    max_overlap = max(overlap_list) if overlap_list else 0
-    avg_overlap = float(sum(overlap_list) / len(overlap_list)) if overlap_list else 0.0
-
-    return {
-        "overlaps": overlap_list,
-        "max_overlap": max_overlap,
-        "avg_overlap": round(avg_overlap, 3),
-    }
+    out = _concurrency(df)
+    out["overlaps"] = overlap_list
+    out["max_case_overlap"] = max(overlap_list) if overlap_list else 0
+    out["avg_case_overlap"] = round(float(sum(overlap_list) / len(overlap_list)), 3) if overlap_list else 0.0
+    return out

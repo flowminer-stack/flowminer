@@ -361,6 +361,17 @@ const WINDOW_OPTIONS = [
   { value: 'month', label: 'Month' },
 ];
 
+const WINDOW_LABELS: Record<string, string> = {
+  day: 'daily windows',
+  week: 'weekly windows',
+  month: 'monthly windows',
+};
+
+function windowLabel(w: string): string {
+  if (w.endsWith('cases')) return `windows of ${w.slice(0, -5)} cases`;
+  return WINDOW_LABELS[w] ?? w;
+}
+
 export default function DriftPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
@@ -385,15 +396,15 @@ export default function DriftPage() {
     return m;
   }, [data]);
 
-  // Enrich windows for the chart — we know JSD only for drift points; show 0
-  // for non-drift transitions so the line is complete.
+  // One point per window transition. jsd_series has the JSD of every
+  // comparison; older responses only carried the drift points, so fall back
+  // to those (and leave the other points out rather than plotting a fake 0).
   const chartData = useMemo(
     () =>
-      (data?.windows ?? []).slice(1).map((w, i) => ({
-        label: formatTs(w.start),
-        windowIndex: i + 1,
-        jsd: jsdByWindow.get(i + 1) ?? 0,
-      })),
+      (data?.windows ?? []).slice(1).flatMap((w, i) => {
+        const jsd = data?.jsd_series?.[i] ?? jsdByWindow.get(i + 1);
+        return jsd === undefined ? [] : [{ label: formatTs(w.start), windowIndex: i + 1, jsd }];
+      }),
     [data, jsdByWindow],
   );
 
@@ -434,6 +445,9 @@ export default function DriftPage() {
             {summary?.total_drifts ?? 0} drift
             {(summary?.total_drifts ?? 0) !== 1 ? 's' : ''} detected across{' '}
             {summary?.total_windows ?? 0} windows
+            {data?.window_used && windowParam === 'auto' && (
+              <> (auto picked {windowLabel(data.window_used)})</>
+            )}
           </>
         }
       />
@@ -544,10 +558,15 @@ export default function DriftPage() {
         />
       )}
 
-      {/* No data state */}
-      {windows.length === 0 && !loading && (
+      {/* Fewer than two windows: nothing to compare. The API says why. */}
+      {windows.length < 2 && !loading && (
         <div className="mt-10 text-center text-[14px] text-fg-muted">
-          <p>No windows could be built. The log may be too small or lack timestamps.</p>
+          <p>
+            {data?.note ??
+              (windows.length === 0
+                ? 'No windows could be built from this log.'
+                : 'Only one window was built, so there is nothing to compare it with.')}
+          </p>
         </div>
       )}
 

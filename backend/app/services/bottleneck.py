@@ -1,15 +1,22 @@
 """
 Bottleneck analysis service.
-Identifies processing-time bottlenecks and computes waiting times between activities.
+
+With one timestamp per event, the gap between two consecutive events of a
+case is the time it took for the second activity to happen once the first
+was done: the case waited for it and then someone did it. That gap belongs
+to the second activity. So an activity's time here is "time from the
+previous event in the same case to this activity", and the activity that
+starts a case has none. Per-transition waiting times keep both ends.
+
+The scorecard (docs/audits/2026-12-15/analytics-scorecard.md, A-202) showed
+the old rule, which charged the gap to the activity *before* it, naming the
+wrong bottleneck: B was "critical" while the 5-day wait sat in front of C.
 """
 
 import logging
-from collections import defaultdict
 
 import numpy as np
 import pandas as pd
-
-from app.services.rust_accel import compute_bottlenecks as _rs_bottlenecks
 
 logger = logging.getLogger(__name__)
 
@@ -17,81 +24,122 @@ CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
+# An activity needs at least this many measured gaps (or 0.5% of all gaps,
+# whichever is larger) before it can be rated. A single 112-day gap should
+# not outrank an activity seen 278 times.
+_MIN_EVENTS_TO_RATE = 5
+_MIN_SHARE_TO_RATE = 0.005
+
+
+def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    """Every consecutive pair of events in a case, as activity codes.
+
+    Returns ``(source_codes, target_codes, seconds, labels)``: one entry per
+    pair, ``labels[code]`` is the activity name. Events are ordered by case,
+    then timestamp, then file order (ties keep the order of the file).
+    Uses the shared Rust transition arrays when they are available.
+    """
+    from app.services.transition_cache import get_transitions
+
+    t = get_transitions(df)
+    if t is not None:
+        labels = [str(a) for a in t.act_labels]
+        cur = np.asarray(pd.Categorical(df[ACTIVITY_COL], categories=t.act_labels).codes)
+        keep = ~np.asarray(t.is_last)
+        secs = np.asarray(t.duration_secs)[keep]
+        return cur[keep], np.asarray(t.next_act_code)[keep], secs, labels
+
+    acts = df[ACTIVITY_COL].astype("category")
+    labels = [str(a) for a in acts.cat.categories]
+    frame = pd.DataFrame({
+        "case": df[CASE_COL].to_numpy(),
+        "act": acts.cat.codes.to_numpy(),
+        "ts": df[TIMESTAMP_COL].to_numpy(),
+    })
+    # Multi-column sort_values is a stable lexsort, so ties keep file order.
+    frame = frame.sort_values(["case", "ts"], kind="stable")
+    case = frame["case"].to_numpy()
+    act = frame["act"].to_numpy()
+    ts = frame["ts"]
+    same_case = case[1:] == case[:-1]
+    secs = (ts.shift(-1) - ts).dt.total_seconds().to_numpy()[:-1]
+    return act[:-1][same_case], act[1:][same_case], secs[same_case], labels
+
+
+def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
+    """Seconds from the previous event in the case to each occurrence of
+    ``activity`` that has one, indexed by case id.
+
+    This is the per-occurrence time behind ``avg_duration`` in
+    ``analyze_bottlenecks``; the what-if slider uses it so it speeds up the
+    same time the Bottlenecks page shows. Occurrences that start a case
+    have no previous event and are left out.
+    """
+    from app.services.transition_cache import get_transitions
+
+    t = get_transitions(df)
+    if t is not None:
+        labels = list(t.act_labels)
+        if activity not in labels:
+            return pd.Series(dtype=float)
+        code = labels.index(activity)
+        mask = (np.asarray(t.next_act_code) == code) & ~np.asarray(t.is_last)
+        return pd.Series(np.asarray(t.duration_secs)[mask], index=df[CASE_COL].to_numpy()[mask], dtype=float)
+
+    frame = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    prev = frame.groupby(CASE_COL, sort=False)[TIMESTAMP_COL].shift(1)
+    secs = (frame[TIMESTAMP_COL] - prev).dt.total_seconds()
+    mask = (frame[ACTIVITY_COL] == activity) & secs.notna()
+    return pd.Series(secs[mask].to_numpy(), index=frame.loc[mask, CASE_COL].to_numpy(), dtype=float)
+
 
 class BottleneckService:
     """Service for bottleneck detection and waiting time analysis."""
 
     def analyze_bottlenecks(self, df: pd.DataFrame) -> dict:
         """
-        Analyze processing times and waiting times to identify bottlenecks.
+        Rank activities by the time cases spend reaching them.
 
         For each activity:
-        - Duration = time from this event to the next event in the same case.
-        - Activities with avg duration > 75th percentile are flagged as bottlenecks.
-        - Severity: critical (>95th), high (>90th), medium (>75th), low (<=75th).
+        - avg/median/p95/max_duration: seconds from the previous event in the
+          same case to this activity (waiting plus work when the log has one
+          timestamp per event). An activity that only ever starts a case has
+          no previous event and is not listed.
+        - frequency: the number of such gaps.
+        - Activities whose average is above the 75th percentile of the
+          averages are flagged. Severity: critical (>95th), high (>90th),
+          medium (>75th), low (otherwise). Activities with too few gaps are
+          never flagged and carry ``too_few_events``.
 
-        For each pair of consecutive activities:
-        - Waiting time = transition time between activities.
+        For each pair of consecutive activities (source -> target):
+        - avg/median/max_waiting: seconds between the two events.
 
         Returns:
-            dict with "bottlenecks", "waiting_times", and "dbsm_scores" lists.
+            dict with "bottlenecks", "waiting_times", "dbsm_scores" and
+            "min_events_to_rate".
         """
+        empty = {"bottlenecks": [], "waiting_times": [], "dbsm_scores": [], "min_events_to_rate": _MIN_EVENTS_TO_RATE}
         if df.empty:
-            return {"bottlenecks": [], "waiting_times": [], "dbsm_scores": []}
+            return empty
 
-        # Rust fast path (replaces iterrows bottleneck)
-        rs_result = _rs_bottlenecks(df)
-        if rs_result is not None:
-            # Compute DBSM on top of Rust result if not already present.
-            # The Rust bottlenecks already carry avg/median/frequency AND each
-            # activity's p95_duration, so DBSM needs no per-event `valid` frame
-            # — this avoids two full-log sorts/copies (~hundreds of MB) on every
-            # bottleneck request.
-            if not rs_result.get("dbsm_scores"):
-                try:
-                    activity_stats = rs_result.get("bottlenecks", [])
-                    waiting_times = rs_result.get("waiting_times", [])
-                    rs_result["dbsm_scores"] = self.compute_dbsm_scores(
-                        None, activity_stats, waiting_times
-                    )
-                except Exception as e:
-                    logger.warning(f"DBSM computation on Rust result failed: {e}")
-                    rs_result["dbsm_scores"] = []
-            return rs_result
+        src, tgt, secs, labels = _gap_codes(df)
+        finite = np.isfinite(secs)
+        src, tgt, secs = src[finite], tgt[finite], secs[finite]
+        if secs.size == 0:
+            return empty
 
-        try:
-            # Sort by case and timestamp
-            sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL]).copy()
+        activity_stats = self._compute_activity_stats(tgt, secs, labels)
+        min_events = max(_MIN_EVENTS_TO_RATE, int(secs.size * _MIN_SHARE_TO_RATE))
+        bottlenecks = self._classify_bottlenecks(activity_stats, min_events)
+        waiting_times = self._compute_waiting_times(src, tgt, secs, labels)
+        dbsm_scores = self.compute_dbsm_scores(None, activity_stats, waiting_times)
 
-            # Compute duration to next event within each case
-            sorted_df["_next_ts"] = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(-1)
-            sorted_df["_next_activity"] = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].shift(-1)
-            sorted_df["_duration_seconds"] = (
-                sorted_df["_next_ts"] - sorted_df[TIMESTAMP_COL]
-            ).dt.total_seconds()
-
-            # Drop rows where there is no next event (last event in case)
-            valid = sorted_df.dropna(subset=["_duration_seconds"]).copy()
-
-            # --- Activity bottleneck analysis ---
-            activity_stats = self._compute_activity_stats(valid)
-            bottlenecks = self._classify_bottlenecks(activity_stats)
-
-            # --- Waiting time analysis (per transition) ---
-            waiting_times = self._compute_waiting_times(valid)
-
-            # --- DBSM single-score ranking ---
-            dbsm_scores = self.compute_dbsm_scores(valid, activity_stats, waiting_times)
-
-            return {
-                "bottlenecks": bottlenecks,
-                "waiting_times": waiting_times,
-                "dbsm_scores": dbsm_scores,
-            }
-
-        except Exception as e:
-            logger.error(f"Error in bottleneck analysis: {e}", exc_info=True)
-            raise
+        return {
+            "bottlenecks": bottlenecks,
+            "waiting_times": waiting_times,
+            "dbsm_scores": dbsm_scores,
+            "min_events_to_rate": min_events,
+        }
 
     def compute_dbsm_scores(
         self,
@@ -103,9 +151,10 @@ class BottleneckService:
         Compute DBSM (Dynamic Bottleneck Scoring Method) scores per activity.
 
         Blends three components into a single 0-100 score:
-        - Delay (40%): avg duration vs overall median duration
-        - Resource pressure (30%): tail-to-median ratio (or waiting-time ratio)
-        - Cycle-time impact (30%): share of total log duration consumed
+        - Delay (40%): avg time before the activity vs the median of those averages
+        - Resource pressure (30%): slowest incoming wait vs the average wait
+          (or the activity's p95-to-median ratio)
+        - Cycle-time impact (30%): share of all case time spent reaching it
 
         Returns:
             list of dicts sorted by dbsm_score descending with ranks assigned.
@@ -129,20 +178,14 @@ class BottleneckService:
         # Build a lookup from activity -> activity_stats dict (for p95/median)
         stats_by_activity: dict = {s["activity"]: s for s in activity_stats}
 
-        # p95 duration per activity. Prefer the value the Rust bottleneck pass
-        # already computed (carried on each stat dict) so we avoid re-deriving
-        # per-event durations; fall back to the raw df for the pure-Python path.
-        p95_by_activity: dict = {}
-        if activity_stats and all("p95_duration" in s for s in activity_stats):
-            p95_by_activity = {
-                str(s["activity"]): float(s["p95_duration"]) for s in activity_stats
-            }
-        elif df is not None:
-            grouped = df.groupby(ACTIVITY_COL)["_duration_seconds"]
-            for activity, durations in grouped:
-                p95_by_activity[str(activity)] = float(np.percentile(durations.values, 95))
+        # p95 per activity, carried on each stat dict.
+        p95_by_activity: dict = {
+            str(s["activity"]): float(s["p95_duration"])
+            for s in activity_stats if "p95_duration" in s
+        }
 
-        # Build waiting-time lookup: activity -> avg wait as source
+        # Build waiting-time lookup: activity -> its slowest incoming
+        # transition (the wait in front of it, which is what queues show).
         # Use (activity_avg_wait / overall_avg_wait) * 50, capped at 100
         avg_wait_by_activity: dict = {}
         overall_avg_wait = 0.0
@@ -150,12 +193,11 @@ class BottleneckService:
             all_waits = [wt["avg_waiting"] for wt in waiting_times]
             overall_avg_wait = float(np.mean(all_waits)) if all_waits else 0.0
             for wt in waiting_times:
-                src = wt["source"]
-                if src not in avg_wait_by_activity:
-                    avg_wait_by_activity[src] = wt["avg_waiting"]
+                tgt = wt["target"]
+                if tgt not in avg_wait_by_activity:
+                    avg_wait_by_activity[tgt] = wt["avg_waiting"]
                 else:
-                    # Take the max wait among all outgoing transitions
-                    avg_wait_by_activity[src] = max(avg_wait_by_activity[src], wt["avg_waiting"])
+                    avg_wait_by_activity[tgt] = max(avg_wait_by_activity[tgt], wt["avg_waiting"])
 
         results = []
         for stat in activity_stats:
@@ -198,40 +240,42 @@ class BottleneckService:
 
         return results
 
-    def _compute_activity_stats(self, valid: pd.DataFrame) -> list:
-        """
-        Compute per-activity duration statistics.
+    def _compute_activity_stats(self, tgt: np.ndarray, secs: np.ndarray, labels: list[str]) -> list:
+        """Per-activity statistics of the gaps that end at that activity."""
+        grouped = pd.Series(secs).groupby(tgt)
+        table = pd.DataFrame({
+            "avg": grouped.mean(),
+            "med": grouped.median(),
+            "p95": grouped.quantile(0.95),
+            "top": grouped.max(),
+            "n": grouped.size(),
+        })
+        return [
+            {
+                "activity": labels[int(row.Index)],
+                "avg_duration": float(row.avg),
+                "median_duration": float(row.med),
+                "p95_duration": float(row.p95),
+                "max_duration": float(row.top),
+                "frequency": int(row.n),
+            }
+            for row in table.itertuples()
+        ]
 
-        Returns:
-            list of dicts with activity, avg_duration, median_duration,
-            p95_duration and frequency (the Rust path returns the same keys).
-        """
-        stats = []
-        grouped = valid.groupby(ACTIVITY_COL)["_duration_seconds"]
-
-        for activity, durations in grouped:
-            dur_array = durations.values
-            stats.append(
-                {
-                    "activity": str(activity),
-                    "avg_duration": float(np.mean(dur_array)),
-                    "median_duration": float(np.median(dur_array)),
-                    "p95_duration": float(np.percentile(dur_array, 95)),
-                    "frequency": int(len(dur_array)),
-                }
-            )
-
-        return stats
-
-    def _classify_bottlenecks(self, activity_stats: list) -> list:
+    def _classify_bottlenecks(self, activity_stats: list, min_events: int = _MIN_EVENTS_TO_RATE) -> list:
         """
         Classify activities as bottlenecks based on duration percentiles.
 
-        Severity thresholds applied to the avg_duration across all activities:
+        Severity thresholds applied to the avg_duration across all activities
+        with at least ``min_events`` gaps:
         - critical: > 95th percentile
         - high: > 90th percentile
         - medium: > 75th percentile
         - low: <= 75th percentile
+
+        Activities with fewer gaps are listed with severity "low",
+        ``is_bottleneck`` False and ``too_few_events`` True: one long gap is
+        not evidence of a bottleneck, and the UI says so instead of "low".
 
         Returns:
             list of Bottleneck-compatible dicts.
@@ -239,12 +283,7 @@ class BottleneckService:
         if not activity_stats:
             return []
 
-        # Exclude extreme outlier activities (frequency < 5) from the
-        # percentile computation so a single rare event like Release E
-        # (freq 1, 112 days) doesn't skew the thresholds and dominate
-        # the bottleneck ranking.
-        freq_threshold = max(5, int(sum(s["frequency"] for s in activity_stats) * 0.005))
-        representative = [s for s in activity_stats if s["frequency"] >= freq_threshold]
+        representative = [s for s in activity_stats if s["frequency"] >= min_events]
         basis = representative if representative else activity_stats
         avg_durations = [s["avg_duration"] for s in basis]
         p75 = float(np.percentile(avg_durations, 75))
@@ -254,11 +293,9 @@ class BottleneckService:
         bottlenecks = []
         for stat in activity_stats:
             avg = stat["avg_duration"]
-            freq = stat["frequency"]
+            too_few = stat["frequency"] < min_events
 
-            # Low-frequency activities are never flagged as bottlenecks
-            # but still appear in the list so users can investigate.
-            if freq < freq_threshold:
+            if too_few:
                 severity = "low"
                 is_bottleneck = False
             elif avg > p95:
@@ -279,16 +316,18 @@ class BottleneckService:
                     "activity": stat["activity"],
                     "avg_duration": stat["avg_duration"],
                     "median_duration": stat["median_duration"],
-                    "p95_duration": stat["p95_duration"],
+                    "p95_duration": stat.get("p95_duration"),
+                    "max_duration": stat.get("max_duration"),
                     "frequency": stat["frequency"],
                     "is_bottleneck": is_bottleneck,
                     "severity": severity,
+                    "too_few_events": too_few,
                 }
             )
 
-        # Flagged bottlenecks first (by duration desc), then non-bottleneck
-        # activities (by duration desc). This keeps Release E visible at the
-        # bottom with severity "low" instead of dominating position #1.
+        # Flagged bottlenecks first (by duration desc), then the rest (by
+        # duration desc). A rare activity with one long gap stays visible
+        # without taking position #1.
         bottlenecks.sort(
             key=lambda b: (b["is_bottleneck"], b["avg_duration"]),
             reverse=True,
@@ -296,38 +335,27 @@ class BottleneckService:
 
         return bottlenecks
 
-    def _compute_waiting_times(self, valid: pd.DataFrame) -> list:
-        """
-        Compute waiting/transition times between each pair of consecutive activities.
-
-        Returns:
-            list of WaitingTime-compatible dicts.
-        """
-        # Group by (source activity, target activity) pairs
-        transition_durations = defaultdict(list)
-
-        for _, row in valid.iterrows():
-            source = str(row[ACTIVITY_COL])
-            target = str(row["_next_activity"])
-            duration = row["_duration_seconds"]
-            if pd.notna(duration):
-                transition_durations[(source, target)].append(duration)
-
-        waiting_times = []
-        for (source, target), durations in transition_durations.items():
-            dur_array = np.array(durations)
-            waiting_times.append(
-                {
-                    "source": source,
-                    "target": target,
-                    "avg_waiting": float(np.mean(dur_array)),
-                    "median_waiting": float(np.median(dur_array)),
-                    "max_waiting": float(np.max(dur_array)),
-                    "frequency": int(len(dur_array)),
-                }
-            )
-
-        # Sort by avg_waiting descending
+    def _compute_waiting_times(
+        self, src: np.ndarray, tgt: np.ndarray, secs: np.ndarray, labels: list[str]
+    ) -> list:
+        """Seconds between each pair of consecutive activities (source -> target)."""
+        grouped = pd.Series(secs).groupby([src, tgt])
+        table = pd.DataFrame({
+            "avg": grouped.mean(),
+            "med": grouped.median(),
+            "top": grouped.max(),
+            "n": grouped.size(),
+        })
+        waiting_times = [
+            {
+                "source": labels[int(row.Index[0])],
+                "target": labels[int(row.Index[1])],
+                "avg_waiting": float(row.avg),
+                "median_waiting": float(row.med),
+                "max_waiting": float(row.top),
+                "frequency": int(row.n),
+            }
+            for row in table.itertuples()
+        ]
         waiting_times.sort(key=lambda w: w["avg_waiting"], reverse=True)
-
         return waiting_times

@@ -46,8 +46,8 @@ export default function BottlenecksPage() {
     navigate(`/initiatives/${eventLog.project_id}`, {
       state: {
         prefill: {
-          name: `Reduce time at "${activity}"`,
-          description: `Activity "${activity}" currently averages ${formatDuration(avgDuration)} (median ${formatDuration(medianDuration)}).`,
+          name: `Reduce the time before "${activity}"`,
+          description: `Cases currently take ${formatDuration(avgDuration)} on average (median ${formatDuration(medianDuration)}) to get from the previous step to "${activity}".`,
           metric: 'avg_case_duration',
           unit: 'seconds',
           baseline_value: avgDuration,
@@ -87,7 +87,7 @@ export default function BottlenecksPage() {
     return map;
   }, [bottlenecks?.dbsm_scores]);
 
-  // Top-10 activities by avg duration — only these get the Explain button.
+  // Top-10 activities by avg time from the previous step; only these get the Explain button.
   const top10Activities = useMemo(
     () =>
       new Set(
@@ -130,15 +130,19 @@ export default function BottlenecksPage() {
     );
   }
 
-  const chartData = bottleneckItems
+  // Copy before sorting: sorting the store's array in place reordered the
+  // activity list below as a side effect.
+  const chartData = [...bottleneckItems]
     .sort((a, b) => b.avg_duration - a.avg_duration)
     .slice(0, 10)
     .map((b) => ({
-      name: b.activity.length > 15 ? b.activity.slice(0, 15) + '...' : b.activity,
+      name: b.activity.length > 18 ? b.activity.slice(0, 18) + '…' : b.activity,
       fullName: b.activity,
       duration: b.avg_duration,
       severity: b.severity,
+      flagged: b.is_bottleneck,
     }));
+  const minEventsToRate = bottlenecks?.min_events_to_rate ?? null;
 
   return (
     <div>
@@ -146,7 +150,7 @@ export default function BottlenecksPage() {
         title="Bottleneck Analysis"
         icon={Activity}
         backTo={-1}
-        description="Activities that take the longest and slow down your process. Focus on critical-severity items for the biggest impact."
+        description="Activities that cases take longest to reach, measured from the previous event in the same case (the wait for the step plus the work on it). Focus on critical items first."
         subtitle={
           <>
             {eventLog?.name ?? 'Event Log'} &mdash; {criticalBottlenecks.length}{' '}
@@ -205,9 +209,12 @@ export default function BottlenecksPage() {
       {chartData.length > 0 && (
         <div className="card mt-6 p-5">
           <h2 className="text-[14px] font-semibold text-fg">
-            Activity Duration (Top 10)
+            <HintTooltip text="Average time from the previous event in the same case to this activity. With one timestamp per event this is the wait for the step plus the work on it.">
+              Time from the previous step (top 10)
+            </HintTooltip>
           </h2>
-          <div className="mt-4 h-64">
+          {/* One row per bar, so every label fits (U-037). */}
+          <div className="mt-4" style={{ height: Math.max(120, chartData.length * 30 + 40) }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
@@ -220,14 +227,15 @@ export default function BottlenecksPage() {
                 <YAxis
                   type="category"
                   dataKey="name"
-                  width={120}
+                  width={140}
+                  interval={0}
                   fontSize={12}
                   tick={{ fill: 'var(--chart-tick)' }}
                 />
                 <Tooltip
                   formatter={(value: number) => [
                     formatDuration(value),
-                    'Avg Duration',
+                    'Avg time from previous step',
                   ]}
                   labelFormatter={(label: string) => {
                     const item = chartData.find((d) => d.name === label);
@@ -245,12 +253,23 @@ export default function BottlenecksPage() {
                   {chartData.map((entry, index) => (
                     <Cell
                       key={index}
-                      fill={severityColors[entry.severity]?.bar ?? '#94a3b8'}
+                      fill={entry.flagged ? severityColors[entry.severity]?.bar : severityColors.low.bar}
                     />
                   ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-muted">
+            {(['critical', 'high', 'medium', 'low'] as const).map((sev) => (
+              <span key={sev} className="flex items-center gap-1.5">
+                <span
+                  className="inline-block h-2.5 w-2.5 rounded-sm"
+                  style={{ backgroundColor: severityColors[sev].bar }}
+                />
+                {sev === 'low' ? 'Not flagged' : `${sev[0].toUpperCase()}${sev.slice(1)} bottleneck`}
+              </span>
+            ))}
           </div>
         </div>
       )}
@@ -258,7 +277,7 @@ export default function BottlenecksPage() {
       {/* Queue Analysis (M/M/c) */}
       <div className="mt-8">
         <h2 className="text-[14px] font-semibold text-fg">
-          <HintTooltip text="Queue mining fits an M/M/c queueing model per activity to estimate waiting-time components. (Senderovich et al., 2015)">
+          <HintTooltip text="Queue mining fits an M/M/c queueing model per activity to estimate waiting-time components. It needs start timestamps to tell waiting from working. (Senderovich et al., 2015)">
             Queue Analysis
           </HintTooltip>
         </h2>
@@ -272,20 +291,31 @@ export default function BottlenecksPage() {
 
         {!queueLoading && queueData && queueData.per_activity.length > 0 && (
           <div className="mt-4 space-y-3">
+            {queueData.summary.note && (
+              <p className="rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-muted">
+                {queueData.summary.note}
+              </p>
+            )}
             {queueData.per_activity.slice(0, 8).map((qa) => {
-              const pct = Math.round(qa.utilization * 100);
+              const pct = qa.utilization === null ? null : Math.round(qa.utilization * 100);
+              const isBound = qa.utilization_is_upper_bound === true;
+              const split = qa.wait_decomposition.processing_measured !== false;
               const healthColor =
                 qa.queue_health === 'saturated'
                   ? 'bg-danger'
                   : qa.queue_health === 'strained'
                   ? 'bg-warning'
-                  : 'bg-success';
+                  : qa.queue_health === 'healthy'
+                  ? 'bg-success'
+                  : 'bg-tint-strong';
               const healthText =
                 qa.queue_health === 'saturated'
                   ? 'text-danger'
                   : qa.queue_health === 'strained'
                   ? 'text-warning'
-                  : 'text-success';
+                  : qa.queue_health === 'healthy'
+                  ? 'text-success'
+                  : 'text-fg-muted';
 
               const decomp = qa.wait_decomposition;
               const totalDecomp =
@@ -318,11 +348,17 @@ export default function BottlenecksPage() {
                             qa.queue_health === 'saturated' && 'bg-danger/10 text-danger',
                             qa.queue_health === 'strained' && 'bg-warning/10 text-warning',
                             qa.queue_health === 'healthy' && 'bg-success/10 text-success',
+                            qa.queue_health === 'unknown' && 'bg-tint text-fg-muted',
                           )}
+                          title={
+                            qa.queue_health === 'unknown'
+                              ? 'Without start timestamps the data can only prove a queue is healthy, not that it is strained'
+                              : undefined
+                          }
                         >
                           {qa.queue_health}
                         </span>
-                        {!qa.stability && (
+                        {qa.stability === false && (
                           <span className="shrink-0 rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-medium text-danger">
                             unstable
                           </span>
@@ -334,19 +370,26 @@ export default function BottlenecksPage() {
                         <div className="flex-1 overflow-hidden rounded-full bg-tint" style={{ height: 6 }}>
                           <div
                             className={clsx('h-full rounded-full transition-all', healthColor)}
-                            style={{ width: `${Math.min(pct, 100)}%` }}
+                            style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
                           />
                         </div>
                         <span className={clsx('shrink-0 text-[11px] font-medium tabular-nums', healthText)}>
-                          {pct}%
+                          {pct === null ? 'n/a' : `${isBound ? '≤ ' : ''}${pct}%`}
                         </span>
                         <span className="shrink-0 text-[10px] text-fg-faint">
-                          utilization ({qa.estimated_servers}c)
+                          {isBound ? 'utilization at most' : 'utilization'} ({qa.estimated_servers}c)
                         </span>
                       </div>
 
+                      {!split && (
+                        <p className="mt-2 text-[11px] text-fg-muted">
+                          Wait and work together: {formatDuration(qa.actual_avg_wait_time_s)}. Can't be split without
+                          start timestamps.
+                        </p>
+                      )}
+
                       {/* Wait decomposition stacked bar */}
-                      {totalDecomp > 0 && (
+                      {split && totalDecomp > 0 && (
                         <div className="mt-2">
                           <div className="flex overflow-hidden rounded-sm" style={{ height: 8 }}>
                             <HintTooltip text={`Resource contention: ${formatDuration(decomp.resource_contention_s)}`}>
@@ -399,7 +442,7 @@ export default function BottlenecksPage() {
                     {/* Right column: metrics */}
                     <div className="shrink-0 space-y-1 text-right text-[11px]">
                       <div className="text-fg-muted">
-                        Actual wait:{' '}
+                        {split ? 'Actual wait' : 'Time before'}:{' '}
                         <span className="font-medium text-fg-secondary">
                           {formatDuration(qa.actual_avg_wait_time_s)}
                         </span>
@@ -431,7 +474,8 @@ export default function BottlenecksPage() {
 
             {/* Legend note */}
             <p className="text-[11px] text-fg-faint">
-              M/M/c Erlang-C model per activity. Utilization = lambda / (c * mu). (Senderovich et al., 2015)
+              M/M/c Erlang-C model per activity. Utilization = lambda / (c * mu), with mu from measured processing
+              time. (Senderovich et al., 2015)
             </p>
           </div>
         )}
@@ -560,15 +604,16 @@ export default function BottlenecksPage() {
                     </div>
                     <div className="mt-2 flex items-center gap-4 text-[12px] text-fg-muted">
                       <span>
-                        <HintTooltip text="Average time spent at this activity across all cases">Avg</HintTooltip>:{' '}
+                        <HintTooltip text="Average time from the previous event in the same case to this activity: the wait for the step plus the work on it">Avg</HintTooltip>:{' '}
                         <span className="font-medium text-fg-secondary">{formatDuration(bottleneck.avg_duration)}</span>
                       </span>
                       <span>
-                        <HintTooltip text="Middle value of all durations — less affected by outliers than the average">Median</HintTooltip>:{' '}
+                        <HintTooltip text="Middle value of the same times, less affected by outliers than the average">Median</HintTooltip>:{' '}
                         <span className="font-medium text-fg-secondary">{formatDuration(bottleneck.median_duration)}</span>
                       </span>
                       <span>
-                        Frequency: <span className="font-medium text-fg-secondary">{bottleneck.frequency.toLocaleString()}</span>
+                        <HintTooltip text="How many times this activity followed another event in a case">Measured</HintTooltip>:{' '}
+                        <span className="font-medium text-fg-secondary">{bottleneck.frequency.toLocaleString()}</span>
                       </span>
                     </div>
                     {/* DBSM score bar */}
@@ -608,11 +653,19 @@ export default function BottlenecksPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <HintTooltip text="Critical = duration in the top 5% of all activities">
-                      <span className={clsx('badge', colors.badge)}>
-                        {bottleneck.severity}
-                      </span>
-                    </HintTooltip>
+                    {bottleneck.too_few_events ? (
+                      <HintTooltip
+                        text={`Only ${bottleneck.frequency} measured ${bottleneck.frequency === 1 ? 'time' : 'times'}. Activities need ${minEventsToRate ?? 5} or more to be rated, so one long gap can't make a bottleneck.`}
+                      >
+                        <span className="badge badge-slate">too few events</span>
+                      </HintTooltip>
+                    ) : (
+                      <HintTooltip text="Rated by the average time from the previous step against all rated activities: critical above the 95th percentile, high above the 90th, medium above the 75th">
+                        <span className={clsx('badge', colors.badge)}>
+                          {bottleneck.severity}
+                        </span>
+                      </HintTooltip>
+                    )}
                     {eventLogId && (
                       <button
                         onClick={() =>
@@ -672,12 +725,12 @@ export default function BottlenecksPage() {
       {waitingTimes.length > 0 && (
         <div className="mt-8">
           <h2 className="text-[14px] font-semibold text-fg">
-            <HintTooltip text="Time a case spends waiting between two activities — not actively being processed">
+            <HintTooltip text="Time between two consecutive events in a case. With one timestamp per event it includes the work on the second activity.">
               Waiting Times Between Activities
             </HintTooltip>
           </h2>
           <div className="mt-4 space-y-2">
-            {waitingTimes
+            {[...waitingTimes]
               .sort((a, b) => b.avg_waiting - a.avg_waiting)
               .map((wt, index) => (
                 <div key={index} className="card flex items-center gap-4 p-4">

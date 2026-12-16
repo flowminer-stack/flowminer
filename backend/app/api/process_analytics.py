@@ -148,6 +148,8 @@ class WhatIfBottleneckResponse(BaseModel):
 
 
 def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
+    from app.services.bottleneck import gaps_before
+
     if df.empty:
         raise HTTPException(status_code=400, detail="Event log is empty")
 
@@ -156,26 +158,23 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
     case_times["_dur"] = (case_times["max"] - case_times["min"]).dt.total_seconds()
     orig_avg = float(case_times["_dur"].mean())
 
-    # Dwell after the target activity. _add_dwell leaves a case's last
-    # event as NaN on both code paths, so those don't average in as 0 s (A-502).
-    dwell_df = _add_dwell(df)
-    act_rows = dwell_df[dwell_df[ACTIVITY_COL] == activity]
+    # The activity's time is the gap from the previous event in the case to
+    # it, the same measure the Bottlenecks page ranks by (A-202), so the
+    # slider speeds up the number the page shows. Occurrences that start a
+    # case have no gap and are left out of the average (as A-502 did for
+    # case-ending events under the old gap-after measure).
+    act_rows = df[df[ACTIVITY_COL] == activity]
     if act_rows.empty:
         raise HTTPException(
             status_code=404,
             detail=f"Activity '{activity}' not found in the event log",
         )
 
-    act_dwell_valid = act_rows.dropna(subset=["_dwell"])
-    activity_avg_dwell = float(act_dwell_valid["_dwell"].mean()) if len(act_dwell_valid) else 0.0
+    gaps = gaps_before(df, activity)
+    activity_avg_dwell = float(gaps.mean()) if len(gaps) else 0.0
     cases_total = int(len(case_times))
 
-    dwell_per_case = (
-        act_dwell_valid
-        .groupby(CASE_COL)["_dwell"]
-        .sum()
-        .reindex(case_times.index, fill_value=0)
-    )
+    dwell_per_case = gaps.groupby(level=0).sum().reindex(case_times.index, fill_value=0)
     contrib_avg = float(dwell_per_case.mean())
     saving_per_case = contrib_avg * (speedup_pct / 100.0)
 
@@ -202,9 +201,10 @@ async def whatif_bottleneck(
     """Simulate cycle-time impact of speeding up one activity.
 
     Computes current avg case duration, subtracts the share of time
-    that activity contributes (based on its avg dwell × occurrences per
-    case), and scales that contribution down by ``speedup_pct``. Returns
-    the projected new avg and the saved time per case / across the log.
+    that activity contributes (the gaps from the previous event to each
+    occurrence, summed per case), and scales that contribution down by
+    ``speedup_pct``. Returns the projected new avg and the saved time per
+    case / across the log.
     """
     params = {"activity": body.activity, "speedup_pct": body.speedup_pct}
     return await _cached_compute(

@@ -10,23 +10,37 @@ from pydantic import BaseModel, Field
 
 class Bottleneck(BaseModel):
     activity: str = Field(..., description="Activity name")
-    avg_duration: float = Field(..., description="Average duration in seconds")
-    median_duration: float = Field(..., description="Median duration in seconds")
-    frequency: int = Field(..., description="Number of occurrences")
+    avg_duration: float = Field(
+        ...,
+        description=(
+            "Average seconds from the previous event in the same case to this activity "
+            "(waiting plus work when the log has one timestamp per event)"
+        ),
+    )
+    median_duration: float = Field(..., description="Median of the same gaps, in seconds")
+    p95_duration: float | None = Field(default=None, description="95th percentile of the same gaps, in seconds")
+    max_duration: float | None = Field(default=None, description="Longest of the same gaps, in seconds")
+    frequency: int = Field(
+        ..., description="Number of measured gaps (occurrences that follow another event in the case)"
+    )
     is_bottleneck: bool = Field(
         ..., description="Whether this activity is classified as a bottleneck"
     )
     severity: str = Field(
         ..., description="Bottleneck severity: low, medium, high, critical"
     )
+    too_few_events: bool = Field(
+        default=False,
+        description="True when the activity has fewer gaps than min_events_to_rate, so it is not rated",
+    )
 
 
 class WaitingTime(BaseModel):
     source: str = Field(..., description="Source activity")
     target: str = Field(..., description="Target activity")
-    avg_waiting: float = Field(..., description="Average waiting time in seconds")
-    median_waiting: float = Field(..., description="Median waiting time in seconds")
-    max_waiting: float = Field(..., description="Maximum waiting time in seconds")
+    avg_waiting: float = Field(..., description="Average seconds from the source event to the next event, the target")
+    median_waiting: float = Field(..., description="Median of the same gaps, in seconds")
+    max_waiting: float = Field(..., description="Longest of the same gaps, in seconds")
     frequency: int = Field(..., description="Number of transitions observed")
 
 
@@ -43,6 +57,9 @@ class BottleneckResponse(BaseModel):
     bottlenecks: list[Bottleneck]
     waiting_times: list[WaitingTime]
     dbsm_scores: list[DBSMScore] = Field(default_factory=list)
+    min_events_to_rate: int | None = Field(
+        default=None, description="Activities with fewer gaps than this are listed but not rated"
+    )
 
 
 # --- Performance DFG ---
@@ -115,10 +132,22 @@ class BatchResponse(BaseModel):
 # --- Case Overlap ---
 
 
+class ConcurrencyPoint(BaseModel):
+    timestamp: str
+    open_cases: int
+
+
 class CaseOverlapResponse(BaseModel):
-    overlaps: list[int]
-    max_overlap: int
-    avg_overlap: float
+    overlaps: list[int] = Field(
+        ..., description="Per case: how many cases (itself included) were open at some point during its lifetime"
+    )
+    max_overlap: int = Field(..., description="Peak number of cases open at the same time")
+    avg_overlap: float = Field(..., description="Time-weighted average number of cases open at once")
+    max_case_overlap: int = Field(default=0, description="Largest value in overlaps")
+    avg_case_overlap: float = Field(default=0.0, description="Mean of overlaps")
+    concurrency: list[ConcurrencyPoint] = Field(
+        default_factory=list, description="Open cases at evenly spaced times across the log (at most 300 points)"
+    )
 
 
 # --- Performance Spectrum ---
@@ -145,25 +174,52 @@ class WaitDecomposition(BaseModel):
     resource_contention_s: float = Field(..., description="Estimated wait due to resource contention (M/M/c Erlang-C model)")
     inter_batch_wait_s: float = Field(..., description="Estimated wait due to inter-batch arrival clustering")
     external_dependency_s: float = Field(..., description="Residual wait (external dependencies / other)")
-    processing_s: float = Field(..., description="Mean activity service/processing time")
+    processing_s: float = Field(
+        ..., description="Mean processing time (complete - start). 0 when processing_measured is false"
+    )
+    processing_measured: bool = Field(
+        default=True,
+        description="False when the log has no start timestamps: the wait then includes the work and isn't split",
+    )
 
 
 class QueueActivity(BaseModel):
     activity: str = Field(..., description="Activity name")
     arrival_rate_per_hour: float = Field(..., description="Arrival rate lambda (arrivals/hour)")
-    service_rate_per_hour: float = Field(..., description="Service rate mu (completions/hour per server)")
+    service_rate_per_hour: float | None = Field(
+        default=None, description="Service rate mu (completions/hour per server); null without start timestamps"
+    )
     estimated_servers: int = Field(..., description="Estimated server count c (distinct resources)")
-    utilization: float = Field(..., description="Traffic intensity rho = lambda / (c * mu), clamped to 0.999")
-    expected_wait_time_s: float | None = Field(default=None, description="E[Wq] from M/M/c Erlang-C formula (seconds); null if unstable")
-    actual_avg_wait_time_s: float = Field(..., description="Observed average waiting time before this activity (seconds)")
+    utilization: float | None = Field(
+        default=None,
+        description="Traffic intensity rho = lambda / (c * mu), clamped to 0.999; an upper bound when utilization_is_upper_bound",
+    )
+    utilization_is_upper_bound: bool = Field(
+        default=False,
+        description="True without start timestamps: rho is computed from the whole gap before the activity",
+    )
+    expected_wait_time_s: float | None = Field(default=None, description="E[Wq] from M/M/c Erlang-C formula (seconds); null if unknown or unstable")
+    actual_avg_wait_time_s: float = Field(
+        ...,
+        description=(
+            "Observed average wait before this activity (seconds): start minus the previous event's completion, "
+            "or, without start timestamps, the whole gap from the previous event (wait plus work)"
+        ),
+    )
     wait_decomposition: WaitDecomposition
-    queue_health: str = Field(..., description="healthy (rho<0.7) | strained (0.7-0.9) | saturated (>0.9)")
-    stability: bool = Field(..., description="True if rho < 1 (system is stable)")
+    queue_health: str = Field(
+        ..., description="healthy (rho<0.7) | strained (0.7-0.9) | saturated (>0.9) | unknown (no evidence either way)"
+    )
+    stability: bool | None = Field(default=None, description="True if rho < 1 (system is stable); null if unknown")
 
 
 class QueueSummary(BaseModel):
-    max_utilization_activity: str | None = Field(default=None, description="Activity with highest utilization")
+    max_utilization_activity: str | None = Field(default=None, description="Activity with the highest measured utilization")
     system_throughput_cases_per_hour: float = Field(..., description="Overall case throughput (cases/hour)")
+    timing_basis: str = Field(
+        default="complete_only", description="'start_and_complete' when the log has start timestamps, else 'complete_only'"
+    )
+    note: str | None = Field(default=None, description="What the numbers can and can't show for this log")
 
 
 class QueueMiningResponse(BaseModel):

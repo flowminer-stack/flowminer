@@ -166,8 +166,11 @@ export function WhatIfSlider({
             {/* Activity dwell — the part that visibly changes */}
             {hasDwell && (
               <div className="rounded-lg border border-line bg-surface-1 p-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint mb-3">
-                  Time until the next step (wait plus work)
+                <p
+                  className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint mb-3"
+                  title="Average time from the previous event in the case to this activity, as on the Bottlenecks list"
+                >
+                  Time from the previous step (wait plus work)
                 </p>
                 <div className="space-y-2">
                   <DurationBar label="Current" seconds={dwellCurrent} max={dwellCurrent} color="bg-fg-faint/30" />

@@ -124,11 +124,18 @@ export interface ReworkData {
 export interface BottlenecksData {
   items: Array<{
     activity: string;
+    /** Seconds from the previous event in the same case to the activity. */
     avg_duration: number;
     median_duration: number | null;
     frequency: number;
     severity: 'low' | 'medium' | 'high' | 'critical' | string;
+    is_bottleneck?: boolean;
+    too_few_events?: boolean;
   }>;
+  /** Activities flagged as bottlenecks (the Bottlenecks page count). */
+  flagged?: number;
+  total_activities?: number;
+  min_events_to_rate?: number | null;
 }
 
 export interface VariantsData {

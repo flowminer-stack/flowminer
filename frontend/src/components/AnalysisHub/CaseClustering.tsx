@@ -78,6 +78,9 @@ export default function CaseClustering({ eventLogId }: Props) {
       {data && !loading && (
         <div className="space-y-3">
           <p className="text-[11px] text-fg-faint">{nClusters} clusters computed. Each cluster represents a group of cases with similar process behaviour.</p>
+          {data.sampled && data.sample_note && (
+            <p className="text-[11px] text-warning">{data.sample_note}</p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {data.clusters.map((c) => {
               const colors = clusterColors[c.cluster_id % clusterColors.length];

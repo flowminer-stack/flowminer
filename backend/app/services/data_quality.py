@@ -12,9 +12,20 @@ then returns a scored summary with individual issues.
 The returned ``issues`` are plain ``dict`` payloads (already ``model_dump``-ed)
 so the result dict is JSON-serializable for caching and can be fed straight
 into ``DataQualityResponse(**result)`` by the caller.
+
+The loader drops rows without a case id and sorts every case by timestamp,
+so the frame the checks see is already clean. ``file_load_report`` reads the
+case and timestamp columns of the source file again and counts what the
+loader cleans away, so the report can show dropped rows and events that were
+out of order in the file (A-215). It is a separate read rather than a field
+on the loaded frame: ``DataFrame.attrs`` is deep-copied on every pandas
+operation, which slowed per-case loops by about 60%.
 """
 
 import logging
+import os
+import threading
+from collections import OrderedDict
 
 import pandas as pd
 
@@ -26,16 +37,109 @@ logger = logging.getLogger(__name__)
 # Score: start at 100, subtract per severity.
 _DEDUCTIONS = {"error": 20, "warning": 10, "info": 5}
 
+_REPORT_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_REPORT_CACHE_LOCK = threading.Lock()
+_REPORT_CACHE_MAX = 32
 
-def compute_data_quality(df: pd.DataFrame) -> dict:
+
+def load_report(df: pd.DataFrame, case_col: str = CASE_COL, ts_col: str = TIMESTAMP_COL) -> dict:
+    """What the loader cleans away, from the raw rows in file order.
+
+    Returns ``rows_read``, ``blank_case_rows`` (rows without a case id, which
+    the loader drops) and ``out_of_file_order``: events that come after a
+    later event of the same case in the file.
+    """
+    case = df[case_col]
+    blank = case.isna() | (case.astype(str).str.strip() == "")
+    kept = df.loc[~blank, [case_col, ts_col]]
+    out_of_order = 0
+    if not kept.empty:
+        ts = kept[ts_col]
+        if not pd.api.types.is_datetime64_any_dtype(ts):
+            ts = pd.to_datetime(ts, utc=True, errors="coerce")
+        by_case = kept[case_col].astype(str)
+        latest_before = ts.groupby(by_case, sort=False).cummax().groupby(by_case, sort=False).shift(1)
+        out_of_order = int((ts < latest_before).sum())
+    return {
+        "rows_read": int(len(df)),
+        "blank_case_rows": int(blank.sum()),
+        "out_of_file_order": out_of_order,
+    }
+
+
+def _read_key_columns(file_path: str, case_col: str, ts_col: str) -> pd.DataFrame:
+    """The case and timestamp columns of the source file, in file order."""
+    from app.services.ingestion import IngestionService
+
+    svc = IngestionService()
+    if svc._detect_file_type(file_path) == ".csv":
+        # Two columns only: much cheaper than the loader's full read.
+        for encoding in ("utf-8", "latin-1", "cp1252"):
+            try:
+                return pd.read_csv(
+                    file_path, encoding=encoding, usecols=[case_col, ts_col], converters={case_col: str}
+                )
+            except UnicodeDecodeError:
+                continue
+    return svc._load_raw_dataframe(file_path, preserve_str_cols=[case_col])
+
+
+def file_load_report(file_path: str, case_col: str, ts_col: str) -> dict | None:
+    """``load_report`` for an event-log file, cached per file version.
+
+    Returns None when the file can't be read; the quality report then
+    falls back to checks on the loaded frame.
+    """
+    try:
+        key = (file_path, os.path.getmtime(file_path), case_col, ts_col)
+    except OSError:
+        return None
+    with _REPORT_CACHE_LOCK:
+        if key in _REPORT_CACHE:
+            _REPORT_CACHE.move_to_end(key)
+            return _REPORT_CACHE[key]
+    try:
+        report = load_report(_read_key_columns(file_path, case_col, ts_col), case_col, ts_col)
+    except Exception as exc:  # noqa: BLE001 — the report is best-effort
+        logger.warning("Could not read %s for the data-quality load report: %s", file_path, exc)
+        return None
+    with _REPORT_CACHE_LOCK:
+        _REPORT_CACHE[key] = report
+        while len(_REPORT_CACHE) > _REPORT_CACHE_MAX:
+            _REPORT_CACHE.popitem(last=False)
+    return report
+
+
+def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> dict:
     """Run the data-quality checks on an event-log DataFrame.
 
+    ``file_report`` (from ``file_load_report``) describes the source file
+    before the loader cleaned it; without it the dropped-rows check is
+    skipped and file order can't be checked.
+
     Returns a dict shaped exactly like the ``DataQualityResponse`` payload:
-    ``{"overall_score", "total_events", "issues"}`` where ``issues`` is a list
-    of ``DataQualityIssue.model_dump()`` payloads.
+    ``{"overall_score", "total_events", "rows_read", "issues"}`` where
+    ``issues`` is a list of ``DataQualityIssue.model_dump()`` payloads.
     """
     total_events = len(df)
     issues: list[DataQualityIssue] = []
+    report = file_report or {}
+    rows_read = int(report.get("rows_read") or total_events)
+
+    # --- 0. Rows the loader dropped (blank case id) ---
+    dropped = int(report.get("blank_case_rows") or 0)
+    if dropped:
+        issues.append(
+            DataQualityIssue(
+                severity="warning",
+                category="missing_values",
+                message=(
+                    f"{dropped} of {rows_read} rows have no case id and were left out of every analysis"
+                ),
+                affected_count=dropped,
+                affected_percentage=round(100.0 * dropped / rows_read, 2) if rows_read else 0.0,
+            )
+        )
 
     # --- 1. Missing values in key columns ---
     for col_name, col_const in [
@@ -122,24 +226,27 @@ def compute_data_quality(df: pd.DataFrame) -> dict:
     except Exception:
         pass
 
-    # Out-of-order events within a case
-    # Skip the O(n log n) sort when timestamps are already globally monotonic —
-    # global monotonicity implies per-case monotonicity, so out_of_order == 0.
+    # Out-of-order events within a case. The loader sorts each case by
+    # timestamp, so the order in the file only survives in the load report.
+    # Without one (a frame not built by the loader), check the frame itself.
     try:
-        ts_col_full = df[TIMESTAMP_COL].dropna()
-        if ts_col_full.is_monotonic_increasing:
-            out_of_order = 0
+        if "out_of_file_order" in report:
+            out_of_order = int(report["out_of_file_order"])
         else:
-            sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-            prev_ts = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].shift(1)
-            out_of_order = int((sorted_df[TIMESTAMP_COL] < prev_ts).sum())
+            ts = df[TIMESTAMP_COL]
+            latest_before = ts.groupby(df[CASE_COL], sort=False).cummax().groupby(df[CASE_COL], sort=False).shift(1)
+            out_of_order = int((ts < latest_before).sum())
         if out_of_order > 0:
-            pct = round(100.0 * out_of_order / total_events, 2)
+            pct = round(100.0 * out_of_order / total_events, 2) if total_events else 0.0
             issues.append(
                 DataQualityIssue(
                     severity="warning",
                     category="timestamps",
-                    message=f"{out_of_order} events are out of chronological order within their case",
+                    message=(
+                        f"{out_of_order} events come after a later event of the same case in the file. "
+                        "Analyses order each case by timestamp; if the file order is the real order, "
+                        "these timestamps are wrong"
+                    ),
                     affected_count=out_of_order,
                     affected_percentage=pct,
                 )
@@ -212,5 +319,6 @@ def compute_data_quality(df: pd.DataFrame) -> dict:
     return {
         "overall_score": round(score, 1),
         "total_events": total_events,
+        "rows_read": rows_read,
         "issues": [i.model_dump() for i in issues],
     }

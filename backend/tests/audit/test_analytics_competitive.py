@@ -39,6 +39,18 @@ def _rows(cases: dict[str, list[tuple[str, float, str]]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _dwell_before(df: pd.DataFrame) -> dict[str, list[float]]:
+    """Reference: seconds from the previous event in its case to each event,
+    keyed by the later activity (the Bottlenecks page measure since A-202)."""
+    d = ref.normalise(df)
+    out: dict[str, list[float]] = {}
+    for _c, g in d.groupby("case", sort=False):
+        acts, ts = list(g["activity"]), list(g["timestamp"])
+        for i in range(1, len(acts)):
+            out.setdefault(acts[i], []).append((ts[i] - ts[i - 1]).total_seconds())
+    return out
+
+
 def _dwell_after(df: pd.DataFrame) -> dict[str, list[float]]:
     """Reference: seconds from each event to the next event in its case."""
     d = ref.normalise(df)
@@ -57,10 +69,12 @@ async def test_whatif_planted_bottleneck(audit):
     df, exp = syn.bottleneck_log(30)
     lid = await audit.add_log(df, name="bottleneck.csv")
     body = await audit.post("/competitive/whatif-bottleneck",
-                            {"event_log_id": lid, "activity": "B", "speedup_pct": 50})
+                            {"event_log_id": lid, "activity": "C", "speedup_pct": 50})
     orig = exp["case_duration_seconds"]
     assert body["original_case_avg_seconds"] == pytest.approx(orig)
-    # B is followed by the 5-day wait, which is what "dwell" measures.
+    # C comes after the 5-day wait, which is what "dwell" measures: the gap
+    # from the previous event to the activity, as on the Bottlenecks page
+    # (A-202). Until wave 2 it was the gap after, so this test used B.
     assert body["activity_avg_dwell_seconds"] == pytest.approx(5 * DAY)
     assert body["activity_new_dwell_seconds"] == pytest.approx(2.5 * DAY)
     assert body["saving_per_case_seconds"] == pytest.approx(2.5 * DAY)
@@ -88,30 +102,34 @@ async def test_whatif_dwell_matches_bottlenecks_page(audit):
     body = await audit.post("/competitive/whatif-bottleneck",
                             {"event_log_id": lid, "activity": "decide", "speedup_pct": 10})
     assert body["activity_avg_dwell_seconds"] == pytest.approx(decide["avg_duration"])
-    expected = np.mean(_dwell_after(running_example_df())["decide"])
+    expected = np.mean(_dwell_before(running_example_df())["decide"])
     assert body["activity_avg_dwell_seconds"] == pytest.approx(expected)
 
 
-_PARTIAL_LAST = {
-    # B is followed by C (2 h later) in four cases and is the last event in four.
-    **{f"x{i}": [("A", 0, "r"), ("B", 1, "r"), ("C", 3, "r")] for i in range(4)},
-    **{f"y{i}": [("A", 0, "r"), ("B", 1, "r")] for i in range(4)},
+# Since A-202 an activity's dwell is the gap from the previous event, so the
+# events without one are those that start a case (A-502 was the same bug for
+# case-ending events under the old gap-after measure).
+_PARTIAL_FIRST = {
+    # B comes 2 h after A in four cases and starts the case in four.
+    **{f"x{i}": [("A", 0, "r"), ("B", 2, "r"), ("C", 3, "r")] for i in range(4)},
+    **{f"y{i}": [("B", 0, "r"), ("C", 1, "r")] for i in range(4)},
 }
 
 
-async def test_whatif_dwell_ignores_last_events_python_path(audit):
-    lid = await audit.add_log(_rows(_PARTIAL_LAST))
+async def test_whatif_dwell_ignores_first_events_python_path(audit):
+    lid = await audit.add_log(_rows(_PARTIAL_FIRST))
     body = await audit.post("/competitive/whatif-bottleneck",
                             {"event_log_id": lid, "activity": "B", "speedup_pct": 50})
     assert body["activity_avg_dwell_seconds"] == pytest.approx(2 * HOUR)
+    assert body["activity_occurrences"] == 8 and body["cases_affected"] == 8
 
 
-async def test_whatif_dwell_ignores_last_events_accelerated_path(audit, monkeypatch):
+async def test_whatif_dwell_ignores_first_events_accelerated_path(audit, monkeypatch):
     enable_fake_accel(monkeypatch)
-    lid = await audit.add_log(_rows(_PARTIAL_LAST))
+    lid = await audit.add_log(_rows(_PARTIAL_FIRST))
     body = await audit.post("/competitive/whatif-bottleneck",
                             {"event_log_id": lid, "activity": "B", "speedup_pct": 50})
-    # Python path: 2 h. Accelerated path: mean of [2h x4, 0 x4] = 1 h.
+    # Counting the four case-starting B events as 0 s would give 1 h.
     assert body["activity_avg_dwell_seconds"] == pytest.approx(2 * HOUR)
 
 
@@ -515,12 +533,14 @@ async def test_competitive_endpoints_survive_edge_logs(audit, kind):
 
 
 async def test_whatif_uses_true_durations_across_offsets(audit):
-    """Mixed offsets and DST: durations are true elapsed time, not wall clock."""
+    """Mixed offsets and DST: durations are true elapsed time, not wall clock.
+
+    The Start -> End gap belongs to End (the gap before it, A-202)."""
     for gen in (syn.mixed_timezone_log, syn.dst_log):
         df, exp = gen()
         lid = await audit.add_log(df)
         body = await audit.post("/competitive/whatif-bottleneck",
-                                {"event_log_id": lid, "activity": "Start", "speedup_pct": 100})
+                                {"event_log_id": lid, "activity": "End", "speedup_pct": 100})
         expected = np.mean(list(exp["durations_seconds"].values()))
         assert body["original_case_avg_seconds"] == pytest.approx(expected)
         assert body["activity_avg_dwell_seconds"] == pytest.approx(expected)

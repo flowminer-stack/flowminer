@@ -94,12 +94,17 @@ async def test_x019_etl_join_reads_server_file(server_file):
 
 
 async def _log_with_activity(world, c, activity: str, name: str) -> str:
-    """Upload a CSV with one hostile activity into the outsider's project."""
+    """Upload a CSV with one hostile activity into the outsider's project.
+
+    The hostile activity comes second in each case, so it has a previous
+    event and appears in the bottleneck list (which charges each gap to the
+    activity after it since A-202) as well as in the variants.
+    """
     import pandas as pd
 
     csv = pd.DataFrame({
         "case": ["1", "1", "2", "2"],
-        "activity": [activity, "B", activity, "B"],
+        "activity": ["B", activity, "B", activity],
         "timestamp": ["2024-01-01T08:00:00Z", "2024-01-01T09:00:00Z",
                       "2024-01-02T08:00:00Z", "2024-01-02T10:00:00Z"],
         "resource": ["r1", "r2", "r1", "r2"],

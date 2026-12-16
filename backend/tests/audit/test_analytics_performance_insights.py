@@ -39,7 +39,6 @@ async def test_drift_finds_planted_change_with_day_week_and_case_windows(audit, 
     assert {tuple(e) for e in top["added_edges"]} >= {("A", "X"), ("X", "Y"), ("Y", "C")}
 
 
-@pytest.mark.xfail(strict=True, reason="A-201: month windows call to_period('ME'), which pandas rejects; drift returns nothing")
 @pytest.mark.parametrize("window", ["auto", "month"])
 async def test_drift_month_and_auto_windows(audit, window):
     # 240 days: "auto" resolves to month windows.
@@ -50,7 +49,6 @@ async def test_drift_month_and_auto_windows(audit, window):
     assert body["summary"]["total_drifts"] >= 1
 
 
-@pytest.mark.xfail(strict=True, reason="A-201: drift on the sepsis sample (575 days, auto -> month) returns zero windows")
 async def test_drift_auto_on_sepsis_has_windows(audit):
     lid = await audit.add_log(
         None, name="sepsis.csv", csv_path=EXAMPLES / "sepsis.csv",
@@ -113,7 +111,6 @@ async def test_insights_no_four_eyes_claim_without_violations(audit):
     assert _by_category(body, "compliance") == []
 
 
-@pytest.mark.xfail(strict=True, reason="A-205: 'fastest variant' in the duration-spread insight is the most frequent one")
 async def test_insights_duration_spread_uses_fastest_variant(audit):
     df, exp = perf.variant_duration_log()
     lid = await audit.add_log(df, name="vd.csv")
@@ -122,7 +119,6 @@ async def test_insights_duration_spread_uses_fastest_variant(audit):
     assert spread and spread[0]["metric_value"] == pytest.approx(exp["true_ratio"])
 
 
-@pytest.mark.xfail(strict=True, reason="A-206: split-half 'process is getting faster' fires on a stationary log cut off by the extract date")
 async def test_insights_no_drift_claim_from_incomplete_trailing_cases(audit):
     df, exp = perf.truncated_stationary_log()
     lid = await audit.add_log(df, name="trunc.csv")
@@ -130,7 +126,6 @@ async def test_insights_no_drift_claim_from_incomplete_trailing_cases(audit):
     assert _by_category(body, "drift") == []
 
 
-@pytest.mark.xfail(strict=True, reason="A-207: insights on an empty log claim critical 'Low process conformance (0%)'")
 async def test_insights_empty_log_has_no_conformance_alarm(audit):
     df, _ = syn.single_case_log()
     df["case"] = ""

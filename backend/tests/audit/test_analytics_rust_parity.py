@@ -119,19 +119,21 @@ def _frame(events: list[tuple[str, str, float, str]]) -> pd.DataFrame:
 
 
 def test_a012_planted_bottleneck_is_critical(tmp_path):
-    """B sits before the 5-day wait in every case. With three timed
-    activities, the nearest-rank percentile the Rust path used put every
-    threshold on B itself, so B came out 'low'."""
+    """Every case waits 5 days between B and C. Since A-202 a wait belongs
+    to the activity that waited for it, so C is the bottleneck. With three
+    timed activities, the nearest-rank percentile the Rust path used put
+    every threshold on the slow activity itself, so it came out 'low'."""
     df = par.LOGS["bottleneck"](tmp_path)
     body = _engine().run_bottleneck_analysis(df)
+    c = next(x for x in body["bottlenecks"] if x["activity"] == "C")
+    assert c["is_bottleneck"] is True
+    assert c["severity"] == "critical"
+    assert c["p95_duration"] == pytest.approx(5 * 86400.0)
     b = next(x for x in body["bottlenecks"] if x["activity"] == "B")
-    assert b["is_bottleneck"] is True
-    assert b["severity"] == "critical"
-    assert b["p95_duration"] == pytest.approx(5 * 86400.0)
+    assert b["is_bottleneck"] is False
     assert all("p95_duration" in x for x in body["bottlenecks"])
 
 
-@pytest.mark.xfail(on_python_path, strict=True, reason=KNOWN[("batches", "running_example")])
 def test_a013_batches_only_merge_events_within_the_merge_distance():
     """One resource runs X at 0 s, 5 s, 10,000 s and 20,000 s, each for a
     different case. Only the first two are within 15 minutes of each other:
@@ -156,8 +158,11 @@ def test_a014_case_overlap_counts_touching_cases_like_pm4py():
     assert expected == [2, 3, 2, 1]
     body = _engine().get_case_overlap(df)
     assert body["overlaps"] == expected
-    assert body["max_overlap"] == 3
-    assert body["avg_overlap"] == 2.0
+    assert body["max_case_overlap"] == 3
+    assert body["avg_case_overlap"] == 2.0
+    # Since A-208, max_overlap is the most cases open at the same moment:
+    # c2 and c3 at 5,000 s (c1 only touches c2 at 3,600 s).
+    assert body["max_overlap"] == 2
 
 
 def test_a010_working_together_matches_pm4py(tmp_path):

@@ -10,9 +10,8 @@ References:
 - "Explainable concept drift in process mining" (Information Systems 2023)
 - CV4CDD (ICPM 2024): CV-based approach — out of scope for v1
 
-TODO (v2): migrate the nightly `check_conformance_drift` Celery task in
-`app/workers/tasks.py` to use `DriftDetector.detect_drifts` as its core
-computation, replacing the fitness-drop heuristic with a JSD-based signal.
+The nightly `check_conformance_drift` Celery task in `app/workers/tasks.py`
+calls `DriftDetector.detect_drifts` too.
 """
 
 import logging
@@ -32,16 +31,38 @@ TIMESTAMP_COL = "time:timestamp"
 
 WindowSize = Literal["auto", "day", "week", "month"] | str  # also "<N>cases"
 
-_EMPTY_RESULT: dict = {
-    "windows": [],
-    "drifts": [],
-    "summary": {
-        "total_windows": 0,
-        "total_drifts": 0,
-        "avg_jsd": 0.0,
-        "max_jsd": 0.0,
-    },
-}
+# Pandas Period frequencies for the calendar windows. Periods take "M" for
+# months: "ME" is the month-end *offset* alias and `to_period("ME")` raises on
+# pandas 2.x, which used to leave every month window empty.
+_PERIOD_FREQ = {"day": "D", "week": "W", "month": "M"}
+
+# Rough number of days per window, used only to pick the `auto` granularity.
+_WINDOW_DAYS = {"day": 1.0, "week": 7.0, "month": 30.0}
+
+# `auto` aims for this many windows.
+_AUTO_MIN_WINDOWS = 8
+_AUTO_MAX_WINDOWS = 30
+
+
+class InvalidWindowError(ValueError):
+    """The window spec is not 'auto', 'day', 'week', 'month' or '<N>cases'."""
+
+
+def _empty_result(note: str | None = None, window_used: str | None = None) -> dict:
+    """A fresh empty result (never shared, so callers can't mutate a global)."""
+    return {
+        "windows": [],
+        "drifts": [],
+        "jsd_series": [],
+        "window_used": window_used,
+        "note": note,
+        "summary": {
+            "total_windows": 0,
+            "total_drifts": 0,
+            "avg_jsd": 0.0,
+            "max_jsd": 0.0,
+        },
+    }
 
 
 class DriftDetector:
@@ -73,7 +94,8 @@ class DriftDetector:
             df:          Event log DataFrame with standard pm4py column names.
             window:      Window granularity.  Accepted values:
                            "auto"   — pick day/week/month so the log yields
-                                      8-30 windows (falls back to "week").
+                                      8-30 windows, or as close to that as
+                                      possible.
                            "day"    — one window per calendar day.
                            "week"   — one window per ISO week.
                            "month"  — one window per calendar month.
@@ -97,46 +119,39 @@ class DriftDetector:
                    ...
                  ]}
               ],
+              "jsd_series": [float, ...],   # JSD of every consecutive pair
+              "window_used": "month",       # what `auto` resolved to
+              "note": str | None,           # why there is nothing to compare
               "summary": {
                 "total_windows": n, "total_drifts": n,
                 "avg_jsd": float, "max_jsd": float
               }
             }
+
+        Raises:
+            InvalidWindowError: the window spec is not one of the accepted values.
         """
         if df is None or df.empty:
-            logger.debug("DriftDetector: empty dataframe — returning empty result")
-            return _EMPTY_RESULT.copy()
+            return _empty_result("The log has no events, so there is nothing to compare.")
 
-        try:
-            df = self._ensure_timestamp(df)
-        except Exception as exc:
-            logger.warning("DriftDetector: timestamp coercion failed: %s", exc)
-            return _EMPTY_RESULT.copy()
+        df = self._ensure_timestamp(df)
+        if df.empty:
+            return _empty_result("No event has a usable timestamp, so the log can't be split into time windows.")
 
-        # Build windows
-        try:
-            windowed_frames = self._build_windows(df, window)
-        except Exception as exc:
-            logger.error("DriftDetector: window construction failed: %s", exc, exc_info=True)
-            return _EMPTY_RESULT.copy()
+        # Build windows. Errors propagate: an empty result here used to hide
+        # a crash (the month window) behind "no drift".
+        window_used = self._resolve_window(df, window)
+        windowed_frames = self._build_windows(df, window_used)
+        windows_meta = [self._window_meta(w) for w in windowed_frames]
 
         if len(windowed_frames) < 2:
-            # Single window — no pair to compare
-            windows_meta = [self._window_meta(w) for w in windowed_frames]
-            return {
-                "windows": windows_meta,
-                "drifts": [],
-                "summary": {
-                    "total_windows": len(windows_meta),
-                    "total_drifts": 0,
-                    "avg_jsd": 0.0,
-                    "max_jsd": 0.0,
-                },
-            }
+            result = _empty_result(self._too_few_windows_note(window_used, len(windowed_frames)), window_used)
+            result["windows"] = windows_meta
+            result["summary"]["total_windows"] = len(windows_meta)
+            return result
 
         # Compute per-window transition distributions
         distributions = [self._transition_distribution(w) for w in windowed_frames]
-        windows_meta = [self._window_meta(w) for w in windowed_frames]
 
         # Compare consecutive pairs
         drifts = []
@@ -169,6 +184,11 @@ class DriftDetector:
         return {
             "windows": windows_meta,
             "drifts": drifts,
+            # JSD between window i-1 and window i, for i = 1..n-1, so a chart
+            # can plot every comparison, not only the ones above the threshold.
+            "jsd_series": [round(float(v), 6) for v in jsd_values],
+            "window_used": window_used,
+            "note": None,
             "summary": {
                 "total_windows": len(windows_meta),
                 "total_drifts": len(drifts),
@@ -176,6 +196,20 @@ class DriftDetector:
                 "max_jsd": round(max_jsd, 6),
             },
         }
+
+    @staticmethod
+    def _too_few_windows_note(window_used: str, n_windows: int) -> str:
+        if n_windows == 0:
+            return "No case could be placed in a window."
+        if window_used.endswith("cases"):
+            return (
+                f"The log has no more than {window_used[:-5]} cases, so it fits in one window. "
+                "Pick a smaller case count to compare parts of the log."
+            )
+        return (
+            f"Every case starts in the same {window_used}, so there is only one window and "
+            "nothing to compare it with. Pick a smaller window or case-count windows."
+        )
 
     # ------------------------------------------------------------------ #
     # Window construction                                                  #
@@ -194,55 +228,67 @@ class DriftDetector:
 
     def _resolve_auto_window(self, df: pd.DataFrame) -> str:
         """
-        Choose a time granularity so the log breaks into 8-30 windows.
-        Falls back to 'week' if no granularity works.
+        Choose the calendar granularity whose window count is closest to the
+        8-30 range. If more than one lands inside it, the finest one wins.
         """
         ts_min = df[TIMESTAMP_COL].min()
         ts_max = df[TIMESTAMP_COL].max()
         span_days = max((ts_max - ts_min).total_seconds() / 86400, 1)
 
-        candidates = [
-            ("day",   span_days),
-            ("week",  span_days / 7),
-            ("month", span_days / 30),
-        ]
-        for granularity, n_windows in candidates:
-            if 8 <= n_windows <= 30:
-                logger.debug("DriftDetector: auto window resolved to '%s' (%d windows)", granularity, int(n_windows))
-                return granularity
+        def distance(n_windows: float) -> float:
+            # Ratio distance to the range, so 4 windows (half the minimum)
+            # and 60 windows (twice the maximum) count as equally far off.
+            if n_windows < _AUTO_MIN_WINDOWS:
+                return _AUTO_MIN_WINDOWS / max(n_windows, 1e-9)
+            if n_windows > _AUTO_MAX_WINDOWS:
+                return n_windows / _AUTO_MAX_WINDOWS
+            return 1.0
 
-        # If the log is very dense (>30 days) pick month; if very sparse (<8 days) pick day
-        if span_days > 30:
-            return "month"
-        return "day"
+        best = min(
+            ("day", "week", "month"),
+            key=lambda g: distance(span_days / _WINDOW_DAYS[g]),
+        )
+        logger.debug("DriftDetector: auto window resolved to '%s' (span %.1f days)", best, span_days)
+        return best
 
-    def _build_windows(self, df: pd.DataFrame, window: str) -> list[pd.DataFrame]:
-        """Split the dataframe into a list of per-window sub-frames."""
-        # Case-count windows: "<N>cases"
+    def _resolve_window(self, df: pd.DataFrame, window: str) -> str:
+        """Validate the window spec and resolve `auto` to a calendar unit."""
         if isinstance(window, str) and window.endswith("cases"):
             try:
                 n = int(window[:-5])
             except ValueError:
-                raise ValueError(f"Invalid case-count window spec: '{window}'. Expected '<N>cases'.")
-            return self._build_case_count_windows(df, n)
-
-        # Time-based windows
+                raise InvalidWindowError(f"Invalid case-count window spec: '{window}'. Expected '<N>cases'.")
+            if n < 1:
+                raise InvalidWindowError(f"Invalid case-count window spec: '{window}'. N must be at least 1.")
+            return window
         if window == "auto":
-            window = self._resolve_auto_window(df)
+            return self._resolve_auto_window(df)
+        if window not in _PERIOD_FREQ:
+            raise InvalidWindowError(f"Unknown window: '{window}'. Use 'auto', 'day', 'week', 'month', or '<N>cases'.")
+        return window
 
-        freq_map = {"day": "D", "week": "W", "month": "ME"}
-        if window not in freq_map:
-            raise ValueError(f"Unknown window: '{window}'. Use 'auto', 'day', 'week', 'month', or '<N>cases'.")
+    def _build_windows(self, df: pd.DataFrame, window: str) -> list[pd.DataFrame]:
+        """Split the dataframe into per-window sub-frames.
 
-        freq = freq_map[window]
-        # Group cases by the start event's timestamp period
+        `window` is a resolved spec from `_resolve_window`: "day", "week",
+        "month" or "<N>cases". Each case goes to the window its first event
+        falls in.
+        """
+        if window.endswith("cases"):
+            return self._build_case_count_windows(df, int(window[:-5]))
+
+        freq = _PERIOD_FREQ[window]
         case_starts = (
             df.groupby(CASE_COL)[TIMESTAMP_COL]
             .min()
             .rename("_case_start")
             .reset_index()
         )
-        case_starts["_period"] = case_starts["_case_start"].dt.to_period(freq)
+        starts = case_starts["_case_start"]
+        if starts.dt.tz is not None:
+            # Periods carry no time zone; bucket by UTC calendar dates.
+            starts = starts.dt.tz_convert("UTC").dt.tz_localize(None)
+        case_starts["_period"] = starts.dt.to_period(freq)
 
         df_joined = df.merge(case_starts[[CASE_COL, "_period"]], on=CASE_COL, how="left")
 

@@ -27,7 +27,10 @@ export interface DataQualityIssue {
 
 export interface DataQualityResponse {
   overall_score: number;
+  /** Events the analyses use, after the loader drops unusable rows. */
   total_events: number;
+  /** Rows in the source file before the loader dropped any. */
+  rows_read?: number | null;
   issues: DataQualityIssue[];
 }
 
@@ -51,7 +54,18 @@ export interface BatchInfo { activity: string; resource: string; batch_type: str
 export interface BatchResponse { batches: BatchInfo[]; }
 
 // Case Overlap
-export interface CaseOverlapResponse { overlaps: number[]; max_overlap: number; avg_overlap: number; }
+export interface CaseOverlapResponse {
+  /** Per case: how many cases (itself included) were open at some point during its lifetime. */
+  overlaps: number[];
+  /** Peak number of cases open at the same time. */
+  max_overlap: number;
+  /** Time-weighted average number of cases open at once. */
+  avg_overlap: number;
+  max_case_overlap?: number;
+  avg_case_overlap?: number;
+  /** Open cases at evenly spaced times across the log. */
+  concurrency?: { timestamp: string; open_cases: number }[];
+}
 
 // Org Roles
 export interface OrgRole { activities: string[]; resources: string[]; }
@@ -62,7 +76,15 @@ export interface SNAResponse { resources: string[]; matrix: number[][]; network_
 
 // Clustering
 export interface CaseCluster { cluster_id: number; case_count: number; avg_duration: number; top_variant: string[]; }
-export interface ClusterResponse { clusters: CaseCluster[]; }
+/** Slow analyses run on the first N cases of a big log and say so. */
+export interface SamplingInfo {
+  sampled?: boolean;
+  cases_used?: number | null;
+  cases_in_log?: number | null;
+  sample_note?: string | null;
+}
+
+export interface ClusterResponse extends SamplingInfo { clusters: CaseCluster[]; }
 
 // Log Skeleton
 // Relations are [a, b] pairs (pm4py semantics): always_after [a, b] means b
@@ -93,7 +115,7 @@ export interface PerformanceSpectrumCase { case_id: string; events: Array<{ acti
 export interface PerformanceSpectrumResponse { cases: PerformanceSpectrumCase[]; }
 
 // Feature Export
-export interface FeatureExportResponse { columns: string[]; rows: Record<string, unknown>[]; total_cases: number; }
+export interface FeatureExportResponse extends SamplingInfo { columns: string[]; rows: Record<string, unknown>[]; total_cases: number; }
 
 // ─── Insights ────────────────────────────────────────────────────────────────
 
@@ -155,6 +177,12 @@ export interface DriftResponse {
   windows: DriftWindow[];
   drifts: DriftPoint[];
   summary: DriftSummary;
+  /** JSD between window i-1 and window i, for i = 1..n-1 (every comparison). */
+  jsd_series?: number[];
+  /** The window the detector used: 'day', 'week', 'month' or '<N>cases' ('auto' resolved). */
+  window_used?: string | null;
+  /** Why there is nothing to compare when fewer than two windows were built. */
+  note?: string | null;
 }
 
 // ─── Queue Mining (M/M/c) ────────────────────────────────────────────────────
@@ -163,25 +191,33 @@ export interface WaitDecomposition {
   resource_contention_s: number;
   inter_batch_wait_s: number;
   external_dependency_s: number;
+  /** Mean complete - start. 0 when processing_measured is false. */
   processing_s: number;
+  /** False without start timestamps: the wait then includes the work and isn't split. */
+  processing_measured?: boolean;
 }
 
 export interface QueueActivity {
   activity: string;
   arrival_rate_per_hour: number;
-  service_rate_per_hour: number;
+  service_rate_per_hour: number | null;
   estimated_servers: number;
-  utilization: number;
+  /** rho; an upper bound when utilization_is_upper_bound. Null when unknown. */
+  utilization: number | null;
+  utilization_is_upper_bound?: boolean;
   expected_wait_time_s: number | null;
+  /** Wait before the activity; without start timestamps, the whole gap from the previous event. */
   actual_avg_wait_time_s: number;
   wait_decomposition: WaitDecomposition;
-  queue_health: 'healthy' | 'strained' | 'saturated';
-  stability: boolean;
+  queue_health: 'healthy' | 'strained' | 'saturated' | 'unknown';
+  stability: boolean | null;
 }
 
 export interface QueueSummary {
   max_utilization_activity: string | null;
   system_throughput_cases_per_hour: number;
+  timing_basis?: 'start_and_complete' | 'complete_only';
+  note?: string | null;
 }
 
 export interface QueueMiningResponse {
