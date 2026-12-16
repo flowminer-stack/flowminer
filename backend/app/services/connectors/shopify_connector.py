@@ -36,7 +36,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.progress import report_rows
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import (
     guarded_client,
     ApiKeyAuth,
@@ -375,7 +375,7 @@ class ShopifyConnector(BaseConnector):
             raise
 
         if not orders:
-            raise ValueError(
+            raise EmptyResultError(
                 f"No orders found for Shopify store '{shop_domain}' "
                 f"({'since ' + since.isoformat() if since else f'last {lookback_days} days'})."
             )

@@ -14,7 +14,7 @@ import pandas as pd
 import re
 
 from app.services.connectors.progress import report_rows
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 # Zendesk subdomains are strict: letters, digits, hyphens only.
@@ -267,7 +267,7 @@ class ZendeskConnector(BaseConnector):
             raise
 
         if not all_events:
-            raise ValueError("No audit events found.")
+            raise EmptyResultError("No audit events found.")
 
         df = pd.DataFrame(all_events)
 

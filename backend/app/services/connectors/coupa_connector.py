@@ -15,7 +15,7 @@ import uuid
 
 import pandas as pd
 
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import guarded_client, http_error_message, ApiKeyAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
@@ -80,7 +80,7 @@ class CoupaConnector(BaseConnector):
             )
 
         if not rows:
-            raise ValueError("Coupa returned no rows")
+            raise EmptyResultError("Coupa returned no rows")
 
         df = pd.DataFrame(rows)
         # Opt-in event-log extraction: when the config declares event_timestamps,

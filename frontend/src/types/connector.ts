@@ -55,6 +55,9 @@ export interface ConnectorRegistryEntry {
   history?: 'full' | 'current' | null;
   /** True for databases, warehouses and REST: they have a "pick the data" step. */
   needs_pick?: boolean;
+  /** Config key the pick step saves a picked table or object under, or null
+   *  when the type has nothing to pick (the REST connector only previews). */
+  object_field?: string | null;
   auth_fields?: string[];
   template?: ConnectorTemplate | null;
   default_mapping?: ColumnMappingKeys | null;

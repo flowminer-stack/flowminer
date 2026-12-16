@@ -23,6 +23,13 @@ const STAGES: { id: 'fetching' | 'building_log' | 'computing_stats'; label: stri
   { id: 'computing_stats', label: 'Finding the process' },
 ];
 
+// Polling survives a few failed requests (a deploy, a dropped connection)
+// with a growing wait. After this many in a row it stops and offers a
+// button instead.
+const MAX_POLL_FAILURES = 5;
+const POLL_MS = 1200;
+const POLL_MAX_MS = 15000;
+
 function stageIndex(run: SyncRun | null) {
   if (!run) return 0;
   if (run.status === 'succeeded' || run.stage === 'done') return 3;
@@ -69,6 +76,8 @@ export default function SyncStep() {
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<Connector | null>(null);
   const [dateRange, setDateRange] = useState<string | null | undefined>(undefined);
+  const [pollFailures, setPollFailures] = useState(0);
+  const [checking, setChecking] = useState(false);
   const started = useRef(false);
   const notified = useRef<string | null>(null);
 
@@ -76,6 +85,7 @@ export default function SyncStep() {
     setError(null);
     setRun(null);
     setSummary(null);
+    setPollFailures(0);
     try {
       const r = await connectorsApi.sync(connectorId);
       setRun(r);
@@ -100,17 +110,44 @@ export default function SyncStep() {
     }
   }, [connectorId, search, start]);
 
-  // Poll while the run is in progress.
+  // Poll while the run is in progress. A failed request doesn't end it:
+  // the sync runs on the server either way, so wait longer and ask again.
   useEffect(() => {
     if (!run || run.status === 'succeeded' || run.status === 'failed') return;
+    if (pollFailures >= MAX_POLL_FAILURES) return;
+    let live = true;
+    const wait = pollFailures ? Math.min(POLL_MS * 2 ** pollFailures, POLL_MAX_MS) : POLL_MS;
     const t = window.setTimeout(() => {
       connectorsApi
         .getRun(connectorId, run.run_id)
-        .then(setRun)
-        .catch((e) => setError(apiErrorMessage(e, 'Lost track of the sync.')));
-    }, 1200);
-    return () => window.clearTimeout(t);
-  }, [run, connectorId]);
+        .then((r) => {
+          if (!live) return;
+          setPollFailures(0);
+          setRun(r);
+        })
+        .catch(() => {
+          if (live) setPollFailures((n) => n + 1);
+        });
+    }, wait);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [run, connectorId, pollFailures]);
+
+  const checkAgain = async () => {
+    if (!run) return;
+    setChecking(true);
+    try {
+      const r = await connectorsApi.getRun(connectorId, run.run_id);
+      setPollFailures(0);
+      setRun(r);
+    } catch {
+      // Still out of reach: the note and the button stay.
+    } finally {
+      setChecking(false);
+    }
+  };
 
   // Once it finishes, read the log counts from the source and say so.
   useEffect(() => {
@@ -170,6 +207,24 @@ export default function SyncStep() {
                 <span className="font-mono font-medium">{(run?.rows ?? 0).toLocaleString()} rows fetched</span>
                 <span className="text-fg-muted">{run?.status === 'queued' ? 'Waiting for a worker' : `${pct}%`}</span>
               </div>
+              {pollFailures > 0 && pollFailures < MAX_POLL_FAILURES && (
+                <span role="status" className="text-[12.5px] text-fg-muted">
+                  Reconnecting to check on the sync…
+                </span>
+              )}
+              {pollFailures >= MAX_POLL_FAILURES && (
+                <div role="status" className="flex flex-wrap items-center gap-2.5 text-[13px] text-fg-secondary">
+                  <span>We can't reach FlowMiner to check on the sync. It keeps running on the server.</span>
+                  <button
+                    type="button"
+                    disabled={checking}
+                    onClick={checkAgain}
+                    className={buttonClasses({ variant: 'secondary', className: 'h-8 text-[13px]' })}
+                  >
+                    {checking ? 'Checking…' : 'Check again'}
+                  </button>
+                </div>
+              )}
             </div>
             <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
               {STAGES.map((s, i) => (

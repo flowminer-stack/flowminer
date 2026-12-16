@@ -12,7 +12,7 @@ import httpx
 import pandas as pd
 
 from app.services.connectors.progress import report_rows
-from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
@@ -248,7 +248,7 @@ class ApiConnector(BaseConnector):
             raise
 
         if not records:
-            raise ValueError("API returned no records.")
+            raise EmptyResultError("API returned no records.")
 
         df = pd.DataFrame(records)
 

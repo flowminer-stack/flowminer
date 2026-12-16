@@ -22,18 +22,34 @@ no backend type yet, so the frontend keeps that list.
    "preset_mapping": {"case_id_column": "Issue Key", "activity_column": "Activity",
                       "timestamp_column": "Timestamp", "resource_column": "Resource"}},
  "default_mapping": {"case_id_column": "Issue Key", "...": "..."},
- "mapping_mode": "auto", "supports_incremental": false, "config_schema": {"...": "..."}}
+ "mapping_mode": "auto", "supports_incremental": false, "object_field": null,
+ "config_schema": {"...": "..."}}
 ```
 
 `template` is set for jira, github, zendesk and shopify. `history` is `full`,
 `current` (one row per record) or null. `needs_pick` is true for databases,
 warehouses and the REST connector.
 
+`object_field` is the config key a picked table or object is saved under:
+`table` for the databases, Snowflake, BigQuery and ServiceNow,
+`object_type` for Salesforce, `entity_set` for SAP, `model` for Odoo and so
+on. It is null when the type has nothing to pick. The REST connector is one:
+its pick step shows the preview of what the URL returns and saves nothing.
+Snowflake and BigQuery read either `query` or a picked `table` (BigQuery
+qualifies a bare name with `project_id` and `dataset`), so neither asks for
+a query when signing in.
+
 ## Test before save: `POST /test-config`
 
 Request (nothing is saved). `connector_id` is optional: with it, a secret left
 out or sent masked is taken from that saved connector, so an edit form can
-retest without the password.
+retest without the password. That only happens while the config still points
+at the saved server: every connection field that is sent (`host`, `port`,
+`database`, `url`, `base_url`, `instance_url`, `account`, `subdomain`,
+`shop_domain`, `project_id`, `tenant`, `realm` and the like) must equal the
+saved value. If one differs and a saved secret would be filled in, the answer
+is a 422 asking to enter the password again for the new server, and nothing
+is sent anywhere. The same applies to `/discover`, `/preview` and `PATCH`.
 
 ```json
 {"project_id": "…", "connector_type": "postgresql", "connector_id": null,
@@ -121,10 +137,23 @@ schedule}`. The schedule is off unless one is sent. Mapping keys sent inside
 ```
 
 Config is merged into the stored one. A secret left out or sent masked keeps
-its stored value; a key sent as `null` is removed. A new mapping applies to
-the connector's event log at once. Schedules: `null` or `"off"`, `hourly`,
+its stored value, unless the edit changes the server (host, port, database,
+URL, account and the like): then every saved secret has to be sent again in
+plain text, or the answer is a 422. A key sent as `null` is removed. A new mapping applies to
+the connector's event log at once.
+
+When the edit changes what the connector reads (the table, query, object,
+endpoint, schema, URL, host or database, or any other key that picks the
+rows) or changes the column mapping, the sync cursor is cleared:
+`last_sync` goes back to null and `sync_status` to `never_synced`. The next
+sync is then a full one that replaces the log instead of appending rows from
+a different source to it. A scheduled connector is due at once. Changing a
+password, name or schedule keeps the cursor. Schedules: `null` or `"off"`, `hourly`,
 `daily`, `weekly`, `30m` or `2h` style intervals, or a five-field cron
-expression in UTC. Anything else is a 422.
+expression in UTC. Anything else is a 422. So is a schedule that would run
+more often than every 5 minutes (`0m`, `60`, `4m`, `* * * * *`,
+`0-4 * * * *`): the detail reads "Scheduled syncs can run at most every 5
+minutes. Use 5m or longer."
 
 ## Sources list: `GET ?project_id=…`
 
@@ -139,8 +168,19 @@ Each item has the old fields (`status` stays `active|inactive|error`) plus:
 ```
 
 `sync_status` is `healthy`, `failing`, `syncing` or `never_synced`.
-`next_sync_at` is null with no schedule and while failing (scheduled syncs
-pause until someone fixes the connector). `current_run` is the run in
+`next_sync_at` is null with no schedule. While failing it is the next retry:
+the scheduler keeps trying a failing connector, once per schedule interval
+counted from its last attempt, so one bad hour doesn't stop it for good. A
+connector that failed its test before ever syncing, or was never tested
+(`inactive`), is not synced on schedule until someone runs it; its
+`next_sync_at` is null too.
+
+A scheduled sync retries a fetch twice, waiting in between, when it fails on
+something that may pass on its own: a refused or dropped connection, a
+timeout, an HTTP 5xx or 429, a database connection lost mid-query. While it
+waits the run's `message` reads "The source didn't answer. Trying again (1 of
+2)." Config errors, sign-in refusals and other 4xx answers fail at once.
+Manual syncs don't retry. `current_run` is the run in
 progress, in the shape below. `GET /{id}` returns the same item.
 
 ## Sync: `POST /{id}/sync`
@@ -170,8 +210,13 @@ newest first.
 
 Every sync refreshes the connector's one event log, whose id never changes. A
 full sync replaces its rows. An incremental sync (sources that support it,
-after the first sync) appends new rows and drops repeats of the same case,
-activity and timestamp. Analysis caches for the log are cleared and its
+after the first sync) appends the new rows, leaving out any new row that
+matches a row already in the log in every column. Rows already in the log, and
+rows within one batch, are never dropped. When an incremental sync finds nothing
+new (Shopify's "No orders found ... since ...", a query with no rows after
+`:since`) the run succeeds with `rows: 0` and a message starting "Added 0 new
+rows", the log is left as it was, and the schedule carries on. An empty
+result on a full sync is still a failure. Analysis caches for the log are cleared and its
 counts recomputed.
 
 ## Config fixes

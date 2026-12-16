@@ -25,6 +25,15 @@ from pydantic import BaseModel, Field, model_validator
 logger = logging.getLogger(__name__)
 
 
+class EmptyResultError(ValueError):
+    """The fetch worked but the source had no rows to return.
+
+    A connector raises this instead of a plain ValueError when it finds
+    nothing. On an incremental sync it means nothing changed since the last
+    one, and the run succeeds without touching the log. It is a ValueError,
+    so callers that show ValueError messages keep doing so."""
+
+
 class ConnectorMeta(BaseModel):
     """Declarative metadata — the single source of truth for a connector's
     identity, UI presentation, and capabilities.

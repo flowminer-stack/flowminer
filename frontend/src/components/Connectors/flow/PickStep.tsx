@@ -60,9 +60,14 @@ export default function PickStep() {
   const navigate = useNavigate();
   const canWrite = useCanWrite();
   const flow = useFlowData(projectId, type, connectorId);
-  const { project, connector, steps } = flow;
+  const { project, connector, steps, entry } = flow;
   const ctype = type as ConnectorTypeId;
   const isSql = SQL_TYPES.includes(ctype);
+  // The config key a picked table is saved under. Types without one (the
+  // REST connector) have no table list: SQL types get the query box, the
+  // rest just preview what the connection reads.
+  const objectField: string | null = entry ? (entry.object_field ?? null) : isSql ? 'table' : null;
+  const hasTables = objectField !== null;
 
   const [discover, setDiscover] = useState<DiscoverResult | null>(null);
   const [mode, setMode] = useState<Mode>('table');
@@ -78,16 +83,23 @@ export default function PickStep() {
 
   const base = { project_id: projectId, connector_type: ctype, config: {}, connector_id: connectorId };
 
-  // List the tables once the connector is loaded, and start where the
-  // source left off (its stored table or query).
+  // List the tables once the connector and registry are loaded, and start
+  // where the source left off (its stored table or query).
   useEffect(() => {
-    if (!connector || inited.current) return;
+    if (!connector || !flow.registry || inited.current) return;
     inited.current = true;
-    const storedTable = typeof connector.config.table === 'string' ? connector.config.table : null;
-    const storedQuery = typeof connector.config.query === 'string' ? connector.config.query : '';
+    const stored = objectField ? connector.config[objectField] : null;
+    const storedTable = typeof stored === 'string' && stored ? stored : null;
+    const storedQuery = isSql && typeof connector.config.query === 'string' ? connector.config.query : '';
     if (storedQuery) {
       setSql(storedQuery);
       if (!storedTable) setMode('sql');
+    }
+    if (!hasTables) {
+      setDiscover({ connector_type: ctype, tables: [], error: null });
+      if (isSql) setMode('sql');
+      if (!isSql || storedQuery) void runPreview(null, storedQuery || null);
+      return;
     }
     connectorsApi
       .discover(base)
@@ -101,7 +113,7 @@ export default function PickStep() {
       })
       .catch((e) => setError(apiErrorMessage(e, 'Could not list the tables.')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connector]);
+  }, [connector, flow.registry]);
 
   const runPreview = async (t: string | null, q: string | null) => {
     setLoadingPreview(true);
@@ -137,8 +149,12 @@ export default function PickStep() {
     if (!canUse || !connector) return;
     setSaving(true);
     try {
-      const patch: Record<string, unknown> =
-        mode === 'sql' ? { query: sql.trim(), table: null } : table ? { table, query: null } : {};
+      // Saved under the key this type reads. Only SQL types share "query"
+      // with the pick; for ServiceNow or Oracle Fusion it is a filter the
+      // pick must leave alone.
+      let patch: Record<string, unknown> = {};
+      if (mode === 'sql') patch = objectField ? { query: sql.trim(), [objectField]: null } : { query: sql.trim() };
+      else if (table && objectField) patch = isSql ? { [objectField]: table, query: null } : { [objectField]: table };
       if (Object.keys(patch).length) await connectorsApi.update(connector.id, { config: patch });
       navigate(stepPath(projectId, ctype, connector.id, nextStep(steps, 'data')), { state: { preview } });
     } catch (e) {
@@ -196,7 +212,7 @@ export default function PickStep() {
               {isSql ? 'Pick a table, or write a query if the history is spread over several.' : 'Pick what to read, then check the first rows.'}
             </span>
           </div>
-          {isSql && (
+          {isSql && hasTables && (
             <div role="tablist" aria-label="How to pick data" className="flex gap-0.5 rounded-[9px] bg-surface-4 p-[3px]">
               <button type="button" role="tab" aria-selected={mode === 'table'} onClick={() => setMode('table')} className={seg(mode === 'table')}>
                 Pick a table

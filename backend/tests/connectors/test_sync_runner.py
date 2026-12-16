@@ -60,14 +60,17 @@ def test_schedules():
     assert not is_due("daily", now - timedelta(hours=2), now)
 
 
-def test_merge_rows_drops_repeats_on_case_activity_timestamp():
+def test_merge_rows_drops_only_exact_repeats_of_old_rows():
     old = pd.DataFrame({"c": ["1", "1"], "a": ["x", "y"], "t": ["t1", "t2"], "note": ["", ""]})
-    new = pd.DataFrame({"c": ["1", "2"], "a": ["y", "x"], "t": ["t2", "t3"], "note": ["edited", ""]})
+    new = pd.DataFrame({"c": ["1", "2", "1"], "a": ["y", "x", "x"], "t": ["t2", "t3", "t1"], "note": ["edited", "", ""]})
     merged = merge_rows(old, new, {"case_id_column": "c", "activity_column": "a", "timestamp_column": "t"})
-    assert len(merged) == 3
-    assert merged.loc[merged["a"].eq("y"), "note"].tolist() == ["edited"]  # newer copy wins
-    # Without a mapping, only identical rows are repeats.
+    # The edited row differs in a column, so it is a separate row; the exact
+    # repeat of (1, x, t1) is dropped.
+    assert len(merged) == 4
+    assert merged["note"].tolist() == ["", "", "edited", ""]
+    # Rows within the old log are never compared with each other.
     assert len(merge_rows(old, old, {})) == 2
+    assert len(merge_rows(pd.concat([old, old]), new.iloc[:0], {})) == 4
 
 
 async def test_progress_reports_reach_the_callback():
@@ -170,7 +173,7 @@ def test_queued_run_is_finished_by_the_worker_task(worker_db):
     assert result["stage"] == "done"
 
 
-def test_scan_skips_inactive_and_failing_connectors(worker_db, monkeypatch):
+def test_scan_skips_inactive_and_never_synced_failing_connectors(worker_db, monkeypatch):
     from app.workers import tasks
 
     Session, connector_id = worker_db
@@ -187,4 +190,6 @@ def test_scan_skips_inactive_and_failing_connectors(worker_db, monkeypatch):
                         created_by=user_id))
         s.commit()
     result = tasks.scan_connector_schedules()
-    assert result["scanned"] == 1 and sent == [str(connector_id)]
+    # The failing one is looked at (it has a schedule) but has no sync
+    # attempt to count from, so it waits for a person.
+    assert result["scanned"] == 2 and sent == [str(connector_id)]

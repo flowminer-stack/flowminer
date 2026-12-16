@@ -210,7 +210,7 @@ class ConnectorResponse(BaseModel):
 
 
 def _connector_out(connector: Connector, event_log: EventLog | None = None,
-                   run: ConnectorSyncRun | None = None) -> ConnectorResponse:
+                   run: ConnectorSyncRun | None = None, last_attempt: datetime | None = None) -> ConnectorResponse:
     """The API view of a connector. Secrets are masked, never decrypted:
     the UI gets "***" (plus the last four characters of long values) and
     sends that back unchanged to keep the stored secret."""
@@ -223,9 +223,15 @@ def _connector_out(connector: Connector, event_log: EventLog | None = None,
         sync_status = "healthy"
     else:
         sync_status = "never_synced"
-    next_at = None
+    now = datetime.now(timezone.utc)
     if connector.status != ConnectorStatus.error:
-        next_at = next_run_at(connector.schedule, connector.last_sync, datetime.now(timezone.utc))
+        next_at = next_run_at(connector.schedule, connector.last_sync, now)
+    elif last_attempt is not None:
+        # The scheduler tries a failing connector again one interval after
+        # its last attempt (see scan_connector_schedules).
+        next_at = next_run_at(connector.schedule, last_attempt, now)
+    else:
+        next_at = None
     return ConnectorResponse(
         id=connector.id,
         project_id=connector.project_id,
@@ -272,7 +278,17 @@ async def _connectors_out(db: AsyncSession, connectors: list[Connector]) -> list
             if started and now - started > sync_runner.STALE_AFTER:
                 continue
             runs.setdefault(run.connector_id, run)
-    return [_connector_out(c, logs.get(c.event_log_id), runs.get(c.id)) for c in connectors]
+    attempts: dict = {}
+    failing = [c.id for c in connectors if c.status == ConnectorStatus.error and c.schedule]
+    if failing:
+        from sqlalchemy import func
+
+        attempts = dict((await db.execute(
+            select(ConnectorSyncRun.connector_id, func.max(ConnectorSyncRun.created_at))
+            .where(ConnectorSyncRun.connector_id.in_(failing))
+            .group_by(ConnectorSyncRun.connector_id)
+        )).all())
+    return [_connector_out(c, logs.get(c.event_log_id), runs.get(c.id), attempts.get(c.id)) for c in connectors]
 
 
 class UnsavedConfig(BaseModel):
@@ -308,6 +324,7 @@ async def _resolve_unsaved(body: UnsavedConfig, db: AsyncSession, user: User):
         stored = await _load_connector(db, body.connector_id, user)
         if stored.project_id != body.project_id or stored.connector_type != ct:
             raise HTTPException(status_code=422, detail="connector_id belongs to another project or type")
+        _guard_stored_secrets(stored, config)
         config = _merge_config(stored, config)
     else:
         # Nothing stored to fall back to: a masked value is not a secret.
@@ -316,6 +333,45 @@ async def _resolve_unsaved(body: UnsavedConfig, db: AsyncSession, user: User):
     if ct.value in ("postgresql", "mysql", "sqlserver", "oracle") and not config.get("dialect"):
         config["dialect"] = ct.value
     return service, ct, config
+
+
+# Config keys that say which server a connector talks to. A stored secret is
+# only filled into a config whose values for these all match the stored ones,
+# so a caller can't point a saved connector at their own server and have its
+# password sent there.
+_IDENTITY_KEYS = frozenset({
+    "host", "port", "database", "url", "base_url", "instance_url", "instance",
+    "account", "domain", "subdomain", "shop_domain", "store", "project_id",
+    "tenant", "realm", "ashost", "sysnr", "client",
+})
+_NEW_SERVER_DETAIL = (
+    "The connection now points at a different server, so enter the password "
+    "again for the new server. Saved secrets are only sent to the server they "
+    "were saved for."
+)
+
+
+def _same_value(a, b) -> bool:
+    norm = lambda v: None if v in (None, "") else str(v).strip()  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def _guard_stored_secrets(connector: Connector, incoming: dict) -> None:
+    """Refuse (422) to fill a stored secret into a config that points at a
+    different server than the stored one. A secret counts as filled in when
+    the caller leaves it out or sends it back masked."""
+    from app.services.infra.secret_box import decrypt_connector_config
+
+    ctype = connector.connector_type.value
+    stored = decrypt_connector_config(connector.config or {}, ctype) or {}
+    moved = [k for k in _IDENTITY_KEYS if k in incoming and not _same_value(incoming[k], stored.get(k))]
+    if not moved:
+        return
+    secret = connector_secret_keys({**stored, **incoming}, ctype)
+    reused = [k for k in secret if stored.get(k) not in (None, "")
+              and (k not in incoming or is_masked(incoming.get(k)))]
+    if reused:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_NEW_SERVER_DETAIL)
 
 
 def _merge_config(connector: Connector, incoming: dict) -> dict:
@@ -441,6 +497,9 @@ async def list_connector_registry(
                     "history": "full" if group == "process_history" else (
                         "current" if group == "business_system" else None),
                     "needs_pick": vid in NEEDS_PICK,
+                    # The config key the pick step saves a picked table or
+                    # object under; null when the type has no table to pick.
+                    "object_field": getattr(service, "object_field", None),
                     "template": template_for(vid, service),
                     "auth_fields": auth_fields(get_config_model(vid)),
                     "mapping_mode": meta.mapping_mode,
@@ -523,20 +582,31 @@ def _json_value(value):
 
 
 def _preview_payload(df) -> dict:
-    from app.services.connectors.column_roles import infer_column_roles, profile_columns, roles_to_mapping
+    from app.services.connectors import column_roles
 
-    kinds = {p["name"]: p["kind"] for p in profile_columns(df)}
+    df = column_roles.unique_columns(df)
+    # The guesses are a help, not the preview: if they fail on odd data the
+    # rows still come back, just without guessed roles or types.
+    try:
+        kinds = {p["name"]: p["kind"] for p in column_roles.profile_columns(df)}
+    except Exception as e:
+        logger.warning("Preview column profiling failed: %s", e)
+        kinds = {}
+    try:
+        roles = column_roles.infer_column_roles(df) if len(df.columns) else {}
+    except Exception as e:
+        logger.warning("Preview role inference failed: %s", e)
+        roles = {}
     type_names = {"datetime": "timestamp", "datetime_like": "timestamp", "numeric": "number",
                   "boolean": "boolean", "text": "text"}
     columns = [{"name": str(c), "type": type_names.get(kinds.get(str(c)), "text")} for c in df.columns]
     rows = [[_json_value(v) for v in row] for row in df.itertuples(index=False, name=None)]
-    roles = infer_column_roles(df) if len(df.columns) else {}
     return {
         "columns": columns,
         "rows": rows,
         "row_count": len(rows),
         "roles": roles,
-        "suggested_mapping": roles_to_mapping(roles),
+        "suggested_mapping": column_roles.roles_to_mapping(roles),
     }
 
 
@@ -606,18 +676,34 @@ async def update_connector(
     if body.name is not None:
         connector.name = body.name
     mapping_changed = False
+    source_changed = False
+    before_mapping = clean_mapping(connector.column_mapping)
     if body.config is not None:
+        from app.services.connectors.incremental import data_config_changed
+
         _refuse_ciphertext(body.config)
         incoming, legacy = split_legacy_mapping(body.config)
+        service = _get_connector_service(connector.connector_type)
+        _guard_stored_secrets(connector, incoming)
+        before = _merge_config(connector, {})
         merged = _merge_config(connector, incoming)
-        await _validate_for_save(_get_connector_service(connector.connector_type), merged, connector.project_id)
+        await _validate_for_save(service, merged, connector.project_id)
         connector.config = encrypt_connector_config(merged, ctype)
+        source_changed = data_config_changed(before, merged, getattr(service, "object_field", None))
         if legacy and "column_mapping" not in sent:
-            connector.column_mapping = {**clean_mapping(connector.column_mapping), **legacy}
+            connector.column_mapping = {**before_mapping, **legacy}
             mapping_changed = True
     if "column_mapping" in sent:
         connector.column_mapping = clean_mapping(body.column_mapping)
         mapping_changed = True
+    if mapping_changed and clean_mapping(connector.column_mapping) == before_mapping:
+        mapping_changed = False
+    if source_changed or mapping_changed:
+        # Rows in the log were read with the old table, query or mapping.
+        # Appending to them would mix two sources in one log, so the next
+        # sync starts over and replaces the log.
+        connector.sync_state = None
+        connector.last_sync = None
     if "schedule" in sent:
         connector.schedule = _schedule(body.schedule)
     if body.status is not None:

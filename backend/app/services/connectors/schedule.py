@@ -7,6 +7,8 @@ A schedule is a free-form string stored on the connector. Accepted forms:
 * ``hourly``, ``daily``, ``weekly``
 * a number of seconds (``"900"``) or ``"<N>s"``, ``"<N>m"``, ``"<N>h"``
 * a five-field cron expression (``"0 6 * * *"``), evaluated in UTC
+
+Nothing may run more often than every 5 minutes (``MIN_INTERVAL_SECONDS``).
 """
 
 from __future__ import annotations
@@ -17,6 +19,11 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 
 _KEYWORDS = {"hourly": 3600.0, "daily": 86400.0, "weekly": 604800.0}
+
+# The shortest gap allowed between two scheduled syncs. A "0m" interval made
+# the scanner queue a sync on every pass.
+MIN_INTERVAL_SECONDS = 300
+_TOO_OFTEN = "Scheduled syncs can run at most every 5 minutes. Use 5m or longer."
 
 
 class InvalidSchedule(ValueError):
@@ -30,7 +37,10 @@ def normalize_schedule(spec: str | None) -> str | None:
     text = str(spec).strip()
     if not text or text.lower() in ("off", "none", "manual"):
         return None
-    if _interval_seconds(text.lower()) is not None:
+    seconds = _interval_seconds(text.lower())
+    if seconds is not None:
+        if seconds < MIN_INTERVAL_SECONDS:
+            raise InvalidSchedule(_TOO_OFTEN)
         return text.lower()
     if len(text.split()) == 5:
         try:
@@ -39,11 +49,30 @@ def normalize_schedule(spec: str | None) -> str | None:
             # Can't check it here; the scheduler logs and skips a bad one.
             return text
         if croniter.is_valid(text):
+            if _cron_min_gap(croniter, text) < MIN_INTERVAL_SECONDS:
+                raise InvalidSchedule(_TOO_OFTEN)
             return text
     raise InvalidSchedule(
         f"Unknown schedule {spec!r}. Use off, hourly, daily, weekly, an interval "
         "such as 30m, or a five-field cron expression."
     )
+
+
+def _cron_min_gap(croniter, spec: str) -> float:
+    """The shortest gap in seconds between firings of a cron expression,
+    over its next few days of firings. A minute field such as ``0-4`` only
+    shows its short gaps within the hour, so a run of firings is checked,
+    not just the first two."""
+    it = croniter(spec, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    prev = it.get_next(datetime)
+    smallest = float("inf")
+    for _ in range(300):
+        nxt = it.get_next(datetime)
+        smallest = min(smallest, (nxt - prev).total_seconds())
+        if smallest < MIN_INTERVAL_SECONDS:
+            break
+        prev = nxt
+    return smallest
 
 
 def _interval_seconds(spec: str) -> float | None:

@@ -6,8 +6,8 @@ One run:
 1. connecting       decrypt the config and check where it points
 2. fetching         the connector reads its source into a file
 3. building_log     the rows go into the connector's one event log: a full
-                    sync replaces its data, an incremental sync appends and
-                    drops duplicate (case, activity, timestamp) rows
+                    sync replaces its data, an incremental sync appends the
+                    new rows that don't repeat a row already in the log
 4. computing_stats  case, event and activity counts for the log
 5. done
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -51,6 +52,9 @@ ACTIVE = (SyncRunStatus.queued.value, SyncRunStatus.running.value)
 STALE_AFTER = timedelta(hours=2)
 # Progress writes at most this often while rows come in.
 _PROGRESS_EVERY_SECONDS = 1.0
+# Waits before each retry of a fetch that hit a network blip, for runs that
+# retry (scheduled ones). Two retries, then the run fails.
+TRANSIENT_RETRY_DELAYS = (10.0, 60.0)
 
 
 class SyncRefused(ValueError):
@@ -191,18 +195,24 @@ def _write_parquet(df: pd.DataFrame, path: str) -> None:
         fixed.to_parquet(path, index=False)
 
 
-def merge_rows(old: pd.DataFrame, new: pd.DataFrame, mapping: dict) -> pd.DataFrame:
-    """Append ``new`` to ``old`` and drop repeated events. An event is the
-    same when case, activity and timestamp match; without a mapping, when
-    every column matches. The newer copy wins."""
+def merge_rows(old: pd.DataFrame, new: pd.DataFrame, mapping: dict | None = None) -> pd.DataFrame:
+    """Append ``new`` to ``old``, leaving out the new rows that repeat a row
+    already in ``old``.
+
+    A repeat matches the old row in every column. Matching on case,
+    activity and timestamp alone would drop real events (two approvals of
+    the same case in the same second by different people). Rows are never
+    compared within ``old`` or within ``new``: identical rows there are
+    whatever the source holds. ``mapping`` is accepted for callers but not
+    used."""
     both = pd.concat([old, new], ignore_index=True, sort=False)
-    keys = [mapping.get(k) for k in ("case_id_column", "activity_column", "timestamp_column")]
-    if all(keys) and all(k in both.columns for k in keys):
-        subset = keys
-    else:
-        subset = list(both.columns)
-    marker = both[subset].astype(str)
-    return both.loc[~marker.duplicated(keep="last")].reset_index(drop=True)
+    if len(old) == 0 or len(new) == 0:
+        return both
+    marker = pd.util.hash_pandas_object(both.astype(str), index=False)
+    old_keys = set(marker.iloc[: len(old)])
+    is_new = pd.Series([False] * len(old) + [True] * len(new), index=both.index)
+    repeat = is_new & marker.isin(old_keys)
+    return both.loc[~repeat].reset_index(drop=True)
 
 
 def _remove_file(path: str | None, keep: str | None = None) -> None:
@@ -229,11 +239,24 @@ def _clear_log_caches(event_log_id) -> None:
         logger.debug("model cache clear failed for %s: %s", event_log_id, e)
 
 
+async def log_stats(file_path: str, mapping: dict) -> dict:
+    """Case, event and activity counts for a log file under a mapping.
+    Raises ValueError when the mapping doesn't fit the file."""
+    from app.services.ingestion import IngestionService
+
+    return await IngestionService().apply_column_mapping(file_path, mapping)
+
+
+def _set_stats(event_log: EventLog, stats: dict) -> None:
+    event_log.total_cases = stats["total_cases"]
+    event_log.total_events = stats["total_events"]
+    event_log.total_activities = stats["total_activities"]
+    event_log.activities_list = stats["activities_list"]
+
+
 async def compute_stats(event_log: EventLog) -> None:
     """Fill the log's counts from its file and mapping. Raises ValueError when
     the mapping doesn't fit the file."""
-    from app.services.ingestion import IngestionService
-
     mapping = {
         "case_id_column": event_log.case_id_column,
         "activity_column": event_log.activity_column,
@@ -241,24 +264,63 @@ async def compute_stats(event_log: EventLog) -> None:
         "resource_column": event_log.resource_column,
         "cost_column": event_log.cost_column,
     }
-    stats = await IngestionService().apply_column_mapping(event_log.file_path, mapping)
-    event_log.total_cases = stats["total_cases"]
-    event_log.total_events = stats["total_events"]
-    event_log.total_activities = stats["total_activities"]
-    event_log.activities_list = stats["activities_list"]
+    _set_stats(event_log, await log_stats(event_log.file_path, mapping))
+
+
+_EMPTY_WORDING = re.compile(
+    r"no results|no records|no rows|returned no|\bno\b[^.]*\bfound\b", re.IGNORECASE
+)
 
 
 def _is_empty_result(err: Exception) -> bool:
-    msg = str(err).lower()
-    return "no results" in msg or "no records" in msg or "no rows" in msg or "returned no" in msg
+    """True when a fetch found nothing. Connectors raise EmptyResultError;
+    the wording check covers a connector (or a plugin) that still raises a
+    plain ValueError such as "No orders found for ..."."""
+    from app.services.connectors.base import EmptyResultError
+
+    return isinstance(err, EmptyResultError) or bool(_EMPTY_WORDING.search(str(err)))
+
+
+def is_transient(err: BaseException) -> bool:
+    """A failure that may pass on its own: a refused or dropped connection,
+    a timeout, an HTTP 5xx or 429, a database connection lost mid-query.
+    Config errors, sign-in refusals (4xx) and empty results are not."""
+    if isinstance(err, ValueError):
+        return False
+    if isinstance(err, (ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return True
+    try:
+        import httpx
+
+        if isinstance(err, httpx.TransportError):
+            return True
+        if isinstance(err, httpx.HTTPStatusError):
+            code = err.response.status_code
+            return code >= 500 or code == 429
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        from sqlalchemy.exc import DBAPIError, OperationalError
+
+        if isinstance(err, OperationalError):
+            return True
+        if isinstance(err, DBAPIError) and err.connection_invalidated:
+            return True
+    except ImportError:  # pragma: no cover
+        pass
+    return False
 
 
 # ─── The run ──────────────────────────────────────────────────────────────────
 
 
-async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
+async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> ConnectorSyncRun:
     """Run one queued sync to the end. Never raises for a sync failure: the
-    run row records it. Returns the run."""
+    run row records it. Returns the run.
+
+    With ``transient_retries`` a fetch that fails on a network blip (see
+    ``is_transient``) is tried again that many times, waiting
+    ``TRANSIENT_RETRY_DELAYS`` in between, before the run fails."""
     run = await db.get(ConnectorSyncRun, run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id)))
     if run is None:
         raise LookupError(f"sync run {run_id} not found")
@@ -268,16 +330,19 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
     if connector is None:
         return await fail_run(db, run, "The connector was deleted.")
     run_pk, connector_pk = run.id, connector.id
+    trigger, created_at = run.trigger, run.created_at
+    stage_name = [None]
 
     async def stage(name: str) -> None:
-        run.stage = name
+        run.stage = stage_name[0] = name
         await db.commit()
 
     run.status = SyncRunStatus.running.value
-    run.started_at = _now()
+    run.started_at = started_at = _now()
     await stage("connecting")
 
     fetched_path: str | None = None
+    old_path: str | None = None
     try:
         service = connector_service(connector)
         config = await checked_config(connector, service)
@@ -308,15 +373,30 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
                 await db.commit()
 
         incremental = since is not None and has_data
-        try:
-            with progress_callback(on_rows):
-                fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
-        except ValueError as e:
-            # Connectors refuse an empty result. On an incremental sync that
-            # just means nothing changed since the last one.
-            if not (incremental and _is_empty_result(e)):
-                raise
-            fetched_path = None
+        attempt = 0
+        while True:
+            try:
+                with progress_callback(on_rows):
+                    fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
+                break
+            except ValueError as e:
+                # Connectors refuse an empty result. On an incremental sync
+                # that just means nothing changed since the last one.
+                if not (incremental and _is_empty_result(e)):
+                    raise
+                fetched_path = None
+                break
+            except Exception as e:
+                if attempt >= transient_retries or not is_transient(e):
+                    raise
+                delay = TRANSIENT_RETRY_DELAYS[min(attempt, len(TRANSIENT_RETRY_DELAYS) - 1)]
+                attempt += 1
+                logger.warning("Connector %s fetch failed (%s), retry %d of %d in %.0fs",
+                               connector_pk, type(e).__name__, attempt, transient_retries, delay)
+                run.message = f"The source didn't answer. Trying again ({attempt} of {transient_retries})."
+                run.rows_fetched = 0
+                await db.commit()
+                await asyncio.sleep(delay)
 
         await stage("building_log")
         new_rows = await asyncio.to_thread(_load, fetched_path) if fetched_path else pd.DataFrame()
@@ -324,7 +404,13 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         await db.commit()
 
         old_path = event_log.file_path if event_log else None
-        if incremental:
+        if incremental and not len(new_rows):
+            # Nothing new: the log keeps its file as it is.
+            old_rows = await asyncio.to_thread(_load, old_path)
+            log_rows = int(len(old_rows))
+            _remove_file(fetched_path, keep=old_path)
+            fetched_path = old_path
+        elif incremental:
             old_rows = await asyncio.to_thread(_load, old_path)
             merged = merge_rows(old_rows, new_rows, mapping)
             target = os.path.join(
@@ -334,11 +420,33 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
             await asyncio.to_thread(_write_parquet, merged, target)
             log_rows = int(len(merged))
             _remove_file(fetched_path)
-            new_path = target
+            fetched_path = target
         else:
-            new_path = fetched_path
             log_rows = int(len(new_rows))
-        fetched_path = None  # owned by the log now
+        # ``fetched_path`` is the log's new file from here on. It stays this
+        # run's to clean up until the final commit points the log at it; the
+        # old file is only removed after that commit, so a failure anywhere
+        # before it leaves the log on its old, intact file.
+        new_path = fetched_path
+
+        # Counts come from the new file before the log row changes, so the
+        # progress commits below never publish a half-swapped log.
+        await stage("computing_stats")
+        total = int(len(new_rows))
+        verb = f"Added {total:,} new rows" if incremental else f"Synced {total:,} rows"
+        stats = None
+        if is_complete(mapping):
+            try:
+                stats = await log_stats(new_path, mapping)
+                message = (
+                    f"{verb}. The log has {stats['total_cases']:,} cases and "
+                    f"{stats['total_events']:,} events."
+                )
+            except (ValueError, KeyError) as e:
+                stats = {"total_cases": 0, "total_events": 0, "total_activities": 0, "activities_list": []}
+                message = f"{verb}, but the column mapping doesn't fit the data: {e}"
+        else:
+            message = f"{verb}. Map the case, activity and timestamp columns to see the process."
 
         if event_log is None:
             event_log = EventLog(
@@ -355,34 +463,17 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         event_log.error_message = None
         for key in ("case_id_column", "activity_column", "timestamp_column", "resource_column", "cost_column"):
             setattr(event_log, key, mapping.get(key))
+        if stats is not None:
+            _set_stats(event_log, stats)
+        else:
+            event_log.total_cases = event_log.total_activities = 0
+            event_log.total_events = log_rows
         # Write the log row first: nothing tells the unit of work that the
         # connector row points at it, and Postgres checks the foreign key.
         await db.flush()
         connector.event_log_id = event_log.id
         run.event_log_id = event_log.id
-        await db.flush()
-        if old_path and old_path != new_path:
-            _remove_file(old_path, keep=new_path)
-        _clear_log_caches(event_log.id)
-
-        await stage("computing_stats")
-        total = int(len(new_rows))
-        verb = f"Added {total:,} new rows" if incremental else f"Synced {total:,} rows"
-        if is_complete(mapping):
-            try:
-                await compute_stats(event_log)
-                run.message = (
-                    f"{verb}. The log has {event_log.total_cases:,} cases and "
-                    f"{event_log.total_events:,} events."
-                )
-            except (ValueError, KeyError) as e:
-                event_log.total_cases = event_log.total_events = event_log.total_activities = 0
-                event_log.activities_list = []
-                run.message = f"{verb}, but the column mapping doesn't fit the data: {e}"
-        else:
-            event_log.total_cases = event_log.total_activities = 0
-            event_log.total_events = log_rows
-            run.message = f"{verb}. Map the case, activity and timestamp columns to see the process."
+        run.message = message
 
         now = _now()
         connector.status = ConnectorStatus.active
@@ -393,9 +484,13 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         run.stage = "done"
         run.finished_at = now
         await db.commit()
+        fetched_path = None  # the log owns it now
+        if old_path and old_path != new_path:
+            _remove_file(old_path, keep=new_path)
+        _clear_log_caches(event_log.id)
     except Exception as e:
         await db.rollback()
-        _remove_file(fetched_path)
+        _remove_file(fetched_path, keep=old_path)
         if isinstance(e, SyncRefused):
             shown = f"Sync refused: {e}"
         elif isinstance(e, (ValueError, ConnectionError)):
@@ -404,12 +499,23 @@ async def run_sync(db: AsyncSession, run_id) -> ConnectorSyncRun:
         else:
             # Anything else may quote a remote server; the log keeps detail.
             shown = f"Sync failed: {type(e).__name__}"
-        logger.error("Connector %s sync failed: %s", connector_pk, e, exc_info=True)
         run = await db.get(ConnectorSyncRun, run_pk)
         connector = await db.get(Connector, connector_pk)
-        if connector is not None:
-            connector.status = ConnectorStatus.error
-            connector.error_message = shown[:1000]
+        if run is None or connector is None:
+            # The connector was deleted while this ran (deleting it deletes
+            # its runs too). Nothing is left to record the failure on, so
+            # hand back a run that isn't saved.
+            logger.info("Connector %s was deleted during its sync (%s)", connector_pk, type(e).__name__)
+            await db.rollback()
+            gone = "The source was deleted during the sync."
+            return ConnectorSyncRun(
+                id=run_pk, connector_id=connector_pk, status=SyncRunStatus.failed.value,
+                stage=stage_name[0], rows_fetched=0, trigger=trigger, error=gone, message=gone,
+                created_at=created_at, started_at=started_at, finished_at=_now(),
+            )
+        logger.error("Connector %s sync failed: %s", connector_pk, e, exc_info=True)
+        connector.status = ConnectorStatus.error
+        connector.error_message = shown[:1000]
         run.status = SyncRunStatus.failed.value
         run.error = run.message = shown[:1000]
         run.finished_at = _now()
