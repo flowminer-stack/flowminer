@@ -78,10 +78,15 @@ def _progress(init: Initiative) -> float:
 
 
 def _savings(init: Initiative) -> float:
+    """Savings from the improvement so far. Only movement toward the target
+    counts: a metric that got worse saves nothing."""
     if init.current_value is None or init.value_per_unit_improvement is None:
         return 0.0
-    improvement = abs(init.baseline_value - init.current_value)
-    return improvement * init.value_per_unit_improvement
+    if init.target_value < init.baseline_value:
+        improvement = init.baseline_value - init.current_value
+    else:
+        improvement = init.current_value - init.baseline_value
+    return max(0.0, improvement) * init.value_per_unit_improvement
 
 
 def _to_response(init: Initiative) -> dict:

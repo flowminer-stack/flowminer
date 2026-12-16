@@ -1670,6 +1670,123 @@ def get_connected_components(
     )
 
 
+def flattened_log_name(parent_name: str, object_type: str) -> str:
+    return f"{parent_name} — {object_type} (flattened)"
+
+
+async def save_flattened_log(db: AsyncSession, parent_log: EventLog, object_type: str, flat_df) -> EventLog:
+    """Write a flattened OCEL to disk as a hidden standard log in the OCEL's
+    project. Reuses the log of the same name, so flattening again replaces
+    the file instead of leaving orphans. Also used by the demo seeder."""
+    project_id = parent_log.project_id
+    flat_dir = os.path.join(settings.UPLOAD_DIR, "flattened")
+    os.makedirs(flat_dir, exist_ok=True)
+    flat_filename = f"{uuid_mod.uuid4().hex}_{object_type}_flattened.csv"
+    flat_path = os.path.join(flat_dir, flat_filename)
+    await _run_in_thread(flat_df.to_csv, flat_path, index=False)
+
+    # Determine column names
+    case_col = next((c for c in flat_df.columns if 'case' in c.lower() or c == 'case:concept:name'), flat_df.columns[0])
+    act_col = next((c for c in flat_df.columns if c == 'concept:name' or 'activity' in c.lower()), flat_df.columns[1] if len(flat_df.columns) > 1 else flat_df.columns[0])
+    ts_col = next((c for c in flat_df.columns if c == 'time:timestamp' or 'time' in c.lower()), flat_df.columns[2] if len(flat_df.columns) > 2 else flat_df.columns[0])
+
+    total_cases = int(flat_df[case_col].nunique())
+    total_events = len(flat_df)
+    total_activities = int(flat_df[act_col].nunique())
+
+    flat_name = flattened_log_name(parent_log.name, object_type)
+
+    existing_result = await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == project_id,
+            EventLog.name == flat_name,
+            EventLog.hidden == True,  # noqa: E712
+        )
+    )
+    existing = existing_result.scalars().first()
+
+    if existing is not None:
+        # Replace the file contents and refresh stats
+        if existing.file_path and os.path.exists(existing.file_path) and existing.file_path != flat_path:
+            try:
+                os.remove(existing.file_path)
+            except OSError:
+                pass
+        existing.file_path = flat_path
+        existing.case_id_column = case_col
+        existing.activity_column = act_col
+        existing.timestamp_column = ts_col
+        existing.total_cases = total_cases
+        existing.total_events = total_events
+        existing.total_activities = total_activities
+        existing.status = EventLogStatus.ready
+        await db.commit()
+        await db.refresh(existing)
+        return existing
+
+    event_log = EventLog(
+        project_id=project_id,
+        name=flat_name,
+        file_path=flat_path,
+        source_type=SourceType.upload,
+        log_type=LogType.standard,
+        status=EventLogStatus.ready,
+        case_id_column=case_col,
+        activity_column=act_col,
+        timestamp_column=ts_col,
+        total_cases=total_cases,
+        total_events=total_events,
+        total_activities=total_activities,
+        hidden=True,
+    )
+    db.add(event_log)
+    await db.commit()
+    await db.refresh(event_log)
+    return event_log
+
+
+@router.get("/{ocel_id}/flattened", response_model=list[FlattenResponse])
+async def list_flattened_logs(
+    ocel_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The flattened logs already made from this OCEL, one per object type.
+
+    A read, so viewers and demo visitors can open a per-type view that
+    someone flattened before without the POST, which they may not call.
+    """
+    import pm4py
+
+    await _assert_ocel_access(ocel_id, db, current_user)
+    parent_log = (await db.execute(select(EventLog).where(EventLog.id == UUID(ocel_id)))).scalar_one_or_none()
+    if parent_log is None or parent_log.project_id is None:
+        return []
+    try:
+        ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
+        object_types = list(pm4py.ocel_get_object_types(ocel_obj))
+    except Exception:
+        object_types = list(parent_log.object_types or [])
+    by_name = {flattened_log_name(parent_log.name, t): t for t in object_types}
+    if not by_name:
+        return []
+    rows = (await db.execute(
+        select(EventLog).where(
+            EventLog.project_id == parent_log.project_id,
+            EventLog.name.in_(list(by_name)),
+            EventLog.hidden == True,  # noqa: E712
+            EventLog.status == EventLogStatus.ready,
+        )
+    )).scalars().all()
+    return [
+        FlattenResponse(
+            event_log_id=str(r.id), object_type=by_name[r.name], total_cases=r.total_cases or 0,
+            total_events=r.total_events or 0, total_activities=r.total_activities or 0,
+        )
+        for r in sorted(rows, key=lambda r: by_name[r.name])
+    ]
+
+
 @router.post("/{ocel_id}/flatten/{object_type}", response_model=FlattenResponse)
 async def flatten_ocel(
     ocel_id: str,
@@ -1722,82 +1839,14 @@ async def flatten_ocel(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This OCEL isn't saved in a project, so it can't be flattened. Upload it into a project first.",
         )
-    project_id = parent_log.project_id
 
-    # Save flattened CSV to disk
-    flat_dir = os.path.join(settings.UPLOAD_DIR, "flattened")
-    os.makedirs(flat_dir, exist_ok=True)
-    flat_filename = f"{uuid_mod.uuid4().hex}_{object_type}_flattened.csv"
-    flat_path = os.path.join(flat_dir, flat_filename)
-    await _run_in_thread(flat_df.to_csv, flat_path, index=False)
-
-    # Determine column names
-    case_col = next((c for c in flat_df.columns if 'case' in c.lower() or c == 'case:concept:name'), flat_df.columns[0])
-    act_col = next((c for c in flat_df.columns if c == 'concept:name' or 'activity' in c.lower()), flat_df.columns[1] if len(flat_df.columns) > 1 else flat_df.columns[0])
-    ts_col = next((c for c in flat_df.columns if c == 'time:timestamp' or 'time' in c.lower()), flat_df.columns[2] if len(flat_df.columns) > 2 else flat_df.columns[0])
-
-    total_cases = int(flat_df[case_col].nunique())
-    total_events = len(flat_df)
-    total_activities = int(flat_df[act_col].nunique())
-
-    flat_name = f"{parent_log.name} — {object_type} (flattened)"
-
-    # Reuse an existing hidden flattened log for the same (project, name) so
-    # repeat clicks don't create orphan files on disk.
-    existing_result = await db.execute(
-        select(EventLog).where(
-            EventLog.project_id == project_id,
-            EventLog.name == flat_name,
-            EventLog.hidden == True,  # noqa: E712
-        )
-    )
-    existing = existing_result.scalars().first()
-
-    if existing is not None:
-        # Replace the file contents and refresh stats
-        if existing.file_path and os.path.exists(existing.file_path) and existing.file_path != flat_path:
-            try:
-                os.remove(existing.file_path)
-            except OSError:
-                pass
-        existing.file_path = flat_path
-        existing.case_id_column = case_col
-        existing.activity_column = act_col
-        existing.timestamp_column = ts_col
-        existing.total_cases = total_cases
-        existing.total_events = total_events
-        existing.total_activities = total_activities
-        existing.status = EventLogStatus.ready
-        await db.commit()
-        await db.refresh(existing)
-        event_log = existing
-    else:
-        # Create a new hidden event log record
-        event_log = EventLog(
-            project_id=project_id,
-            name=flat_name,
-            file_path=flat_path,
-            source_type=SourceType.upload,
-            log_type=LogType.standard,
-            status=EventLogStatus.ready,
-            case_id_column=case_col,
-            activity_column=act_col,
-            timestamp_column=ts_col,
-            total_cases=total_cases,
-            total_events=total_events,
-            total_activities=total_activities,
-            hidden=True,
-        )
-        db.add(event_log)
-        await db.commit()
-        await db.refresh(event_log)
-
+    event_log = await save_flattened_log(db, parent_log, object_type, flat_df)
     return FlattenResponse(
         event_log_id=str(event_log.id),
         object_type=object_type,
-        total_cases=total_cases,
-        total_events=total_events,
-        total_activities=total_activities,
+        total_cases=event_log.total_cases,
+        total_events=event_log.total_events,
+        total_activities=event_log.total_activities,
     )
 
 

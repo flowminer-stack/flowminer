@@ -27,6 +27,7 @@ DEMO_ALLOWED_WRITES: frozenset[tuple[str, str]] = frozenset({
     # Process mining compute. These return results and persist nothing.
     ("POST", "/api/v1/mining/discover"),
     ("POST", "/api/v1/mining/compare"),
+    ("POST", "/api/v1/mining/compare-logs"),
     ("POST", "/api/v1/mining/simulate"),
     ("POST", "/api/v1/mining/simulate/monte-carlo"),
     ("POST", "/api/v1/mining/simulate/des/{event_log_id}"),
@@ -60,6 +61,11 @@ DEMO_ALLOWED_WRITES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/v1/ocel/{ocel_id}/state-aware"),
     ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/explain"),
     ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/narrate"),
+    # Queues the report GET /improvement-report already computes for any
+    # reader. At most one job runs per log, and it only fills the result cache.
+    ("POST", "/api/v1/ocel/{ocel_id}/improvement-report/job"),
+    # Task mining: string matching between the project's patterns and a log.
+    ("POST", "/api/v1/task-mining/cross-link"),
     # Dashboard widget data is a read with a request body.
     ("POST", "/api/v1/dashboard-data/widget"),
     ("POST", "/api/v1/dashboard-data/shared/{share_token}/widgets/{widget_id}"),
@@ -71,6 +77,16 @@ DEMO_ALLOWED_WRITES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/v1/auth/login/json"),
     ("POST", "/api/v1/auth/logout"),
 })
+
+
+# Routes in write_guard.READ_ONLY_COMPUTE that the demo still refuses, with
+# the reason. tests/test_demo_guard_allowlist.py fails when a compute route
+# is in neither list, so a new one gets a decision.
+DEMO_EXCLUDED_COMPUTE: dict[str, str] = {
+    "POST /api/v1/analytics/sql-sandbox": (
+        "runs arbitrary SQL on the event loop with no time limit (X-022)"
+    ),
+}
 
 
 def _template_to_regex(template: str) -> re.Pattern[str]:

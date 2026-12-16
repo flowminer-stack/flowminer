@@ -196,6 +196,19 @@ def _laplace_noise(scale: float) -> float:
     return -scale * (1 if u >= 0 else -1) * math.log(1 - 2 * abs(u))
 
 
+def _mean_case_duration_seconds(stats: dict) -> float:
+    """Mean case duration from ``compute_statistics``, in seconds.
+
+    The key is ``avg_case_duration``. This route used to read
+    ``avg_case_duration_seconds``, which compute_statistics never returns,
+    so every log benchmarked at 0 s. The old key stays as a fallback.
+    """
+    value = stats.get("avg_case_duration")
+    if value is None:
+        value = stats.get("avg_case_duration_seconds")
+    return float(value or 0)
+
+
 @router.post("/dp-benchmark")
 async def dp_benchmark(
     body: DPBenchmarkRequest,
@@ -225,7 +238,7 @@ async def dp_benchmark(
         except Exception:
             continue
         n = int(stats.get("total_cases", 0) or 1)
-        mean_dur = float(stats.get("avg_case_duration_seconds", 0) or 0)
+        mean_dur = _mean_case_duration_seconds(stats)
         sensitivity_mean = max_duration / max(n, 1)
         scale_mean = sensitivity_mean / body.epsilon
         # Count sensitivity is 1
