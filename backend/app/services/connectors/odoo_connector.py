@@ -76,6 +76,7 @@ class OdooConnector(BaseConnector):
 
     meta = ConnectorMeta(id="odoo", label="Odoo", category="erp", mapping_mode="auto")
     host_fields = ("host",)
+    object_field = "model"
 
     # ------------------------------------------------------------------
     # BaseConnector interface
