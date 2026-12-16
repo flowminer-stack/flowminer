@@ -3,37 +3,45 @@ import CyMinimap from '@/components/common/CyMinimap';
 import { useParams } from 'react-router-dom';
 import cytoscape, { Core, EventObject, NodeSingular } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
-import { Workflow, Maximize2, Info } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
-import FeatureGuide from '@/components/common/FeatureGuide';
+import { Workflow, Maximize2 } from 'lucide-react';
 import { PageLoading, PageError } from '@/components/common/PageStates';
-import EmptyState from '@/components/common/EmptyState';
+import FilterScopeNotice from '@/components/common/FilterScopeNotice';
+import { Button, Card, EmptyState, Page, Pill } from '@/components/ui';
+import { VizPageHeader } from '@/components/viz/vizKit';
+import { useResolvedColors } from '@/components/viz/echartsViz';
+import { HowItWorks } from '@/components/Benchmark/HowItWorks';
 import { mining } from '@/api/client';
-import { useEventLogData } from '@/hooks/useProcessMining';
-import { useUIStore } from '@/store';
 import type { CausalDagResponse } from '@/types';
 
 try { cytoscape.use(dagre); } catch { /* already registered */ }
 
-/* ── Causal Influence Map ─────────────────────────────────────────────────
+/* Causal influence map.
  *
- * Not "what follows what" (the DFG) but "what CAUSES what". DirectLiNGAM over
- * per-case activity dwell times yields a DAG: a red arrow A → B means making
- * A slower systematically slows B; a green ⊣ means A speeds B up. Edge
- * thickness is the strength of the effect. Click an activity to see what is
- * dragging it. No competitor ships a causal process map.
+ * What causes what, not what follows what (the directly-follows map).
+ * DirectLiNGAM over per-case activity dwell times gives a DAG. An accent arrow
+ * A to B means a slower A tends to slow B. A green tee means A speeds B up.
+ * Edge thickness is the strength of the effect. Click an activity to see what
+ * may be dragging it.
  *
- * Sign convention (from the backend): weight > 0 ⇒ source SLOWS target;
- * weight < 0 ⇒ source SPEEDS UP target.
+ * Sign convention from the backend: weight > 0 means the source slows the
+ * target, weight < 0 means it speeds the target up.
  */
 
-const SLOW_COLOR = '#f43f5e'; // rose — source slows target
-const FAST_COLOR = '#10b981'; // emerald — source speeds target
+// Theme tokens. Cytoscape can't read CSS variables, so they are resolved below.
+const SLOW_CSS = 'rgb(var(--c-accent))';
+const FAST_CSS = 'rgb(var(--c-success))';
+const TOKENS = [SLOW_CSS, FAST_CSS, 'rgb(var(--c-s2))', 'rgb(var(--c-lines))', 'rgb(var(--c-fg))', 'rgb(var(--c-info))'];
 
-function styles(isDark: boolean): any[] {
-  const nodeBg = isDark ? '#242428' : '#ffffff';
-  const nodeBorder = isDark ? '#3a3a40' : '#d4d7dc';
-  const nodeText = isDark ? '#e0e0e4' : '#1a1d24';
+interface Palette {
+  slow: string;
+  fast: string;
+  nodeBg: string;
+  nodeBorder: string;
+  nodeText: string;
+  selected: string;
+}
+
+function styles({ slow, fast, nodeBg, nodeBorder, nodeText, selected }: Palette): any[] {
   return [
     {
       selector: 'node',
@@ -42,7 +50,7 @@ function styles(isDark: boolean): any[] {
         'text-wrap': 'wrap',
         'text-max-width': '120px',
         'font-size': '10px',
-        'font-family': 'Manrope, system-ui, sans-serif',
+        'font-family': 'Geist, system-ui, sans-serif',
         'font-weight': 500,
         'background-color': nodeBg,
         'border-width': 1,
@@ -58,7 +66,7 @@ function styles(isDark: boolean): any[] {
     },
     {
       selector: 'node:selected',
-      style: { 'border-color': '#06b6d4', 'border-width': 2.5 },
+      style: { 'border-color': selected, 'border-width': 2.5 },
     },
     {
       selector: 'edge',
@@ -74,16 +82,16 @@ function styles(isDark: boolean): any[] {
     {
       selector: 'edge.slows',
       style: {
-        'line-color': SLOW_COLOR,
-        'target-arrow-color': SLOW_COLOR,
+        'line-color': slow,
+        'target-arrow-color': slow,
         'target-arrow-shape': 'triangle',
       },
     },
     {
       selector: 'edge.speeds',
       style: {
-        'line-color': FAST_COLOR,
-        'target-arrow-color': FAST_COLOR,
+        'line-color': fast,
+        'target-arrow-color': fast,
         'target-arrow-shape': 'tee',
       },
     },
@@ -94,16 +102,14 @@ function styles(isDark: boolean): any[] {
 
 const METHOD_LABEL: Record<string, string> = {
   direct_lingam: 'DirectLiNGAM',
-  correlation_fallback: 'Correlation (LiNGAM unavailable)',
+  correlation_fallback: 'Correlation, LiNGAM not installed',
   empty: 'No data',
-  insufficient_variance: 'Insufficient variance',
+  insufficient_variance: 'Too little variation',
 };
 
 export default function CausalMapPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
-  const theme = useUIStore((s) => s.theme);
-  const isDark = theme === 'dark';
+  const [slow, fast, nodeBg, nodeBorder, nodeText, selected] = useResolvedColors(TOKENS);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
@@ -117,7 +123,7 @@ export default function CausalMapPage() {
   const [threshold, setThreshold] = useState(0.1);
   const [retryTick, setRetryTick] = useState(0);
 
-  // Debounced fetch — DirectLiNGAM is expensive; don't refire mid-drag.
+  // Debounced fetch. DirectLiNGAM is expensive, so don't refire mid-drag.
   useEffect(() => {
     if (!eventLogId) return;
     let cancelled = false;
@@ -181,7 +187,7 @@ export default function CausalMapPage() {
     const cy = cytoscape({
       container: containerRef.current,
       elements: elements as any,
-      style: styles(isDark),
+      style: styles({ slow, fast, nodeBg, nodeBorder, nodeText, selected }),
       layout: { name: 'dagre', rankDir: 'LR', nodeSep: 50, rankSep: 90, edgeSep: 20, fit: !prevView, padding: 40, animate: false } as any,
       minZoom: 0.15,
       maxZoom: 5,
@@ -198,7 +204,7 @@ export default function CausalMapPage() {
     cyRef.current = cy;
     setCyEpoch((e) => e + 1);
 
-    // Click an activity → highlight what causes it + what it causes; dim rest.
+    // Click an activity to light up what causes it and what it causes.
     cy.on('tap', 'node', (evt: EventObject) => {
       const node = evt.target as NodeSingular;
       const edges = node.connectedEdges();
@@ -223,7 +229,7 @@ export default function CausalMapPage() {
       cy.destroy();
       cyRef.current = null;
     };
-  }, [data, isDark]);
+  }, [data, slow, fast, nodeBg, nodeBorder, nodeText, selected]);
 
   const handleFit = useCallback(() => {
     const cy = cyRef.current;
@@ -259,88 +265,115 @@ export default function CausalMapPage() {
   const empty = !data || validEdgeCount === 0;
 
   return (
-    <div>
-      <PageHeader
+    <Page width="wide" gap="md">
+      <VizPageHeader
+        eventLogId={eventLogId ?? ''}
         title="Causal influence map"
-        icon={Workflow}
-        backTo={eventLogId ? `/process/${eventLogId}` : -1}
-        description="Which activities' time tends to drive the time of others, not just what follows what. A red arrow means more time at the source goes with more time at the target; a green ⊣ means less. Thicker = stronger. Click an activity to see what may be dragging it."
-        subtitle={eventLog?.name ?? 'Event Log'}
+        subtitle="Which steps' time tends to drive the time of others. An orange arrow means more time at the source goes with more time at the target, a green tee means less. Click a step to see what may be dragging it."
       />
+      <FilterScopeNotice eventLogId={eventLogId} className="mt-0" />
 
-      <FeatureGuide
-        storageKey="causal-map"
-        icon={Workflow}
-        title="Likely drivers, not just correlation"
-        lead="Other views show what correlates with slow cases; this uses causal discovery (DirectLiNGAM) to estimate which activities' time drives the time of others, slowing them (red) or speeding them up (green), with arrow thickness for effect strength. The estimate holds only if the effects are linear, the noise is not bell-shaped and no hidden factor drives two activities at once."
-        steps={[
-          { label: 'Read the arrows', detail: 'direction is cause to effect; red slows, green speeds up' },
-          { label: 'Tune sensitivity', detail: 'the top-links and minimum-strength sliders filter weak edges' },
-          { label: 'Treat it as a hypothesis', detail: 'causal estimates point you where to look — validate before acting on them' },
-        ]}
-      />
-
-      {/* Controls + legend */}
-      <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-        <label className="flex items-center gap-2 text-[12px]">
-          <span className="text-fg-muted">Activities</span>
-          <input type="range" min={5} max={40} step={1} value={topK} onChange={(e) => setTopK(Number(e.target.value))} className="w-32 accent-accent" />
-          <span className="w-6 font-semibold tabular-nums text-fg">{topK}</span>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
+          Activities
+          <input
+            type="range"
+            min={5}
+            max={40}
+            step={1}
+            value={topK}
+            onChange={(e) => setTopK(Number(e.target.value))}
+            className="w-28 accent-ink"
+            aria-label="Activities"
+          />
+          <span className="w-6 font-mono tabular-nums text-fg">{topK}</span>
         </label>
-        <label className="flex items-center gap-2 text-[12px]">
-          <span className="text-fg-muted">Min strength</span>
-          <input type="range" min={0} max={50} step={1} value={Math.round(threshold * 100)} onChange={(e) => setThreshold(Number(e.target.value) / 100)} className="w-32 accent-accent" />
-          <span className="w-8 font-semibold tabular-nums text-fg">{threshold.toFixed(2)}</span>
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
+          Min strength
+          <input
+            type="range"
+            min={0}
+            max={50}
+            step={1}
+            value={Math.round(threshold * 100)}
+            onChange={(e) => setThreshold(Number(e.target.value) / 100)}
+            className="w-28 accent-ink"
+            aria-label="Min strength"
+          />
+          <span className="w-9 font-mono tabular-nums text-fg">{threshold.toFixed(2)}</span>
         </label>
-        <div className="flex items-center gap-4 text-[11px]">
-          <span className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5" style={{ backgroundColor: SLOW_COLOR }} />slows down →</span>
-          <span className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5" style={{ backgroundColor: FAST_COLOR }} />speeds up ⊣</span>
+        <div className="flex items-center gap-4 text-[12px] text-fg-secondary">
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden className="inline-block h-0.5 w-5" style={{ backgroundColor: SLOW_CSS }} />
+            Slows down
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden className="inline-block h-0.5 w-5" style={{ backgroundColor: FAST_CSS }} />
+            Speeds up
+          </span>
         </div>
         {data && (
-          <span className="ml-auto flex items-center gap-1.5 rounded-md border border-line bg-surface-1 px-2 py-1 text-[10px] text-fg-muted">
-            <Info size={11} />
+          <Pill className="sm:ml-auto">
             {METHOD_LABEL[data.method] ?? data.method}
             {data.sample_size != null && (
               <>
-                {' '}· {data.sample_size.toLocaleString()} cases
-                {data.sampled && data.total_cases ? ` (random sample of ${data.total_cases.toLocaleString()})` : ''}
+                {' · '}
+                <span className="font-mono">{data.sample_size.toLocaleString('en-US')}</span> cases
+                {data.sampled && data.total_cases ? (
+                  <>
+                    {', sampled from '}
+                    <span className="font-mono">{data.total_cases.toLocaleString('en-US')}</span>
+                  </>
+                ) : null}
               </>
             )}
-          </span>
+          </Pill>
         )}
       </div>
 
-      {/* Graph */}
-      <div className="relative mt-4 h-[600px] w-full overflow-hidden rounded-lg border border-line bg-surface-2">
+      <Card className="relative h-[480px] bg-surface-1 sm:h-[600px]">
         {empty ? (
           <EmptyState
+            variant="inline"
             icon={Workflow}
+            className="h-full justify-center"
             title="No causal links found"
             description={
               data?.method === 'insufficient_variance'
-                ? 'Activity durations are too uniform to infer causal structure. Try a log with more timing variation.'
-                : 'No dependencies passed the strength threshold. Lower the “Min strength” slider to reveal weaker links.'
+                ? 'Step durations are too even to tell what drives what. A log with more variation in timing works better.'
+                : 'No link passed the strength threshold. Lower Min strength to show weaker links.'
             }
           />
         ) : (
           <>
             <div ref={containerRef} className="h-full w-full" style={{ touchAction: 'none' }} />
             <CyMinimap cyRef={cyRef} cyEpoch={cyEpoch} corner="top-right" />
-            <button
-              onClick={handleFit}
-              className="absolute bottom-3 right-3 z-10 rounded-md border border-line bg-surface-2/95 p-2 text-fg-muted backdrop-blur-md transition-colors hover:text-fg"
+            <Button
+              size="sm"
+              iconOnly
+              aria-label="Fit to screen"
               title="Fit to screen"
-            >
-              <Maximize2 size={14} />
-            </button>
+              onClick={handleFit}
+              icon={<Maximize2 size={14} />}
+              className="absolute bottom-3 right-3 z-10"
+            />
             {loading && (
-              <div className="absolute left-3 top-3 z-10 rounded-md bg-surface-0/90 px-2 py-1 text-[11px] text-fg-muted">
+              <div className="absolute left-3 top-3 z-10 rounded-md bg-surface-2 px-2 py-1 text-[12px] text-fg-muted">
                 Recomputing…
               </div>
             )}
           </>
         )}
-      </div>
-    </div>
+      </Card>
+
+      <HowItWorks
+        lead="Other views show what goes with slow cases. This one uses causal discovery (DirectLiNGAM) to estimate which steps' time drives the time of others. The estimate holds only if the effects are linear, the noise is not bell-shaped and no hidden factor drives two steps at once."
+        steps={[
+          'Read the arrows from cause to effect. Orange slows the target down, green speeds it up. Thicker means stronger.',
+          'Use the two sliders to show fewer steps or to hide weak links.',
+          'Treat each link as a lead to check, not a proven cause.',
+        ]}
+      />
+    </Page>
   );
 }
