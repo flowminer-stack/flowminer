@@ -427,3 +427,33 @@ def test_working_together_is_a_share_of_cases():
     assert m[idx["Sara"]][idx["Ann"]] == 0.0
     assert m[idx["Mike"]][idx["Mike"]] == 0.0
 
+
+# ─── Decision rules and features (A-312, A-313) ──────────────────────────────
+
+
+def test_decision_rule_sits_on_the_split():
+    from app.services.dmn_export import decision_rules_to_dmn
+    from app.services.mining.advanced_discovery import discover_decision_rules
+
+    df, exp = gt.decision_log(rejoin=False)
+    frame = _loaded(df)
+    body = discover_decision_rules(frame)
+    rule = next(r for r in body["rules"] if r["activity"] == exp["decision_point"])
+    assert rule["kind"] == "split"
+    assert rule["successors"] == ["Approve", "Escalate"]
+    assert rule["training_accuracy"] == 1.0
+    assert rule["feature_importances"][0]["feature"] == "amount"
+    thr = float(rule["rule_text"].split("amount <=")[1].split()[0])
+    assert 980 <= thr < 1010
+    assert "Next activity after Check" in decision_rules_to_dmn(body)
+
+
+def test_features_keep_numbers_numeric_and_sum_cost():
+    from app.services.mining.advanced_discovery import get_features
+
+    df, exp = syn.cost_log()
+    frame = _loaded(df).rename(columns={"cost": "cost:total"})
+    body = get_features(frame)
+    assert "case:concept:name" not in body["columns"]
+    assert sorted(r["cost:total"] for r in body["rows"]) == sorted(exp["case_costs"].values())
+    assert all(isinstance(v, float) for r in body["rows"] for v in r.values() if v is not None)

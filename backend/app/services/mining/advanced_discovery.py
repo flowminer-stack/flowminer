@@ -231,52 +231,88 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
     }
 
 
-def discover_decision_rules(df: pd.DataFrame) -> dict:
-    """Decision mining — find which case attributes predict branch choices.
+_CASE_ENDS = "(case ends)"
 
-    For every activity that appears after more than one distinct
-    predecessor, train a decision tree on the case attributes to
-    predict which predecessor the case came from. Rules are serialized
-    as a readable text block.
-    """
+
+def _fit_rule(X_frame: pd.DataFrame, y: np.ndarray, attr_cols: list[str]):
+    """A depth-3 decision tree on the attributes, as text plus its scores."""
     from sklearn.tree import DecisionTreeClassifier, export_text
 
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL])
-    sorted_df["prev_activity"] = sorted_df.groupby(CASE_COL)[ACTIVITY_COL].shift(1)
+    X_frame = X_frame.copy()
+    for col in X_frame.columns:
+        if not pd.api.types.is_numeric_dtype(X_frame[col]):
+            X_frame[col] = X_frame[col].astype(str).astype("category").cat.codes
+    X = X_frame.fillna(-1).to_numpy()
+    tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=max(5, len(y) // 20), random_state=0)
+    tree.fit(X, y)
+    text = export_text(tree, feature_names=attr_cols, max_depth=3)
+    importances = [
+        {"feature": attr_cols[i], "importance": round(float(v), 3)}
+        for i, v in sorted(enumerate(tree.feature_importances_), key=lambda p: -p[1]) if v > 0
+    ][:5]
+    return text, float(tree.score(X, y)), importances
 
-    skip_cols = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL, "prev_activity"}
+
+def discover_decision_rules(df: pd.DataFrame) -> dict:
+    """Decision mining: which attributes predict the path a case takes.
+
+    Two kinds of rule:
+    - ``split``: at an activity followed by more than one next activity (or
+      by the end of the case), a tree on the attributes of that event
+      predicts which branch is taken. This is the decision itself. Before,
+      only joins were mined, so an XOR split whose branches never met again
+      gave no rule (A-312).
+    - ``join``: at an activity reached from more than one predecessor, a
+      tree predicts which predecessor the case came from.
+    Rules are serialised as readable text blocks.
+    """
+    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable").copy()
+    by_case = sorted_df.groupby(CASE_COL, sort=False)[ACTIVITY_COL]
+    sorted_df["prev_activity"] = by_case.shift(1)
+    sorted_df["next_activity"] = by_case.shift(-1)
+
+    skip_cols = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL, "prev_activity", "next_activity"}
     attr_cols = [c for c in df.columns if c not in skip_cols and df[c].nunique() > 1]
     if not attr_cols:
         return {"rules": [], "reason": "no usable case attributes"}
 
     rules: list[dict] = []
+
+    for activity, grp in sorted_df.groupby(ACTIVITY_COL):
+        outcomes = grp["next_activity"].fillna(_CASE_ENDS).astype(str)
+        branches = outcomes.unique()
+        if len(branches) < 2 or len(grp) < 20:
+            continue
+        try:
+            text, acc, importances = _fit_rule(grp[attr_cols], outcomes.to_numpy(), attr_cols)
+        except Exception:
+            continue
+        rules.append({
+            "kind": "split",
+            "activity": str(activity),
+            "successors": sorted(str(b) for b in branches),
+            "predecessors": [],
+            "rule_text": text,
+            "training_accuracy": round(acc, 3),
+            "feature_importances": importances,
+            "sample_count": int(len(grp)),
+        })
+
     for activity, grp in sorted_df.dropna(subset=["prev_activity"]).groupby(ACTIVITY_COL):
         preds = grp["prev_activity"].unique()
         if len(preds) < 2 or len(grp) < 20:
             continue
         try:
-            X_frame = grp[attr_cols].copy()
-            for col in X_frame.columns:
-                if not pd.api.types.is_numeric_dtype(X_frame[col]):
-                    X_frame[col] = X_frame[col].astype(str).astype("category").cat.codes
-            X = X_frame.fillna(-1).to_numpy()
-            y = grp["prev_activity"].to_numpy()
-            tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=max(5, len(grp) // 20))
-            tree.fit(X, y)
-            text = export_text(tree, feature_names=attr_cols, max_depth=3)
-            acc = float(tree.score(X, y))
+            text, acc, importances = _fit_rule(grp[attr_cols], grp["prev_activity"].astype(str).to_numpy(), attr_cols)
         except Exception:
             continue
-
         rules.append({
+            "kind": "join",
             "activity": str(activity),
             "predecessors": [str(p) for p in preds],
             "rule_text": text,
             "training_accuracy": round(acc, 3),
-            "feature_importances": [
-                {"feature": attr_cols[i], "importance": round(float(v), 3)}
-                for i, v in enumerate(tree.feature_importances_) if v > 0
-            ][:5],
+            "feature_importances": importances,
             "sample_count": int(len(grp)),
         })
 
@@ -440,23 +476,34 @@ def get_features(df: pd.DataFrame) -> dict:
         activity_key=ACTIVITY_COL,
         case_id_key=CASE_COL,
         timestamp_key=TIMESTAMP_COL,
+        include_case_id=True,
     )
+    case_ids = features_df.pop(CASE_COL) if CASE_COL in features_df.columns else None
+
+    # pm4py keeps the LAST event's value of a numeric event attribute, so
+    # "cost:total" was the last event's cost. Name and meaning should agree:
+    # it is now the case's total (A-313).
+    if COST_COL in features_df.columns and COST_COL in df.columns and case_ids is not None:
+        totals = pd.to_numeric(df[COST_COL], errors="coerce").groupby(df[CASE_COL].astype(str)).sum(min_count=1)
+        features_df[COST_COL] = case_ids.astype(str).map(totals).to_numpy()
 
     columns = features_df.columns.tolist()
     total_cases = len(features_df)
 
-    # Convert to JSON-serialisable dicts; replace NaN with None
+    # Convert to JSON-serialisable dicts; replace NaN with None. numpy
+    # scalars (pm4py returns float32) are numbers, not strings (A-313).
     rows = []
-    for _, row in features_df.iterrows():
+    for row in features_df.itertuples(index=False, name=None):
         row_dict = {}
-        for col in columns:
-            val = row[col]
+        for col, val in zip(columns, row):
             if pd.isna(val):
-                row_dict[col] = None
-            elif isinstance(val, (int, float)):
-                row_dict[col] = float(val)
+                row_dict[str(col)] = None
+            elif isinstance(val, (bool, np.bool_)):
+                row_dict[str(col)] = bool(val)
+            elif isinstance(val, (int, float, np.number)):
+                row_dict[str(col)] = float(val)
             else:
-                row_dict[col] = str(val)
+                row_dict[str(col)] = str(val)
         rows.append(row_dict)
 
     return {

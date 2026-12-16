@@ -358,6 +358,10 @@ async def test_features_match_pm4py(audit):
     assert sorted(body["columns"]) == sorted(str(c) for c in ref.columns)
     for got_row, (_, ref_row) in zip(body["rows"], ref.iterrows()):
         for col in ref.columns:
+            if col == "cost:total":
+                # pm4py keeps the last event's cost; FlowMiner reports the
+                # case total under that name (A-313, checked below).
+                continue
             v = ref_row[col]
             if pd.isna(v):
                 assert got_row[str(col)] is None
@@ -366,7 +370,6 @@ async def test_features_match_pm4py(audit):
                 assert float(got_row[str(col)]) == pytest.approx(float(v)), col
 
 
-@pytest.mark.xfail(strict=True, reason="A-313: feature export returns numeric features as strings ('5.0')")
 async def test_features_are_numbers(audit):
     df, _ = syn.cost_log()
     lid = await audit.add_log(df, name="cost.csv", cost="cost")
@@ -374,7 +377,6 @@ async def test_features_are_numbers(audit):
     assert all(isinstance(v, (int, float)) for row in body["rows"] for v in row.values() if v is not None)
 
 
-@pytest.mark.xfail(strict=True, reason="A-313: the 'cost:total' feature is the last event's cost, not the case total")
 async def test_features_cost_total_is_case_total(audit):
     df, exp = syn.cost_log()
     lid = await audit.add_log(df, name="cost.csv", cost="cost")
@@ -401,7 +403,6 @@ async def test_decision_rules_find_split_when_branches_rejoin(audit):
     assert dmn.status_code == 200 and "amount" in dmn.text and "<definitions" in dmn.text
 
 
-@pytest.mark.xfail(strict=True, reason="A-312: decision rules learn which predecessor led to a join, so an XOR split that never rejoins yields no rule")
 async def test_decision_rules_find_split_without_rejoin(audit):
     df, exp = gt.decision_log(rejoin=False)
     lid = await audit.add_log(df, name="decision.csv")
