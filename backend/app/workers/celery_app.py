@@ -9,8 +9,8 @@ from app.config import settings
 # Queues (S-020). Each one has its own worker in docker-compose.yml and the
 # Helm chart, so a long job in one can't hold up the others.
 #
-#   interactive  upload processing and event log stats: what a person is
-#                waiting for after an upload.
+#   interactive  upload processing, event log stats and manual connector
+#                syncs: what a person is waiting for.
 #   celery       the default queue. Everything beat starts, plus the jobs
 #                those start (alerts, reports, connector syncs, drift, backups).
 #   heavy        long analyses, such as the conformance alignment job.
@@ -38,6 +38,8 @@ celery_app.conf.update(
     task_routes={
         "app.workers.tasks.process_uploaded_file": {"queue": QUEUE_INTERACTIVE},
         "app.workers.tasks.compute_event_log_stats": {"queue": QUEUE_INTERACTIVE},
+        # A sync someone started by hand and is watching.
+        "app.workers.tasks.run_connector_sync": {"queue": QUEUE_INTERACTIVE},
         "app.workers.conformance_tasks.run_alignment": {"queue": QUEUE_HEAVY},
     },
     task_time_limit=3600,

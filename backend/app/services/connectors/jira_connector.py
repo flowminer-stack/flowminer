@@ -12,6 +12,7 @@ import uuid
 import httpx
 import pandas as pd
 
+from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.http_base import (
     guarded_client,
@@ -99,6 +100,7 @@ class JiraConnector(BaseConnector):
             data = resp.json()
             page = data.get("issues", [])
             issues.extend(page)
+            await report_rows(len(issues))
 
             if len(page) == 0 or start_at + len(page) >= data.get("total", 0):
                 break
