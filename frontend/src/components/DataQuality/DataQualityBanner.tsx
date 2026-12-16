@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
 import type { DataQualityResponse } from '@/types';
@@ -24,6 +25,10 @@ function readDismissed(eventLogId: string): boolean {
  * when the score is below 80 or any issue is an error or a warning, lists
  * the first two issues and opens the full report in place. Dismissing it
  * hides it for this log in this browser.
+ *
+ * Right after an upload (the upload page navigates here with
+ * ``state.justUploaded``) it also shows a one-line score when the log looks
+ * fine, so the report is one click away on the first visit (R-002).
  */
 export default function DataQualityBanner({ eventLogId }: { eventLogId: string }) {
   const { data } = useAnalysisData<DataQualityResponse>(
@@ -31,10 +36,36 @@ export default function DataQualityBanner({ eventLogId }: { eventLogId: string }
   );
   const [dismissed, setDismissed] = useState(() => readDismissed(eventLogId));
   const [open, setOpen] = useState(false);
+  const justUploaded = Boolean((useLocation().state as { justUploaded?: boolean } | null)?.justUploaded);
 
   if (!data || dismissed) return null;
   const serious = data.issues.filter((i) => i.severity === 'error' || i.severity === 'warning');
-  if (data.overall_score >= 80 && serious.length === 0) return null;
+  if (data.overall_score >= 80 && serious.length === 0) {
+    if (!justUploaded) return null;
+    return (
+      <div className="mt-6 rounded-lg border border-success/30 bg-success/5 p-3" role="status">
+        <div className="flex items-center gap-2">
+          <ShieldCheck size={15} className="shrink-0 text-success" />
+          <p className="flex-1 text-[12px] text-fg">
+            Data quality score {data.overall_score} of 100.{' '}
+            {data.issues.length === 0
+              ? 'No issues found in this log.'
+              : `No serious issues. ${data.issues.length} note${data.issues.length !== 1 ? 's are' : ' is'} worth a look.`}
+          </p>
+          {data.issues.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              className="shrink-0 text-[12px] font-medium text-accent hover:underline"
+            >
+              {open ? 'Hide the report' : 'Show the report'}
+            </button>
+          )}
+        </div>
+        {open && <DataQualityCard eventLogId={eventLogId} />}
+      </div>
+    );
+  }
 
   const dismiss = () => {
     try {

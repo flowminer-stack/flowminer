@@ -1354,7 +1354,8 @@ async def get_data_quality(
     activities. Returns a scored summary with individual issues.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "quality")
+    # v2: imperfection-pattern checks, and a fix for each issue (R-002).
+    cached = _get_cached(event_log_id, "quality_v2")
     if cached is not None:
         return DataQualityResponse(**cached)
 
@@ -1368,7 +1369,7 @@ async def get_data_quality(
         return compute_data_quality(df, report)
 
     result = await _run_in_thread(_quality)
-    _set_cached(event_log_id, "quality", result)
+    _set_cached(event_log_id, "quality_v2", result)
     return DataQualityResponse(**result)
 
 

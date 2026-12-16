@@ -23,6 +23,12 @@ export interface DataQualityIssue {
   message: string;
   affected_count: number;
   affected_percentage: number;
+  /** Event-log imperfection pattern it matches (Suriadi et al. 2017), when one does. */
+  pattern?: string | null;
+  /** What the user can do about it. */
+  fix?: string | null;
+  /** A few affected activity labels. */
+  examples?: string[] | null;
 }
 
 export interface DataQualityResponse {
