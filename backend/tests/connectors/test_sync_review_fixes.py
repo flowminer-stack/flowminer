@@ -431,3 +431,54 @@ def test_connector_deleted_mid_sync_returns_a_failed_run(worker_db, monkeypatch)
     result = asyncio.run(tasks._run_sync_in_task(connector_id=str(connector_id), trigger="manual"))
     assert result["status"] == "failed"
     assert "deleted" in result["message"]
+
+
+# ─── 11. Duplicate column names (SELECT * with a JOIN) ───────────────────────
+
+JOIN_QUERY = ("SELECT o.order_id, o.status, o.changed_at, c.customer_id AS order_id "
+              "FROM order_events o JOIN customers c ON 1 = 1")
+
+
+async def test_preview_and_sync_handle_duplicate_column_names(client, make_user, source_db, test_engine):
+    _, token = await make_user()
+    pid = await make_project(client, token)
+    r = await client.post("/api/v1/connectors/preview", headers=auth_header(token), json={
+        "project_id": pid, "connector_type": "postgresql", "config": DB_CONFIG, "query": JOIN_QUERY})
+    assert r.status_code == 200, r.text
+    names = [c["name"] for c in r.json()["columns"]]
+    assert r.json()["error"] is None and len(set(names)) == 4
+
+    c = await _create(client, token, pid, column_mapping=MAPPING, config={**DB_CONFIG, "query": JOIN_QUERY})
+    run = (await client.post(f"/api/v1/connectors/{c['id']}/sync", headers=auth_header(token))).json()
+    assert run["status"] == "succeeded", run
+    assert (await _log(test_engine, run["event_log_id"])).total_events == 6
+
+
+def test_preview_payload_makes_duplicate_names_unique():
+    from app.api import connectors as api
+
+    df = pd.DataFrame([["SO-1", "created", "2026-01-01 10:00", "C-1"],
+                       ["SO-1", "paid", "2026-01-02 10:00", "C-1"]],
+                      columns=["order_id", "status", "changed_at", "order_id"])
+    out = api._preview_payload(df)
+    assert [c["name"] for c in out["columns"]] == ["order_id", "status", "changed_at", "order_id_2"]
+    assert out["roles"]["activity"]["column"] == "status"
+
+
+def test_unique_columns_suffixes_repeats_without_clashing():
+    from app.services.connectors.column_roles import unique_columns
+
+    df = pd.DataFrame([[1, 2, 3, 4]], columns=["id", "id", "id_2", "id"])
+    assert list(unique_columns(df).columns) == ["id", "id_3", "id_2", "id_4"]
+
+
+def test_preview_payload_degrades_to_no_guesses(monkeypatch):
+    from app.api import connectors as api
+    from app.services.connectors import column_roles
+
+    def broken(df):
+        raise RuntimeError("inference bug")
+
+    monkeypatch.setattr(column_roles, "infer_column_roles", broken)
+    out = api._preview_payload(pd.DataFrame({"a": [1], "b": ["x"]}))
+    assert out["rows"] == [[1, "x"]] and out["roles"] == {} and out["suggested_mapping"] == {}

@@ -20,6 +20,7 @@ import uuid
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.column_roles import unique_columns
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
@@ -122,6 +123,7 @@ class BigQueryConnector(BaseConnector):
         client = _client(config)
         df = client.query(query).to_dataframe()
 
+        df = unique_columns(df)
         os.makedirs(UPLOAD_DIR, exist_ok=True)
         file_path = os.path.join(UPLOAD_DIR, f"bigquery_{uuid.uuid4().hex[:8]}.parquet")
         df.to_parquet(file_path, index=False)

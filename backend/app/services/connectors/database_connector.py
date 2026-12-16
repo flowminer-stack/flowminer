@@ -17,6 +17,7 @@ from sqlalchemy import bindparam, column as sa_column, create_engine, inspect, l
 from sqlalchemy.engine import URL
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.column_roles import unique_columns
 from app.services.connectors.net_policy import acheck_host
 
 # Safe SQL identifier: letters, digits, underscores, optional single dot
@@ -337,11 +338,11 @@ class DatabaseConnector(BaseConnector):
                     ).limit(limit)
                     params = _query_params(q, None) or {}
                     with open_connection(engine, "Database preview") as conn:
-                        return pd.read_sql(stmt, conn, params=params or None)
+                        return unique_columns(pd.read_sql(stmt, conn, params=params or None))
                 ref = _table_ref(table, config.get("schema"))
                 stmt = select(literal_column("*")).select_from(ref).limit(limit)
                 with open_connection(engine, "Database preview") as conn:
-                    return pd.read_sql(stmt, conn)
+                    return unique_columns(pd.read_sql(stmt, conn))
             finally:
                 engine.dispose()
 
@@ -504,6 +505,10 @@ class DatabaseConnector(BaseConnector):
 
             if df.empty:
                 raise EmptyResultError("Query returned no results.")
+
+            # SELECT * over a JOIN repeats column names; Parquet refuses
+            # them and the mapping couldn't tell them apart.
+            df = unique_columns(df)
 
             # Ensure upload directory exists
             os.makedirs(UPLOAD_DIR, exist_ok=True)

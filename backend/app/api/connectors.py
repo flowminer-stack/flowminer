@@ -542,20 +542,31 @@ def _json_value(value):
 
 
 def _preview_payload(df) -> dict:
-    from app.services.connectors.column_roles import infer_column_roles, profile_columns, roles_to_mapping
+    from app.services.connectors import column_roles
 
-    kinds = {p["name"]: p["kind"] for p in profile_columns(df)}
+    df = column_roles.unique_columns(df)
+    # The guesses are a help, not the preview: if they fail on odd data the
+    # rows still come back, just without guessed roles or types.
+    try:
+        kinds = {p["name"]: p["kind"] for p in column_roles.profile_columns(df)}
+    except Exception as e:
+        logger.warning("Preview column profiling failed: %s", e)
+        kinds = {}
+    try:
+        roles = column_roles.infer_column_roles(df) if len(df.columns) else {}
+    except Exception as e:
+        logger.warning("Preview role inference failed: %s", e)
+        roles = {}
     type_names = {"datetime": "timestamp", "datetime_like": "timestamp", "numeric": "number",
                   "boolean": "boolean", "text": "text"}
     columns = [{"name": str(c), "type": type_names.get(kinds.get(str(c)), "text")} for c in df.columns]
     rows = [[_json_value(v) for v in row] for row in df.itertuples(index=False, name=None)]
-    roles = infer_column_roles(df) if len(df.columns) else {}
     return {
         "columns": columns,
         "rows": rows,
         "row_count": len(rows),
         "roles": roles,
-        "suggested_mapping": roles_to_mapping(roles),
+        "suggested_mapping": column_roles.roles_to_mapping(roles),
     }
 
 

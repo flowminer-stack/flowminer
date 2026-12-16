@@ -31,6 +31,35 @@ ROLE_KEYS = {
 }
 
 
+def unique_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """The frame with repeated column names made unique: the second
+    ``order_id`` becomes ``order_id_2``, the third ``order_id_3``, skipping
+    names already taken. ``SELECT *`` over a JOIN repeats names, and then
+    ``df[name]`` is a frame instead of a column, which breaks profiling and
+    Parquet. Returns the same frame when every name is unique."""
+    names = [str(c) for c in df.columns]
+    if len(set(names)) == len(names):
+        return df
+    taken = set(names)
+    seen: dict[str, int] = {}
+    out = []
+    for name in names:
+        count = seen.get(name, 0) + 1
+        seen[name] = count
+        if count == 1:
+            out.append(name)
+            continue
+        n = count
+        while f"{name}_{n}" in taken:
+            n += 1
+        new = f"{name}_{n}"
+        taken.add(new)
+        out.append(new)
+    df = df.copy()
+    df.columns = out
+    return df
+
+
 def _name_hit(name: str, words: tuple[str, ...]) -> bool:
     low = str(name).lower()
     tokens = set(re.split(r"[^a-z0-9]+", low))
