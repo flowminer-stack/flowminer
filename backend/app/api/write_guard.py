@@ -93,6 +93,7 @@ READ_ONLY_COMPUTE: dict[str, str] = {
     "POST /api/v1/mining/cluster-dbscan/{event_log_id}": "analysis",
     "POST /api/v1/mining/cluster/{event_log_id}": "analysis",
     "POST /api/v1/mining/compare": "analysis",
+    "POST /api/v1/mining/compare-logs": "analysis",
     "POST /api/v1/mining/discover": "process map",
     "POST /api/v1/mining/four-eyes/{event_log_id}": "analysis",
     "POST /api/v1/mining/ltl-check/{event_log_id}": "analysis",

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Boxes, ChevronRight, GitCompareArrows, Loader2 } from 'lucide-react';
 import {
   BarChart,
@@ -118,6 +118,12 @@ export default function BenchmarkPage() {
     return { standardLogs: standard, ocelLogs: ocel };
   }, [logs]);
 
+  // The process-level comparison takes the first two selected standard logs.
+  const standardIds = new Set(standardLogs.map((l: any) => l.id));
+  const selectedStandard = selected.filter((id) => standardIds.has(id));
+  const compareA: string | undefined = selectedStandard[0] ?? standardLogs[0]?.id;
+  const compareB: string | undefined = selectedStandard[1];
+
   if (loading) return <LoadingSpinner size="lg" text="Loading..." fullPage />;
   if (error) return <ErrorState message={error} onRetry={runBenchmark} />;
 
@@ -141,6 +147,18 @@ export default function BenchmarkPage() {
         icon={BarChart3}
         description="Compare KPIs across event logs (federated: no raw data shared). OCEL logs expose each object type as a selectable flattened view."
         backTo={-1}
+        actions={
+          compareA ? (
+            <Link
+              to={`/compare-logs/${compareA}${compareB ? `?b=${compareB}` : ''}`}
+              className="btn-secondary flex items-center gap-1.5"
+              title="Compare the maps, variants and numbers of two logs"
+            >
+              <GitCompareArrows size={14} />
+              Compare two logs
+            </Link>
+          ) : undefined
+        }
       />
 
       <FeatureGuide
