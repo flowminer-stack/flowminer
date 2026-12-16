@@ -754,7 +754,11 @@ export default function ProcessViewPage() {
                               value={noiseThreshold}
                               onChange={(e) => setNoiseThreshold(parseFloat(e.target.value))}
                               className="flex-1 accent-accent cursor-pointer"
-                              title={`Noise filter threshold: ${(noiseThreshold * 100).toFixed(0)}% — filters infrequent edges from the model`}
+                              title={
+                                algorithm === 'heuristic'
+                                  ? `Noise filter: hide edges below ${(noiseThreshold * 100).toFixed(0)}% of the busiest edge (0% hides nothing)`
+                                  : `Noise filter: ${(noiseThreshold * 100).toFixed(0)}% (Inductive Miner infrequent variant). Filters infrequent behaviour from the model`
+                              }
                             />
                             <span className="w-8 text-[10px] tabular-nums text-fg-faint">{(noiseThreshold * 100).toFixed(0)}%</span>
                           </div>
@@ -1389,6 +1393,13 @@ export default function ProcessViewPage() {
                         ...(Array.isArray((discovery.statistics as Record<string, unknown>)?.concurrent_pairs) && ((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length > 0
                           ? [{ label: 'Parallel pairs', value: `${((discovery.statistics as Record<string, unknown>).concurrent_pairs as unknown[]).length} detected` }]
                           : []),
+                        ...(typeof (discovery.statistics as Record<string, unknown>)?.concurrency_check === 'string' &&
+                        ((discovery.statistics as Record<string, unknown>).concurrency_check as string).startsWith('not checked')
+                          ? [{ label: 'Parallel pairs', value: 'not checked' }]
+                          : []),
+                        ...(Array.isArray((discovery.statistics as Record<string, unknown>)?.model_only_edges) && ((discovery.statistics as Record<string, unknown>).model_only_edges as unknown[]).length > 0
+                          ? [{ label: 'Model paths never seen', value: ((discovery.statistics as Record<string, unknown>).model_only_edges as unknown[]).length }]
+                          : []),
                       ].map((row) => (
                         <div key={row.label} className="flex items-center justify-between">
                           <span className="text-[11px] text-fg-muted">{row.label}</span>
@@ -1400,6 +1411,15 @@ export default function ProcessViewPage() {
                         </div>
                       ))}
                       <div className="border-t border-line pt-2 mt-2">
+                        {discovery.edges.some((e) => e.relation === 'parallel') && (
+                          <p className="mb-1 text-[11px] text-fg-faint">Dashed edges join activities the model runs in parallel.</p>
+                        )}
+                        {typeof (discovery.statistics as Record<string, unknown>)?.concurrency_check === 'string' &&
+                          ((discovery.statistics as Record<string, unknown>).concurrency_check as string).startsWith('not checked') && (
+                          <p className="mb-1 text-[11px] text-fg-faint">
+                            Parallel activities are not marked: {((discovery.statistics as Record<string, unknown>).concurrency_check as string).replace(/^not checked: /, '')}.
+                          </p>
+                        )}
                         <p className="text-[11px] text-fg-faint">Click a node to inspect it.</p>
                       </div>
 

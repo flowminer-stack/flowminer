@@ -255,3 +255,90 @@ async def test_compliance_matrix_self_loop_rule_fails_direct_repeats(audit):
     body = await get_json(audit, f"/competitive/compliance-matrix/{log_id}", {"segment_by": "seg"})
     cells = {c["rule"]: c for c in body["cells"]}
     assert cells["No self-loop rework"]["pass_rate"] == pytest.approx(0.5)
+
+
+# ─── Model-based process maps (A-103 to A-106) ───────────────────────────────
+
+
+def _labels(body: dict) -> dict[str, str]:
+    return {n["id"]: n["label"] for n in body["nodes"]}
+
+
+def test_inductive_map_marks_parallel_edges_with_real_frequencies():
+    from app.services.discovery import DiscoveryService
+
+    df = running_example_df()
+    body = DiscoveryService().discover(pm4py_frame(df), "inductive")
+    labels = _labels(body)
+    real = ref.dfg(df)
+    edges = {(labels[e["source"]], labels[e["target"]]): e for e in body["edges"]}
+    # Every directly-follows pair of the log is on the map with its count.
+    assert {k: e["frequency"] for k, e in edges.items()} == dict(real)
+    assert edges[("examine casually", "check ticket")]["relation"] == "parallel"
+    assert edges[("check ticket", "decide")]["relation"] == "sequence"
+    assert body["statistics"]["concurrency_check"] == "net structure"
+    assert body["statistics"]["concurrent_pairs"] == [
+        ["check ticket", "examine casually"], ["check ticket", "examine thoroughly"],
+    ]
+
+
+def test_inductive_map_lists_model_only_paths_instead_of_drawing_them():
+    from app.services.discovery import DiscoveryService
+
+    df = _trace_log({"c1": "ABCD", "c2": "ACD", "c3": "ABD", "c4": "ABCD", "c5": "ACD", "c6": "ABD"})
+    body = DiscoveryService().discover(pm4py_frame(df), "inductive")
+    assert ["A", "D"] in body["statistics"]["model_only_edges"]
+    assert all(e["frequency"] > 0 for e in body["edges"])
+
+
+def test_structural_and_reachable_concurrency_agree_on_inductive_nets():
+    from app.services.discovery import _reachable_concurrency, _structural_concurrency
+
+    rng = random.Random(3)
+    traces = {}
+    for i in range(80):
+        middle = ["B", "C", "D"]
+        rng.shuffle(middle)  # B, C and D in any order: a parallel block
+        traces[f"c{i}"] = ["A", *middle, rng.choice("EF")]
+    frame = pm4py_frame(_trace_log(traces))
+    net, im, _fm = pm4py.discover_petri_net_inductive(frame, **PM4PY_KEYS)
+
+    def pairs(conc):
+        return {frozenset((t.label, u.label)) for t, us in conc.items() for u in us
+                if t.label and u.label and t.label != u.label}
+
+    structural = pairs(_structural_concurrency(net, im))
+    assert structural == pairs(_reachable_concurrency(net, im))
+    assert structural == {frozenset("BC"), frozenset("BD"), frozenset("CD")}
+
+
+def test_alpha_map_does_not_change_the_shared_frame_or_the_heuristic_map():
+    """pm4py's Alpha Miner adds a start_timestamp column to the frame it is
+    given. The cached frame then sent the Heuristic map down the start-time
+    path, which labelled every edge 'choice'."""
+    from app.services.discovery import DiscoveryService
+
+    svc = DiscoveryService()
+    frame = pm4py_frame(running_example_df())
+    columns = list(frame.columns)
+    before = svc.discover(frame, "heuristic")
+    svc.discover(frame, "alpha")
+    assert list(frame.columns) == columns
+    after = svc.discover(frame, "heuristic")
+    assert after["statistics"]["algorithm"] == before["statistics"]["algorithm"] == "split_miner_approx"
+    assert after["edges"] == before["edges"]
+
+
+@pytest.mark.asyncio
+async def test_heuristic_statistics_describe_the_filtered_graph(audit):
+    log_id = await audit.add_running_example()
+    r = await call(audit, "POST", "/mining/discover",
+                   body={"event_log_id": log_id, "algorithm": "heuristic", "parameters": {"threshold": 0.4}})
+    body = r.json()
+    stats = body["statistics"]
+    labels = {n["label"] for n in body["nodes"]}
+    assert stats["threshold"] == 0.4
+    assert stats["total_edges"] == len(body["edges"]) < 12
+    assert stats["total_activities"] == len(body["nodes"])
+    assert set(stats["start_activities"]) <= labels and set(stats["end_activities"]) <= labels
+    assert discovered_dfg(body)  # node ids still resolve to labels

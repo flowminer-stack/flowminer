@@ -8,6 +8,8 @@ export interface ProcessNode {
   median_duration: number | null;
   is_start: boolean;
   is_end: boolean;
+  // Ids of activities the model runs in parallel with this one.
+  concurrent_with?: string[] | null;
 }
 
 export interface ProcessEdge {
@@ -17,6 +19,9 @@ export interface ProcessEdge {
   avg_duration: number | null;
   median_duration: number | null;
   performance_color: string | null;
+  // Model-based maps only. 'parallel': the model runs both activities
+  // concurrently, so the log shows them in either order.
+  relation?: 'sequence' | 'parallel' | 'choice' | null;
 }
 
 export interface AttributeFilter {

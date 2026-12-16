@@ -14,25 +14,25 @@ export const algorithmOptions: { value: Algorithm; label: string; short: string;
     value: 'alpha',
     label: 'Alpha Miner',
     short: 'Alpha',
-    help: 'Alpha Miner — classic Petri-net discovery. Good for clean, well-structured logs; struggles with noise, loops, and short cases.',
+    help: 'Alpha Miner, classic Petri-net discovery. Good for clean, well-structured logs; struggles with noise, loops, and short cases. Dashed edges join activities the model runs in parallel.',
   },
   {
     value: 'heuristic',
     label: 'Heuristic Miner',
     short: 'Heuristic',
-    help: 'Heuristic Miner — frequency-based with a noise filter. Use the Noise slider to drop rare edges and tame a spaghetti DFG while keeping the dominant behaviour.',
+    help: 'Heuristics net (dependency threshold 0.5) drawn as activity-to-activity edges with their log counts. This is the same engine as the Split Miner option. The Noise slider hides edges below that share of the busiest edge; at 0% nothing is hidden.',
   },
   {
     value: 'inductive',
     label: 'Inductive Miner',
     short: 'Inductive',
-    help: 'Inductive Miner — always returns a sound, block-structured model. Use the Noise slider to control how much infrequent behaviour is filtered. Best when you need a guaranteed-replayable model.',
+    help: 'Inductive Miner, always returns a sound, block-structured model. Use the Noise slider to control how much infrequent behaviour is filtered. Dashed edges join activities the model runs in parallel.',
   },
   {
     value: 'split_miner',
     label: 'Split Miner',
     short: 'Split',
-    help: 'Split Miner — modern algorithm balancing fitness and precision with clean gateways. A strong default for a readable BPMN-like model on real-world logs.',
+    help: 'Split Miner approximation. With start and end timestamps it marks overlapping activities as parallel; without them it is the heuristics net, with edges below 20% of the busiest one hidden.',
   },
 ];
 

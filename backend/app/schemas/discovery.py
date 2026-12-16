@@ -71,6 +71,10 @@ class ProcessNode(BaseModel):
     )
     is_start: bool = Field(default=False, description="Whether this is a start activity")
     is_end: bool = Field(default=False, description="Whether this is an end activity")
+    concurrent_with: list[str] | None = Field(
+        default=None,
+        description="Ids of activities the model (or, for Split Miner with start times, the log) runs in parallel with this one",
+    )
 
 
 class ProcessEdge(BaseModel):
@@ -85,6 +89,14 @@ class ProcessEdge(BaseModel):
     )
     performance_color: str | None = Field(
         default=None, description="Color indicator for performance visualization"
+    )
+    relation: str | None = Field(
+        default=None,
+        description=(
+            "Model-based maps only. sequence: the model lets the target follow the source. "
+            "parallel: the model runs both concurrently, so the log shows them in either order. "
+            "choice: Split Miner with start times found the two never overlap."
+        ),
     )
 
 
