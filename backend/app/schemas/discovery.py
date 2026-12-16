@@ -213,6 +213,11 @@ class VariantResponse(BaseModel):
     total_variants: int
 
 
+class VariantCountResponse(BaseModel):
+    total_cases: int
+    total_variants: int
+
+
 # --- Process Statistics ---
 
 

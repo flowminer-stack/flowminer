@@ -23,7 +23,7 @@ import { useFilterStore, chipsFromProcessFilter } from '@/store/filterStore';
 import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
-import type { BottleneckResponse, ProcessEdge, ProcessNode, VariantResponse } from '@/types';
+import type { BottleneckResponse, ProcessEdge, ProcessNode, VariantCountResponse } from '@/types';
 import CaseExplorer from '@/components/CaseExplorer/CaseExplorer';
 import AnimationController from '@/components/ProcessMap/AnimationController';
 import BPMNViewer from '@/components/BPMNViewer/BPMNViewer';
@@ -334,13 +334,19 @@ export default function ProcessViewPage() {
     [bottleneckData],
   );
 
-  // Variant count for the scope bar. Same cache key as other variant views.
-  const { data: variantData } = useAnalysisData<VariantResponse>(
+  // Variant count for the scope bar. The count endpoint skips the variant
+  // list, and it waits for the map: on a cold cache the map's own calls go
+  // first instead of competing with a call that only feeds a header number.
+  const {
+    data: variantCountData,
+    error: variantCountError,
+    retry: retryVariantCount,
+  } = useAnalysisData<VariantCountResponse>(
     eventLogId ?? '',
-    'variants',
-    miningApi.getVariants,
-    undefined,
-    { applyFilters: true },
+    'variant-count',
+    miningApi.getVariantCount,
+    'Could not count the variants',
+    { applyFilters: true, enabled: !mapLoading },
   );
 
   // Saved views (log versions) for the inspector's summary line.
@@ -1118,7 +1124,9 @@ export default function ProcessViewPage() {
           eventLogId={eventLogId}
           totalCases={eventLog.total_cases}
           attributeColumns={eventLog.additional_columns ?? []}
-          variantCount={variantData ? variantData.total_variants : null}
+          variantCount={variantCountData ? variantCountData.total_variants : null}
+          variantError={variantCountError}
+          onRetryVariants={retryVariantCount}
           onSaved={loadSavedViews}
         />
       )}

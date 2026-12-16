@@ -646,7 +646,12 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     # entry activities. A case that starts mid-process often means
     # missing upstream events or an incomplete extraction.
     try:
-        per_case = df.sort_values(TIMESTAMP_COL).groupby(CASE_COL, sort=False)
+        # Sort only the three columns used here, not the whole frame.
+        per_case = (
+            df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]]
+            .sort_values(TIMESTAMP_COL)
+            .groupby(CASE_COL, sort=False)
+        )
         starts = per_case[ACTIVITY_COL].first().value_counts()
         ends = per_case[ACTIVITY_COL].last().value_counts()
         if total_cases >= 20 and len(starts) > 0:

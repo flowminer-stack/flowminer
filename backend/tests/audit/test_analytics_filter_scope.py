@@ -181,6 +181,7 @@ FILTERED_ENDPOINTS = [
     "/mining/statistics/{id}",
     "/mining/summary/{id}",
     "/mining/variants/{id}",
+    "/mining/variant-count/{id}",
     "/mining/bottlenecks/{id}",
     "/mining/rework/{id}",
     "/mining/cases/{id}",

@@ -20,6 +20,7 @@ import type {
   DiscoveryRequest,
   DiscoveryResponse,
   VariantResponse,
+  VariantCountResponse,
   BottleneckResponse,
   AlignmentJobStatus,
   ConformanceResponse,
@@ -131,6 +132,15 @@ export const mining = {
   getVariants: async (eventLogId: string, filters?: ProcessFilter): Promise<VariantResponse> => {
     const response = await api.get<VariantResponse>(
       `/mining/variants/${eventLogId}`,
+      { params: filterParams(filters) },
+    );
+    return response.data;
+  },
+
+  /** Cases and variants in scope, without the variant list. For header numbers. */
+  getVariantCount: async (eventLogId: string, filters?: ProcessFilter): Promise<VariantCountResponse> => {
+    const response = await api.get<VariantCountResponse>(
+      `/mining/variant-count/${eventLogId}`,
       { params: filterParams(filters) },
     );
     return response.data;

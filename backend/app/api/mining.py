@@ -73,6 +73,7 @@ from app.schemas.mining import (
     StochasticConformanceResponse,
     TemporalProfileResponse,
     TimelineResponse,
+    VariantCountResponse,
     VariantResponse,
 )
 from app.api.deps import _user_can_access_project, get_current_active_user
@@ -80,6 +81,7 @@ from app.models import Project
 from app.schemas.conformance import AlignmentJobResponse, ReferenceModelInfo
 from app.schemas.discovery import PNMLExportResponse, ProcessTreeResponse
 from app.services.mining_engine import mining_engine
+from app.services.variant_analysis import count_variants
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
 
 logger = logging.getLogger(__name__)
@@ -272,6 +274,41 @@ async def get_variants(
 
     _set_cached(event_log_id, "variants", result, _filter_cache_params(filters))
     return VariantResponse(**result)
+
+
+@router.get("/variant-count/{event_log_id}", response_model=VariantCountResponse)
+async def get_variant_count(
+    event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Number of cases and variants, without the variant list.
+
+    For header numbers (the scope bar, the project page). Reuses a cached
+    variants answer for the same filters when there is one; otherwise counts
+    with ``count_variants``, which is much lighter than the full analysis.
+    """
+    await _assert_event_log_access(event_log_id, db, current_user)
+    params = _filter_cache_params(filters)
+    cached = _get_cached(event_log_id, "variant_count", params)
+    if cached is not None:
+        return VariantCountResponse(**cached)
+    full = _get_cached(event_log_id, "variants", params)
+    if full is not None:
+        result = {"total_cases": full["total_cases"], "total_variants": full["total_variants"]}
+    else:
+        _event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
+        try:
+            result = await _run_in_thread(count_variants, df)
+        except Exception as e:
+            logger.error(f"Variant count failed: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Variant count failed: {str(e)}",
+            )
+    _set_cached(event_log_id, "variant_count", result, params)
+    return VariantCountResponse(**result)
 
 
 @router.get("/bottlenecks/{event_log_id}", response_model=BottleneckResponse)

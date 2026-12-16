@@ -99,8 +99,9 @@ function ProjectTools({ projectId }: { projectId: string }) {
 
 const variantCache = new Map<string, number>();
 
-/** Number of variants per log. The variants endpoint returns the list too, so
- * this only asks for logs on screen and remembers the answer. */
+/** Number of variants per log, from the count endpoint (no variant list).
+ * Asks for the logs on screen one at a time, so a project with several large
+ * logs doesn't load them all on the server at once, and remembers the answer. */
 function useVariantCounts(logIds: string[]): Record<string, number | null> {
   const key = logIds.join(',');
   const [counts, setCounts] = useState<Record<string, number | null>>({});
@@ -108,18 +109,19 @@ function useVariantCounts(logIds: string[]): Record<string, number | null> {
     let live = true;
     const ids = key ? key.split(',') : [];
     setCounts(Object.fromEntries(ids.map((id) => [id, variantCache.get(id) ?? null])));
-    for (const id of ids) {
-      if (variantCache.has(id)) continue;
-      mining
-        .getVariants(id)
-        .then((r) => {
+    (async () => {
+      for (const id of ids) {
+        if (!live) return;
+        if (variantCache.has(id)) continue;
+        try {
+          const r = await mining.getVariantCount(id);
           variantCache.set(id, r.total_variants);
           if (live) setCounts((c) => ({ ...c, [id]: r.total_variants }));
-        })
-        .catch(() => {
+        } catch {
           /* leave the dash */
-        });
-    }
+        }
+      }
+    })();
     return () => {
       live = false;
     };
