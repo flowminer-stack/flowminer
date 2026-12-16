@@ -22,23 +22,23 @@ export default function AiUnavailableNotice({
     <div
       role="status"
       className={clsx(
-        'flex items-start gap-2 rounded-md border border-line bg-surface-1 text-fg-muted',
-        compact ? 'px-3 py-2 text-[11px]' : 'p-3 text-[12px]',
+        'flex items-start gap-2 rounded-[10px] border border-line bg-surface-1 text-fg-secondary',
+        compact ? 'px-3 py-2 text-[12px]' : 'px-3.5 py-3 text-[13px]',
       )}
     >
       <AlertCircle
         size={compact ? 12 : 14}
         className={clsx(
           'mt-0.5 shrink-0',
-          info.reason === 'provider_error' ? 'text-warning' : 'text-fg-faint',
+          info.reason === 'provider_error' ? 'text-warning' : 'text-fg-muted',
         )}
       />
       <div className="min-w-0 leading-relaxed">
-        <p>{info.message}</p>
+        <p className="m-0">{info.message}</p>
         {isAdmin && (
           <Link
             to="/settings"
-            className="mt-1 inline-flex items-center gap-1 text-accent hover:underline"
+            className="mt-1 inline-flex items-center gap-1 font-medium text-accent-strong hover:underline"
           >
             <Settings size={compact ? 10 : 12} />
             Open AI settings

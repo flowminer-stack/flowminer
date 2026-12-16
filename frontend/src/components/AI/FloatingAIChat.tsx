@@ -31,7 +31,7 @@ import {
   type ToolCallState,
 } from './ChatCharts';
 
-// Global Ask-AI chat panel — slides in from the right on top of any
+// Global Ask-AI chat panel. It slides in from the right on top of any
 // authenticated page. The trigger button lives in Header.tsx (always
 // visible top-right, not buried under any tab). This component owns
 // only the slide-in panel body; open/close state is shared via
@@ -73,7 +73,7 @@ const DEFAULT_SUGGESTIONS = [
 ];
 
 // Routes whose first param is an event-log UUID. ``task-mining`` is
-// intentionally excluded — its first param is a project id, not an
+// left out on purpose. Its first param is a project id, not an
 // event log, and the chat backend would 422 on that.
 const ROUTE_PATTERN = new RegExp(
   '^/(?:process|variants|bottlenecks|conformance|root-cause|dotted-chart|' +
@@ -142,7 +142,7 @@ export default function FloatingAIChat() {
     }
   }, [open]);
 
-  // Consume any pending prefill from the store — this is how
+  // Consume any pending prefill from the store. This is how
   // external components (InsightsPanel, OCPM cards, finding tables)
   // open the chat with a question already filled in.
   useEffect(() => {
@@ -174,7 +174,7 @@ export default function FloatingAIChat() {
         setTopFindings(r.top_findings ?? []);
       })
       .catch(() => {
-        // Fall back to defaults — this is a progressive-enhancement
+        // Fall back to defaults. This is a progressive-enhancement
         // path, not a blocker for using the chat.
         if (!cancelled) {
           setSuggestions(DEFAULT_SUGGESTIONS);
@@ -205,28 +205,26 @@ export default function FloatingAIChat() {
           role="dialog"
           aria-modal="true"
           aria-label="Ask AI"
-          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-2 shadow-2xl"
         >
-          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <div className="flex items-center justify-between gap-3 border-b border-line-divider px-5 py-3.5">
             <div className="flex items-center gap-2">
-              <Sparkles size={14} className="text-accent" />
-              <span className="text-[12px] font-semibold text-fg">Ask AI</span>
+              <Sparkles size={15} className="text-fg-muted" aria-hidden />
+              <span className="text-[15px] font-semibold text-fg">Ask AI</span>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-3 hover:text-fg"
               aria-label="Close Ask AI"
             >
-              <X size={14} aria-hidden />
+              <X size={16} aria-hidden />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto px-4 py-4">
-            <p className="text-[12px] text-fg-muted">
-              Open a specific event log first (via the Projects page or
-              Overview) and I'll be able to answer questions about it —
-              bottlenecks, variants, conformance, and any active filter
-              chips.
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            <p className="m-0 text-[13px] leading-relaxed text-fg-secondary">
+              Open an event log first, from Projects or Overview. Then I can answer questions about its bottlenecks,
+              variants, conformance and the filters you have on.
             </p>
           </div>
         </div>
@@ -299,7 +297,7 @@ export default function FloatingAIChat() {
             m.map((msg) => {
               if (msg.id !== assistantMsg.id) return msg;
               const existing = msg.toolCalls ?? [];
-              // Skip duplicates — the stream sometimes replays an id
+              // Skip duplicates. The stream sometimes replays an id
               // across turns; we append only new ids.
               if (existing.some((t) => t.id === event.id)) return msg;
               return {
@@ -337,7 +335,7 @@ export default function FloatingAIChat() {
           );
         },
         onWarning: (message) => {
-          // Warnings are non-fatal — log to console for the dev to
+          // Warnings are not fatal. Log them to the console for the dev to
           // inspect but don't clutter the chat UI.
           console.warn('[Ask AI]', message);
         },
@@ -365,9 +363,9 @@ export default function FloatingAIChat() {
   };
 
   const severityIcon = (sev: string) => {
-    if (sev === 'critical') return <AlertCircle size={12} className="shrink-0 text-danger" />;
-    if (sev === 'warning') return <AlertTriangle size={12} className="shrink-0 text-warning" />;
-    return <Info size={12} className="shrink-0 text-accent" />;
+    if (sev === 'critical') return <AlertCircle size={14} className="shrink-0 text-accent-strong" aria-label="Critical" />;
+    if (sev === 'warning') return <AlertTriangle size={14} className="shrink-0 text-warning" aria-label="Warning" />;
+    return <Info size={14} className="shrink-0 text-fg-muted" aria-label="Info" />;
   };
 
   const copyMessage = (msg: Message) => {
@@ -392,24 +390,24 @@ export default function FloatingAIChat() {
           role="dialog"
           aria-modal="true"
           aria-label="Ask AI"
-          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
+          className="relative flex h-full w-full max-w-md flex-col border-l border-line bg-surface-2 shadow-2xl"
         >
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <div className="flex items-center justify-between gap-3 border-b border-line-divider px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <Sparkles size={14} className="text-accent" />
-                <span className="text-[12px] font-semibold text-fg">Ask AI</span>
-                <span className="max-w-[14rem] truncate rounded-full bg-tint px-2 py-0.5 text-[10px] text-fg-faint" title={logName ?? undefined}>
+                <Sparkles size={15} className="text-fg-muted" aria-hidden />
+                <span className="text-[15px] font-semibold text-fg">Ask AI</span>
+                <span className="max-w-[14rem] truncate rounded-full bg-tint px-2 py-0.5 font-mono text-[12px] text-fg-secondary" title={logName ?? undefined}>
                   {logName ?? 'this log'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-3 hover:text-fg"
                 aria-label="Close Ask AI"
               >
-                <X size={14} aria-hidden />
+                <X size={16} aria-hidden />
               </button>
             </div>
 
@@ -417,17 +415,15 @@ export default function FloatingAIChat() {
             <div ref={threadRef} className="flex-1 overflow-y-auto px-4 py-4">
               {messages.length === 0 ? (
                 <div className="space-y-4">
-                  <p className="text-[11px] text-fg-muted">
-                    Ask anything about this event log. The model already
-                    knows about your bottlenecks, variants, conformance,
-                    and any active filter chips. Type below, or tap a
-                    suggestion to prefill the input and edit it first.
+                  <p className="m-0 text-[13px] leading-relaxed text-fg-secondary">
+                    Ask anything about this log. The AI already knows its bottlenecks, variants, conformance and the
+                    filters you have on. Type below, or click a suggestion to fill in the question and edit it first.
                   </p>
 
-                  {/* Top findings from THIS log — click to explain. */}
+                  {/* Top findings from this log. Click one to explain it. */}
                   {topFindings.length > 0 && (
                     <div>
-                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                      <p className="m-0 mb-1.5 text-[12px] font-medium text-fg-muted">
                         Top findings in this log
                       </p>
                       <div className="space-y-1.5">
@@ -439,15 +435,15 @@ export default function FloatingAIChat() {
                               setQuestion(`Explain this finding: ${f.title}`);
                               inputRef.current?.focus();
                             }}
-                            className="flex w-full items-start gap-2 rounded-md border border-line bg-surface-1 px-3 py-2 text-left transition-colors hover:border-accent/60 hover:bg-accent/5"
-                            title="Click to prefill — then hit Enter to explain"
+                            className="flex w-full items-start gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-3"
+                            title="Fills in the question. Press Enter to ask."
                           >
                             <div className="mt-0.5">{severityIcon(f.severity)}</div>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-[11px] font-semibold text-fg">
+                              <p className="m-0 truncate text-[13px] font-medium text-fg">
                                 {f.title}
                               </p>
-                              <p className="mt-0.5 line-clamp-2 text-[10px] text-fg-muted">
+                              <p className="m-0 mt-0.5 line-clamp-2 text-[12px] text-fg-muted">
                                 {f.description}
                               </p>
                             </div>
@@ -459,7 +455,7 @@ export default function FloatingAIChat() {
 
                   {/* Data-anchored question suggestions. */}
                   <div>
-                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">
+                    <p className="m-0 mb-1.5 text-[12px] font-medium text-fg-muted">
                       {topFindings.length > 0 ? 'Or ask about' : 'Suggestions'}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -471,7 +467,7 @@ export default function FloatingAIChat() {
                             setQuestion(s);
                             inputRef.current?.focus();
                           }}
-                          className="rounded-full border border-line bg-surface-1 px-3 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/60 hover:bg-accent/5 hover:text-accent"
+                          className="rounded-full border border-line-strong bg-surface-2 px-3 py-1 text-left text-[12px] text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
                           title="Click to prefill, then edit before sending"
                         >
                           {s}
@@ -486,13 +482,14 @@ export default function FloatingAIChat() {
                     <div key={m.id} className="group flex items-start gap-2">
                       <div
                         className={clsx(
-                          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
+                          'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
                           m.role === 'user'
                             ? 'bg-tint text-fg-muted'
-                            : 'bg-accent/10 text-accent',
+                            : 'bg-ink text-ink-fg',
                         )}
+                        aria-hidden
                       >
-                        {m.role === 'user' ? <UserIcon size={11} /> : <Bot size={11} />}
+                        {m.role === 'user' ? <UserIcon size={12} /> : <Bot size={12} />}
                       </div>
                       <div className="min-w-0 flex-1">
                         {/* Tool calls render above the prose so the
@@ -506,7 +503,7 @@ export default function FloatingAIChat() {
                           </div>
                         )}
                         {m.text && (
-                          <div className="relative text-[12px] leading-relaxed text-fg-secondary">
+                          <div className="relative text-[13px] leading-relaxed text-fg-secondary">
                             {m.role === 'assistant' ? (
                               // Assistant output is markdown (the system
                               // prompt tells the model to emit **bold**,
@@ -514,12 +511,12 @@ export default function FloatingAIChat() {
                               // through the shared streaming renderer.
                               <Markdown text={m.text} variant="compact" />
                             ) : (
-                              // User input is plain text — preserve
+                              // User input is plain text. Preserve
                               // newlines but don't parse markdown.
                               <p className="whitespace-pre-wrap">{m.text}</p>
                             )}
                             {m.streaming && (
-                              <span className="ml-1 inline-block h-2 w-1.5 animate-pulse bg-accent" />
+                              <span className="ml-1 inline-block h-2.5 w-1.5 animate-pulse bg-fg-muted" aria-hidden />
                             )}
                           </div>
                         )}
@@ -529,8 +526,8 @@ export default function FloatingAIChat() {
                           </div>
                         )}
                         {m.streaming && !m.text && !m.unavailable && (!m.toolCalls || m.toolCalls.length === 0) && (
-                          <p className="text-[11px] text-fg-faint">
-                            <span className="inline-block h-2 w-1.5 animate-pulse bg-accent" />{' '}
+                          <p className="m-0 text-[12px] text-fg-muted">
+                            <span className="inline-block h-2.5 w-1.5 animate-pulse bg-fg-muted" aria-hidden />{' '}
                             Thinking…
                           </p>
                         )}
@@ -538,18 +535,18 @@ export default function FloatingAIChat() {
                           <button
                             type="button"
                             onClick={() => copyMessage(m)}
-                            className="mt-1 flex items-center gap-1 rounded px-1 py-0.5 text-[10px] text-fg-faint opacity-0 transition-opacity hover:bg-tint hover:text-fg-muted group-hover:opacity-100 focus:opacity-100"
+                            className="mt-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-fg-muted opacity-0 transition-opacity hover:bg-surface-3 hover:text-fg group-hover:opacity-100 focus:opacity-100"
                             title="Copy answer to clipboard"
                             aria-label="Copy answer"
                           >
                             {copiedMsgId === m.id ? (
                               <>
-                                <Check size={10} className="text-accent" />
+                                <Check size={12} className="text-success" />
                                 Copied
                               </>
                             ) : (
                               <>
-                                <Copy size={10} />
+                                <Copy size={12} />
                                 Copy
                               </>
                             )}
@@ -563,7 +560,7 @@ export default function FloatingAIChat() {
             </div>
 
             {/* Input */}
-            <div className="border-t border-line px-4 py-3">
+            <div className="border-t border-line-divider px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <input
                   ref={inputRef}
@@ -581,16 +578,16 @@ export default function FloatingAIChat() {
                   disabled={loading}
                   data-autofocus
                   autoFocus
-                  className="flex-1 rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg outline-none placeholder:text-fg-ghost focus:border-accent disabled:opacity-50"
+                  className="input min-w-0 flex-1 disabled:opacity-50"
                 />
                 <button
                   type="button"
                   onClick={() => ask(question)}
                   disabled={!question.trim() || loading}
-                  className="rounded-md bg-accent p-2 text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink text-ink-fg transition-opacity hover:opacity-90 disabled:opacity-40"
                   aria-label="Send"
                 >
-                  <Send size={13} />
+                  <Send size={14} />
                 </button>
               </div>
             </div>

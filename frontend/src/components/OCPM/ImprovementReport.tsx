@@ -227,7 +227,7 @@ function ExplainDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-stretch justify-end bg-fg/30"
+      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40"
       onClick={onClose}
     >
       <div
