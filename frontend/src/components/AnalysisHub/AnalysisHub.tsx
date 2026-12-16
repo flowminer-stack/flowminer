@@ -64,9 +64,10 @@ import Blueprint from './Blueprint';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
-import { ButtonLink, EmptyState } from '@/components/ui';
+import { Button, ButtonLink, EmptyState } from '@/components/ui';
 import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
+import { useWriteLock } from '@/store/authStore';
 
 interface AnalysisHubProps {
   eventLogId: string;
@@ -538,6 +539,7 @@ function Catalogue({
   hints: ReturnType<typeof getAnalysisHints>;
   projectId?: string;
 }) {
+  const writeLock = useWriteLock();
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
@@ -640,9 +642,15 @@ function Catalogue({
               tone="info"
               action={
                 projectId ? (
-                  <Link to={`/upload/${projectId}`} className={calloutButtonClass('info')}>
-                    Map columns
-                  </Link>
+                  writeLock ? (
+                    <button type="button" disabled title={writeLock} className={clsx(calloutButtonClass('info'), 'cursor-not-allowed opacity-50 hover:bg-surface-2')}>
+                      Map columns
+                    </button>
+                  ) : (
+                    <Link to={`/upload/${projectId}`} className={calloutButtonClass('info')}>
+                      Map columns
+                    </Link>
+                  )
                 ) : undefined
               }
             >
@@ -726,6 +734,7 @@ function AnalysisView({
   blockedReason: string | null;
   projectId?: string;
 }) {
+  const writeLock = useWriteLock();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [subtitleOverride, setSubtitleOverride] = useState<string | null>(null);
   const Component = item.component;
@@ -738,9 +747,15 @@ function AnalysisView({
         description={`Column mapping is set when a log is imported. Upload this log again, or rebuild it in the log builder, and map the missing column to unlock ${item.label.toLowerCase()}.`}
         action={
           projectId ? (
-            <ButtonLink to={`/upload/${projectId}`} variant="primary">
-              Map columns
-            </ButtonLink>
+            writeLock ? (
+              <Button variant="primary" disabled title={writeLock}>
+                Map columns
+              </Button>
+            ) : (
+              <ButtonLink to={`/upload/${projectId}`} variant="primary">
+                Map columns
+              </ButtonLink>
+            )
           ) : undefined
         }
       />

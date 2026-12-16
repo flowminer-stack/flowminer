@@ -5,6 +5,7 @@ import { ocel as ocelApi } from '@/api/client';
 import { useUIStore } from '@/store';
 import type { EventLog } from '@/types';
 import type { DataSourceLog } from '@/types/dashboardData';
+import { useWriteLock } from '@/store/authStore';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -90,6 +91,9 @@ export default function EventLogPicker({
   className,
 }: EventLogPickerProps) {
   const addNotification = useUIStore((s) => s.addNotification);
+  // Flattening stores a new log, so a locked visitor can only pick a view
+  // that was flattened before.
+  const writeLock = useWriteLock();
 
   const standardLogs = logs.filter((l) => l.case_id_column);
   const ocelLogs = logs.filter(
@@ -215,7 +219,7 @@ export default function EventLogPicker({
                       type="button"
                       role="radio"
                       aria-checked={isSel}
-                      disabled={busy}
+                      disabled={busy || (!cached && !!writeLock)}
                       onClick={() => pickOcelSlice(l, ot)}
                       className={clsx(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',
@@ -223,8 +227,9 @@ export default function EventLogPicker({
                           ? 'border-accent bg-accent/10 font-medium text-fg'
                           : 'border-line bg-surface-1 text-fg-muted hover:bg-tint/40',
                         busy && 'cursor-wait opacity-70',
+                        !cached && writeLock && 'cursor-not-allowed opacity-50 hover:bg-surface-1',
                       )}
-                      title={cached ? 'Select this flattened view' : 'Flatten on first use (cached after)'}
+                      title={cached ? 'Select this flattened view' : writeLock ?? 'Flatten on first use (cached after)'}
                     >
                       {busy ? (
                         <Loader2 size={11} className="animate-spin" />
