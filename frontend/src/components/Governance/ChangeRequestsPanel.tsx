@@ -4,9 +4,10 @@ import { changeRequests } from '@/api/changeRequests';
 import type { ChangeRequest, ChangeRequestCreate, ChangeRequestStatus } from '@/types/changeRequest';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import EmptyState from '@/components/common/EmptyState';
 import Modal from '@/components/common/Modal';
+import { Button, Card, CardHeader, EmptyState, Pill, type PillTone } from '@/components/ui';
 import { useAuthStore, useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -20,24 +21,24 @@ interface ChangeRequestsPanelProps {
 const STATUS_LABEL: Record<ChangeRequestStatus, string> = {
   draft: 'Draft',
   submitted: 'Submitted',
-  in_review: 'In Review',
+  in_review: 'In review',
   approved: 'Approved',
   rejected: 'Rejected',
 };
 
-const STATUS_CLASS: Record<ChangeRequestStatus, string> = {
-  draft: 'bg-tint text-fg-muted',
-  submitted: 'bg-warning/10 text-warning',
-  in_review: 'bg-accent/10 text-accent',
-  approved: 'bg-success/10 text-success',
-  rejected: 'bg-danger/10 text-danger',
+const STATUS_TONE: Record<ChangeRequestStatus, PillTone> = {
+  draft: 'neutral',
+  submitted: 'warning',
+  in_review: 'info',
+  approved: 'success',
+  rejected: 'accent',
 };
 
 const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '', label: 'All statuses' },
   { value: 'draft', label: 'Draft' },
   { value: 'submitted', label: 'Submitted' },
-  { value: 'in_review', label: 'In Review' },
+  { value: 'in_review', label: 'In review' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
 ];
@@ -45,7 +46,7 @@ const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function formatDate(iso: string | null): string {
-  if (!iso) return '—';
+  if (!iso) return 'none';
   return new Date(iso).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -62,8 +63,10 @@ function CRRow({
   onApprove,
   onReject,
   busy,
+  lock,
 }: {
   cr: ChangeRequest;
+  lock: string | null;
   isAdmin: boolean;
   onSubmit: (id: string) => void;
   onApprove: (id: string) => void;
@@ -78,92 +81,87 @@ function CRRow({
   const canApproveReject = isAdmin && (status === 'submitted' || status === 'in_review');
 
   return (
-    <div className="rounded-lg border border-line bg-surface-1">
-      {/* Header row */}
-      <div className="flex items-start gap-3 px-3 py-3">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent mt-0.5">
-          <GitPullRequest size={13} />
-        </div>
-        <div className="min-w-0 flex-1">
+    <div className="border-b border-line-divider last:border-b-0">
+      <div className="flex flex-wrap items-start gap-3 px-5 py-3.5">
+        <div className="min-w-0 flex-[1_1_320px]">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[12px] font-semibold text-fg truncate">{cr.title}</p>
-            <span
-              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_CLASS[status]}`}
-            >
+            <p className="m-0 truncate text-[14px] font-medium text-fg">{cr.title}</p>
+            <Pill tone={STATUS_TONE[status]} shape="tag">
               {STATUS_LABEL[status]}
-            </span>
+            </Pill>
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-fg-faint">
-            <span>{cr.entity_type} · {cr.entity_id.slice(0, 8)}…</span>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-fg-muted">
+            <span>
+              {cr.entity_type.replace(/_/g, ' ')} <span className="font-mono">{cr.entity_id.slice(0, 8)}</span>
+            </span>
             <span>Created {formatDate(cr.created_at)}</span>
           </div>
-          {cr.description && (
-            <p className="mt-1 text-[11px] text-fg-muted line-clamp-2">{cr.description}</p>
+          {cr.description && <p className="m-0 mt-1 line-clamp-2 text-[13px] text-fg-secondary">{cr.description}</p>}
+          {cr.rejection_reason && (
+            <p className="m-0 mt-1 text-[12px] text-accent-strong">Rejected because: {cr.rejection_reason}</p>
           )}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1.5">
-          {/* Action buttons */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {canSubmit && (
-            <button
-              disabled={isBusy}
+            <Button
+              size="sm"
+              disabled={isBusy || !!lock}
+              title={lock ?? undefined}
               onClick={() => onSubmit(cr.id)}
-              className="flex items-center gap-1 rounded-md border border-line bg-surface-0 px-2 py-1 text-[10px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+              icon={<SendHorizontal size={13} />}
             >
-              <SendHorizontal size={10} />
               Submit
-            </button>
+            </Button>
           )}
           {canApproveReject && (
             <>
-              <button
-                disabled={isBusy}
+              <Button
+                size="sm"
+                disabled={isBusy || !!lock}
+                title={lock ?? undefined}
                 onClick={() => onApprove(cr.id)}
-                className="flex items-center gap-1 rounded-md border border-success/30 bg-success/5 px-2 py-1 text-[10px] font-medium text-success transition-colors hover:bg-success/10 disabled:opacity-50"
+                icon={<CheckCircle size={13} />}
               >
-                <CheckCircle size={10} />
                 Approve
-              </button>
-              <button
-                disabled={isBusy}
+              </Button>
+              <Button
+                size="sm"
+                disabled={isBusy || !!lock}
+                title={lock ?? undefined}
                 onClick={() => onReject(cr.id)}
-                className="flex items-center gap-1 rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[10px] font-medium text-danger transition-colors hover:bg-danger/10 disabled:opacity-50"
+                icon={<XCircle size={13} />}
               >
-                <XCircle size={10} />
                 Reject
-              </button>
+              </Button>
             </>
           )}
-          {cr.rejection_reason && (
-            <p className="max-w-[160px] text-right text-[10px] italic text-danger">
-              "{cr.rejection_reason}"
-            </p>
-          )}
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             onClick={() => setExpanded((v) => !v)}
-            className="rounded-md p-0.5 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
-            aria-label={expanded ? 'Collapse' : 'Expand'}
-          >
-            {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
+            aria-label={expanded ? 'Hide details' : 'Show details'}
+            icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          />
         </div>
       </div>
 
       {/* Expandable detail */}
       {expanded && (
-        <div className="border-t border-line/60 bg-surface-0 px-3 py-2 text-[10px] text-fg-muted space-y-1">
+        <div className="space-y-1 border-t border-line-divider bg-surface-1 px-5 py-2.5 text-[12px] text-fg-muted">
           <div className="flex gap-4 flex-wrap">
-            <span><span className="font-medium text-fg">apply_on_approve:</span> {cr.apply_on_approve ? 'yes' : 'no'}</span>
-            {cr.approver_id && <span><span className="font-medium text-fg">Approver:</span> {cr.approver_id.slice(0, 8)}…</span>}
+            <span><span className="font-medium text-fg">Applies on approval:</span> {cr.apply_on_approve ? 'yes' : 'no'}</span>
+            {cr.approver_id && <span><span className="font-medium text-fg">Approver:</span> <span className="font-mono">{cr.approver_id.slice(0, 8)}</span></span>}
             {cr.reviewers.length > 0 && (
               <span><span className="font-medium text-fg">Reviewers:</span> {cr.reviewers.join(', ')}</span>
             )}
           </div>
           {cr.after_payload && (
             <div>
-              <p className="font-medium text-fg mb-0.5">Proposed change keys:</p>
+              <p className="mb-0.5 font-medium text-fg">Fields it changes</p>
               <div className="flex flex-wrap gap-1">
                 {Object.keys(cr.after_payload).map((k) => (
-                  <span key={k} className="rounded-md bg-tint px-1.5 py-0.5">{k}</span>
+                  <Pill key={k} shape="tag">{k}</Pill>
                 ))}
               </div>
             </div>
@@ -180,6 +178,7 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
   const addNotification = useUIStore((s) => s.addNotification);
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === 'admin';
+  const lock = useWriteLock();
 
   const [items, setItems] = useState<ChangeRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -321,62 +320,70 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
   // ── Render ───────────────────────────────────────────────────────────────
 
   return (
-    <div>
-      {/* Panel header */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex flex-1 items-center gap-2">
-          <GitPullRequest size={15} className="text-accent" />
-          <h3 className="text-[13px] font-semibold text-fg">Change requests</h3>
-          {!loading && items.length > 0 && (
-            <span className="rounded-full bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
-              {items.length}
+    <Card aria-labelledby="cr-h">
+      <CardHeader
+        id="cr-h"
+        title="Change requests"
+        subtitle={
+          !loading && items.length > 0 ? (
+            <span>
+              <span className="font-mono">{items.length}</span> request{items.length === 1 ? '' : 's'}
             </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="input py-1 text-[11px]"
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface-0 px-2.5 py-1.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent"
-          >
-            <Plus size={12} />
-            New request
-          </button>
-        </div>
-      </div>
+          ) : (
+            'Propose a change to a published process and get it approved.'
+          )
+        }
+        action={
+          <>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Status"
+              className="h-8 rounded-lg border border-line-strong bg-surface-2 px-2 text-[13px] text-fg"
+            >
+              {STATUS_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              onClick={() => setShowCreate(true)}
+              disabled={!!lock}
+              title={lock ?? undefined}
+              icon={<Plus size={13} />}
+            >
+              New request
+            </Button>
+          </>
+        }
+      />
 
-      {/* Content */}
       {loading ? (
         <LoadingSpinner size="sm" text="Loading change requests…" className="py-6" />
       ) : error ? (
-        <ErrorState compact message={error} onRetry={load} />
+        <div className="p-4">
+          <ErrorState compact message={error} onRetry={load} />
+        </div>
       ) : items.length === 0 ? (
         <EmptyState
+          variant="inline"
           icon={GitPullRequest}
           title="No change requests"
           description={
             statusFilter
-              ? `No change requests with status "${STATUS_LABEL[statusFilter as ChangeRequestStatus] ?? statusFilter}".`
-              : 'Submit a change request to propose and track modifications to process entities.'
+              ? `None with the status ${STATUS_LABEL[statusFilter as ChangeRequestStatus] ?? statusFilter}.`
+              : 'A change request proposes a change to a dashboard, log or process model. It starts as a draft, then goes to review.'
           }
-          compact
         />
       ) : (
-        <div className="space-y-2">
+        <div>
           {items.map((cr) => (
             <CRRow
               key={cr.id}
               cr={cr}
+              lock={lock}
               isAdmin={isAdmin}
               onSubmit={handleSubmit}
               onApprove={handleApprove}
@@ -415,7 +422,7 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
         <div className="space-y-4">
           <div>
             <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-              Title <span className="text-danger">*</span>
+              Title <span className="text-accent-strong">*</span>
             </label>
             <input
               type="text"
@@ -456,19 +463,19 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
             </div>
             <div>
               <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-                Entity ID <span className="text-danger">*</span>
+                Entity ID <span className="text-accent-strong">*</span>
               </label>
               <input
                 type="text"
                 value={form.entity_id}
                 onChange={(e) => setForm((f) => ({ ...f, entity_id: e.target.value }))}
-                placeholder="UUID of the target entity"
+                placeholder="Id of the thing to change"
                 className="input w-full font-mono text-[11px]"
               />
             </div>
           </div>
           <p className="text-[11px] text-fg-faint">
-            The request will be created as a draft. Submit it when ready for review.
+            It starts as a draft. Submit it when it is ready for review.
           </p>
         </div>
       </Modal>
@@ -487,7 +494,7 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
             <button
               onClick={handleConfirmReject}
               disabled={!!busy}
-              className="flex items-center gap-1.5 rounded-lg bg-danger px-3 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="btn-primary"
             >
               {busy ? <LoadingSpinner size="sm" /> : <XCircle size={13} />}
               Reject
@@ -509,6 +516,6 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
           />
         </div>
       </Modal>
-    </div>
+    </Card>
   );
 }
