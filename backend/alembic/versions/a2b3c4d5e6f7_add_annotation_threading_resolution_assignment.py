@@ -80,14 +80,27 @@ def upgrade() -> None:
     )
 
 
+def _drop_fk_on_column(column: str) -> None:
+    """Drop the foreign key on ``annotations.<column>`` whatever it is named.
+
+    On a database the baseline built with ``metadata.create_all``, upgrade()
+    returns early and the keys carry Postgres's own names (for example
+    ``annotations_assignee_id_fkey``). Only a database that really ran
+    upgrade() has the ``fk_annotations_*`` names. Dropping by a fixed name
+    failed on every install (S-007), so look the name up.
+    """
+    for fk in inspect(op.get_bind()).get_foreign_keys("annotations"):
+        if fk["constrained_columns"] == [column] and fk.get("name"):
+            op.drop_constraint(fk["name"], "annotations", type_="foreignkey")
+
+
 def downgrade() -> None:
-    op.drop_constraint("fk_annotations_assignee_id", "annotations", type_="foreignkey")
-    op.drop_column("annotations", "assignee_id")
-
-    op.drop_column("annotations", "resolved_at")
-    op.drop_constraint("fk_annotations_resolved_by", "annotations", type_="foreignkey")
-    op.drop_column("annotations", "resolved_by")
-    op.drop_column("annotations", "resolved")
-
-    op.drop_constraint("fk_annotations_parent_id", "annotations", type_="foreignkey")
-    op.drop_column("annotations", "parent_id")
+    # Each column may be missing if an earlier, partial downgrade already
+    # removed it, so check before dropping.
+    columns = {c["name"] for c in inspect(op.get_bind()).get_columns("annotations")}
+    for column in ("assignee_id", "resolved_by", "parent_id"):
+        if column in columns:
+            _drop_fk_on_column(column)
+    for column in ("assignee_id", "resolved_at", "resolved_by", "resolved", "parent_id"):
+        if column in columns:
+            op.drop_column("annotations", column)

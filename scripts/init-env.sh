@@ -117,7 +117,7 @@ if [[ "$behind_proxy" == "true" ]]; then
     cat <<EOF
 Wrote $ENV_FILE with fresh secrets (mode 600).
 No host port is published: point your reverse proxy at the 'frontend'
-service, port 80, on the Docker network.
+service, port 8080 (it was 80 before v0.1.2), on the Docker network.
 
 Next:
   docker compose up -d --wait

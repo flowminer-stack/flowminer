@@ -113,6 +113,9 @@ fi
 # ── 3. Images ───────────────────────────────────────────────────────
 if [[ "$build" == "true" ]]; then
     echo "==> Building images from this checkout"
+    # docker-compose.build.yml tags the images :local (or FLOWMINER_VERSION),
+    # so the build doesn't overwrite a release image pulled on this host.
+    export COMPOSE_FILE="${COMPOSE_FILE}:docker-compose.build.yml"
     docker compose build
 else
     echo "==> Pulling images"

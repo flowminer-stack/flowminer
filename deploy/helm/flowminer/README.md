@@ -25,9 +25,12 @@ Set `image.repository` to your private registry and
 ## What's deployed
 
 - `*-backend` Deployment (FastAPI, replicas: 2)
-- `*-worker`  Deployment (Celery worker, replicas: 2)
+- `*-worker`, `*-worker-scheduled`, `*-worker-heavy` Deployments (one Celery
+  worker per queue: uploads and stats, scheduled jobs, long analyses; see
+  `workers` in `values.yaml`)
 - `*-beat`    Deployment (Celery beat, 1 replica)
-- `*-frontend` Deployment (React + Nginx, 1 replica)
+- `*-frontend` Deployment (React + Nginx, 1 replica; the container listens on
+  port 8080)
 - `*-uploads` PersistentVolumeClaim (100Gi RWX)
 - `*-secrets` Secret (override in production!)
 - Ingress wiring `/api` → backend, `/` → frontend

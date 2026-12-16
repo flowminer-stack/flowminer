@@ -15,4 +15,4 @@
 services:
   frontend:
     ports:
-      - "${FLOWMINER_FRONTEND_PORT:-3000}:80"
+      - "${FLOWMINER_FRONTEND_PORT:-3000}:8080"

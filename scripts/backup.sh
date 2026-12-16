@@ -50,7 +50,7 @@ if ! docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" db \
 fi
 
 echo "==> [2/2] Archiving uploads -> $UPLOADS"
-if ! docker compose exec -T backend tar -czf - -C /data/uploads . > "$UPLOADS"; then
+if ! docker compose exec -T backend tar -czf - --exclude=./.runtime -C /data/uploads . > "$UPLOADS"; then
   echo "error: uploads archive failed (is the 'backend' service up?)" >&2
   rm -f "$UPLOADS"
   exit 1

@@ -444,6 +444,33 @@ def cmd_doctor() -> None:
         except Exception as e:
             check("FAIL", label, f"{path} not writable: {type(e).__name__}")
 
+    # ── Earlier crashes and OOM kills, from the markers each service writes ──
+    try:
+        import time
+
+        from app.services.infra.runtime_watch import read_markers
+
+        week_ago = time.time() - 7 * 24 * 3600
+        recent = [
+            m for m in read_markers()
+            if m.get("unclean_exits") and (m.get("last_unclean_at") or 0) >= week_ago
+        ]
+        if recent:
+            for m in recent:
+                when = datetime.fromtimestamp(float(m["last_unclean_at"]), timezone.utc).strftime("%Y-%m-%d %H:%M")
+                mem, lim = (m.get("last_unclean_memory") or [None, None])[:2]
+                seen = (
+                    f"last memory reading before it {mem // 2**20} of {lim // 2**20} MiB"
+                    if mem and lim else "no memory reading before it"
+                )
+                check("WARN", f"restarts ({m.get('role')})",
+                      f"{m['unclean_exits']} unclean stop(s) on {m.get('hostname')}, "
+                      f"latest {when} UTC, {seen}. See docs/ops/memory.md")
+        else:
+            check("OK", "restarts", "no unclean stops recorded in the last 7 days")
+    except Exception as e:
+        check("WARN", "restarts", f"could not check: {type(e).__name__}: {str(e)[:100]}")
+
     # ── Migrations: DB head vs the image's migration heads ──
     try:
         from pathlib import Path

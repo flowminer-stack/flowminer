@@ -62,8 +62,13 @@ async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown events."""
     with _startup_lock():
         await _startup()
+    # Log memory pressure, and note on shutdown that this run ended cleanly,
+    # so a later start can tell an OOM kill from a restart (S-024).
+    from app.services.infra.runtime_watch import start_watch, stop_watch
+
+    start_watch("api")
     yield
-    # Shutdown (cleanup if needed)
+    stop_watch()
 
 
 async def _startup() -> None:

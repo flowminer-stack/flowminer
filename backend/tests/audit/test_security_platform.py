@@ -150,7 +150,6 @@ def test_x035_nginx_sets_security_headers_for_the_spa():
 # ─── X-037: container hardening ──────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-037: no read-only root filesystems, dropped capabilities or pid limits")
 def test_x037_compose_hardening():
     compose = (REPO / "docker-compose.yml").read_text()
     assert "read_only: true" in compose
