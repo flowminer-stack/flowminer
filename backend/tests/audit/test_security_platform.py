@@ -160,7 +160,6 @@ def test_x037_compose_hardening():
 # ─── X-041: readiness probe leaks internals ──────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-041: /health/ready is public (nginx proxies it) and returns raw exception text")
 async def test_x041_readiness_returns_exception_text(client, monkeypatch):
     import app.database as database
 
@@ -171,6 +170,18 @@ async def test_x041_readiness_returns_exception_text(client, monkeypatch):
     monkeypatch.setattr(database, "engine", _Broken())
     r = await client.get("/health/ready")
     assert "hunter2" not in r.text and "postgresql://" not in r.text, r.text[:200]
+
+
+async def test_x041_readiness_hides_redis_error_text(client, monkeypatch):
+    """Regression: the Redis error (which can name the URL and password) goes
+    to the log, and the 503 body holds booleans only."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://:hunter2@redis-does-not-exist.invalid:6379/0")
+    r = await client.get("/health/ready")
+    assert r.status_code == 503
+    assert "hunter2" not in r.text and "redis://" not in r.text
+    assert r.json()["detail"]["redis"] is False
 
 
 # ─── X-044: Shopify webhook receiver ─────────────────────────────────────────
