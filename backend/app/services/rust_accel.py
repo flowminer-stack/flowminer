@@ -200,7 +200,7 @@ def _serialise_net(net, initial_marking, final_marking):
 
 
 def compute_activity_durations(df: pd.DataFrame) -> dict | None:
-    """Per-activity avg + median duration to next event (seconds).
+    """Per-activity avg + median seconds from the previous event in the case.
 
     Returns ``dict[str → {"avg": float, "median": float}]`` or ``None``
     if Rust is unavailable.
@@ -213,27 +213,142 @@ def compute_activity_durations(df: pd.DataFrame) -> dict | None:
     ))
 
 
+def _traces(df: pd.DataFrame) -> list[list[str]]:
+    """Activity sequences per case, in case order, ties in file order."""
+    return [
+        group[ACTIVITY_COL].tolist()
+        for _, group in df.sort_values([CASE_COL, TIMESTAMP_COL]).groupby(CASE_COL, sort=False)
+    ]
+
+
 def compute_precision_etc(
     df: pd.DataFrame, net, initial_marking, final_marking,
 ) -> float | None:
-    """ETC precision (Muñoz-Gama & Carmona) via Rust.
+    """ETC precision (Muñoz-Gama & Carmona).
 
-    Returns a float in [0, 1] or ``None`` if Rust is unavailable.
-    ~600-1200x faster than pm4py on typical logs.
+    Runs in Rust when the module is installed, otherwise in
+    ``_precision_etc_python``, a line-for-line port, so both paths return
+    the same number (A-015). pm4py's ``precision_token_based_replay`` is not
+    the fallback: it joins prefixes with commas, so an activity named
+    "Genehmigung, final" becomes two, and its search for activities enabled
+    through silent transitions keeps one marking per transition and misses
+    some (on sepsis, Release B to E after 106 of 5,886 prefixes), which
+    overstates precision (0.258 against 0.240).
+
+    Returns a float in [0, 1], or ``None`` without Rust when the log's
+    prefixes are too many to hold (Σ trace length² > 5,000,000).
     """
-    if not RUST_AVAILABLE:
-        return None
-
-    traces = []
-    for _, group in df.sort_values(
-        [CASE_COL, TIMESTAMP_COL]
-    ).groupby(CASE_COL, sort=False):
-        traces.append(group[ACTIVITY_COL].tolist())
-
+    traces = _traces(df)
     trans_serial, n_places, im_p, fm_p = _serialise_net(
         net, initial_marking, final_marking,
     )
-    return _rs.compute_precision_etc(traces, trans_serial, n_places, im_p, fm_p)
+    if RUST_AVAILABLE:
+        return _rs.compute_precision_etc(traces, trans_serial, n_places, im_p, fm_p)
+    if sum(len(t) ** 2 for t in traces) > 5_000_000:
+        return None
+    try:
+        return _precision_etc_python(traces, trans_serial, n_places, im_p)
+    except RecursionError:
+        return None
+
+
+def _try_enable(needed, marking, transitions, producers, visited) -> bool:
+    """Port of the Rust ``try_enable``: fire silent transitions, searching
+    backwards from each empty input place, until ``needed`` all hold a token.
+    Mutates ``marking`` even when it fails, as the Rust code does."""
+    for p in needed:
+        if marking[p] > 0:
+            continue
+        resolved = False
+        for si in producers[p]:
+            if visited[si]:
+                continue
+            visited[si] = True
+            s_in, s_out = transitions[si][1], transitions[si][2]
+            if _try_enable(s_in, marking, transitions, producers, visited):
+                for sp in s_in:
+                    marking[sp] -= 1
+                for sp in s_out:
+                    marking[sp] += 1
+                if marking[p] > 0:
+                    resolved = True
+                    break
+        if not resolved:
+            return False
+    return all(marking[p] > 0 for p in needed)
+
+
+def _precision_etc_python(traces, transitions, n_places, im_places) -> float:
+    """Port of the Rust ``compute_precision_etc`` (backend/rust_accel/src/lib.rs).
+
+    For every prefix in the log (the empty one included), replay it; if it
+    fits, the activities the reached marking enables, directly or through
+    silent transitions, are the allowed ones and those never seen after the
+    prefix are escaping edges. Precision = 1 - Σ escaping / Σ allowed, each
+    weighted by how many traces share the prefix.
+    """
+    label_to_trans: dict[str, list[int]] = {}
+    producers: list[list[int]] = [[] for _ in range(n_places)]
+    for i, (label, _inp, out) in enumerate(transitions):
+        if label:
+            label_to_trans.setdefault(label, []).append(i)
+        else:
+            for p in out:
+                producers[p].append(i)
+    n_trans = len(transitions)
+
+    prefixes: dict[tuple, list] = {}
+    for trace in traces:
+        for k in range(len(trace)):
+            entry = prefixes.setdefault(tuple(trace[:k]), [0, set()])
+            entry[0] += 1
+            if trace[k] in label_to_trans:
+                entry[1].add(trace[k])
+
+    def enabled(tid: int, marking: list[int]) -> bool:
+        return all(marking[p] > 0 for p in transitions[tid][1])
+
+    sum_at = sum_ee = 0.0
+    for prefix, (count, followers) in prefixes.items():
+        marking = [0] * n_places
+        for p in im_places:
+            marking[p] = 1
+        fit = True
+        for act in prefix:
+            tids = label_to_trans.get(act)
+            if not tids:
+                fit = False
+                break
+            chosen = next((t for t in tids if enabled(t, marking)), None)
+            if chosen is None:
+                for t in tids:
+                    if _try_enable(transitions[t][1], marking, transitions, producers, [False] * n_trans):
+                        chosen = t
+                        break
+            if chosen is None:
+                fit = False
+                break
+            for p in transitions[chosen][1]:
+                marking[p] -= 1
+            for p in transitions[chosen][2]:
+                marking[p] += 1
+        if not fit:
+            continue
+
+        n_enabled = n_escaping = 0
+        for label, tids in label_to_trans.items():
+            can_fire = any(enabled(t, marking) for t in tids) or any(
+                _try_enable(transitions[t][1], list(marking), transitions, producers, [False] * n_trans)
+                for t in tids
+            )
+            if can_fire:
+                n_enabled += 1
+                if label not in followers:
+                    n_escaping += 1
+        sum_at += count * n_enabled
+        sum_ee += count * n_escaping
+
+    return 1.0 - sum_ee / sum_at if sum_at > 0 else 1.0
 
 
 def discover_petri_net_heuristics(
@@ -320,22 +435,6 @@ def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
         for d in result["deviations"]
     ]
     return {"profiles": list(result["profiles"]), "deviations": deviations}
-
-
-def compute_bottlenecks(df: pd.DataFrame) -> dict | None:
-    """Bottleneck analysis: activity stats + waiting times.
-
-    Returns dict with "bottlenecks" and "waiting_times" lists, or
-    ``None`` if Rust is unavailable.
-    """
-    if not RUST_AVAILABLE:
-        return None
-    p = _encode(df)
-    result = _rs.compute_bottlenecks(
-        p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
-    )
-    return {"bottlenecks": list(result["bottlenecks"]),
-            "waiting_times": list(result["waiting_times"])}
 
 
 def compute_sna(df: pd.DataFrame, network_type: str = "handover") -> dict | None:

@@ -32,6 +32,17 @@ fn build_order(cases: &[i32], ts: &[i64]) -> Vec<u32> {
     order
 }
 
+/// Number of distinct cases, given rows in case order.
+fn count_cases(cases: &[i32], order: &[u32]) -> usize {
+    let mut n = 0usize;
+    let mut prev: Option<i32> = None;
+    for &idx in order {
+        let c = cases[idx as usize];
+        if prev != Some(c) { n += 1; prev = Some(c); }
+    }
+    n
+}
+
 fn median_sorted(v: &mut Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
@@ -961,10 +972,13 @@ fn heuristics_statistics<'py>(
 /// Compute mean/stdev of time between every eventually-follows pair
 /// and flag deviations at zeta=2.0.
 ///
-/// Two-pass algorithm:
-///   Pass 1: accumulate per-pair (count, sum_dt, sum_dt²) using the
-///           running-seen trick (O(N·k) per case).
-///   Pass 2: walk each case again, flag pairs where z-score > zeta.
+/// Times are seconds since each case's first event (squaring epoch seconds
+/// lost the precision of the deltas, A-123), and the variance is two-pass:
+///   Pass 1:  per pair, count and Σdt with the running-seen trick
+///            (O(N·k) per case), which gives the mean.
+///   Pass 1b: the same walk sums (dt - mean)², which gives the sample stdev
+///            without the cancellation of Σdt² - n·mean².
+///   Pass 2:  walk each case again, flag pairs where z-score > zeta.
 ///
 /// Mirrors the pandas implementation in mining/performance.py step for
 /// step, including its orders: within a case, earlier activities are
@@ -989,10 +1003,12 @@ fn compute_temporal_profile<'py>(
 
     let order = build_order(cases, ts);
 
-    // Per-case event lists (activity, seconds), in case order.
+    // Per-case event lists (activity, seconds since the case's first event),
+    // in case order.
     let mut case_events: Vec<Vec<(usize, f64)>> = Vec::new();
     let mut case_ids: Vec<i32> = Vec::new();
     let mut prev_case: Option<i32> = None;
+    let mut case_t0: i64 = 0;
     for &idx in &order {
         let idx = idx as usize;
         let c = cases[idx];
@@ -1000,60 +1016,72 @@ fn compute_temporal_profile<'py>(
             case_events.push(Vec::new());
             case_ids.push(c);
             prev_case = Some(c);
+            case_t0 = ts[idx];
         }
-        case_events.last_mut().unwrap().push((acts[idx] as usize, ts[idx] as f64 / 1_000_000_000.0));
+        case_events.last_mut().unwrap()
+            .push((acts[idx] as usize, (ts[idx] - case_t0) as f64 / 1_000_000_000.0));
     }
 
-    // Pass 1. Per-pair accumulators [count, sum_dt, sum_dt2] and the order in
-    // which each pair first occurred.
-    let mut pp_count = vec![0u64; n_acts * n_acts];
-    let mut pp_sum = vec![0.0f64; n_acts * n_acts];
-    let mut pp_sum2 = vec![0.0f64; n_acts * n_acts];
-    let mut pair_order: Vec<usize> = Vec::new();
-    let mut seen_cnt = vec![0u64; n_acts];
-    let mut seen_sum = vec![0.0f64; n_acts];
-    let mut seen_sum2 = vec![0.0f64; n_acts];
-    let mut seen_list: Vec<usize> = Vec::new();
-
-    for events in &case_events {
-        for &a in &seen_list {
-            seen_cnt[a] = 0;
-            seen_sum[a] = 0.0;
-            seen_sum2[a] = 0.0;
-        }
-        seen_list.clear();
-        for &(b, tb) in events {
+    // One walk over every case, as the pandas path's _accumulate: per pair,
+    // count, Σ(dt - shift) and Σ(dt - shift)², shift = 0 or the pair's mean.
+    // `pair_order` records the order in which each pair first occurred.
+    let accumulate = |shift: Option<&Vec<f64>>, pair_order: &mut Vec<usize>|
+        -> (Vec<u64>, Vec<f64>, Vec<f64>) {
+        let mut count = vec![0u64; n_acts * n_acts];
+        let mut sum = vec![0.0f64; n_acts * n_acts];
+        let mut sum_sq = vec![0.0f64; n_acts * n_acts];
+        let mut seen_cnt = vec![0u64; n_acts];
+        let mut seen_sum = vec![0.0f64; n_acts];
+        let mut seen_sum2 = vec![0.0f64; n_acts];
+        let mut seen_list: Vec<usize> = Vec::new();
+        for events in &case_events {
             for &a in &seen_list {
-                let cnt = seen_cnt[a];
-                let s = seen_sum[a];
-                let s2 = seen_sum2[a];
-                let sum_dt = cnt as f64 * tb - s;
-                let sum_dt2 = cnt as f64 * tb * tb - 2.0 * tb * s + s2;
-                let idx = a * n_acts + b;
-                if pp_count[idx] == 0 { pair_order.push(idx); }
-                pp_count[idx] += cnt;
-                pp_sum[idx] += sum_dt;
-                pp_sum2[idx] += sum_dt2;
+                seen_cnt[a] = 0;
+                seen_sum[a] = 0.0;
+                seen_sum2[a] = 0.0;
             }
-            if seen_cnt[b] == 0 { seen_list.push(b); }
-            seen_cnt[b] += 1;
-            seen_sum[b] += tb;
-            seen_sum2[b] += tb * tb;
+            seen_list.clear();
+            for &(b, tb) in events {
+                for &a in &seen_list {
+                    let idx = a * n_acts + b;
+                    let cnt = seen_cnt[a] as f64;
+                    let s = seen_sum[a];
+                    let s2 = seen_sum2[a];
+                    let x = tb - shift.map_or(0.0, |m| m[idx]);
+                    if count[idx] == 0 { pair_order.push(idx); }
+                    count[idx] += seen_cnt[a];
+                    sum[idx] += cnt * x - s;
+                    sum_sq[idx] += cnt * x * x - 2.0 * x * s + s2;
+                }
+                if seen_cnt[b] == 0 { seen_list.push(b); }
+                seen_cnt[b] += 1;
+                seen_sum[b] += tb;
+                seen_sum2[b] += tb * tb;
+            }
         }
+        (count, sum, sum_sq)
+    };
+
+    // Pass 1: means.
+    let mut pair_order: Vec<usize> = Vec::new();
+    let (pp_count, pp_sum, _) = accumulate(None, &mut pair_order);
+    let mut means = vec![f64::NAN; n_acts * n_acts];
+    for &idx in &pair_order {
+        means[idx] = pp_sum[idx] / pp_count[idx] as f64;
     }
+    // Pass 1b: Σ(dt - mean)².
+    let mut unused_order: Vec<usize> = Vec::new();
+    let (_, _, centred) = accumulate(Some(&means), &mut unused_order);
 
     // Profiles (mean, sample stdev).
-    let mut means = vec![f64::NAN; n_acts * n_acts];
     let mut stdevs = vec![0.0f64; n_acts * n_acts];
     let profiles = PyList::empty(py);
     for &idx in &pair_order {
         let cnt = pp_count[idx];
-        let mean = pp_sum[idx] / cnt as f64;
+        let mean = means[idx];
         let stdev = if cnt > 1 {
-            let var = (pp_sum2[idx] - cnt as f64 * mean * mean) / (cnt - 1) as f64;
-            var.max(0.0).sqrt()
+            (centred[idx] / (cnt - 1) as f64).max(0.0).sqrt()
         } else { 0.0 };
-        means[idx] = mean;
         stdevs[idx] = stdev;
 
         let d = PyDict::new(py);
@@ -1072,6 +1100,7 @@ fn compute_temporal_profile<'py>(
     let mut flagged = vec![false; n_acts * n_acts];
     let mut flagged_list: Vec<usize> = Vec::new();
 
+    let mut seen_list: Vec<usize> = Vec::new();
     for (ci, events) in case_events.iter().enumerate() {
         for &pair in &flagged_list { flagged[pair] = false; }
         flagged_list.clear();
@@ -1121,146 +1150,6 @@ fn compute_temporal_profile<'py>(
     Ok(result)
 }
 
-// ── Bottleneck analysis ─────────────────────────────────────────────
-
-/// Compute per-activity duration stats and per-edge waiting times.
-/// Returns dict with "bottlenecks" and "waiting_times" lists.
-#[pyfunction]
-fn compute_bottlenecks<'py>(
-    py: Python<'py>,
-    case_codes: PyReadonlyArray1<'py, i32>,
-    act_codes: PyReadonlyArray1<'py, i32>,
-    act_labels: Vec<String>,
-    ts_ns: PyReadonlyArray1<'py, i64>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let cases = case_codes.as_slice()?;
-    let acts = act_codes.as_slice()?;
-    let ts = ts_ns.as_slice()?;
-    let n = cases.len();
-    let n_acts = act_labels.len();
-
-    let order = build_order(cases, ts);
-
-    // Collect per-activity durations and per-edge durations
-    let mut act_durs: Vec<Vec<f64>> = vec![Vec::new(); n_acts];
-    let mut edge_durs: Vec<Vec<f64>> = vec![Vec::new(); n_acts * n_acts];
-    // Edges in the order they first occur, like the pandas path's dict.
-    let mut edge_order: Vec<usize> = Vec::new();
-
-    if n > 0 {
-        let first = order[0] as usize;
-        let mut prev_case = cases[first];
-        let mut prev_act = acts[first] as usize;
-        let mut prev_ts = ts[first];
-
-        for &idx in &order[1..] {
-            let idx = idx as usize;
-            let cur_case = cases[idx];
-            let cur_act = acts[idx] as usize;
-            let cur_ts = ts[idx];
-            if cur_case == prev_case {
-                let dur = (cur_ts - prev_ts) as f64 / 1_000_000_000.0;
-                act_durs[prev_act].push(dur);
-                let e = prev_act * n_acts + cur_act;
-                if edge_durs[e].is_empty() { edge_order.push(e); }
-                edge_durs[e].push(dur);
-            }
-            prev_case = cur_case;
-            prev_act = cur_act;
-            prev_ts = cur_ts;
-        }
-    }
-
-    // Build activity stats. p95_act is each activity's own 95th-percentile
-    // duration (for DBSM scoring on the Python side — lets it skip rebuilding
-    // a per-event `valid` frame).
-    let mut activity_stats: Vec<(usize, f64, f64, f64, usize)> = Vec::new(); // (act, avg, median, p95, freq)
-    for i in 0..n_acts {
-        let durs = &mut act_durs[i];
-        if durs.is_empty() { continue; }
-        let sum: f64 = durs.iter().sum();
-        let avg = sum / durs.len() as f64;
-        let med = median_sorted(durs); // sorts durs ascending
-        let p95_act = percentile_sorted(durs, 95.0);
-        activity_stats.push((i, avg, med, p95_act, durs.len()));
-    }
-
-    // Compute percentiles for bottleneck classification
-    let freq_total: usize = activity_stats.iter().map(|s| s.4).sum();
-    let freq_threshold = (freq_total as f64 * 0.005).max(5.0) as usize;
-    let mut repr_avgs: Vec<f64> = activity_stats.iter()
-        .filter(|s| s.4 >= freq_threshold)
-        .map(|s| s.1).collect();
-    if repr_avgs.is_empty() {
-        repr_avgs = activity_stats.iter().map(|s| s.1).collect();
-    }
-    repr_avgs.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-    // Linear interpolation, like numpy.percentile in BottleneckService
-    // (A-012). Rounding to the nearest rank put p75..p95 on the slowest
-    // activity itself whenever there were few activities, so the planted
-    // bottleneck never cleared its own threshold and came out "low".
-    let p75 = percentile_sorted(&repr_avgs, 75.0);
-    let p90 = percentile_sorted(&repr_avgs, 90.0);
-    let p95 = percentile_sorted(&repr_avgs, 95.0);
-
-    let bottlenecks = PyList::empty(py);
-    // Sort: bottlenecks first (by dur desc), then non-bottlenecks
-    let mut sorted_stats = activity_stats.clone();
-    sorted_stats.sort_by(|a, b| {
-        let a_bn = a.4 >= freq_threshold && a.1 > p75;
-        let b_bn = b.4 >= freq_threshold && b.1 > p75;
-        b_bn.cmp(&a_bn).then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
-    });
-
-    for &(act, avg, med, p95_act, freq) in &sorted_stats {
-        let (severity, is_bn) = if freq < freq_threshold {
-            ("low", false)
-        } else if avg > p95 { ("critical", true) }
-        else if avg > p90 { ("high", true) }
-        else if avg > p75 { ("medium", true) }
-        else { ("low", false) };
-
-        let d = PyDict::new(py);
-        d.set_item("activity", &act_labels[act])?;
-        d.set_item("avg_duration", avg)?;
-        d.set_item("median_duration", med)?;
-        d.set_item("p95_duration", p95_act)?;
-        d.set_item("frequency", freq)?;
-        d.set_item("is_bottleneck", is_bn)?;
-        d.set_item("severity", severity)?;
-        bottlenecks.append(d)?;
-    }
-
-    // Waiting times per edge
-    let waiting_times = PyList::empty(py);
-    let mut wt_list: Vec<(usize, usize, f64, f64, f64, usize)> = Vec::new();
-    for &e in &edge_order {
-        let durs = &mut edge_durs[e];
-        let sum: f64 = durs.iter().sum();
-        let avg = sum / durs.len() as f64;
-        let med = median_sorted(durs);
-        let max_val = durs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        wt_list.push((e / n_acts, e % n_acts, avg, med, max_val, durs.len()));
-    }
-    wt_list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-
-    for &(a, b, avg, med, max_val, freq) in &wt_list {
-        let d = PyDict::new(py);
-        d.set_item("source", &act_labels[a])?;
-        d.set_item("target", &act_labels[b])?;
-        d.set_item("avg_waiting", avg)?;
-        d.set_item("median_waiting", med)?;
-        d.set_item("max_waiting", max_val)?;
-        d.set_item("frequency", freq)?;
-        waiting_times.append(d)?;
-    }
-
-    let result = PyDict::new(py);
-    result.set_item("bottlenecks", bottlenecks)?;
-    result.set_item("waiting_times", waiting_times)?;
-    Ok(result)
-}
-
 // ── Social Network Analysis ─────────────────────────────────────────
 
 /// Compute SNA matrices: handover, working_together, or subcontracting.
@@ -1269,12 +1158,12 @@ fn compute_bottlenecks<'py>(
 /// a network_type string. Every resource code must be >= 0; the Python
 /// wrapper sends logs with missing resources to pm4py instead.
 ///
-/// The weights are pm4py's (the Python fallback), so a matrix means the same
-/// thing with and without the accelerator (A-010):
+/// The weights are the Python path's (mining/org_mining.py), so a matrix
+/// means the same thing with and without the accelerator (A-010):
 ///   handover         consecutive (r1, r2) pairs / all consecutive pairs
-///   working_together cases where r1 and r2 both worked / rows in the log
-///                    (pm4py's DataFrame variant divides by the event count)
-///   subcontracting   r1, r2, r1 runs (any r2, r1 included) / cases
+///                    (pm4py's; the caller clears the diagonal, A-310)
+///   working_together share of cases in which r1 and r2 both worked
+///   subcontracting   r1, r2, r1 runs with r2 != r1, per case
 ///
 /// Returns dict with "resources" (list[str]), "matrix" (list[list[float]]),
 /// "network_type" (str).
@@ -1354,9 +1243,9 @@ fn compute_sna<'py>(
                     case_resources[resources[order[i] as usize] as usize] = true;
                 }
             }
-            if n > 0 {
-                let rows = n as f64;
-                for v in matrix.iter_mut() { *v /= rows; }
+            let n_cases = count_cases(cases, &order);
+            if n_cases > 0 {
+                for v in matrix.iter_mut() { *v /= n_cases as f64; }
             }
         }
         "subcontracting" => {
@@ -1376,9 +1265,11 @@ fn compute_sna<'py>(
                         let idx = idx as usize;
                         let cur_case = cases[idx];
                         let cur_res = resources[idx] as usize;
-                        // Three events of one case with the pattern A, B, A.
-                        // pm4py counts B == A too, on the diagonal.
-                        if cur_case == p_case && p_case == pp_case && pp_res == cur_res {
+                        // Three events of one case with the pattern A, B, A,
+                        // B a different resource.
+                        if cur_case == p_case && p_case == pp_case
+                            && pp_res == cur_res && p_res != cur_res
+                        {
                             matrix[pp_res * n_res + p_res] += 1.0;
                         }
                         pp_case = p_case;
@@ -1388,12 +1279,7 @@ fn compute_sna<'py>(
                     }
                 }
             }
-            let mut n_cases = 0usize;
-            let mut prev: Option<i32> = None;
-            for &idx in &order {
-                let c = cases[idx as usize];
-                if prev != Some(c) { n_cases += 1; prev = Some(c); }
-            }
+            let n_cases = count_cases(cases, &order);
             if n_cases > 0 {
                 for v in matrix.iter_mut() { *v /= n_cases as f64; }
             }
@@ -1842,15 +1728,19 @@ fn compute_rework<'py>(
             let cur_case = cases[idx];
             let cur_act = acts[idx] as usize;
 
-            if cur_case != prev_case {
+            let same_case = cur_case == prev_case;
+            if !same_case {
                 flush_case(&mut case_act_count, &mut act_rework_cases,
                           &mut act_rep_sum, &mut act_rep_count,
                           &mut cases_with_any_rework, n_acts);
                 prev_case = cur_case;
             }
 
-            // Self-loop: consecutive identical activities
-            if cur_act == prev_act && cur_case == prev_case {
+            // Self-loop: consecutive identical activities in one case. The
+            // check used to run after prev_case was updated, so a case that
+            // ended with the activity the next case started with counted a
+            // self-loop across the two cases.
+            if same_case && cur_act == prev_act {
                 self_loops[cur_act] += 1;
             }
 
@@ -1929,17 +1819,11 @@ fn compute_edge_stats<'py>(
     let n = cases.len();
     let n_acts = act_labels.len();
 
-    // Sanitize source/target the same way as Python
-    let sanitize = |s: &str| -> String {
-        s.replace(' ', "_").replace('/', "_").replace('\\', "_").to_lowercase()
-    };
-    let src_key = sanitize(source);
-    let tgt_key = sanitize(target);
-
-    // Build sanitized label → code mapping
-    let san_labels: Vec<String> = act_labels.iter().map(|l| sanitize(l)).collect();
-    let src_codes: Vec<usize> = (0..n_acts).filter(|&i| san_labels[i] == src_key).collect();
-    let tgt_codes: Vec<usize> = (0..n_acts).filter(|&i| san_labels[i] == tgt_key).collect();
+    // The caller resolves map node ids to activity names
+    // (discovery_views._resolve_activity), so names compare exactly, as on
+    // the pandas path. Lower-casing here used to merge "Check" and "check".
+    let src_codes: Vec<usize> = (0..n_acts).filter(|&i| act_labels[i] == source).collect();
+    let tgt_codes: Vec<usize> = (0..n_acts).filter(|&i| act_labels[i] == target).collect();
 
     let order = build_order(cases, ts);
     let total_cases = if n > 0 { cases.iter().copied().max().unwrap_or(0) as usize + 1 } else { 0 };
@@ -2380,8 +2264,8 @@ fn compute_prefix_features<'py>(
 /// keep clusters with >= `min_batch_size` events. A cluster is "Simultaneous"
 /// when all its timestamps are equal, otherwise "Concurrent batching" (the
 /// only two types reachable when start == complete). Null resources (code < 0)
-/// are skipped, and so are exact repeats of a (case, timestamp) within one
-/// activity-resource pair, which pm4py holds in a set.
+/// are skipped. Every event counts, repeats of a (case, timestamp) too, as in
+/// the pandas rule (mining/performance.py, _batches_by_gap).
 ///
 /// pm4py itself over-merges: it walks its interval list in heap order rather
 /// than time order, so two events hours apart can land in one batch (A-013).
@@ -2438,10 +2322,6 @@ fn compute_batches<'py>(
             continue;
         }
         evs.sort_unstable(); // by (ts, case)
-        evs.dedup();
-        if evs.len() < min_batch_size {
-            continue;
-        }
         let mut i = 0usize;
         while i < evs.len() {
             // extend the cluster while consecutive gap <= merge_ns
@@ -2513,7 +2393,6 @@ fn flowminer_accel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_precision_etc, m)?)?;
     m.add_function(wrap_pyfunction!(heuristics_statistics, m)?)?;
     m.add_function(wrap_pyfunction!(compute_temporal_profile, m)?)?;
-    m.add_function(wrap_pyfunction!(compute_bottlenecks, m)?)?;
     m.add_function(wrap_pyfunction!(compute_sna, m)?)?;
     m.add_function(wrap_pyfunction!(compute_case_overlap, m)?)?;
     m.add_function(wrap_pyfunction!(compute_generalization, m)?)?;
