@@ -8,8 +8,24 @@ from tests.conftest import auth_header
 from tests.dashboard_helpers import make_log, make_project
 
 
+@pytest.fixture
+def period_arithmetic(monkeypatch):
+    """test_overview_metrics checks the period arithmetic on tiny 2024 logs.
+
+    The product hides those changes (fewer than 30 cases per period, and the
+    logs ended long ago, A-016); test_overview_hides_noise_trends covers
+    that. Turn the gate off so the arithmetic stays checked.
+    """
+    import pandas as pd
+
+    from app.services import dashboard_metrics
+
+    monkeypatch.setattr(dashboard_metrics, "MIN_PERIOD_CASES", 0)
+    monkeypatch.setattr(dashboard_metrics, "_now", lambda: pd.Timestamp("2024-01-21", tz="UTC"))
+
+
 @pytest.mark.asyncio
-async def test_overview_metrics(client, db_session, make_user, tmp_path):
+async def test_overview_metrics(client, db_session, make_user, tmp_path, period_arithmetic):
     _user, token = await make_user()
     project_id = await make_project(client, token, "Overview P")
     log_a = await make_log(db_session, project_id, tmp_path, name="a.csv")
@@ -123,3 +139,24 @@ async def test_overview_metrics_empty(client, make_user):
 async def test_overview_metrics_requires_auth(client):
     r = await client.get("/api/v1/overview/metrics")
     assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_overview_hides_noise_trends(client, db_session, make_user, tmp_path):
+    """A 5-case log from 2024: both reasons apply, so no change is shown, the
+    health score counts the trend as neutral and the note says why."""
+    _user, token = await make_user()
+    project_id = await make_project(client, token, "Noise P")
+    log_id = await make_log(db_session, project_id, tmp_path, name="a.csv")
+    r = await client.get("/api/v1/overview/metrics", headers=auth_header(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    a = {row["event_log_id"]: row for row in body["logs"]}[log_id]
+    assert a["throughput_change_pct"] is None and a["cycle_time_change_pct"] is None
+    assert "at least 30" in a["trend_note"]
+    assert a["throughput_current"] == 2 and a["throughput_previous"] == 1  # the counts stay
+    # 100 x (0.5 x 0.6 + 0.3 x 0.6 + 0.2 x 0.5)
+    assert a["health_score"] == 58.0
+    assert body["rollup"]["throughput_change_pct"] is None
+    assert body["rollup"]["cycle_time_change_pct"] is None
+    assert body["rollup"]["trend_note"]

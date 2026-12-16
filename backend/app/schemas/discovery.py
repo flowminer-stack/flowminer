@@ -392,13 +392,24 @@ class ActivityRework(BaseModel):
     total_occurrences: int
     cases_with_rework: int
     total_cases: int
-    rework_rate: float  # percentage of cases that have this activity more than once
+    rework_rate: float = Field(
+        ...,
+        description="PERCENT (0 to 100) of the cases containing this activity that repeat it",
+    )
     avg_repetitions: float
 
 
 class ReworkResponse(BaseModel):
+    """Rework per activity and overall.
+
+    Rates on this endpoint are percentages from 0 to 100. Dashboard widgets
+    and GET /overview/metrics report rework_rate as a ratio from 0 to 1
+    (A-020); multiply those by 100 to compare.
+    """
     activities: list[ActivityRework]
-    overall_rework_rate: float  # % of cases with ANY rework
+    overall_rework_rate: float = Field(
+        ..., description="PERCENT (0 to 100) of cases with any repeated activity"
+    )
     cases_with_rework: int
     total_cases: int
     self_loops: list[dict]  # [{activity, count}] — immediate self-loops (A→A)

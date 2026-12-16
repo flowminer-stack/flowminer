@@ -48,8 +48,42 @@ VARIANT_SEPARATOR = " → "
 SPARKLINE_POINTS = 24
 HEALTH_FORMULA = (
     "100 x (0.5 x (1 - SLA breach rate) + 0.3 x (1 - rework rate)"
-    " + 0.2 x throughput trend score)"
+    " + 0.2 x throughput trend score). The trend score is 0.5 (neutral) when"
+    " the period comparison is not a trend: fewer than 30 cases ended in a"
+    " period, or the log ended more than one period ago"
 )
+
+# A period-over-period change needs this many completed cases in each period.
+# Below it, one case more or less swings the change by tens of percent (A-016).
+MIN_PERIOD_CASES = 30
+
+
+def _now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC")
+
+
+def trend_note(previous_cases: int, current_cases: int, last_event_ns: int, period_days) -> str | None:
+    """Why a period-over-period change on this log is not a trend, or None.
+
+    Two cases make the change noise: a period with fewer than
+    ``MIN_PERIOD_CASES`` completed cases, and a log whose last event is more
+    than one period old. Then the "latest period" is the tail of a finished
+    extract, which holds only the cases that happened to close before the
+    cut-off (sepsis showed +1,816% cycle time from 23 cases, A-016).
+    """
+    days = _days_out(period_days)
+    if min(previous_cases, current_cases) < MIN_PERIOD_CASES:
+        return (
+            f"{current_cases} cases ended in the latest {days} days and {previous_cases} in the "
+            f"{days} days before. A change needs at least {MIN_PERIOD_CASES} in each period."
+        )
+    last = pd.Timestamp(int(last_event_ns), tz="UTC")
+    if _now() - last > pd.Timedelta(days=float(period_days)):
+        return (
+            f"The log ends on {last:%Y-%m-%d}, more than {days} days ago, so the latest period is "
+            "the end of a finished extract, not a current trend."
+        )
+    return None
 
 KINDS: frozenset[str] = frozenset({
     "kpi",
@@ -543,6 +577,7 @@ def _kpi(log: _Log, p: dict) -> dict:
         "sparkline": [],
         "available": True,
         "reason": None,
+        "change_note": None,
     }
     if metric in _COST_METRICS and not log.has_cost:
         out["available"] = False
@@ -557,8 +592,13 @@ def _kpi(log: _Log, p: dict) -> dict:
 
     sla_s = p["sla_days"] * 86400
     period = log.period(p["period_days"])
-    previous, current = log.metric_groups(metric, period.pop("groups"), 2, sla_s)
+    groups = period.pop("groups")
+    previous, current = log.metric_groups(metric, groups, 2, sla_s)
+    previous_cases, current_cases = log.metric_groups("total_cases", groups, 2, sla_s)
     value = current if metric == "throughput" else log.metric_all(metric, sla_s)
+    note = trend_note(previous_cases, current_cases, log.hi, period["days"])
+    period["previous_cases"] = previous_cases
+    period["current_cases"] = current_cases
 
     _unit, starts, groups = log.end_buckets()
     spark = log.metric_groups(metric, groups, len(starts), sla_s)
@@ -568,7 +608,9 @@ def _kpi(log: _Log, p: dict) -> dict:
         value=value,
         previous_value=previous,
         current_value=current,
-        change_pct=change_pct(current, previous),
+        # Hidden when the periods don't make a trend (A-016); change_note says why.
+        change_pct=None if note else change_pct(current, previous),
+        change_note=note,
         period=period,
         sparkline=log.series(starts, spark),
     )
@@ -704,7 +746,10 @@ def _rework(log: _Log, p: dict) -> dict:
     n = log.n_cases
     rework_cases = int(log.case_rework.sum()) if n else 0
     out = {
+        # A ratio from 0 to 1, like the KPI and the Overview; /mining/rework
+        # reports a percent (A-020). "unit" says which.
         "rework_rate": rework_cases / n if n else 0.0,
+        "unit": "ratio",
         "rework_cases": rework_cases,
         "total_cases": n,
         "items": [],
@@ -990,7 +1035,10 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
     Throughput is the number of cases that ended in the current and previous
     period (period rule above, on this log's own timeline), and the current
     and previous median cycle times are taken over those same cases. The
-    sparkline counts completed cases per auto bucket over the whole log.
+    changes between the periods are None, with ``trend_note`` saying why,
+    when they are not a trend (``trend_note()``); the health score then
+    counts the trend as neutral. The sparkline counts completed cases per
+    auto bucket over the whole log.
     """
     log = _Log(df)
     n = log.n_cases
@@ -1005,6 +1053,7 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         "throughput_current": 0,
         "throughput_previous": 0,
         "throughput_change_pct": None,
+        "trend_note": None,
         "period_days": None,
         "sla_breach_rate": None,
         "rework_rate": None,
@@ -1019,7 +1068,8 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
     sla_s = sla_days * 86400
     period = log.period(None)
     previous, current = log.metric_groups("total_cases", period["groups"], 2, sla_s)
-    change = change_pct(current, previous)
+    note = trend_note(previous, current, log.hi, period["days"])
+    change = None if note else change_pct(current, previous)
     median_previous, median_current = log.metric_groups(
         "median_case_duration", period["groups"], 2, sla_s
     )
@@ -1034,7 +1084,8 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         avg_cycle_time_s=float(log.case_duration.mean()),
         median_cycle_time_current_s=median_current,
         median_cycle_time_previous_s=median_previous,
-        cycle_time_change_pct=change_pct(median_current, median_previous),
+        cycle_time_change_pct=None if note else change_pct(median_current, median_previous),
+        trend_note=note,
         throughput_current=current,
         throughput_previous=previous,
         throughput_change_pct=change,

@@ -317,3 +317,62 @@ async def test_edge_stats_accept_names_and_map_ids_without_merging_case_variants
     assert by_name["frequency"] == by_id["frequency"] == 3
     missing = await audit.get(f"/mining/edges/{lid}", source="Start", target="approve")
     assert missing["frequency"] == 0 or missing.get("is_eventually_follows")
+
+
+# ─── Period changes are only shown when they are a trend (A-016) ─────────────
+
+
+def _daily_log(n_cases: int, last_end: pd.Timestamp) -> pd.DataFrame:
+    """One case ends per day, the last one at ``last_end``. Cases take 2 hours."""
+    rows = []
+    for i in range(n_cases):
+        end = last_end - pd.Timedelta(days=n_cases - 1 - i)
+        rows.append({CASE_COL: f"c{i}", ACTIVITY_COL: "Open", TIMESTAMP_COL: end - pd.Timedelta(hours=2)})
+        rows.append({CASE_COL: f"c{i}", ACTIVITY_COL: "Close", TIMESTAMP_COL: end})
+    return pd.DataFrame(rows)
+
+
+def test_change_is_shown_for_a_current_log_with_enough_cases():
+    from app.services.dashboard_metrics import compute_log_summary, compute_widget_data
+
+    df = _daily_log(200, pd.Timestamp.now(tz="UTC").floor("h") - pd.Timedelta(days=1))
+    s = compute_log_summary(df)
+    assert s["trend_note"] is None and s["throughput_change_pct"] == 0.0
+    k = compute_widget_data(df, "kpi", {"metric": "throughput"})
+    assert k["change_note"] is None and k["change_pct"] == 0.0
+    assert k["period"]["current_cases"] == k["period"]["previous_cases"] == 50
+
+
+def test_change_is_hidden_on_a_finished_extract():
+    from app.services.dashboard_metrics import compute_log_summary, compute_widget_data
+
+    df = _daily_log(200, pd.Timestamp("2015-06-01", tz="UTC"))
+    s = compute_log_summary(df)
+    assert s["throughput_change_pct"] is None and s["cycle_time_change_pct"] is None
+    assert "2015-06-01" in s["trend_note"]
+    assert s["throughput_current"] == s["throughput_previous"] == 50  # the counts stay
+    k = compute_widget_data(df, "kpi", {"metric": "avg_case_duration"})
+    assert k["change_pct"] is None and "finished extract" in k["change_note"]
+
+
+def test_change_is_hidden_below_thirty_cases_per_period():
+    from app.services.dashboard_metrics import compute_log_summary
+
+    df = _daily_log(40, pd.Timestamp.now(tz="UTC").floor("h"))
+    s = compute_log_summary(df)
+    assert s["throughput_change_pct"] is None and "at least 30" in s["trend_note"]
+
+
+# ─── Rework units are labelled per surface (A-020) ───────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_rework_rate_units_are_labelled(audit):
+    df, exp = syn.rework_log()
+    lid = await audit.add_log(df, name="rework.csv")
+    rest = await audit.get(f"/mining/rework/{lid}")
+    widget = await audit.post("/dashboard-data/widget", {"event_log_id": lid, "kind": "rework", "params": {}})
+    assert widget["data"]["unit"] == "ratio"
+    assert rest["overall_rework_rate"] == pytest.approx(100 * widget["data"]["rework_rate"])
+    schema = (await audit.client.get("/openapi.json")).json()["components"]["schemas"]["ReworkResponse"]
+    assert "PERCENT" in schema["properties"]["overall_rework_rate"]["description"]

@@ -595,6 +595,16 @@ function ChangeBadge({ pct, higherIsBetter = true }: { pct: number | null; highe
   );
 }
 
+/** Why a period change is not shown: the periods don't make a trend (A-016). */
+function TrendNote({ note }: { note: string }) {
+  return (
+    <span className="inline-flex items-center gap-1" title={note}>
+      <span className="rounded border border-line px-1 text-[10px] font-medium text-fg-muted">No trend</span>
+      <span className="line-clamp-2">{note}</span>
+    </span>
+  );
+}
+
 function CycleTimeTile({ metrics, loading }: { metrics: OverviewMetricsResponse | null; loading: boolean }) {
   const medians = (metrics?.logs ?? [])
     .map((l) => l.median_cycle_time_s)
@@ -621,10 +631,15 @@ function CycleTimeTile({ metrics, loading }: { metrics: OverviewMetricsResponse 
                     {formatSeconds(metrics.rollup.typical_cycle_time_previous_s)} the period before
                   </span>
                 </>
+              ) : metrics.rollup.trend_note && metrics.rollup.typical_cycle_time_previous_s !== null ? (
+                <TrendNote note={metrics.rollup.trend_note} />
               ) : (
                 <span>No earlier period to compare with.</span>
               )}
             </p>
+            {metrics.rollup.cycle_time_change_pct !== null && metrics.rollup.trend_note && (
+              <TrendNote note={metrics.rollup.trend_note} />
+            )}
             {medians.length > 1 && (
               <p className="text-[11px] text-fg-faint tabular-nums">
                 Fastest log {formatDuration(Math.min(...medians))} · slowest {formatDuration(Math.max(...medians))}
@@ -699,6 +714,8 @@ function ThroughputTile({ metrics, loading }: { metrics: OverviewMetricsResponse
                 <ChangeBadge pct={rollup.throughput_change_pct} />
                 <span className="tabular-nums">vs {rollup.throughput_previous.toLocaleString()} in the period before</span>
               </>
+            ) : rollup.trend_note ? (
+              <TrendNote note={rollup.trend_note} />
             ) : (
               <span>No earlier period to compare with.</span>
             )}
@@ -724,7 +741,9 @@ function HealthTile({ metrics, loading }: { metrics: OverviewMetricsResponse | n
             <span className="mt-1 block font-mono text-[10.5px] text-fg">{metrics.health_formula}</span>
             <span className="mt-1.5 block">
               Throughput trend score is 0.5 plus half the throughput change, capped between 0 and 1.
-              The rollup weights each log by its case count. SLA target: {plural(metrics.sla_days, 'day')}.
+              It stays at 0.5 for a log with fewer than 30 cases per period or whose last event is
+              more than one period old, because that change is noise, not a trend. The rollup
+              weights each log by its case count. SLA target: {plural(metrics.sla_days, 'day')}.
             </span>
           </InfoTip>
         ) : null
@@ -1074,7 +1093,12 @@ function LogHealthTable({
                         {log.throughput_change_pct !== null ? (
                           <ChangeBadge pct={log.throughput_change_pct} />
                         ) : (
-                          <span className="w-[52px] text-fg-faint">—</span>
+                          <span
+                            className="w-[52px] text-fg-faint"
+                            title={log.trend_note ?? 'No earlier period to compare with.'}
+                          >
+                            {log.trend_note ? 'no trend' : '—'}
+                          </span>
                         )}
                       </span>
                     </td>
