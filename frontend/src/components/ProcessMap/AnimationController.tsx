@@ -338,9 +338,8 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
             )}
           </div>
 
-          {/* The full replay page is the richer version of this
-              inline replay (windowed heatmap, finer scrubbing) — cross-linked
-              so the two replay surfaces explain each other. */}
+          {/* The replay page shows cases moving over time with an open-case
+              curve; this bar flashes the map one event at a time. */}
           <Link
             to={`/animation/${eventLogId}`}
             className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
