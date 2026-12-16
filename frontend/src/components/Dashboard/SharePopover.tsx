@@ -7,9 +7,12 @@ import { popoverAlign } from './Toolbar';
 export default function SharePopover({
   dashboard,
   onToggle,
+  disabledReason,
 }: {
   dashboard: Dashboard;
   onToggle: (shared: boolean) => Promise<void>;
+  /** Shown as the tooltip of a disabled Share button (demo, viewers). */
+  disabledReason?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,9 @@ export default function SharePopover({
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="btn-secondary h-8 px-2.5 py-0 text-[12px]"
+        disabled={!!disabledReason}
+        title={disabledReason ?? undefined}
+        className="btn-secondary h-8 px-2.5 py-0 text-[13px]"
       >
         <Share2 className="h-3.5 w-3.5" />
         Share

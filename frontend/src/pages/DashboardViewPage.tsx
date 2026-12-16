@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import {
-  ArrowLeft,
   Check,
   Download,
   FileDown,
@@ -45,7 +44,9 @@ import { resolveWidget } from '@/components/Dashboard/registry';
 import { autoArrange, findSlot, newWidgetId } from '@/components/Dashboard/layout';
 import DashboardVersionsPanel from '@/components/Versions/DashboardVersionsPanel';
 import { dashboardData } from '@/api/dashboardData';
-import { useCanWrite, useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
+import { useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
+import { useWriteLock } from '@/store/authStore';
+import { PageHeader, Button, EmptyState } from '@/components/ui';
 import type { ProcessFilter, WidgetConfig } from '@/types';
 import type { DashboardFilterOptions, DataSourceLog } from '@/types/dashboardData';
 
@@ -60,8 +61,12 @@ export default function DashboardViewPage() {
   const projects = useProjectsStore((s) => s.projects);
   const fetchProjects = useProjectsStore((s) => s.fetchProjects);
 
-  // Viewers read dashboards; editing, sharing and scheduling are writes.
-  const canWrite = useCanWrite();
+  // Viewers and demo visitors read dashboards. Editing, sharing and
+  // scheduling are writes: they stay visible but off, with the reason.
+  const lock = useWriteLock();
+  const canWrite = !lock;
+  // Filter and refresh changes a locked user makes apply here only.
+  const [localSettings, setLocalSettings] = useState<Record<string, unknown>>({});
   const [editMode, setEditMode] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [settingsWidget, setSettingsWidget] = useState<WidgetConfig | null>(null);
@@ -76,7 +81,7 @@ export default function DashboardViewPage() {
   const exportRef = useRef<HTMLDivElement>(null);
 
   const crossProject = !!dashboard && dashboard.project_id == null;
-  const layoutSettings = (dashboard?.layout ?? {}) as Record<string, unknown>;
+  const layoutSettings = { ...((dashboard?.layout ?? {}) as Record<string, unknown>), ...localSettings };
   const filters = useMemo(
     () => normalizeFilters(layoutSettings.filters as ProcessFilter | null | undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -259,6 +264,10 @@ export default function DashboardViewPage() {
   };
 
   const saveSettings = async (patch: Record<string, unknown>, failTitle: string) => {
+    if (lock) {
+      setLocalSettings((prev) => ({ ...prev, ...patch }));
+      return;
+    }
     try {
       await updateDashboard({ layout: { ...(dashboard.layout ?? {}), ...patch } });
       broadcast({ type: 'settings_changed' });
@@ -344,15 +353,12 @@ export default function DashboardViewPage() {
 
   return (
     <div className="fm-dashboard-page">
-      {/* Title row */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <button onClick={() => navigate('/dashboards')} className="btn-ghost mt-0.5 p-1.5" aria-label="Back to dashboards">
-            <ArrowLeft size={18} />
-          </button>
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold tracking-tight text-fg">{dashboard.name}</h1>
-            <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-fg-muted">
+      <PageHeader
+        level="sub"
+        breadcrumb={[{ label: 'Dashboards', to: '/dashboards' }]}
+        title={dashboard.name}
+        subtitle={
+            <span className="flex flex-wrap items-center gap-x-2 text-[14px] text-fg-secondary">
               {crossProject ? (
                 <span className="inline-flex items-center gap-1">
                   <Globe2 className="h-3 w-3" /> All projects
@@ -362,13 +368,13 @@ export default function DashboardViewPage() {
               )}
               {dashboard.description && (
                 <>
-                  <span className="text-fg-ghost">·</span>
+                  <span className="text-fg-muted">·</span>
                   <span className="truncate">{dashboard.description}</span>
                 </>
               )}
-            </p>
-          </div>
-        </div>
+            </span>
+        }
+        actions={
         <div className="flex flex-wrap items-center gap-1.5">
           {reconnecting && (
             <span
@@ -406,9 +412,10 @@ export default function DashboardViewPage() {
               )}
             </div>
           )}
-          {canWrite && (
+          {(
             <SharePopover
               dashboard={dashboard}
+              disabledReason={lock}
               onToggle={async (shared) => {
                 try {
                   await updateDashboard({ is_shared: shared });
@@ -438,17 +445,15 @@ export default function DashboardViewPage() {
               },
             ]}
           />
-          {canWrite && (
-            <button
-              type="button"
-              onClick={() => setShowSchedule(true)}
-              className="btn-secondary h-8 px-2.5 py-0 text-[12px]"
-              disabled={widgets.length === 0}
-            >
-              <Mail className="h-3.5 w-3.5" />
-              Schedule email
-            </button>
-          )}
+          <Button
+            size="sm"
+            icon={<Mail size={14} />}
+            onClick={() => setShowSchedule(true)}
+            disabled={!!lock || widgets.length === 0}
+            title={lock ?? undefined}
+          >
+            Schedule email
+          </Button>
           <button
             type="button"
             onClick={() => setShowVersions((v) => !v)}
@@ -459,33 +464,36 @@ export default function DashboardViewPage() {
           >
             <History className="h-3.5 w-3.5" />
           </button>
-          {canWrite && <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />}
-          {canWrite && widgets.length > 0 && (
-            <button
-              type="button"
+          <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
+          {widgets.length > 0 && (
+            <Button
+              size="sm"
+              variant={editMode ? 'primary' : 'secondary'}
+              icon={editMode ? <Check size={14} /> : <Move size={14} />}
               onClick={() => setEditMode((v) => !v)}
-              className={clsx('h-8 px-3 py-0 text-[13px]', editMode ? 'btn-primary' : 'btn-secondary')}
               aria-pressed={editMode}
+              disabled={!!lock}
+              title={lock ?? undefined}
             >
-              {editMode ? <Check size={15} /> : <Move size={15} />}
               {editMode ? 'Done' : 'Edit layout'}
-            </button>
+            </Button>
           )}
-          {canWrite && (
-            <button
-              type="button"
-              className={clsx('h-8 px-3 py-0 text-[13px]', editMode ? 'btn-secondary' : 'btn-primary')}
-              onClick={() => setShowAdd(true)}
-            >
-              <Plus size={15} />
-              Add widget
-            </button>
-          )}
+          <Button
+            size="sm"
+            variant={editMode ? 'secondary' : 'primary'}
+            icon={<Plus size={14} />}
+            onClick={() => setShowAdd(true)}
+            disabled={!!lock}
+            title={lock ?? undefined}
+          >
+            Add widget
+          </Button>
         </div>
-      </div>
+        }
+      />
 
       {/* Filters, case count and refresh */}
-      <div className="mt-4 border-b border-line pb-3">
+      <div className="mt-5 border-b border-line-divider pb-3">
         <FilterBar
           filters={filters}
           options={filterOptions}
@@ -521,9 +529,9 @@ export default function DashboardViewPage() {
 
       {editMode && (
         <div
-          className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent/25 bg-accent/5 px-3 py-2 text-[12px] text-fg-secondary"
+          className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-1 px-3 py-2 text-[13px] text-fg-secondary"
         >
-          <Move className="h-3.5 w-3.5 text-accent" />
+          <Move className="h-3.5 w-3.5 text-fg-muted" aria-hidden />
           <span className="flex-1">
             Drag a widget by its header, resize it from the right or bottom edge. Each change saves when you let go.
             Double-click a title to rename it.
@@ -546,22 +554,22 @@ export default function DashboardViewPage() {
         </div>
         <DashboardRuntimeProvider value={runtime}>
           {widgets.length === 0 ? (
-            <div className="mt-12 flex flex-col items-center text-center">
-              <div className="rounded-full bg-tint p-4">
-                <LayoutDashboard size={28} className="text-fg-faint" />
-              </div>
-              <h3 className="mt-4 text-[13px] font-semibold text-fg">This dashboard has no widgets</h3>
-              <p className="mt-1 max-w-sm text-[12px] text-fg-muted">
-                Add KPIs, trends, tables and a process map. Each widget reads one event log and follows the filters
-                above.
-              </p>
-              {canWrite && (
-                <button className="btn-primary mt-5" onClick={() => setShowAdd(true)}>
-                  <Plus size={16} />
+            <EmptyState
+              icon={LayoutDashboard}
+              title="This dashboard has no widgets"
+              description="Add KPIs, trends, tables and a process map. Each widget reads one event log and follows the filters above."
+              action={
+                <Button
+                  variant="secondary"
+                  icon={<Plus size={14} />}
+                  onClick={() => setShowAdd(true)}
+                  disabled={!!lock}
+                  title={lock ?? undefined}
+                >
                   Add a widget
-                </button>
-              )}
-            </div>
+                </Button>
+              }
+            />
           ) : (
             <WidgetGrid
               widgets={widgets}
