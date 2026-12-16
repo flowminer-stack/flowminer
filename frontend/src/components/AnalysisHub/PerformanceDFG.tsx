@@ -8,6 +8,7 @@ import { useProcessMap } from '@/hooks/useProcessMining';
 import { ButtonLink, EmptyState } from '@/components/ui';
 import { heatColor, HEAT_GRADIENT } from '@/components/MapViz/vizColor';
 import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
+import { shortLabels } from '@/components/MapViz/shortLabels';
 
 interface Props {
   eventLogId: string;
@@ -19,10 +20,6 @@ function fmtDuration(s: number): string {
   if (s < 3600) return `${(s / 60).toFixed(1)}m`;
   if (s < 86400) return `${(s / 3600).toFixed(1)}h`;
   return `${(s / 86400).toFixed(1)}d`;
-}
-
-function shortName(a: string): string {
-  return a.length > 9 ? `${a.slice(0, 8)}…` : a;
 }
 
 /**
@@ -58,7 +55,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
       order = order.sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
     }
     const slowest = [...data.edges].sort((a, b) => b.avg_duration - a.avg_duration);
-    return { lookup, maxLog: Math.log10(1 + max / 60), order, slowest };
+    return { lookup, maxLog: Math.log10(1 + max / 60), order, slowest, short: shortLabels(order) };
   }, [data, discovery]);
 
   if (loading)
@@ -79,19 +76,17 @@ export default function PerformanceDFG({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[14px] text-fg-secondary">
-          Average time between every pair of steps. Rows are where a case is, columns where it goes next.
-        </p>
-        <div className="flex items-center gap-2.5 text-[12px] text-fg-secondary">
-          <span>Faster</span>
-          <span aria-hidden className="h-2.5 w-40 rounded-[3px]" style={{ background: HEAT_GRADIENT }} />
-          <span>Slower</span>
-          <span className="text-fg-muted">· log scale</span>
+      <div className="flex flex-wrap items-start gap-3.5">
+      <section aria-label="Hand-off matrix" className="min-w-0 flex-[1_1_560px] rounded-xl border border-line bg-surface-2">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-line-divider px-3 py-2 text-[12px] text-fg-secondary">
+          <span>Rows are where a case is, columns where it goes next.</span>
+          <span className="ml-auto flex items-center gap-2">
+            Faster
+            <span aria-hidden className="h-2.5 w-28 rounded-[3px]" style={{ background: HEAT_GRADIENT }} />
+            Slower <span className="text-fg-muted">· log scale</span>
+          </span>
         </div>
-      </div>
-
-      <section aria-label="Hand-off matrix" className="overflow-x-auto rounded-xl border border-line bg-surface-2 py-3 pl-3 pr-2">
+        <div className="overflow-x-auto py-2.5 pl-3 pr-2">
         <table className="border-separate text-[11.5px]" style={{ borderSpacing: 3 }}>
           <thead>
             <tr>
@@ -100,7 +95,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
               </th>
               {model.order.map((a) => (
                 <th key={a} scope="col" title={a} className="whitespace-nowrap pb-1.5 text-center font-medium text-fg-secondary">
-                  {shortName(a)}
+                  {model.short.get(a)}
                 </th>
               ))}
             </tr>
@@ -117,7 +112,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
                   if (v === undefined)
                     return (
                       <td key={tgt} className="p-0">
-                        <span className="block h-[30px] w-14 rounded bg-surface-0" aria-label={`${src} to ${tgt}: never`} />
+                        <span className="block h-[26px] w-[50px] rounded bg-surface-0" aria-label={`${src} to ${tgt}: never`} />
                       </td>
                     );
                   const tv = t(v);
@@ -129,7 +124,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
                         onClick={() => setSel(key)}
                         aria-pressed={on}
                         aria-label={`${src} to ${tgt}: ${fmtDuration(v)}`}
-                        className={`h-[30px] w-14 rounded font-mono text-[10.5px] hover:outline hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg ${
+                        className={`h-[26px] w-[50px] rounded font-mono text-[10.5px] hover:outline hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg ${
                           tv > 0.62 ? 'text-white' : 'text-fg'
                         } ${on ? 'ring-2 ring-fg' : ''}`}
                         style={{ background: heatColor(tv) }}
@@ -143,17 +138,18 @@ export default function PerformanceDFG({ eventLogId }: Props) {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
-      <div className="flex flex-wrap gap-3.5">
-        <section aria-label="Selected hand-off" className="flex flex-[1_1_360px] flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
+      <div className="flex min-w-[280px] flex-[1_1_280px] flex-col gap-3.5">
+        <section aria-label="Selected hand-off" className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
           <span className="text-[12px] text-fg-muted">Selected hand-off</span>
           {selKey ? (
             <>
-              <h3 className="text-[18px] font-semibold tracking-[-0.01em] text-fg">
+              <h3 className="text-[16px] font-semibold tracking-[-0.01em] text-fg">
                 {selFrom} → {selTo}
               </h3>
-              <span className={`font-mono text-[26px] font-semibold ${selVal !== undefined && t(selVal) > 0.62 ? 'text-accent-strong' : 'text-fg'}`}>
+              <span className={`font-mono text-[22px] font-semibold ${selVal !== undefined && t(selVal) > 0.62 ? 'text-accent-strong' : 'text-fg'}`}>
                 {selVal !== undefined ? fmtDuration(selVal) : 'Never'}
               </span>
               <span className="text-[13px] text-fg-secondary">Average time from one to the next, when cases go that way.</span>
@@ -170,7 +166,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
             <span className="text-[13px] text-fg-secondary">Pick a cell to see the hand-off.</span>
           )}
         </section>
-        <section aria-label="Slowest hand-offs" className="flex flex-[1_1_420px] flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
+        <section aria-label="Slowest hand-offs" className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2 p-[18px]">
           <h3 className="text-[15px] font-semibold text-fg">Slowest hand-offs</h3>
           {top && (
             <p className="mb-1 text-[13px] leading-normal text-fg-secondary">
@@ -196,6 +192,7 @@ export default function PerformanceDFG({ eventLogId }: Props) {
             );
           })}
         </section>
+      </div>
       </div>
     </div>
   );
