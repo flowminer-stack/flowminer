@@ -73,7 +73,9 @@ async def test_connector_client_refuses_a_rebound_name(local_server, monkeypatch
 async def test_connector_allowlist_still_opens_private_networks(local_server, monkeypatch):
     from app.services.connectors.http_base import guarded_client
 
-    monkeypatch.setenv("FLOWMINER_CONNECTOR_ALLOWED_NETWORKS", "127.0.0.0/8")
+    # CI runners resolve localhost to ::1 as well as 127.0.0.1, and the guard
+    # refuses a name if any of its addresses is outside the allowed ranges.
+    monkeypatch.setenv("FLOWMINER_CONNECTOR_ALLOWED_NETWORKS", "127.0.0.0/8,::1/128")
     port = local_server.server_address[1]
     async with guarded_client(timeout=3) as client:
         r = await client.get(f"http://localhost:{port}/")
