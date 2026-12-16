@@ -24,8 +24,7 @@ import type { EventLogLineage, LineageRef } from '@/types/lineage';
 import PageHeader from '@/components/common/PageHeader';
 import FeatureGuide from '@/components/common/FeatureGuide';
 import EmptyState from '@/components/common/EmptyState';
-import ErrorState from '@/components/common/ErrorState';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import { formatNumber, formatDate } from '@/utils/format';
 
 // ─── Dependency group descriptor ─────────────────────────────────────────────
@@ -163,17 +162,12 @@ export default function LineagePage() {
 
   // ─── Loading / error / empty ────────────────────────────────────────────
   if (loading) {
-    return <LoadingSpinner size="lg" text="Tracing data lineage…" fullPage />;
+    return <PageLoading title="Data lineage and impact" icon={GitBranch} what="data lineage" />;
   }
 
   if (error) {
     return (
-      <div>
-        <PageHeader title="Data Lineage" icon={GitBranch} backTo={-1} />
-        <div className="mt-6">
-          <ErrorState message={error} onRetry={fetchLineage} />
-        </div>
-      </div>
+      <PageError title="Data lineage and impact" icon={GitBranch} message={error} onRetry={fetchLineage} />
     );
   }
 
@@ -190,7 +184,7 @@ export default function LineagePage() {
   return (
     <div>
       <PageHeader
-        title="Data Lineage & Impact"
+        title="Data lineage and impact"
         icon={GitBranch}
         backTo={-1}
         description="Everything downstream that depends on this event log. Review before deleting, re-importing, or changing its column mapping — these resources would be affected."

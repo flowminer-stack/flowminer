@@ -30,6 +30,7 @@ import {
 import clsx from 'clsx';
 import { useEventLogData, useProcessMap } from '@/hooks/useProcessMining';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { PageLoading } from '@/components/common/PageStates';
 import Markdown from '@/components/common/Markdown';
 import ProcessMap from '@/components/ProcessMap/ProcessMap';
 // Lazy so three.js (the WebGL chunk) only loads when the City tab is shown —
@@ -472,7 +473,7 @@ export default function ProcessViewPage() {
   };
 
   if (eventLogLoading) {
-    return <LoadingSpinner size="lg" text="Loading event log..." fullPage />;
+    return <PageLoading title="Process view" backTo="/projects" backLabel="Projects" what="the event log" />;
   }
 
   if (!eventLog) {

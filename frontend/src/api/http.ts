@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { describeApiError, rememberApiError } from '@/utils/apiError';
 
 // ─── Axios Instance ──────────────────────────────────────────────────────────
 
@@ -49,6 +50,14 @@ api.interceptors.response.use(
           }
         }
       }
+    }
+    // Replace axios's "Request failed with status code 404" with a plain
+    // sentence. Pages that show `err.message` then read well, and ErrorState
+    // can look the raw details up by this sentence (U-025).
+    if (error && typeof error === 'object' && 'isAxiosError' in error) {
+      const info = describeApiError(error);
+      rememberApiError(info);
+      error.message = info.message;
     }
     return Promise.reject(error);
   },

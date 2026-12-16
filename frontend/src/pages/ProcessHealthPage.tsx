@@ -9,14 +9,14 @@ import {
 } from 'recharts';
 import PageHeader from '@/components/common/PageHeader';
 import FeatureGuide from '@/components/common/FeatureGuide';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import CostOfQualityCard from '@/components/Scorecards/CostOfQualityCard';
 import { conformanceMethodLabel } from '@/components/Conformance/AlignmentPanel';
 import { mining } from '@/api/client';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceResponse, ReworkResponse, ProcessStatistics } from '@/types';
 import { formatDuration, formatNumber } from '@/utils/format';
+import { describeApiError } from '@/utils/apiError';
 
 /* ── Process Health Score Ring + KPI Command Bar ──────────────────────────
  *
@@ -86,6 +86,7 @@ export default function ProcessHealthPage() {
   const [stats, setStats] = useState<ProcessStatistics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!eventLogId) return;
@@ -104,14 +105,15 @@ export default function ProcessHealthPage() {
       if (s.status === 'fulfilled') setStats(s.value);
       // Only a hard error if EVERYTHING failed.
       if (results.every((x) => x.status === 'rejected')) {
-        setError('Could not load any health signals for this log.');
+        const failed = results.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+        setError(describeApiError(failed?.reason, 'Could not load any health signals for this log.').message);
       }
       setLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [eventLogId]);
+  }, [eventLogId, retryTick]);
 
   const dimensions = useMemo<Dimension[]>(() => {
     const flowConsistency =
@@ -177,10 +179,18 @@ export default function ProcessHealthPage() {
   }, [stats, conf, rework]);
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Computing process health…" fullPage />;
+    return <PageLoading title="Process health" icon={HeartPulse} backTo={eventLogId ? `/process/${eventLogId}` : -1} what="process health" />;
   }
   if (error || score == null) {
-    return <ErrorState message={error ?? 'No health signals available.'} onRetry={() => window.location.reload()} />;
+    return (
+      <PageError
+        title="Process health"
+        icon={HeartPulse}
+        backTo={eventLogId ? `/process/${eventLogId}` : -1}
+        message={error ?? 'This log has no signals to score yet.'}
+        onRetry={() => setRetryTick((t) => t + 1)}
+      />
+    );
   }
 
   const b = band(score);
@@ -195,7 +205,7 @@ export default function ProcessHealthPage() {
   return (
     <div>
       <PageHeader
-        title="Process Health"
+        title="Process health"
         icon={HeartPulse}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
         description="A single composite score for how well this process is running right now — conformance, SLA, flow consistency, and rework rolled into one number, with the dimensions broken out."

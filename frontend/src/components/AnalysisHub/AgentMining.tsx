@@ -1,4 +1,5 @@
 import { analytics as analyticsApi } from '@/api/client';
+import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Bot, User } from 'lucide-react';
@@ -8,7 +9,7 @@ interface Props {
 }
 
 export default function AgentMining({ eventLogId }: Props) {
-  const { data, loading, error } = useAnalysisData<any>(
+  const { data, loading, error, retry } = useAnalysisData<any>(
     eventLogId,
     'agent_mining',
     analyticsApi.agentMining,
@@ -21,7 +22,7 @@ export default function AgentMining({ eventLogId }: Props) {
         <LoadingSpinner size="md" />
       </div>
     );
-  if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={retry} />;
   if (!data) return <p className="py-10 text-center text-[12px] text-fg-muted">No data</p>;
 
   const { resources = [], handoffs = [], automation_ratio, bot_events, human_events, summary, method } = data;

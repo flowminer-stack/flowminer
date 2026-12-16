@@ -4,8 +4,7 @@ import cytoscape, { Core } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { Radio, Play, Pause, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import PageHeader from '@/components/common/PageHeader';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import EmptyState from '@/components/common/EmptyState';
 import { useProcessMap, useEventLogData } from '@/hooks/useProcessMining';
 import type { ProcessNode, ProcessEdge } from '@/types';
@@ -95,7 +94,7 @@ function darkStyles(): any[] {
 export default function ProcessPulsePage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const { eventLog } = useEventLogData(eventLogId);
-  const { discovery, loading, error } = useProcessMap(eventLogId, 'dfg');
+  const { discovery, loading, error, refetch } = useProcessMap(eventLogId, 'dfg');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -334,15 +333,18 @@ export default function ProcessPulsePage() {
     cy.animate({ fit: { eles: cy.elements(), padding: 50 } } as any, { duration: 300 });
   }, []);
 
-  if (loading) return <LoadingSpinner size="lg" text="Warming up the pulse…" fullPage />;
-  if (error) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  const backTo = eventLogId ? `/process/${eventLogId}` : -1;
+  if (loading) return <PageLoading title="Live process pulse" icon={Radio} backTo={backTo} what="the process map" />;
+  if (error) {
+    return <PageError title="Live process pulse" icon={Radio} backTo={backTo} message={error} onRetry={() => void refetch()} />;
+  }
 
   const empty = !discovery || discovery.nodes.length === 0;
 
   return (
     <div>
       <PageHeader
-        title="Live Process Pulse"
+        title="Live process pulse"
         icon={Radio}
         backTo={eventLogId ? `/process/${eventLogId}` : -1}
         description="Your process, breathing. Cases flow as particles along the busiest paths; activities glow by health. A live control room for the process rather than a static map."

@@ -11,6 +11,7 @@ import type {
 } from '@/types';
 import { eventLogs as eventLogsApi, mining, dashboards } from '@/api/client';
 import { getCached, setCached, checkVersion } from '@/store/analysisCache';
+import { describeApiError } from '@/utils/apiError';
 
 // ─── useEventLogData ─────────────────────────────────────────────────────────
 
@@ -65,6 +66,9 @@ export function useEventLogData(eventLogId: string | undefined): EventLogDataSta
       const log = await eventLogsApi.get(eventLogId);
       setEventLog(log);
       setCached(eventLogId, 'eventLog', log);
+      // The log itself is here. Pages can show their shell now while the
+      // preview and the summary, which are slow on large logs, still load.
+      setLoading(false);
 
       // Detect column-mapping changes and clear stale analysis data
       const version = [log.case_id_column, log.activity_column, log.timestamp_column, log.resource_column, log.cost_column].join('|');
@@ -97,9 +101,7 @@ export function useEventLogData(eventLogId: string | undefined): EventLogDataSta
         }
       }
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to load event log data';
-      setError(message);
+      setError(describeApiError(err, 'Failed to load event log data').message);
     } finally {
       setLoading(false);
     }

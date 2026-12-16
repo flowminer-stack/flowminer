@@ -14,7 +14,7 @@ import clsx from 'clsx';
 import PageHeader from '@/components/common/PageHeader';
 import EmptyState from '@/components/common/EmptyState';
 import ErrorState from '@/components/common/ErrorState';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { LoadingPanel } from '@/components/common/PageStates';
 import HintTooltip from '@/components/common/Tooltip';
 import RiskExplanationCard from '@/components/Predictive/RiskExplanationCard';
 import InsightBanner from '@/components/common/InsightBanner';
@@ -215,7 +215,7 @@ export default function CasesAtRiskPage() {
   return (
     <div>
       <PageHeader
-        title="Cases at Risk"
+        title="Cases at risk"
         icon={ShieldAlert}
         backTo={-1}
         description="Cases open at a cutoff, ranked by their predicted chance of breaching the SLA. Click a row to see why the model flagged it, and what is likely to happen next."
@@ -406,9 +406,7 @@ export default function CasesAtRiskPage() {
 
       {/* States */}
       {loading && (
-        <div className="mt-10">
-          <LoadingSpinner size="lg" text="Scoring open cases…" fullPage />
-        </div>
+        <LoadingPanel what="open cases at risk" />
       )}
 
       {!loading && error && (

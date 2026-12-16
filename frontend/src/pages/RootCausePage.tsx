@@ -20,8 +20,7 @@ import {
 } from 'recharts';
 import { useMiningStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import InsightBanner from '@/components/common/InsightBanner';
 import { formatDuration } from '@/utils/format';
 
@@ -39,18 +38,14 @@ export default function RootCausePage() {
   }, [eventLogId, fetchRootCause, filters]);
 
   if (rootCauseLoading) {
-    return (
-      <LoadingSpinner
-        size="lg"
-        text="Analyzing root causes..."
-        fullPage
-      />
-    );
+    return <PageLoading title="Root cause analysis" icon={Search} what="root causes" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Root cause analysis"
+        icon={Search}
         message={error}
         onRetry={() => eventLogId && fetchRootCause(eventLogId, filters)}
       />
@@ -68,7 +63,7 @@ export default function RootCausePage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Root Cause Analysis"
+        title="Root cause analysis"
         icon={Search}
         backTo={-1}
         description="Attributes that correlate with longer or shorter case durations. Significant correlations suggest factors affecting performance."

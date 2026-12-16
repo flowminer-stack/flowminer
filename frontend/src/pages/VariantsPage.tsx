@@ -5,8 +5,7 @@ import Tooltip from '@/components/common/Tooltip';
 import clsx from 'clsx';
 import { useMiningStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import LoadingSpinner from '@/components/common/LoadingSpinner';
-import ErrorState from '@/components/common/ErrorState';
+import { PageLoading, PageError } from '@/components/common/PageStates';
 import ExportButtons from '@/components/common/ExportButtons';
 import PageHeader from '@/components/common/PageHeader';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
@@ -70,12 +69,14 @@ export default function VariantsPage() {
   }, [variants, search]);
 
   if (variantsLoading) {
-    return <LoadingSpinner size="lg" text="Analyzing process variants..." fullPage />;
+    return <PageLoading title="Process variants" icon={GitBranch} what="process variants" />;
   }
 
   if (error) {
     return (
-      <ErrorState
+      <PageError
+        title="Process variants"
+        icon={GitBranch}
         message={error}
         onRetry={() => eventLogId && fetchVariants(eventLogId, filters)}
       />
@@ -86,7 +87,7 @@ export default function VariantsPage() {
     <div>
       <PageHeader
         filterScope="applied"
-        title="Process Variants"
+        title="Process variants"
         icon={GitBranch}
         backTo={-1}
         description="Different paths cases take through your process. High variance may indicate inconsistency or flexibility."
