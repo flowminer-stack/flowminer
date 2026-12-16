@@ -244,6 +244,9 @@ export default function ProcessViewPage() {
   const [detail, setDetail] = useState(DEFAULT_DETAIL);
   const [mapLayout, setMapLayout] = useState<'dagre' | 'breadthfirst' | 'circle' | 'concentric' | 'grid'>('dagre');
   const [animationOpen, setAnimationOpen] = useState(false);
+  // DOM nodes the City, BPMN and Happy path views portal their controls into.
+  const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+  const [asideSlot, setAsideSlot] = useState<HTMLElement | null>(null);
   const [activityDetailOpen, setActivityDetailOpen] = useState(false);
   const [qualityOpen, setQualityOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -619,7 +622,14 @@ export default function ProcessViewPage() {
           tab === v.id ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:text-fg',
         )}
       >
-        {v.label}
+        {/* The bold copy reserves the active width, so picking a view never
+            changes the group's size and the switcher stays put. */}
+        <span className="grid justify-items-center">
+          <span aria-hidden className="invisible col-start-1 row-start-1 font-medium">
+            {v.label}
+          </span>
+          <span className="col-start-1 row-start-1">{v.label}</span>
+        </span>
       </button>
     ))}
   </div>
@@ -627,8 +637,14 @@ export default function ProcessViewPage() {
 
   /* ── Map toolbar ───────────────────────────────────────────────────── */
   const detailIndex = detail;
+  // One toolbar row for all four map views. The view switcher sits in its
+  // own fixed slot on the right (aligned to the top, so a wrapping row never
+  // moves it); each view's controls fill the left part. City, BPMN and Happy
+  // path portal theirs into toolbarSlot (see components/MapViz/ViewSlots).
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line-divider px-3 py-2.5">
+    <div className="flex items-start gap-3 border-b border-line-divider px-3 py-2.5">
+    <div className="flex min-h-[34px] min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2.5">
+      {tab !== 'map' && <div ref={setToolbarSlot} className="contents" />}
       {tab === 'map' && (
         <>
           <SegmentedControl
@@ -668,9 +684,9 @@ export default function ProcessViewPage() {
           )}
         </>
       )}
+      {tab === 'map' && (
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        {viewSwitch}
-        {tab === 'map' && !sigma && discovery && (
+        {!sigma && discovery && (
           <>
             <Button size="sm" iconOnly aria-label="Zoom out" icon={<Minus size={15} />} onClick={() => zoomBy(1 / 1.3)} />
             <Button size="sm" iconOnly aria-label="Zoom in" icon={<Plus size={15} />} onClick={() => zoomBy(1.3)} />
@@ -831,6 +847,9 @@ export default function ProcessViewPage() {
           </div>
         )}
       </div>
+      )}
+    </div>
+    <div className="shrink-0">{viewSwitch}</div>
     </div>
   );
 
@@ -1057,6 +1076,36 @@ export default function ProcessViewPage() {
       ? 'Line weight and labels: how many cases take each path. Bar under a step: how often it runs.'
       : 'Colour: average wait before a step. Orange paths take more than a day; the darkest, more than a week.';
 
+  const slots = { toolbar: toolbarSlot, aside: asideSlot };
+  const otherView =
+    tab === 'happy_path' && eventLogId ? (
+      <HappyPathView eventLogId={eventLogId} filters={stableFilters} slots={slots} />
+    ) : tab === 'bpmn' && eventLogId ? (
+      <BPMNViewer eventLogId={eventLogId} filters={stableFilters} slots={slots} />
+    ) : tab === 'city' && eventLogId ? (
+      discovery ? (
+        <Suspense fallback={<LoadingSpinner size="lg" text="Building the city…" />}>
+          <ProcessCityCanvas
+            nodes={discovery.nodes}
+            edges={discovery.edges}
+            eventLogId={eventLogId}
+            filters={stableFilters}
+            slots={slots}
+          />
+        </Suspense>
+      ) : mapError ? (
+        <EmptyState
+          title="Process discovery failed"
+          description={mapError}
+          action={<Button onClick={() => refetch(algorithm)}>Retry discovery</Button>}
+        />
+      ) : (
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <LoadingSpinner size="lg" text="Discovering the process…" />
+        </div>
+      )
+    ) : null;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
       {eventLogId && isMapView && (
@@ -1081,7 +1130,6 @@ export default function ProcessViewPage() {
         </Card>
       )}
 
-      {tab === 'map' ? (
       <div
         className={clsx(
           'flex flex-col gap-3.5 xl:flex-row',
@@ -1244,10 +1292,13 @@ export default function ProcessViewPage() {
           )}
 
           {/* The stage */}
-          <div className="relative min-h-0 flex-1 bg-surface-1" style={tab === 'map' ? STAGE_STYLE : undefined}>
-            {tab === 'map' && mapStage}
-
-          </div>
+          {tab === 'map' ? (
+            <div className="relative min-h-0 flex-1 bg-surface-1" style={STAGE_STYLE}>
+              {mapStage}
+            </div>
+          ) : (
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-auto">{otherView}</div>
+          )}
 
           {tab === 'map' && animationOpen && discovery && eventLogId && (
             <div className="relative border-t border-line-divider">
@@ -1282,37 +1333,12 @@ export default function ProcessViewPage() {
           )}
         </section>
 
-        {tab === 'map' && inspector}
+        {tab === 'map' ? (
+          inspector
+        ) : (
+          <div ref={setAsideSlot} className="flex min-w-0 flex-col gap-3.5 xl:w-[320px] xl:shrink-0 xl:overflow-y-auto" />
+        )}
       </div>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-3.5">
-          <div className="flex justify-end">{viewSwitch}</div>
-          {tab === 'happy_path' && eventLogId && <HappyPathView eventLogId={eventLogId} filters={stableFilters} />}
-          {tab === 'bpmn' && eventLogId && <BPMNViewer eventLogId={eventLogId} filters={stableFilters} />}
-          {tab === 'city' &&
-            eventLogId &&
-            (discovery ? (
-              <Suspense fallback={<LoadingSpinner size="lg" text="Building the city…" />}>
-                <ProcessCityCanvas
-                  nodes={discovery.nodes}
-                  edges={discovery.edges}
-                  eventLogId={eventLogId}
-                  filters={stableFilters}
-                />
-              </Suspense>
-            ) : mapError ? (
-              <EmptyState
-                title="Process discovery failed"
-                description={mapError}
-                action={<Button onClick={() => refetch(algorithm)}>Retry discovery</Button>}
-              />
-            ) : (
-              <div className="flex min-h-[40vh] items-center justify-center">
-                <LoadingSpinner size="lg" text="Discovering the process…" />
-              </div>
-            ))}
-        </div>
-      )}
 
       {/* Activity detail modal. `selectedNode` is the DFG node's sanitized id;
           the backend resolves activities by their original name, so pass the

@@ -7,12 +7,14 @@ import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import { EmptyState, SegmentedControl } from '@/components/ui';
-import { VizHeader } from '@/components/MapViz/VizHeader';
+import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
 
 interface HappyPathViewProps {
   eventLogId: string;
   /** The active chips: the paths come from the matching cases. */
   filters?: ProcessFilter;
+  /** Toolbar and side column of the process page's view frame. */
+  slots?: ViewSlots;
 }
 
 /** Most columns drawn per variant row. Longer variants end in "+N more". */
@@ -63,7 +65,7 @@ function draftPath(variants: Variant[], totalCases: number): string[] {
  * position; a step that matches the reference at that position is dark, a
  * detour is outlined.
  */
-export default function HappyPathView({ eventLogId, filters }: HappyPathViewProps) {
+export default function HappyPathView({ eventLogId, filters, slots }: HappyPathViewProps) {
   const fKey = filters ? JSON.stringify(filters) : '';
   const [data, setData] = useState<VariantResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -159,25 +161,19 @@ export default function HappyPathView({ eventLogId, filters }: HappyPathViewProp
   };
 
   return (
-    // The process view mounts this in a fixed-height box, so it scrolls itself.
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      <VizHeader
-        title="Happy path"
-        description="The route cases should take, and where the common variants leave it."
-        actions={
-          <>
-            <span className="text-[13px] text-fg-secondary">Compare top</span>
-            <SegmentedControl
-              label="Number of variants"
-              variant="muted"
-              value={compare}
-              onChange={setCompare}
-              options={COMPARE.map((c) => ({ value: c, label: c }))}
-            />
-          </>
-        }
-      />
-
+    <>
+      <InSlot slots={slots} name="toolbar">
+        <span className="text-[13px] text-fg-secondary">Compare top</span>
+        <SegmentedControl
+          label="Number of variants"
+          variant="muted"
+          value={compare}
+          onChange={setCompare}
+          options={COMPARE.map((c) => ({ value: c, label: c }))}
+        />
+        <span className="text-[13px] text-fg-muted">The route cases should take, and where the common variants leave it.</span>
+      </InSlot>
+    <div className="flex flex-col gap-4 p-4">
       {shortTop && !useCustom && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border border-warning/30 bg-warning/10 px-4 py-3 text-warning">
           <AlertTriangle size={16} aria-hidden className="shrink-0" />
@@ -196,7 +192,76 @@ export default function HappyPathView({ eventLogId, filters }: HappyPathViewProp
         </div>
       )}
 
-      <section aria-labelledby="ref-h" className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-2 px-5 py-[18px]">
+      <section aria-labelledby="dv-h" className="overflow-hidden rounded-xl border border-line-divider">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 pb-3 pt-4">
+          <div className="flex flex-col gap-0.5">
+            <h3 id="dv-h" className="text-[15px] font-semibold text-fg">
+              Where variants leave it
+            </h3>
+            <span className="text-[12px] text-fg-muted">
+              Steps line up by position. Dark = on the reference path, outlined = a detour.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+            <span className="text-fg-secondary">Covered</span>
+            <span aria-hidden className="h-2 w-[140px] overflow-hidden rounded-[3px] bg-tint">
+              <span className="block h-2 bg-ink" style={{ width: `${Math.max(2, Math.min(100, coverage))}%` }} />
+            </span>
+            <span className="font-mono font-medium text-fg">{coverage.toFixed(1)}%</span>
+            <span className="text-fg-muted">of {formatNumber(totalCases)} cases</span>
+          </div>
+        </div>
+        <div className="overflow-x-auto px-5 pb-4">
+          <div className="flex flex-col" style={{ minWidth: 200 + steps * 110 }}>
+            {shown.map((v, idx) => {
+              const extra = v.activities.length - steps;
+              return (
+                <div
+                  key={v.id ?? idx}
+                  className="grid items-center gap-1.5 border-t border-line-divider py-2.5"
+                  style={{ gridTemplateColumns: `110px repeat(${steps}, minmax(0, 1fr)) 90px` }}
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[13px] font-semibold text-fg">Variant {idx + 1}</span>
+                    <span className="text-[12px] text-fg-muted">{formatNumber(v.frequency)} cases</span>
+                  </span>
+                  {Array.from({ length: steps }, (_, j) => {
+                    const a = v.activities[j];
+                    if (!a) return <span key={j} className="h-[30px]" />;
+                    if (j === steps - 1 && extra > 0)
+                      return (
+                        <span key={j} className="flex h-[30px] items-center justify-center rounded-[7px] bg-tint px-1.5 text-[12px] text-fg-secondary">
+                          +{extra + 1} more
+                        </span>
+                      );
+                    const on = reference[j] === a;
+                    return (
+                      <span
+                        key={j}
+                        title={on ? `${a}, on the reference path` : `${a}, a detour`}
+                        className={clsx(
+                          'flex h-[30px] items-center justify-center truncate rounded-[7px] px-1.5 text-[12px]',
+                          on
+                            ? 'bg-ink font-medium text-ink-fg'
+                            : 'border-[1.5px] border-accent/50 bg-surface-2 text-accent-strong',
+                        )}
+                      >
+                        <span className="truncate">{a}</span>
+                      </span>
+                    );
+                  })}
+                  <span className="text-right font-mono text-[12px] text-fg-secondary">
+                    {v.avg_duration != null ? formatDuration(v.avg_duration) : 'n/a'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </div>
+      <InSlot slots={slots} name="aside">
+      <section aria-labelledby="ref-h" className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-2 p-[18px]">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <h3 id="ref-h" className="text-[15px] font-semibold text-fg">
             Reference path
@@ -292,73 +357,7 @@ export default function HappyPathView({ eventLogId, filters }: HappyPathViewProp
         </span>
       </section>
 
-      <section aria-labelledby="dv-h" className="overflow-hidden rounded-xl border border-line bg-surface-2">
-        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 pb-3 pt-4">
-          <div className="flex flex-col gap-0.5">
-            <h3 id="dv-h" className="text-[15px] font-semibold text-fg">
-              Where variants leave it
-            </h3>
-            <span className="text-[12px] text-fg-muted">
-              Steps line up by position. Dark = on the reference path, outlined = a detour.
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-            <span className="text-fg-secondary">Covered</span>
-            <span aria-hidden className="h-2 w-[140px] overflow-hidden rounded-[3px] bg-tint">
-              <span className="block h-2 bg-ink" style={{ width: `${Math.max(2, Math.min(100, coverage))}%` }} />
-            </span>
-            <span className="font-mono font-medium text-fg">{coverage.toFixed(1)}%</span>
-            <span className="text-fg-muted">of {formatNumber(totalCases)} cases</span>
-          </div>
-        </div>
-        <div className="overflow-x-auto px-5 pb-4">
-          <div className="flex flex-col" style={{ minWidth: 200 + steps * 110 }}>
-            {shown.map((v, idx) => {
-              const extra = v.activities.length - steps;
-              return (
-                <div
-                  key={v.id ?? idx}
-                  className="grid items-center gap-1.5 border-t border-line-divider py-2.5"
-                  style={{ gridTemplateColumns: `110px repeat(${steps}, minmax(0, 1fr)) 90px` }}
-                >
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-[13px] font-semibold text-fg">Variant {idx + 1}</span>
-                    <span className="text-[12px] text-fg-muted">{formatNumber(v.frequency)} cases</span>
-                  </span>
-                  {Array.from({ length: steps }, (_, j) => {
-                    const a = v.activities[j];
-                    if (!a) return <span key={j} className="h-[30px]" />;
-                    if (j === steps - 1 && extra > 0)
-                      return (
-                        <span key={j} className="flex h-[30px] items-center justify-center rounded-[7px] bg-tint px-1.5 text-[12px] text-fg-secondary">
-                          +{extra + 1} more
-                        </span>
-                      );
-                    const on = reference[j] === a;
-                    return (
-                      <span
-                        key={j}
-                        title={on ? `${a}, on the reference path` : `${a}, a detour`}
-                        className={clsx(
-                          'flex h-[30px] items-center justify-center truncate rounded-[7px] px-1.5 text-[12px]',
-                          on
-                            ? 'bg-ink font-medium text-ink-fg'
-                            : 'border-[1.5px] border-accent/50 bg-surface-2 text-accent-strong',
-                        )}
-                      >
-                        <span className="truncate">{a}</span>
-                      </span>
-                    );
-                  })}
-                  <span className="text-right font-mono text-[12px] text-fg-secondary">
-                    {v.avg_duration != null ? formatDuration(v.avg_duration) : 'n/a'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-    </div>
+      </InSlot>
+    </>
   );
 }
