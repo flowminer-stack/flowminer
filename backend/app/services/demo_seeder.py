@@ -233,15 +233,18 @@ def _copy_example_to_upload_dir(source: Path, project_id: uuid_mod.UUID) -> str 
 def _ingest_standard_csv_stats(file_path: str, spec: DemoLogSpec) -> dict:
     """Load the CSV and compute total_cases/events/activities inline so
     the log is ``ready`` the moment it hits the DB — no Celery needed."""
-    ingestion = IngestionService()
-    df = ingestion._load_raw_dataframe(file_path)
-
     # Fall back to a best-guess column mapping if the spec didn't supply
     # one. The running-example log uses ``case_id`` / ``activity`` /
     # ``timestamp`` so the defaults cover the only standard CSV we ship.
     case_col = spec.case_id_column or "case_id"
     act_col = spec.activity_column or "activity"
     ts_col = spec.timestamp_column or "timestamp"
+
+    # Read the id columns verbatim, as apply_column_mapping does. Pandas'
+    # default NA parsing turns the sepsis case named "NA" into NaN, and
+    # nunique() then stored 1,049 cases where every analysis counts 1,050.
+    ingestion = IngestionService()
+    df = ingestion._load_raw_dataframe(file_path, preserve_str_cols=[case_col, act_col])
 
     # If the expected columns don't exist, we still create the record so
     # the user sees the file in the sidebar — but flag it as "error" so
@@ -259,6 +262,10 @@ def _ingest_standard_csv_stats(file_path: str, spec: DemoLogSpec) -> dict:
             "activity_column": act_col,
             "timestamp_column": ts_col,
         }
+
+    # Rows with a truly empty case id belong to no case (same rule as
+    # apply_column_mapping and load_event_log).
+    df = df[df[case_col].notna() & (df[case_col].astype(str).str.strip() != "")]
 
     activities = sorted(df[act_col].dropna().astype(str).unique().tolist())
     return {
