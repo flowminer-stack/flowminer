@@ -201,7 +201,6 @@ async def _max_loop_stall(coro) -> tuple[float, object]:
     return max(gaps), result
 
 
-@pytest.mark.xfail(strict=True, reason="A-416: OCEL handlers run pm4py on the event loop and stall every request")
 @pytest.mark.asyncio
 async def test_ocdfg_does_not_block_the_event_loop(audit, ocel_upload_dir):
     """While the OC-DFG for a 35k-event OCEL is computed, other requests

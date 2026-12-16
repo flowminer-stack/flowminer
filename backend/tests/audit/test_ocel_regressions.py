@@ -148,3 +148,31 @@ async def test_state_aware_without_changes_saves_nothing(planted):
     assert r.status_code == 400
     body = await audit.post(f"/ocel/{oid}/state-aware", state_column="status", object_type="invoice", persist="true")
     assert body["derived_ocel_id"] is None and "no enriched log" in body["note"]
+
+
+# ─── A-416: the OCEL routes run pm4py off the event loop ──────────────────
+
+
+@pytest.mark.asyncio
+async def test_heavy_ocel_routes_do_not_block_the_event_loop(audit, ocel_upload_dir):
+    """The OC-DFG has its own proof test in test_analytics_ocel_samples.py.
+    This covers the other routes that parse or compute on the 35k-event
+    container log. Every call is cold (nothing cached yet)."""
+    from tests.audit.analytics_ocel_support import CONTAINER
+    from tests.audit.test_analytics_ocel_samples import _max_loop_stall
+
+    up = await upload_ocel(audit, CONTAINER)
+    oid = up["id"]
+    calls = [
+        ("GET", f"/ocel/{oid}/summary"),
+        ("GET", f"/ocel/{oid}/object-interactions"),
+        ("GET", f"/ocel/{oid}/object-lifecycle"),
+        ("GET", f"/ocel/{oid}/activity-object-types"),
+        ("GET", f"/ocel/{oid}/temporal-summary"),
+        ("GET", f"/ocel/{oid}/insights"),
+        ("POST", f"/ocel/{oid}/flatten/Truck"),
+    ]
+    for method, path in calls:
+        stall, r = await _max_loop_stall(audit.raw(method, path))
+        assert r.status_code == 200, (path, r.text[:300])
+        assert stall < 0.5, f"{path}: event loop stalled for {stall:.2f}s"
