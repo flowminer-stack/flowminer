@@ -50,7 +50,7 @@ export default function KPICard({
         {value}
       </div>
 
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px]" title={changeTitle}>
+      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" title={changeTitle}>
         {changePct != null ? (
           <>
             <span
@@ -64,12 +64,12 @@ export default function KPICard({
               <ChangeIcon className="h-3 w-3" aria-hidden="true" />
               {formatChange(changePct)}
             </span>
-            <span className="truncate text-fg-muted">
+            <span className="text-fg-muted">
               vs previous {periodDays != null ? `${periodDays} ${periodDays === 1 ? 'day' : 'days'}` : 'period'}
             </span>
           </>
         ) : (
-          <span className="truncate text-fg-faint">
+          <span className="text-fg-faint">
             {periodDays != null ? 'No previous period to compare' : 'Not enough history to compare'}
           </span>
         )}

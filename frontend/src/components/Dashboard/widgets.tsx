@@ -1,6 +1,7 @@
 // Widget bodies, one component per data kind, plus the dispatcher that picks
 // the right one for a stored widget.
 
+import ChartA11y from '@/components/common/ChartA11y';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import clsx from 'clsx';
@@ -57,6 +58,7 @@ function Caption({ children, right }: { children: ReactNode; right?: ReactNode }
 
 /** Scrollable area that fades its bottom edge while more rows are hidden. */
 function ScrollArea({ children, className }: { children: ReactNode; className?: string }) {
+  // A scroll region needs a tab stop so keyboard users can scroll it.
   const ref = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(false);
   useEffect(() => {
@@ -74,7 +76,14 @@ function ScrollArea({ children, className }: { children: ReactNode; className?: 
   }, []);
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={ref} className={clsx('h-full overflow-auto', className)} data-scroll-area>
+      <div
+        ref={ref}
+        className={clsx('h-full overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent', className)}
+        data-scroll-area
+        tabIndex={0}
+        role="region"
+        aria-label="Widget content"
+      >
         {children}
       </div>
       {more && (
@@ -251,7 +260,7 @@ function ActivityShareWidget({ widget, resolved }: { widget: WidgetConfig; resol
           };
           return (
             <div className={clsx('flex h-full min-h-0 gap-3 px-3 py-2.5', row ? 'flex-row items-center' : 'flex-col')}>
-              <div className={clsx('min-h-[96px]', row ? 'h-full w-[45%] min-w-[96px]' : 'w-full flex-1')}>
+              <ChartA11y className={clsx('min-h-[96px]', row ? 'h-full w-[45%] min-w-[96px]' : 'w-full flex-1')}>
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Tooltip content={tooltip} />
@@ -277,7 +286,7 @@ function ActivityShareWidget({ widget, resolved }: { widget: WidgetConfig; resol
                     </Pie>
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartA11y>
               <ul
                 className={clsx(
                   'min-w-0 text-[11px]',
