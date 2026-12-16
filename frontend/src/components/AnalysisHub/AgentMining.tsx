@@ -24,12 +24,13 @@ export default function AgentMining({ eventLogId }: Props) {
   if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
   if (!data) return <p className="py-10 text-center text-[12px] text-fg-muted">No data</p>;
 
-  const { resources = [], handoffs = [], automation_ratio, bot_events, human_events, summary } = data;
+  const { resources = [], handoffs = [], automation_ratio, bot_events, human_events, summary, method } = data;
   const pct = Math.round((automation_ratio || 0) * 100);
 
   return (
     <div className="space-y-4">
       <p className="text-[11px] text-fg-muted">{summary}</p>
+      {method && <p className="text-[10px] text-fg-faint">How resources are classed: {method}</p>}
 
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-lg border border-line bg-surface-1 p-3">
@@ -53,7 +54,11 @@ export default function AgentMining({ eventLogId }: Props) {
       </div>
 
       <div>
-        <h3 className="mb-2 text-[12px] font-semibold text-fg">Handoff transitions</h3>
+        <h3 className="mb-2 text-[12px] font-semibold text-fg">Handoffs</h3>
+        <p className="mb-2 text-[10px] text-fg-faint">
+          The next step in a case goes to a different resource. Steps that stay with one resource are not counted.
+        </p>
+        {handoffs.length === 0 && <p className="text-[11px] text-fg-muted">No handoffs between resources.</p>}
         <div className="space-y-1">
           {handoffs.map((h: any) => (
             <div key={h.transition} className="flex items-center justify-between rounded bg-tint/40 px-3 py-1.5">
@@ -73,7 +78,9 @@ export default function AgentMining({ eventLogId }: Props) {
                 <th className="px-3 py-1.5 text-left">Resource</th>
                 <th className="px-3 py-1.5 text-left">Kind</th>
                 <th className="px-3 py-1.5 text-right">Events</th>
-                <th className="px-3 py-1.5 text-right">Median dur</th>
+                <th className="px-3 py-1.5 text-right" title="Median time from this resource's events to the next event in the case, waiting included. A case's last event has no gap.">
+                  Median gap to next
+                </th>
                 <th className="px-3 py-1.5 text-right">Activities</th>
               </tr>
             </thead>
@@ -91,7 +98,9 @@ export default function AgentMining({ eventLogId }: Props) {
                     </span>
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums">{r.events}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{r.median_duration_sec}s</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">
+                    {r.median_duration_sec != null ? `${r.median_duration_sec}s` : '—'}
+                  </td>
                   <td className="px-3 py-1.5 text-right tabular-nums">{r.unique_activities}</td>
                 </tr>
               ))}

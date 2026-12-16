@@ -101,7 +101,6 @@ async def test_agent_mining_detects_planted_bot(audit):
     assert body["automation_ratio"] == pytest.approx(0.25)
 
 
-@pytest.mark.xfail(strict=True, reason="A-509: people who only do the closing step are classed as bots")
 async def test_agent_mining_closing_step_is_not_a_bot(audit):
     df, _ = syn.bottleneck_log(30)  # "dan" does D, the last step, 30 times
     lid = await audit.add_log(df)
@@ -111,7 +110,6 @@ async def test_agent_mining_closing_step_is_not_a_bot(audit):
     assert kinds["dan"] == "human"
 
 
-@pytest.mark.xfail(strict=True, reason="A-510: a team named 'Customer Service' is classed as a bot")
 async def test_agent_mining_service_team_is_not_a_bot(audit):
     df, _ = syn.handover_log()
     df["resource"] = df["resource"].replace({"bob": "Customer Service"})
@@ -122,7 +120,6 @@ async def test_agent_mining_service_team_is_not_a_bot(audit):
     assert kinds["Customer Service"] == "human"
 
 
-@pytest.mark.xfail(strict=True, reason="A-511: agent-mining 'handoffs' count steps that stay with the same resource")
 async def test_agent_mining_handoffs_need_a_change_of_hands(audit):
     df, _ = syn.rework_log()  # r1 does every step of every case
     lid = await audit.add_log(df)
