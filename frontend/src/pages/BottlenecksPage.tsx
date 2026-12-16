@@ -1,781 +1,460 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Clock, BarChart3, ArrowRight, Search, X, Activity, Target, ChevronDown, ChevronUp, FlaskConical, ShieldAlert, Gauge } from 'lucide-react';
-import type { DBSMScore } from '@/types';
-import ExplainButton from '@/components/AI/ExplainButton';
-import HintTooltip from '@/components/common/Tooltip';
+import { Gauge, Info, Search, ShieldAlert } from 'lucide-react';
 import clsx from 'clsx';
-import ExportButtons from '@/components/common/ExportButtons';
-import PageHeader from '@/components/common/PageHeader';
 import { useActiveProcessFilter } from '@/store/filterStore';
-import EmptyState from '@/components/common/EmptyState';
 import RelatedAnalyses from '@/components/common/RelatedAnalyses';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts';
-import { useMiningStore } from '@/store';
+import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData, useQueueAnalysis } from '@/hooks/useProcessMining';
-import { PageLoading, PageError } from '@/components/common/PageStates';
-import { WhatIfSlider, AutomationCandidates } from '@/components/Bottlenecks/WhatIfAndAutomation';
+import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
+import { AutomationCandidates } from '@/components/Bottlenecks/WhatIfAndAutomation';
+import WhatIfBox from '@/components/Bottlenecks/WhatIfBox';
+import QueueAnalysis from '@/components/Bottlenecks/QueueAnalysis';
 import CaseGantt from '@/components/CaseExplorer/CaseGantt';
+import LogExportShare from '@/components/Filters/LogExportShare';
+import { useLogHeaderActions } from '@/components/Layout/LogFrame';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Pill, Table, num } from '@/components/ui';
+import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
+import type { Bottleneck } from '@/types';
 
-const severityColors = {
-  low: { bg: 'bg-tint', text: 'text-fg-secondary', badge: 'badge-slate', bar: '#94a3b8' },
-  medium: { bg: 'bg-warning/10', text: 'text-warning', badge: 'badge-amber', bar: '#f59e0b' },
-  high: { bg: 'bg-danger/10', text: 'text-danger', badge: 'badge-rose', bar: '#f43f5e' },
-  critical: { bg: 'bg-danger/10', text: 'text-danger', badge: 'badge-rose', bar: '#e11d48' },
+type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low';
+
+const TOP = 10;
+
+function flagOf(b: Bottleneck): Flag {
+  if (b.too_few_events) return 'few';
+  if (!b.is_bottleneck) return 'low';
+  if (b.severity === 'critical') return 'critical';
+  if (b.severity === 'high') return 'high';
+  if (b.severity === 'medium') return 'medium';
+  return 'low';
+}
+
+const FLAG_LABEL: Record<Flag, string> = {
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  few: 'Few runs',
+  low: 'Low',
 };
+
+const FLAG_BAR: Record<Flag, string> = {
+  critical: 'bg-accent',
+  high: 'bg-accent/75',
+  medium: 'bg-accent/50',
+  few: 'bg-fg-faint/60',
+  low: 'bg-line-strong',
+};
+
+function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
+  const label = FLAG_LABEL[flag] + (long && flag !== 'few' && flag !== 'low' ? ' bottleneck' : '');
+  if (flag === 'critical') return <Pill tone="critical" shape="tag">{label}</Pill>;
+  if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag">{label}</Pill>;
+  if (flag === 'few')
+    return (
+      <Pill shape="tag" className="border border-dashed border-fg-faint bg-transparent">
+        {label}
+      </Pill>
+    );
+  return <Pill shape="tag">{label}</Pill>;
+}
 
 export default function BottlenecksPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
+  useFilterUrlSync(eventLogId);
+  const askAI = useUIStore((s) => s.askAI);
+  const addNotification = useUIStore((s) => s.addNotification);
 
   const { eventLog } = useEventLogData(eventLogId);
+  const { bottlenecks, bottlenecksLoading, error, fetchBottlenecks } = useMiningStore();
+  // The filter chips scope this page (A-007).
+  const filters = useActiveProcessFilter(eventLogId);
+  const { data: queueData, loading: queueLoading } = useQueueAnalysis(eventLogId, filters);
+  const [searchParams] = useSearchParams();
+  const [selected, setSelected] = useState<string | null>(searchParams.get('activity'));
+  const [showAll, setShowAll] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
-  const trackBottleneckAsInitiative = (activity: string, avgDuration: number, medianDuration: number) => {
+  useEffect(() => {
+    if (eventLogId) fetchBottlenecks(eventLogId, filters);
+  }, [eventLogId, fetchBottlenecks, filters]);
+
+  // Deep link: ?activity=<name> (the map's "Why so slow?") selects that row.
+  useEffect(() => {
+    const activity = searchParams.get('activity');
+    if (activity) setSelected(activity);
+  }, [searchParams]);
+
+  const rows = useMemo(
+    () => [...(bottlenecks?.bottlenecks ?? [])].sort((a, b) => b.avg_duration - a.avg_duration),
+    [bottlenecks],
+  );
+  const waitingTimes = bottlenecks?.waiting_times ?? [];
+  const flagged = rows.filter((b) => b.is_bottleneck && !b.too_few_events).length;
+  const maxAvg = rows[0]?.avg_duration || 1;
+  const dbsmByActivity = useMemo(
+    () => new Map((bottlenecks?.dbsm_scores ?? []).map((s) => [s.activity, s])),
+    [bottlenecks?.dbsm_scores],
+  );
+
+  const current = rows.find((b) => b.activity === selected) ?? rows[0];
+  // Keep a deep-linked row visible even when it is below the top ten.
+  const currentIndex = current ? rows.indexOf(current) : -1;
+  const visibleRows = showAll || currentIndex >= TOP ? rows : rows.slice(0, TOP);
+
+  const handoffs = useMemo(
+    () =>
+      current
+        ? waitingTimes
+            .filter((w) => w.target === current.activity)
+            .sort((a, b) => b.frequency - a.frequency)
+            .slice(0, 3)
+        : [],
+    [current, waitingTimes],
+  );
+
+  // Wait and work can only be told apart with start times.
+  const singleTimestamp = !!queueData?.per_activity.some((qa) => qa.wait_decomposition.processing_measured === false);
+
+  useLogHeaderActions(
+    eventLogId ? <LogExportShare eventLogId={eventLogId} analysis="bottlenecks" filters={filters} /> : null,
+    [eventLogId, filters, flagged],
+    flagged > 0
+      ? {
+          performance: (
+            <Pill tone="critical" shape="count" aria-label={`${flagged} bottlenecks`}>
+              {flagged}
+            </Pill>
+          ),
+        }
+      : undefined,
+  );
+
+  const trackAsInitiative = (b: Bottleneck) => {
     if (!eventLog?.project_id) return;
     navigate(`/initiatives/${eventLog.project_id}`, {
       state: {
         prefill: {
-          name: `Reduce the time before "${activity}"`,
-          description: `Cases currently take ${formatDuration(avgDuration)} on average (median ${formatDuration(medianDuration)}) to get from the previous step to "${activity}".`,
+          name: `Reduce the time before "${b.activity}"`,
+          description: `Cases currently take ${formatDuration(b.avg_duration)} on average (median ${formatDuration(b.median_duration)}) to get from the previous step to "${b.activity}".`,
           metric: 'avg_case_duration',
           unit: 'seconds',
-          baseline_value: avgDuration,
-          target_value: medianDuration,
+          baseline_value: b.avg_duration,
+          target_value: b.median_duration,
           event_log_id: eventLogId,
         },
       },
     });
   };
-  const { bottlenecks, bottlenecksLoading, error, fetchBottlenecks } = useMiningStore();
-  // The filter chips scope this page (A-007).
-  const filters = useActiveProcessFilter(eventLogId);
-  const { data: queueData, loading: queueLoading } = useQueueAnalysis(eventLogId, filters);
-  const [search, setSearch] = useState('');
-  const [severityFilter, setSeverityFilter] = useState<string>('all');
-  const [dbsmSort, setDbsmSort] = useState<'desc' | 'asc' | null>(null);
-  const [searchParams] = useSearchParams();
 
-  useEffect(() => {
-    if (eventLogId) {
-      fetchBottlenecks(eventLogId, filters);
+  const downloadCsv = async () => {
+    if (!eventLogId) return;
+    setDownloading(true);
+    try {
+      await mining.exportCsv(eventLogId, 'bottlenecks', filters);
+    } catch {
+      addNotification({ type: 'error', title: 'CSV export failed' });
+    } finally {
+      setDownloading(false);
     }
-  }, [eventLogId, fetchBottlenecks, filters]);
+  };
 
-  // Deep-link focus: ?activity=<name> (e.g. from a process-map node's "Explain"
-  // chip) pre-filters the list to that activity.
-  useEffect(() => {
-    const activity = searchParams.get('activity');
-    if (activity) setSearch(activity);
-  }, [searchParams]);
-
-  const bottleneckItems = bottlenecks?.bottlenecks ?? [];
-  const waitingTimes = bottlenecks?.waiting_times ?? [];
-  const criticalBottlenecks = bottleneckItems.filter((b) => b.is_bottleneck);
-
-  const dbsmByActivity = useMemo<Map<string, DBSMScore>>(() => {
-    const map = new Map<string, DBSMScore>();
-    (bottlenecks?.dbsm_scores ?? []).forEach((s) => map.set(s.activity, s));
-    return map;
-  }, [bottlenecks?.dbsm_scores]);
-
-  // Top-10 activities by avg time from the previous step; only these get the Explain button.
-  const top10Activities = useMemo(
-    () =>
-      new Set(
-        [...bottleneckItems]
-          .sort((a, b) => b.avg_duration - a.avg_duration)
-          .slice(0, 10)
-          .map((b) => b.activity),
-      ),
-    [bottleneckItems],
-  );
-
-  const filteredItems = useMemo(() => {
-    const filtered = bottleneckItems.filter((b) => {
-      const matchesSearch = !search || b.activity.toLowerCase().includes(search.toLowerCase());
-      const matchesSeverity = severityFilter === 'all' || b.severity === severityFilter;
-      return matchesSearch && matchesSeverity;
-    });
-    if (dbsmSort !== null) {
-      filtered.sort((a, b) => {
-        const scoreA = dbsmByActivity.get(a.activity)?.dbsm_score ?? -1;
-        const scoreB = dbsmByActivity.get(b.activity)?.dbsm_score ?? -1;
-        return dbsmSort === 'desc' ? scoreB - scoreA : scoreA - scoreB;
-      });
-    }
-    return filtered;
-  }, [bottleneckItems, search, severityFilter, dbsmSort, dbsmByActivity]);
-
-  if (bottlenecksLoading) {
-    return <PageLoading title="Bottleneck analysis" icon={Activity} what="bottlenecks" />;
-  }
-
-  if (error) {
-    return (
-      <PageError
-        title="Bottleneck analysis"
-        icon={Activity}
-        message={error}
-        onRetry={() => eventLogId && fetchBottlenecks(eventLogId, filters)}
-      />
-    );
-  }
-
-  // Copy before sorting: sorting the store's array in place reordered the
-  // activity list below as a side effect.
-  const chartData = [...bottleneckItems]
-    .sort((a, b) => b.avg_duration - a.avg_duration)
-    .slice(0, 10)
-    .map((b) => ({
-      name: b.activity.length > 18 ? b.activity.slice(0, 18) + '…' : b.activity,
-      fullName: b.activity,
-      duration: b.avg_duration,
-      severity: b.severity,
-      flagged: b.is_bottleneck,
-    }));
-  const minEventsToRate = bottlenecks?.min_events_to_rate ?? null;
+  const minRuns = bottlenecks?.min_events_to_rate ?? 5;
+  const dbsm = current ? dbsmByActivity.get(current.activity) : undefined;
 
   return (
-    <div>
-      <PageHeader
-        filterScope="applied"
-        title="Bottleneck analysis"
-        icon={Activity}
-        description="Activities that cases take longest to reach, measured from the previous event in the same case (the wait for the step plus the work on it). Focus on critical items first."
-        subtitle={
-          <>
-            {eventLog?.name ?? 'Event Log'} &mdash; {criticalBottlenecks.length}{' '}
-            bottleneck{criticalBottlenecks.length !== 1 ? 's' : ''} detected
-          </>
-        }
-        actions={eventLogId && <ExportButtons eventLogId={eventLogId} analysis="bottlenecks" filters={filters} />}
-      />
-
-      {/* Summary cards */}
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-danger/10 p-2">
-              <AlertTriangle size={18} className="text-danger" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {criticalBottlenecks.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Bottlenecks</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-accent/10 p-2">
-              <BarChart3 size={18} className="text-accent" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {bottleneckItems.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Activities Analyzed</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="rounded-md bg-warning/10 p-2">
-              <Clock size={18} className="text-warning" />
-            </div>
-            <div>
-              <p className="text-xl font-bold tabular-nums text-fg">
-                {waitingTimes.length}
-              </p>
-              <p className="text-[12px] text-fg-muted">Waiting Transitions</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Chart */}
-      {chartData.length > 0 && (
-        <div className="card mt-6 p-5">
-          <h2 className="text-[14px] font-semibold text-fg">
-            <HintTooltip text="Average time from the previous event in the same case to this activity. With one timestamp per event this is the wait for the step plus the work on it.">
-              Time from the previous step (top 10)
-            </HintTooltip>
-          </h2>
-          {/* One row per bar, so every label fits (U-037). */}
-          <div className="mt-4" style={{ height: Math.max(120, chartData.length * 30 + 40) }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                <XAxis
-                  type="number"
-                  tickFormatter={(v) => formatDuration(v)}
-                  fontSize={12}
-                  tick={{ fill: 'var(--chart-tick)' }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={140}
-                  interval={0}
-                  fontSize={12}
-                  tick={{ fill: 'var(--chart-tick)' }}
-                />
-                <Tooltip
-                  formatter={(value: number) => [
-                    formatDuration(value),
-                    'Avg time from previous step',
-                  ]}
-                  labelFormatter={(label: string) => {
-                    const item = chartData.find((d) => d.name === label);
-                    return item?.fullName ?? label;
-                  }}
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: '1px solid var(--chart-tooltip-border)',
-                    fontSize: '12px',
-                    backgroundColor: 'var(--chart-tooltip-bg)',
-                    color: 'var(--chart-tooltip-text)',
-                  }}
-                />
-                <Bar dataKey="duration" radius={[0, 4, 4, 0]}>
-                  {chartData.map((entry, index) => (
-                    <Cell
-                      key={index}
-                      fill={entry.flagged ? severityColors[entry.severity]?.bar : severityColors.low.bar}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-muted">
-            {(['critical', 'high', 'medium', 'low'] as const).map((sev) => (
-              <span key={sev} className="flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-sm"
-                  style={{ backgroundColor: severityColors[sev].bar }}
-                />
-                {sev === 'low' ? 'Not flagged' : `${sev[0].toUpperCase()}${sev.slice(1)} bottleneck`}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Queue Analysis (M/M/c) */}
-      <div className="mt-8">
-        <h2 className="text-[14px] font-semibold text-fg">
-          <HintTooltip text="Queue mining fits an M/M/c queueing model per activity to estimate waiting-time components. It needs start timestamps to tell waiting from working. (Senderovich et al., 2015)">
-            Queue Analysis
-          </HintTooltip>
-        </h2>
-
-        {queueLoading && (
-          <div className="mt-4 flex items-center gap-2 text-[12px] text-fg-muted">
-            <div className="h-3 w-3 animate-spin rounded-full border-2 border-accent border-t-transparent" />
-            Running M/M/c queue model…
-          </div>
-        )}
-
-        {!queueLoading && queueData && queueData.per_activity.length > 0 && (
-          <div className="mt-4 space-y-3">
-            {queueData.summary.note && (
-              <p className="rounded-md border border-line bg-surface-1 px-3 py-2 text-[12px] text-fg-muted">
-                {queueData.summary.note}
-              </p>
-            )}
-            {queueData.per_activity.slice(0, 8).map((qa) => {
-              const pct = qa.utilization === null ? null : Math.round(qa.utilization * 100);
-              const isBound = qa.utilization_is_upper_bound === true;
-              const split = qa.wait_decomposition.processing_measured !== false;
-              const healthColor =
-                qa.queue_health === 'saturated'
-                  ? 'bg-danger'
-                  : qa.queue_health === 'strained'
-                  ? 'bg-warning'
-                  : qa.queue_health === 'healthy'
-                  ? 'bg-success'
-                  : 'bg-tint-strong';
-              const healthText =
-                qa.queue_health === 'saturated'
-                  ? 'text-danger'
-                  : qa.queue_health === 'strained'
-                  ? 'text-warning'
-                  : qa.queue_health === 'healthy'
-                  ? 'text-success'
-                  : 'text-fg-muted';
-
-              const decomp = qa.wait_decomposition;
-              const totalDecomp =
-                decomp.resource_contention_s +
-                decomp.inter_batch_wait_s +
-                decomp.external_dependency_s +
-                decomp.processing_s;
-
-              const pContention = totalDecomp > 0 ? (decomp.resource_contention_s / totalDecomp) * 100 : 0;
-              const pBatch = totalDecomp > 0 ? (decomp.inter_batch_wait_s / totalDecomp) * 100 : 0;
-              const pExternal = totalDecomp > 0 ? (decomp.external_dependency_s / totalDecomp) * 100 : 0;
-              const pProcessing = totalDecomp > 0 ? (decomp.processing_s / totalDecomp) * 100 : 0;
-
-              const waitDelta =
-                qa.expected_wait_time_s !== null
-                  ? qa.actual_avg_wait_time_s - qa.expected_wait_time_s
-                  : null;
-
-              return (
-                <div key={qa.activity} className="card p-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13px] font-semibold text-fg">
-                          {qa.activity}
-                        </span>
-                        <span
-                          className={clsx(
-                            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium capitalize',
-                            qa.queue_health === 'saturated' && 'bg-danger/10 text-danger',
-                            qa.queue_health === 'strained' && 'bg-warning/10 text-warning',
-                            qa.queue_health === 'healthy' && 'bg-success/10 text-success',
-                            qa.queue_health === 'unknown' && 'bg-tint text-fg-muted',
-                          )}
-                          title={
-                            qa.queue_health === 'unknown'
-                              ? 'Without start timestamps the data can only prove a queue is healthy, not that it is strained'
-                              : undefined
-                          }
-                        >
-                          {qa.queue_health}
-                        </span>
-                        {qa.stability === false && (
-                          <span className="shrink-0 rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-medium text-danger">
-                            unstable
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Utilization bar */}
-                      <div className="mt-2 flex items-center gap-2">
-                        <div className="flex-1 overflow-hidden rounded-full bg-tint" style={{ height: 6 }}>
-                          <div
-                            className={clsx('h-full rounded-full transition-all', healthColor)}
-                            style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
-                          />
-                        </div>
-                        <span className={clsx('shrink-0 text-[11px] font-medium tabular-nums', healthText)}>
-                          {pct === null ? 'n/a' : `${isBound ? '≤ ' : ''}${pct}%`}
-                        </span>
-                        <span className="shrink-0 text-[10px] text-fg-faint">
-                          {isBound ? 'utilization at most' : 'utilization'} ({qa.estimated_servers}c)
-                        </span>
-                      </div>
-
-                      {!split && (
-                        <p className="mt-2 text-[11px] text-fg-muted">
-                          Wait and work together: {formatDuration(qa.actual_avg_wait_time_s)}. Can't be split without
-                          start timestamps.
-                        </p>
-                      )}
-
-                      {/* Wait decomposition stacked bar */}
-                      {split && totalDecomp > 0 && (
-                        <div className="mt-2">
-                          <div className="flex overflow-hidden rounded-sm" style={{ height: 8 }}>
-                            <HintTooltip text={`Resource contention: ${formatDuration(decomp.resource_contention_s)}`}>
-                              <div
-                                className="bg-danger/70 transition-all"
-                                style={{ width: `${pContention}%`, height: '100%' }}
-                              />
-                            </HintTooltip>
-                            <HintTooltip text={`Inter-batch wait: ${formatDuration(decomp.inter_batch_wait_s)}`}>
-                              <div
-                                className="bg-warning/70 transition-all"
-                                style={{ width: `${pBatch}%`, height: '100%' }}
-                              />
-                            </HintTooltip>
-                            <HintTooltip text={`External dependency: ${formatDuration(decomp.external_dependency_s)}`}>
-                              <div
-                                className="bg-accent/70 transition-all"
-                                style={{ width: `${pExternal}%`, height: '100%' }}
-                              />
-                            </HintTooltip>
-                            <HintTooltip text={`Processing: ${formatDuration(decomp.processing_s)}`}>
-                              <div
-                                className="bg-tint-strong transition-all"
-                                style={{ width: `${pProcessing}%`, height: '100%' }}
-                              />
-                            </HintTooltip>
-                          </div>
-                          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-fg-faint">
-                            <span className="flex items-center gap-1">
-                              <span className="inline-block h-2 w-2 rounded-sm bg-danger/70" />
-                              Contention {formatDuration(decomp.resource_contention_s)}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="inline-block h-2 w-2 rounded-sm bg-warning/70" />
-                              Batch {formatDuration(decomp.inter_batch_wait_s)}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="inline-block h-2 w-2 rounded-sm bg-accent/70" />
-                              External {formatDuration(decomp.external_dependency_s)}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="inline-block h-2 w-2 rounded-sm bg-tint-strong" />
-                              Processing {formatDuration(decomp.processing_s)}
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Right column: metrics */}
-                    <div className="shrink-0 space-y-1 text-right text-[11px]">
-                      <div className="text-fg-muted">
-                        {split ? 'Actual wait' : 'Time before'}:{' '}
-                        <span className="font-medium text-fg-secondary">
-                          {formatDuration(qa.actual_avg_wait_time_s)}
-                        </span>
-                      </div>
-                      {qa.expected_wait_time_s !== null && (
-                        <div className="text-fg-muted">
-                          Expected:{' '}
-                          <span className="font-medium text-fg-secondary">
-                            {formatDuration(qa.expected_wait_time_s)}
-                          </span>
-                        </div>
-                      )}
-                      {waitDelta !== null && (
-                        <div
-                          className={clsx(
-                            'text-[10px]',
-                            waitDelta > 0 ? 'text-danger' : 'text-success',
-                          )}
-                        >
-                          {waitDelta > 0 ? '+' : ''}
-                          {formatDuration(waitDelta)} vs model
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Legend note */}
-            <p className="text-[11px] text-fg-faint">
-              M/M/c Erlang-C model per activity. Utilization = lambda / (c * mu), with mu from measured processing
-              time. (Senderovich et al., 2015)
-            </p>
-          </div>
-        )}
-
-        {!queueLoading && (!queueData || queueData.per_activity.length === 0) && (
-          <p className="mt-4 text-[12px] text-fg-muted">No queue analysis data available.</p>
-        )}
-      </div>
-
-      {/* Bottleneck details */}
-      <div className="mt-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[14px] font-semibold text-fg">Activity details</h2>
-          <span className="text-[11px] text-fg-faint">
-            {filteredItems.length} of {bottleneckItems.length}
-          </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {/* DBSM sort toggle */}
-            {dbsmByActivity.size > 0 && (
-              <button
-                onClick={() =>
-                  setDbsmSort((prev) =>
-                    prev === null ? 'desc' : prev === 'desc' ? 'asc' : null,
-                  )
-                }
-                className={clsx(
-                  'flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition-all',
-                  dbsmSort !== null
-                    ? 'border-accent bg-accent/10 text-accent'
-                    : 'border-line bg-surface-1 text-fg-muted hover:text-fg',
-                )}
-              >
-                DBSM
-                {dbsmSort === 'desc' ? (
-                  <ChevronDown size={10} />
-                ) : dbsmSort === 'asc' ? (
-                  <ChevronUp size={10} />
-                ) : (
-                  <ChevronDown size={10} className="opacity-40" />
-                )}
-              </button>
-            )}
-            {/* Severity filter */}
-            <div className="flex rounded-lg border border-line bg-surface-1 p-0.5 gap-0.5">
-              {(['all', 'critical', 'high', 'medium', 'low'] as const).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setSeverityFilter(s)}
-                  className={clsx(
-                    'rounded-md px-2.5 py-1 text-[11px] capitalize transition-all',
-                    severityFilter === s
-                      ? 'bg-surface-2 text-fg shadow-xs'
-                      : 'text-fg-muted hover:text-fg',
-                  )}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-            {/* Search */}
-            <div className="relative">
-              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-faint" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search activities…"
-                className="input pl-7 pr-7 py-1.5 text-[12px] w-48"
-              />
-              {search && (
-                <button
-                  onClick={() => setSearch('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-faint hover:text-fg"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="mt-4 space-y-3">
-          {filteredItems.length === 0 && (
-            <EmptyState
-              icon={Search}
-              title="No activities match your filter"
-              description="Try a different search term or clear the severity filter."
-              action={
-                <button
-                  onClick={() => { setSearch(''); setSeverityFilter('all'); }}
-                  className="btn-secondary text-[12px]"
-                >
-                  Clear filters
-                </button>
-              }
-              compact
-            />
+    <div className="flex flex-col gap-3.5">
+      {singleTimestamp && (
+        <div className="flex flex-wrap items-center gap-2.5 self-end rounded-[9px] border border-info/30 bg-info/10 py-[7px] pl-3 pr-2 text-[13px] text-info xl:-mt-[50px]">
+          <Info size={15} aria-hidden className="shrink-0" />
+          <span>Wait and work are measured together: this log has one timestamp per event.</span>
+          {eventLog?.project_id && (
+            <ButtonLink
+              to={`/upload/${eventLog.project_id}`}
+              size="sm"
+              className="h-7 rounded-[7px] border-info/30 px-2.5 text-[12px] font-medium text-info"
+              title="Upload the log again with a start-time column mapped"
+            >
+              Map start time
+            </ButtonLink>
           )}
-          {filteredItems.map((bottleneck) => {
-            const colors = severityColors[bottleneck.severity];
-            const dbsm = dbsmByActivity.get(bottleneck.activity);
-            const dbsmBarColor =
-              dbsm === undefined
-                ? ''
-                : dbsm.dbsm_score >= 70
-                  ? 'bg-danger'
-                  : dbsm.dbsm_score >= 30
-                    ? 'bg-warning'
-                    : 'bg-success';
-            return (
-              <div
-                key={bottleneck.activity}
-                className={clsx(
-                  'card p-5 transition-all',
-                  bottleneck.is_bottleneck && 'border-line-strong',
-                )}
-              >
-                <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-[13px] font-semibold text-fg">
-                        {bottleneck.activity}
-                      </h3>
-                      {bottleneck.is_bottleneck && (
-                        <AlertTriangle size={14} className="text-danger" />
-                      )}
-                    </div>
-                    <div className="mt-2 flex items-center gap-4 text-[12px] text-fg-muted">
-                      <span>
-                        <HintTooltip text="Average time from the previous event in the same case to this activity: the wait for the step plus the work on it">Avg</HintTooltip>:{' '}
-                        <span className="font-medium text-fg-secondary">{formatDuration(bottleneck.avg_duration)}</span>
-                      </span>
-                      <span>
-                        <HintTooltip text="Middle value of the same times, less affected by outliers than the average">Median</HintTooltip>:{' '}
-                        <span className="font-medium text-fg-secondary">{formatDuration(bottleneck.median_duration)}</span>
-                      </span>
-                      <span>
-                        <HintTooltip text="How many times this activity followed another event in a case">Measured</HintTooltip>:{' '}
-                        <span className="font-medium text-fg-secondary">{bottleneck.frequency.toLocaleString()}</span>
-                      </span>
-                    </div>
-                    {/* DBSM score bar */}
-                    <div className="mt-3 flex items-center gap-2">
-                      <HintTooltip text="DBSM Score (0-100): blends delay (40%), resource pressure (30%), and cycle-time impact (30%) into a single bottleneck severity. Source: Dynamic Bottleneck Scoring Method (2024).">
-                        <span className="text-[11px] text-fg-muted">DBSM</span>
-                      </HintTooltip>
-                      {dbsm !== undefined ? (
-                        <>
-                          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-tint">
-                            <div
-                              className={clsx('h-full rounded-full transition-all', dbsmBarColor)}
-                              style={{ width: `${dbsm.dbsm_score}%` }}
-                            />
-                          </div>
-                          <span className="text-[11px] font-medium tabular-nums text-fg-secondary">
-                            {dbsm.dbsm_score}
-                          </span>
-                          <span className="text-[10px] text-fg-faint">#{dbsm.rank}</span>
-                        </>
-                      ) : (
-                        <span className="text-[11px] text-fg-faint">&mdash;</span>
-                      )}
-                    </div>
-                    {top10Activities.has(bottleneck.activity) && (
-                      <ExplainButton
-                        kind="bottleneck"
-                        context={{
-                          activity: bottleneck.activity,
-                          avg_duration_s: bottleneck.avg_duration,
-                          median_duration_s: bottleneck.median_duration,
-                          severity: bottleneck.severity,
-                        }}
-                        size="xs"
-                        className="mt-2"
-                      />
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {bottleneck.too_few_events ? (
-                      <HintTooltip
-                        text={`Only ${bottleneck.frequency} measured ${bottleneck.frequency === 1 ? 'time' : 'times'}. Activities need ${minEventsToRate ?? 5} or more to be rated, so one long gap can't make a bottleneck.`}
-                      >
-                        <span className="badge badge-slate">too few events</span>
-                      </HintTooltip>
-                    ) : (
-                      <HintTooltip text="Rated by the average time from the previous step against all rated activities: critical above the 95th percentile, high above the 90th, medium above the 75th">
-                        <span className={clsx('badge', colors.badge)}>
-                          {bottleneck.severity}
-                        </span>
-                      </HintTooltip>
-                    )}
-                    {eventLogId && (
-                      <button
-                        onClick={() =>
-                          navigate(
-                            `/simulate/${eventLogId}?focus=${encodeURIComponent(bottleneck.activity)}&kind=des`,
-                          )
-                        }
-                        className="btn-secondary text-[11px]"
-                        title="Open DES simulator with automation pre-filled for this activity"
-                      >
-                        <FlaskConical size={11} />
-                        Simulate fix
-                      </button>
-                    )}
-                    {bottleneck.is_bottleneck && (
-                      <button
-                        onClick={() =>
-                          trackBottleneckAsInitiative(
-                            bottleneck.activity,
-                            bottleneck.avg_duration,
-                            bottleneck.median_duration,
-                          )
-                        }
-                        className="btn-secondary text-[11px]"
-                        title="Create an Initiative to track progress reducing this bottleneck"
-                      >
-                        <Target size={11} />
-                        Track as Initiative
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
         </div>
-      </div>
-
-      {/* What-if slider + automation candidates — competitive parity */}
-      {eventLogId && bottleneckItems.length > 0 && (
-        <WhatIfSlider
-          eventLogId={eventLogId}
-          activity={(criticalBottlenecks[0] ?? bottleneckItems[0]).activity}
-          activities={bottleneckItems.map((b) => b.activity)}
-        />
       )}
+
+      {error && !bottlenecksLoading ? (
+        <EmptyState
+          title="Bottlenecks could not be loaded"
+          description={error}
+          action={<Button onClick={() => eventLogId && fetchBottlenecks(eventLogId, filters)}>Try again</Button>}
+        />
+      ) : (
+        <div className="flex flex-wrap items-start gap-3.5">
+          {/* Where cases wait */}
+          <section
+            aria-labelledby="bt-h"
+            className="min-w-0 flex-[1_1_560px] overflow-hidden rounded-xl border border-line bg-surface-2"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-3 pt-4">
+              <div className="flex flex-col gap-[3px]">
+                <h2 id="bt-h" className="text-[16px] font-semibold text-fg">
+                  Where cases wait
+                </h2>
+                <span className="text-[12px] text-fg-muted">
+                  Average time from the previous step, slowest first. Select a row to dig in.
+                </span>
+              </div>
+              <Button size="sm" className="h-[30px] text-[12px]" onClick={downloadCsv} disabled={downloading}>
+                {downloading ? 'Downloading…' : 'Download CSV'}
+              </Button>
+            </div>
+            {bottlenecksLoading ? (
+              <div className="flex flex-col gap-2 px-4 pb-4" aria-label="Loading bottlenecks">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="skeleton h-9" />
+                ))}
+              </div>
+            ) : rows.length === 0 ? (
+              <EmptyState
+                variant="inline"
+                title="No activities to rate"
+                description="The log needs at least two events per case to measure waits."
+              />
+            ) : (
+              <Table minWidth={620} className="table-fixed">
+                <colgroup>
+                  <col className="w-[26%]" />
+                  <col className="w-[36%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[13%]" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">Activity</th>
+                    <th scope="col">Average wait</th>
+                    <th scope="col" className="!text-right">
+                      Median
+                    </th>
+                    <th scope="col" className="!text-right">
+                      Runs
+                    </th>
+                    <th scope="col">Flag</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((b) => {
+                    const flag = flagOf(b);
+                    const on = current?.activity === b.activity;
+                    return (
+                      <tr key={b.activity} className={clsx(on && 'bg-accent-soft')}>
+                        <th scope="row" className="!py-1.5 !pl-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelected(b.activity)}
+                            aria-pressed={on}
+                            className="min-h-9 w-full truncate rounded-md px-1.5 text-left text-[14px] font-medium text-fg"
+                            title={b.activity}
+                          >
+                            {b.activity}
+                          </button>
+                        </th>
+                        <td className="!py-1.5">
+                          <div className="flex items-center gap-2.5">
+                            <span className="min-w-[62px] font-mono">{formatDuration(b.avg_duration)}</span>
+                            <span aria-hidden className="h-2 flex-1 overflow-hidden rounded-[3px] bg-tint">
+                              <span
+                                className={clsx('block h-2', FLAG_BAR[flag])}
+                                style={{ width: `${Math.max(1, (b.avg_duration / maxAvg) * 100).toFixed(1)}%` }}
+                              />
+                            </span>
+                          </div>
+                        </td>
+                        <td className={clsx(num, '!py-1.5 text-fg-secondary')}>{formatDuration(b.median_duration)}</td>
+                        <td className={clsx(num, '!py-1.5 text-fg-secondary')}>{b.frequency.toLocaleString()}</td>
+                        <td className="!py-1.5">
+                          <span
+                            title={
+                              flag === 'few'
+                                ? `Only ${b.frequency} measured ${b.frequency === 1 ? 'time' : 'times'}. Activities need ${minRuns} or more to be rated.`
+                                : 'Rated by the average wait against all rated activities: critical above the 95th percentile, high above the 90th, medium above the 75th.'
+                            }
+                          >
+                            <FlagPill flag={flag} />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            )}
+            {rows.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-muted">
+                <span>
+                  {visibleRows.length < rows.length ? `Top ${visibleRows.length} of ${rows.length} activities.` : `All ${rows.length} activities.`}{' '}
+                  "Few runs" rows have too little data to flag with confidence.
+                </span>
+                {rows.length > TOP && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((v) => !v)}
+                    className="font-medium text-fg-secondary hover:text-fg"
+                  >
+                    {showAll ? 'Show top 10' : 'Show all'}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Selected activity */}
+          {current && eventLogId && !bottlenecksLoading && (
+            <aside
+              aria-label="Selected activity"
+              className="flex min-w-[280px] flex-[0_1_340px] flex-col gap-[18px] rounded-xl border border-line bg-surface-2 p-[18px] max-sm:min-w-0 max-sm:flex-[1_1_100%]"
+            >
+              <div className="flex flex-col gap-1.5">
+                <span className="self-start">
+                  <FlagPill flag={flagOf(current)} long />
+                </span>
+                <h2 className="break-words text-[20px] font-semibold tracking-[-0.02em] text-fg">{current.activity}</h2>
+                <span className="text-[13px] leading-[1.5] text-fg-secondary">
+                  Waits {formatDuration(current.avg_duration)} on average, {formatDuration(current.median_duration)} at the
+                  median, across {current.frequency.toLocaleString()} runs.
+                  {dbsm && ` Bottleneck score ${dbsm.dbsm_score} of 100, rank ${dbsm.rank}.`}
+                </span>
+              </div>
+
+              <WhatIfBox eventLogId={eventLogId} activity={current.activity} />
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] font-medium text-fg-secondary">Main hand-offs into this step</span>
+                {handoffs.length === 0 ? (
+                  <span className="text-[13px] text-fg-muted">No hand-offs recorded.</span>
+                ) : (
+                  handoffs.map((h) => (
+                    <div key={h.source} className="flex min-h-[26px] items-center gap-2 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate" title={h.source}>
+                        from {h.source}
+                      </span>
+                      <span className="font-mono text-fg-secondary">{h.frequency.toLocaleString()}×</span>
+                      <span className="w-16 text-right font-mono">{formatDuration(h.avg_waiting)}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  className="w-full text-[13px]"
+                  onClick={() => trackAsInitiative(current)}
+                  disabled={!eventLog?.project_id}
+                >
+                  Track as initiative
+                </Button>
+                <div className="flex gap-2">
+                  <ButtonLink
+                    to={`/process/${eventLogId}?tab=map&activity=${encodeURIComponent(current.activity)}`}
+                    size="lg"
+                    className="flex-1 text-[13px]"
+                  >
+                    Show on map
+                  </ButtonLink>
+                  <Button
+                    size="lg"
+                    className="flex-1 text-[13px]"
+                    onClick={() =>
+                      askAI(
+                        `Why do cases wait so long before "${current.activity}"? The average is ${formatDuration(current.avg_duration)} and the median ${formatDuration(current.median_duration)} over ${current.frequency} runs. What could cut it?`,
+                      )
+                    }
+                  >
+                    Explain with AI
+                  </Button>
+                </div>
+                <ButtonLink
+                  to={`/simulate/${eventLogId}?focus=${encodeURIComponent(current.activity)}&kind=des`}
+                  variant="ghost"
+                  size="sm"
+                  className="self-center"
+                >
+                  Simulate a fix
+                </ButtonLink>
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
+
+      <QueueAnalysis data={queueData} loading={queueLoading} />
+
       {eventLogId && <AutomationCandidates eventLogId={eventLogId} />}
 
-      {/* Disco-style case Gantt */}
-      {eventLogId && (
-        <div className="mt-8">
-          <CaseGantt eventLogId={eventLogId} />
-        </div>
-      )}
+      {eventLogId && <CaseGantt eventLogId={eventLogId} />}
 
-      {/* Waiting times */}
       {waitingTimes.length > 0 && (
-        <div className="mt-8">
-          <h2 className="text-[14px] font-semibold text-fg">
-            <HintTooltip text="Time between two consecutive events in a case. With one timestamp per event it includes the work on the second activity.">
-              Waiting Times Between Activities
-            </HintTooltip>
-          </h2>
-          <div className="mt-4 space-y-2">
-            {[...waitingTimes]
-              .sort((a, b) => b.avg_waiting - a.avg_waiting)
-              .map((wt, index) => (
-                <div key={index} className="card flex items-center gap-4 p-4">
-                  <span className="rounded-md bg-tint px-2 py-1 text-[12px] font-medium text-fg-secondary">
-                    {wt.source}
-                  </span>
-                  <ArrowRight size={16} className="text-fg-faint" />
-                  <span className="rounded-md bg-tint px-2 py-1 text-[12px] font-medium text-fg-secondary">
-                    {wt.target}
-                  </span>
-                  <div className="ml-auto flex items-center gap-4 text-[12px] text-fg-muted">
-                    <span>
-                      Avg: <span className="font-medium text-fg-secondary">{formatDuration(wt.avg_waiting)}</span>
-                    </span>
-                    <span>
-                      Max: <span className="font-medium text-fg-secondary">{formatDuration(wt.max_waiting)}</span>
-                    </span>
-                    <span className="text-[11px] text-fg-faint">
-                      {wt.frequency}x
-                    </span>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </div>
+        <Card aria-labelledby="wt-h">
+          <CardHeader
+            id="wt-h"
+            title="Waits between steps"
+            subtitle="Time between two steps that follow each other in a case. With one timestamp per event it includes the work on the second step."
+          />
+          <Table minWidth={520}>
+            <thead>
+              <tr>
+                <th scope="col">From</th>
+                <th scope="col">To</th>
+                <th scope="col" className="!text-right">
+                  Average
+                </th>
+                <th scope="col" className="!text-right">
+                  Longest
+                </th>
+                <th scope="col" className="!text-right">
+                  Times
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...waitingTimes]
+                .sort((a, b) => b.avg_waiting - a.avg_waiting)
+                .slice(0, 25)
+                .map((wt) => (
+                  <tr key={`${wt.source}->${wt.target}`}>
+                    <th scope="row">{wt.source}</th>
+                    <td>{wt.target}</td>
+                    <td className={num}>{formatDuration(wt.avg_waiting)}</td>
+                    <td className={num}>{formatDuration(wt.max_waiting)}</td>
+                    <td className={num}>{wt.frequency.toLocaleString()}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </Table>
+        </Card>
       )}
 
-      {/* Cross-links: from "where it's slow" to "why" and "what to do". */}
       {eventLogId && (
         <RelatedAnalyses
           items={[
             {
-              label: 'Root Cause',
+              label: 'Root cause',
               hint: 'Find the case attributes that predict slow cases',
               icon: Search,
               to: `/root-cause/${eventLogId}`,
             },
             {
-              label: 'Cases at Risk',
-              hint: 'See which in-flight cases are about to breach SLA',
+              label: 'Cases at risk',
+              hint: 'See which open cases are about to miss their target',
               icon: ShieldAlert,
               to: `/cases-at-risk/${eventLogId}`,
             },
             {
-              label: 'Mission Control',
-              hint: 'Drill into priorities, the at-risk feed and ROI',
+              label: 'Mission control',
+              hint: 'Priorities, the at-risk feed and savings in one place',
               icon: Gauge,
               to: `/mission-control/${eventLogId}`,
             },
