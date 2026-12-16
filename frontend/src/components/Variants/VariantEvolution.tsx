@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity } from 'lucide-react';
+import { SegmentedControl } from '@/components/ui';
 import { competitive } from '@/api/client';
 import type { VariantEvolutionResponse } from '@/api/client';
 
@@ -39,34 +39,25 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
   };
 
   return (
-    <div className="card p-5">
-      <div className="mb-2 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Activity size={14} className="text-accent" />
-          <h3 className="text-[13px] font-semibold text-fg">
-            Variant evolution over time
-          </h3>
-        </div>
-        <div className="flex items-center gap-1 rounded-md border border-line bg-surface-1 p-0.5 text-[10px]">
-          {(['day', 'week', 'month', 'quarter'] as const).map((g) => (
-            <button
-              key={g}
-              onClick={() => setGranularity(g)}
-              className={`rounded px-2 py-1 font-medium transition-colors ${
-                granularity === g ? 'bg-accent text-white' : 'text-fg-muted hover:text-fg'
-              }`}
-            >
-              {g}
-            </button>
-          ))}
-        </div>
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[13px] text-fg-secondary">
+          The top five variants in each period. A band that grows or shrinks means the process is drifting.
+        </p>
+        <SegmentedControl
+          label="Period"
+          variant="muted"
+          size="sm"
+          value={granularity}
+          onChange={setGranularity}
+          options={(['day', 'week', 'month', 'quarter'] as const).map((g) => ({
+            value: g,
+            label: g[0].toUpperCase() + g.slice(1),
+          }))}
+        />
       </div>
-      <p className="text-[11px] text-fg-muted">
-        Stacked top-5 variants per period. Growing/shrinking bands reveal
-        concept drift — worth an <em>as-is vs to-be</em> re-analysis.
-      </p>
       {loading ? (
-        <p className="mt-4 text-[11px] text-fg-muted">Loading…</p>
+        <p className="mt-4 text-[13px] text-fg-muted">Loading…</p>
       ) : data && data.buckets.length > 0 ? (
         <div className="mt-4 overflow-auto">
           <div className="flex items-end gap-2 pb-2" style={{ minHeight: 160 }}>
@@ -83,9 +74,9 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
                     style={{ height }}
                     title={`${b.period}: ${b.total_cases} cases`}
                   >
-                    {b.top_variants.map((v) => (
+                    {b.top_variants.map((v, i) => (
                       <div
-                        key={v.signature}
+                        key={`${v.signature}-${i}`}
                         style={{
                           height: `${(v.case_count / Math.max(total, 1)) * 100}%`,
                           backgroundColor: colour(v.signature),
@@ -94,16 +85,16 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
                       />
                     ))}
                   </div>
-                  <span className="rotate-[-30deg] origin-left text-[9px] text-fg-faint">
+                  <span className="rotate-[-30deg] origin-left font-mono text-[10px] text-fg-muted">
                     {b.period}
                   </span>
                 </div>
               );
             })}
           </div>
-          <div className="mt-3 flex flex-wrap gap-2 text-[10px]">
-            {uniqueVariants.map((v) => (
-              <span key={v} className="flex items-center gap-1 text-fg-muted">
+          <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5 text-[12px]">
+            {uniqueVariants.map((v, i) => (
+              <span key={`${v}-${i}`} className="flex items-center gap-1 text-fg-muted">
                 <span
                   className="h-2 w-2 rounded-sm"
                   style={{ backgroundColor: colour(v) }}
@@ -115,7 +106,7 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
           </div>
         </div>
       ) : (
-        <p className="mt-4 text-[11px] text-fg-muted">Not enough data.</p>
+        <p className="mt-4 text-[13px] text-fg-muted">Not enough dated cases to show a trend.</p>
       )}
     </div>
   );
