@@ -1,4 +1,5 @@
 import type { ProcessNode, ProcessEdge } from '@/types';
+import { csvCell } from '@/utils/csv';
 
 /**
  * CSV/download helpers shared by the Sigma WebGL renderer's export control.
@@ -8,12 +9,7 @@ import type { ProcessNode, ProcessEdge } from '@/types';
  */
 
 export function escapeCsv(val: string | number | boolean | null | undefined): string {
-  if (val === null || val === undefined) return '';
-  const str = String(val);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return csvCell(val);
 }
 
 export function buildNodesCsv(nodes: ProcessNode[]): string {

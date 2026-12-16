@@ -83,4 +83,10 @@ async def update_privacy_config(
 
     await db.commit()
     await db.refresh(config)
+    # Cached analysis results were computed under the old settings. Without
+    # this, a role that just lost raw access keeps getting raw results from
+    # the cache until the entries expire.
+    from app.api._mining_deps import clear_project_result_caches
+
+    await clear_project_result_caches(project_id, db)
     return _to_response(config)

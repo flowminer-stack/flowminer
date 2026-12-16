@@ -83,6 +83,23 @@ def anonymize_df(
     return result
 
 
+def pseudonymise_columns(df: pd.DataFrame, columns: dict[str, str]) -> pd.DataFrame:
+    """Return a shallow copy with each ``{column: label}`` pseudonymised.
+
+    For frames that keep their original column names (the raw file behind a
+    download or XES export). Passing the labels ``anonymize_df`` uses
+    ("resource", "case", or the column name) gives the same pseudonyms the
+    mining views show.
+    """
+    present = {c: label for c, label in columns.items() if c in df.columns}
+    if not present:
+        return df
+    result = df.copy(deep=False)
+    for col, label in present.items():
+        result[col] = _hash_column(result[col], label)
+    return result
+
+
 def _hash_column(series: pd.Series, label: str) -> pd.Series:
     """Pseudonymise a column by hashing only its DISTINCT values, then mapping.
 

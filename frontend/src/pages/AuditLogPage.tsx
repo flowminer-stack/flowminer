@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import api from '@/api/client';
 import { useAuthStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { csvCell } from '@/utils/csv';
 
 interface AuditEntry {
   id: string;
@@ -95,7 +96,7 @@ export default function AuditLogPage() {
     const rows = filtered.map((e) => [
       e.created_at, e.user_email, e.ip_address, e.method, e.path, e.status_code,
       e.resource_type, e.resource_id, e.action,
-    ].map((v) => (v == null ? '' : `"${String(v).replace(/"/g, '""')}"`)).join(','));
+    ].map(csvCell).join(','));
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

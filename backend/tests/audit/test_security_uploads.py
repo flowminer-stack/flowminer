@@ -142,7 +142,6 @@ async def test_x020_html_report_is_not_escaped():
 # ─── X-021: formula injection in exports ─────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-021: CSV export keeps cells that start with = + - @")
 async def test_x021_csv_export_formula_injection():
     world = await get_world()
     async with fresh_client(world) as c:
@@ -154,7 +153,6 @@ async def test_x021_csv_export_formula_injection():
     assert not any(cell.startswith(("=", "+", "-", "@")) for cell in cells), r.text[:300]
 
 
-@pytest.mark.xfail(strict=True, reason="X-021: Excel export writes attacker text as live formulas")
 async def test_x021_excel_export_formula_injection():
     import openpyxl
 
@@ -272,7 +270,6 @@ def test_x024_sqlite_ocel_parse_has_no_time_limit(tmp_path):
 # ─── X-025: raw data despite the project's privacy settings ──────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="X-025: download and XES export ignore the project privacy settings")
 async def test_x025_viewer_downloads_raw_data_despite_privacy_config():
     world = await get_world()
     log_id = world.ids["event_log_id"]

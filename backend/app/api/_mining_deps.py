@@ -100,6 +100,53 @@ def _clear_cache_for_event_log(event_log_id: UUID):
     cache_clear_event_log(str(event_log_id))
 
 
+async def clear_project_result_caches(project_id: UUID, db: AsyncSession) -> int:
+    """Remove the cached results of every event log in a project.
+
+    The mining routers, the competitive analytics router and dashboard
+    widgets all cache per event log, keyed by role. Results computed under
+    the old privacy settings would keep serving raw or redacted data after a
+    change, so the privacy route calls this. Returns the number of logs.
+    """
+    log_ids = (
+        await db.execute(select(EventLog.id).where(EventLog.project_id == project_id))
+    ).scalars().all()
+    for log_id in log_ids:
+        _clear_cache_for_event_log(log_id)
+    return len(log_ids)
+
+
+async def privacy_redaction(project_id: UUID, db: AsyncSession, user: User | None) -> dict | None:
+    """The ``anonymize_df`` arguments the project's privacy config imposes on
+    ``user``, or None when the user sees raw data.
+
+    Admins always see raw data. Analysts and viewers see raw data only when
+    their role is allowed it and no column is pseudonymised for everyone.
+    Every path that hands log data to a user (mining, download, XES export)
+    uses this one rule.
+    """
+    from app.models import PrivacyConfig, UserRole
+
+    if user is None or user.role == UserRole.admin:
+        return None
+    pc = (
+        await db.execute(select(PrivacyConfig).where(PrivacyConfig.project_id == project_id))
+    ).scalar_one_or_none()
+    if pc is None:
+        return None
+    role_sees_raw = (
+        (user.role == UserRole.analyst and bool(pc.analyst_sees_raw))
+        or (user.role == UserRole.viewer and bool(pc.viewer_sees_raw))
+    )
+    if role_sees_raw and not (pc.anonymize_resources or pc.anonymize_case_ids or pc.masked_columns):
+        return None
+    return {
+        "anonymize_resources": bool(pc.anonymize_resources) or not role_sees_raw,
+        "anonymize_case_ids": bool(pc.anonymize_case_ids) or not role_sees_raw,
+        "masked_columns": list(pc.masked_columns or []),
+    }
+
+
 async def _assert_event_log_access(event_log_id: UUID, db: AsyncSession, user: User) -> None:
     """Lightweight authorization check used BEFORE the result cache lookup.
 
@@ -209,33 +256,21 @@ async def _load_event_log_and_df(
     # Apply per-project privacy config if one exists. This is how GDPR /
     # PII rules are enforced — the anonymizer runs on every frame that
     # flows into mining endpoints, so downstream analyses only ever see
-    # the redacted version. Admins always see raw data.
+    # the redacted version. Admins always see raw data. A failure here
+    # stops the request: carrying on would hand out the raw data the
+    # settings hide.
     try:
-        from app.models import PrivacyConfig, UserRole
         from app.services.anonymizer import anonymize_df
 
-        if user is not None and user.role != UserRole.admin:
-            pc_result = await db.execute(
-                select(PrivacyConfig).where(PrivacyConfig.project_id == event_log.project_id)
-            )
-            pc = pc_result.scalar_one_or_none()
-            if pc is not None:
-                # Role-based raw-data access: if the user's role is not
-                # allowed raw data, redact regardless of column flags.
-                role_sees_raw = (
-                    (user.role == UserRole.analyst and pc.analyst_sees_raw)
-                    or (user.role == UserRole.viewer and pc.viewer_sees_raw)
-                )
-                if not role_sees_raw or pc.anonymize_resources or pc.anonymize_case_ids or pc.masked_columns:
-                    df = await _run_in_thread(
-                        anonymize_df,
-                        df,
-                        anonymize_resources=pc.anonymize_resources or not role_sees_raw,
-                        anonymize_case_ids=pc.anonymize_case_ids or not role_sees_raw,
-                        masked_columns=pc.masked_columns or [],
-                    )
+        redaction = await privacy_redaction(event_log.project_id, db, user)
+        if redaction is not None:
+            df = await _run_in_thread(anonymize_df, df, **redaction)
     except Exception as e:
-        logger.warning("Privacy enforcement failed (continuing with raw data): %s", e)
+        logger.error("Privacy enforcement failed for event log %s: %s", event_log.id, e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not apply this project's privacy settings.",
+        ) from None
 
     if filters is not None and not df.empty:
         try:
