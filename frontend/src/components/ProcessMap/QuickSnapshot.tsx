@@ -11,7 +11,7 @@ import { formatDuration } from '@/utils/format';
 // fast even on million-event logs.
 function Tile({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
   return (
-    <div className="flex items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3 py-2">
+    <div className="flex items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3 py-2 max-md:shrink-0">
       <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
         <Icon size={13} />
       </div>
@@ -61,9 +61,9 @@ export default function QuickSnapshot({
 
   if (!stats) {
     return (
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 max-md:flex max-md:overflow-x-auto">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-[46px] animate-pulse rounded-lg border border-line bg-surface-1" />
+          <div key={i} className="h-[46px] animate-pulse rounded-lg border border-line bg-surface-1 max-md:w-36 max-md:shrink-0" />
         ))}
       </div>
     );
@@ -92,7 +92,12 @@ export default function QuickSnapshot({
   ];
 
   return (
-    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div
+      className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 max-md:flex max-md:overflow-x-auto"
+      role="region"
+      aria-label="Key numbers"
+      tabIndex={0}
+    >
       {tiles.map((t) => (
         <Tile key={t.label} {...t} />
       ))}

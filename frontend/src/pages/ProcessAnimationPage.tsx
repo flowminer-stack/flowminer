@@ -236,7 +236,7 @@ export default function ProcessAnimationPage() {
   if (error) return <p className="py-10 text-center text-[12px] text-fg-muted">{error}</p>;
 
   return (
-    <div className="flex h-[calc(100vh-120px)] flex-col gap-3">
+    <div className="flex h-canvas-page-lg flex-col gap-3">
       <PageHeader
         filterScope="applied"
         title="Animation Theater"
@@ -256,7 +256,7 @@ export default function ProcessAnimationPage() {
       <div ref={containerRef} className="flex-1 rounded-lg border border-line bg-surface-1" />
 
       <div className="rounded-lg border border-line bg-surface-1 p-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={() => {
               setCurrentIdx(0);
@@ -288,7 +288,7 @@ export default function ProcessAnimationPage() {
           >
             <FastForward size={14} />
           </button>
-          <div className="ml-4 flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:ml-4">
             <span className="text-[11px] text-fg-faint">Speed</span>
             {SPEEDS.map((s) => (
               <button

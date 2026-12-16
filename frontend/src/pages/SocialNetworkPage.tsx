@@ -299,7 +299,7 @@ export default function SocialNetworkPage() {
   const hasNoResources = !loading && !error && data && data.nodes.length === 0;
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
+    <div className="flex h-canvas-page-lg flex-col">
       <PageHeader
         filterScope="applied"
         title="Resource Handover Network"
@@ -350,7 +350,12 @@ export default function SocialNetworkPage() {
         </div>
 
         {/* Side panel */}
-        <div className="card w-72 shrink-0 overflow-y-auto">
+        <div
+          className="card w-72 shrink-0 overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          tabIndex={0}
+          role="region"
+          aria-label="Resource details"
+        >
           <div className="border-b border-line px-4 py-2.5">
             <h2 className="text-[13px] font-semibold text-fg-secondary">
               {selected ? selected.node.label : 'Resources'}

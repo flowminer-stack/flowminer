@@ -117,7 +117,7 @@ export default function SimulationPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
+    <div className="flex h-canvas-page-lg flex-col">
       <PageHeader
         title="What-If Simulation"
         icon={FlaskConical}
@@ -177,6 +177,7 @@ export default function SimulationPage() {
               </label>
               <input
                 type="number"
+                aria-label="Cases to replay"
                 min={1}
                 max={MAX_TRACES}
                 value={numTraces}
