@@ -593,8 +593,8 @@ export default function BottlenecksPage() {
                   bottleneck.is_bottleneck && 'border-line-strong',
                 )}
               >
-                <div className="flex items-start justify-between">
-                  <div>
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-[13px] font-semibold text-fg">
                         {bottleneck.activity}
@@ -653,7 +653,7 @@ export default function BottlenecksPage() {
                       />
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {bottleneck.too_few_events ? (
                       <HintTooltip
                         text={`Only ${bottleneck.frequency} measured ${bottleneck.frequency === 1 ? 'time' : 'times'}. Activities need ${minEventsToRate ?? 5} or more to be rated, so one long gap can't make a bottleneck.`}

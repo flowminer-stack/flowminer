@@ -55,7 +55,7 @@ export default function PageHeader({
           <span>{backLabel}</span>
         </button>
       )}
-      <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
             {Icon && (
@@ -73,7 +73,7 @@ export default function PageHeader({
           )}
           {children}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
       </div>
       {eventLogId && filterScope !== 'none' && (
         <FilterScopeNotice eventLogId={eventLogId} applied={filterScope === 'applied'} />
