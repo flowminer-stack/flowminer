@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { ScatterChart } from 'lucide-react';
 import advancedAnalyses, { type DensityClusterResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
-import { Fact, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { Button, SegmentedControl } from '@/components/ui';
+import { VizCard, VizStat, fmtInt, vizColor } from '@/components/viz/vizKit';
 
 interface Props { eventLogId: string; }
 
@@ -47,44 +49,42 @@ export default function DensityClusters({ eventLogId }: Props) {
         it follows from how close cases must be.
       </Note>
 
-      <div className="flex flex-wrap items-end gap-3 text-[11px]">
-        <div>
-          <label htmlFor="r006-db-eps" className="mb-1 block font-medium text-fg-secondary">Cases group when they are</label>
-          <select
-            id="r006-db-eps"
-            value={eps}
-            onChange={(e) => setEps(parseFloat(e.target.value))}
-            className="rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
-          >
-            {REACH.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-col gap-1.5">
+          <span aria-hidden className="text-[13px] text-fg-secondary">Cases group when they are</span>
+          <SegmentedControl
+            label="Cases group when they are"
+            variant="muted"
+            value={String(eps)}
+            onChange={(v) => setEps(parseFloat(v))}
+            options={REACH.map((r) => ({ value: String(r.value), label: r.label }))}
+          />
         </div>
-        <div>
-          <label htmlFor="r006-db-min" className="mb-1 block font-medium text-fg-secondary">Smallest group</label>
+        <label className="flex flex-col gap-1.5 text-[13px] text-fg-secondary">
+          Smallest group
           <input
-            id="r006-db-min"
             type="number"
             min={2}
             max={500}
             value={minSamples}
             onChange={(e) => setMinSamples(Math.max(2, Math.min(500, parseInt(e.target.value, 10) || 2)))}
-            className="w-20 rounded border border-line bg-surface-1 px-2 py-1 text-fg outline-none focus:border-accent"
+            className="input h-[30px] w-20 text-[13px]"
           />
-        </div>
-        <button onClick={() => setAsked({ eps, minSamples })} disabled={req.loading} className="btn-primary text-[11px]">
-          <ScatterChart size={12} /> Group cases
-        </button>
+        </label>
+        <Button variant="primary" onClick={() => setAsked({ eps, minSamples })} disabled={req.loading} icon={<ScatterChart size={14} />}>
+          Group cases
+        </Button>
       </div>
 
       {req.loading && <RequestProgress label="Comparing case profiles" elapsedSec={req.elapsedSec} />}
       {req.error && <RequestError message={req.error} onRetry={call} />}
       {data && !req.loading && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Fact label="Groups" value={clusters.length} />
-            <Fact label="Outlier cases" value={`${data.noise_cases.toLocaleString()} (${pct(total ? data.noise_cases / total : 0)})`} />
-            <Fact label="Distinct profiles" value={data.distinct_profiles?.toLocaleString() ?? '-'} />
-            <Fact label="Cases grouped" value={total.toLocaleString()} />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
+            <VizStat label="Groups" value={clusters.length} />
+            <VizStat label="Outlier cases" value={fmtInt(data.noise_cases)} unit={`· ${pct(total ? data.noise_cases / total : 0)}`} />
+            <VizStat label="Distinct profiles" value={data.distinct_profiles != null ? fmtInt(data.distinct_profiles) : '-'} />
+            <VizStat label="Cases grouped" value={fmtInt(total)} />
           </div>
           {data.sampled && (
             <Note>
@@ -95,24 +95,29 @@ export default function DensityClusters({ eventLogId }: Props) {
           {clusters.length === 1 && data.noise_cases === 0 && (
             <Note>Every case landed in one group. Choose a stricter setting to split them.</Note>
           )}
-          <div className="space-y-2">
-            {clusters.map((c, i) => (
-              <div key={c.cluster_id} className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-                <div className="mb-1 flex items-center gap-2 text-[11px]">
-                  <span className="w-16 shrink-0 font-semibold text-fg">Group {i + 1}</span>
-                  <div className="h-1.5 flex-1 rounded-full bg-surface-1">
-                    <div className="h-1.5 rounded-full bg-accent" style={{ width: `${Math.max(2, (c.case_count / largest) * 100)}%` }} />
+          <VizCard label="Groups" className="overflow-hidden">
+            <ul className="m-0 list-none p-0">
+              {clusters.map((c, i) => (
+                <li key={c.cluster_id} className="flex flex-col gap-1 border-t border-line-divider px-5 py-3 first:border-t-0">
+                  <div className="grid grid-cols-[80px_minmax(0,1fr)_150px] items-center gap-3 text-[13px]">
+                    <span className="font-medium text-fg">Group {i + 1}</span>
+                    <span aria-hidden className="h-1.5 rounded-full bg-tint">
+                      <span
+                        className="block h-1.5 rounded-full"
+                        style={{ width: `${Math.max(2, (c.case_count / largest) * 100)}%`, background: vizColor.info }}
+                      />
+                    </span>
+                    <span className="text-right font-mono text-[12px] text-fg-secondary">
+                      {fmtInt(c.case_count)} · {pct(total ? c.case_count / total : 0)}
+                    </span>
                   </div>
-                  <span className="w-28 shrink-0 text-right tabular-nums text-fg-muted">
-                    {c.case_count.toLocaleString()} cases ({pct(total ? c.case_count / total : 0)})
-                  </span>
-                </div>
-                <p className="truncate text-[10px] text-fg-faint" title={c.sample_cases.join(', ')}>
-                  Example cases: {c.sample_cases.slice(0, 10).join(', ')}
-                </p>
-              </div>
-            ))}
-          </div>
+                  <p className="m-0 truncate font-mono text-[11.5px] text-fg-muted" title={c.sample_cases.join(', ')}>
+                    {c.sample_cases.slice(0, 10).join(', ')}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </VizCard>
         </div>
       )}
     </div>
