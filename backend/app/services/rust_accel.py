@@ -109,9 +109,13 @@ def analyze_variants(df: pd.DataFrame) -> list:
     if not RUST_AVAILABLE:
         return None  # caller should use the Python implementation
     p = _encode(df)
-    return list(_rs.analyze_variants(
+    variants = list(_rs.analyze_variants(
         p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
     ))
+    for v in variants:
+        # Same rounding as the pandas path (Python's round, 2 places).
+        v["percentage"] = round(float(v["percentage"]), 2)
+    return variants
 
 
 def compute_edge_durations(df: pd.DataFrame) -> dict:
@@ -237,16 +241,57 @@ def discover_petri_net_heuristics(
 ) -> dict | None:
     """Heuristic Miner returning a serialised Petri net dict.
 
+    Rust computes the log statistics the miner reads (directly-follows,
+    window-2 and triple counts, start, end and activity counts); pm4py's
+    own ``apply_heu_dfg`` and heuristics-net converter build the net from
+    them, with the same parameters ``pm4py.discover_petri_net_heuristics``
+    passes. The net is therefore pm4py's net, with the expensive passes over
+    the events done natively (A-011).
+
     Returns a dict with places, transitions, arcs, initial_marking,
-    final_marking — or ``None`` if Rust is unavailable.
+    final_marking (the shape ``DiscoveryService._dict_to_petri_net`` reads),
+    or ``None`` if Rust is unavailable.
     """
     if not RUST_AVAILABLE:
         return None
+    from pm4py.algo.discovery.heuristics.variants import classic
+    from pm4py.objects.conversion.heuristics_net import converter as hn_converter
+    from pm4py.utils import get_properties
+
     p = _encode(df)
-    return _rs.discover_petri_net_heuristics(
+    st = _rs.heuristics_statistics(
         p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
-        dependency_threshold,
     )
+    params = get_properties(
+        df, activity_key=ACTIVITY_COL, timestamp_key=TIMESTAMP_COL, case_id_key=CASE_COL,
+    )
+    params[classic.Parameters.DEPENDENCY_THRESH] = dependency_threshold
+    params[classic.Parameters.AND_MEASURE_THRESH] = 0.65
+    params[classic.Parameters.LOOP_LENGTH_TWO_THRESH] = 0.5
+    # pm4py orders activity counts with value_counts (most frequent first).
+    occurrences = dict(sorted(st["activities_occurrences"].items(), key=lambda kv: (-kv[1], kv[0])))
+    heu_net = classic.apply_heu_dfg(
+        dict(st["dfg"]),
+        activities=list(occurrences),
+        activities_occurrences=occurrences,
+        start_activities=dict(st["start_activities"]),
+        end_activities=dict(st["end_activities"]),
+        dfg_window_2=dict(st["dfg_window_2"]),
+        freq_triples=dict(st["freq_triples"]),
+        parameters=params,
+    )
+    net, im, fm = hn_converter.apply(heu_net, parameters=params)
+
+    place_names = {pl: f"p{i}" for i, pl in enumerate(net.places)}
+    trans_names = {t: f"t{i}" for i, t in enumerate(net.transitions)}
+    names = {**place_names, **trans_names}
+    return {
+        "places": list(place_names.values()),
+        "transitions": [{"name": trans_names[t], "label": t.label} for t in net.transitions],
+        "arcs": [{"source": names[a.source], "target": names[a.target]} for a in net.arcs],
+        "initial_marking": [place_names[pl] for pl in im],
+        "final_marking": [place_names[pl] for pl in fm],
+    }
 
 
 def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
@@ -261,7 +306,20 @@ def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
     result = _rs.compute_temporal_profile(
         p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
     )
-    return {"profiles": list(result["profiles"]), "deviations": list(result["deviations"])}
+    # The native function knows cases by category code; report the case id,
+    # as the pandas path does.
+    case_ids = df[CASE_COL].astype("category").cat.categories
+    deviations = [
+        {
+            "case_id": str(case_ids[int(d["case_code"])]),
+            "activity_pair": list(d["activity_pair"]),
+            "expected": d["expected"],
+            "actual": d["actual"],
+            "is_deviation": d["is_deviation"],
+        }
+        for d in result["deviations"]
+    ]
+    return {"profiles": list(result["profiles"]), "deviations": deviations}
 
 
 def compute_bottlenecks(df: pd.DataFrame) -> dict | None:
@@ -291,10 +349,14 @@ def compute_sna(df: pd.DataFrame, network_type: str = "handover") -> dict | None
     resource_col = "org:resource"
     if resource_col not in df.columns:
         return None
-    p = _encode(df)
     res_cat = df[resource_col].astype("category")
     res_codes = res_cat.cat.codes.values.astype(np.int32)
+    if (res_codes < 0).any():
+        # A missing resource encodes to -1, which the native function would
+        # index with; pm4py handles those rows, so let it.
+        return None
     res_labels = res_cat.cat.categories.tolist()
+    p = _encode(df)
     result = _rs.compute_sna(
         p["case_codes"], p["act_codes"], res_codes, res_labels,
         p["ts_ns"], network_type,
@@ -352,7 +414,7 @@ def compute_case_overlap(df: pd.DataFrame) -> dict | None:
     result = _rs.compute_case_overlap(p["case_codes"], p["ts_ns"])
     return {"overlaps": list(result["overlaps"]),
             "max_overlap": int(result["max_overlap"]),
-            "avg_overlap": float(result["avg_overlap"])}
+            "avg_overlap": round(float(result["avg_overlap"]), 3)}
 
 
 def compute_generalization(

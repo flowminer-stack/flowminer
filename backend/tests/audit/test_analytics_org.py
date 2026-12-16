@@ -13,7 +13,7 @@ import pandas as pd
 import pm4py
 import pytest
 
-from tests.audit.analytics_support import running_example_df
+from app.services.rust_accel import RUST_AVAILABLE
 from tests.audit.ground_truth import org as gt
 from tests.audit.ground_truth import synthetic as syn
 
@@ -85,13 +85,18 @@ async def test_sna_matches_pm4py_on_planted_log(audit, network_type, fn):
         assert got.get(k, 0.0) == pytest.approx(v)
 
 
-async def test_sna_subcontracting_matches_pm4py_on_running_example(audit):
+@pytest.mark.xfail(
+    not RUST_AVAILABLE, strict=True,
+    reason="A-010: pm4py's subcontracting counts only the first A-B-A run per resource "
+           "(the count sits inside its `if res_i not in sum_i_to_j` block)",
+)
+async def test_sna_subcontracting_on_running_example(audit):
     lid = await audit.add_running_example()
     body = await audit.get(f"/mining/sna/{lid}", network_type="subcontracting")
-    ref = pm4py.discover_subcontracting_network(_pm4py_frame(running_example_df())).connections
-    assert _matrix_to_dict(body) == pytest.approx({k: v for k, v in ref.items() if v})
-    # Hand check: Mike -> Ellen -> Mike happens once (case 2), out of 6 cases.
-    assert _matrix_to_dict(body) == pytest.approx({("Mike", "Ellen"): 1 / 6})
+    # Hand check: case 6 runs Mike, Ellen, Mike, Sara, Mike, so Mike hands
+    # work to Ellen once and to Sara once, out of 6 cases. No other case has
+    # an A, B, A run. pm4py drops Mike -> Sara (see the reason above).
+    assert _matrix_to_dict(body) == pytest.approx({("Mike", "Ellen"): 1 / 6, ("Mike", "Sara"): 1 / 6})
 
 
 async def test_sna_rejects_unknown_network_type(audit):
