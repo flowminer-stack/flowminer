@@ -1,31 +1,44 @@
 // ─── AI (LLM chat, agent, text-to-bpmn, narrate) ─────────────────────────────
 
-export interface ChatToolRenderBarChart {
-  type: 'bar_chart';
+// Render specs come from the chat tools (backend/app/services/ai/chat_render.py),
+// built from the numbers the tool computed, never from text the model wrote.
+
+export type ChatValueUnit = 'seconds' | 'percent' | 'count';
+
+export interface ChatRenderChart {
+  type: 'chart';
+  kind: 'bar' | 'line';
   title: string;
   x_key: string;
   y_key: string;
-  x_label?: string;
-  y_label?: string;
-  y_formatter?: 'duration_seconds' | 'percent' | null;
-  orientation?: 'horizontal' | 'vertical';
-  data: Array<Record<string, unknown>>;
+  unit: ChatValueUnit;
+  y_label: string;
+  orientation: 'horizontal' | 'vertical';
+  data: Array<Record<string, string | number | null>>;
+  /** Category value to an app path, so a bar opens its evidence. */
+  links: Record<string, string>;
 }
 
-export interface ChatToolRenderLineChart {
-  type: 'line_chart';
+export interface ChatRenderTable {
+  type: 'table';
   title: string;
-  x_key: string;
-  y_key: string;
-  x_label?: string;
-  y_label?: string;
-  data: Array<Record<string, unknown>>;
+  columns: Array<{ key: string; label: string; unit: ChatValueUnit | null }>;
+  rows: Array<Record<string, string | number | null>>;
+  link_key: string | null;
+  links: Record<string, string>;
 }
 
-export interface ChatToolRenderMetricCard {
-  type: 'metric_card';
+export interface ChatRenderKpis {
+  type: 'kpis';
   title: string;
-  metrics: Array<{ label: string; value: string }>;
+  items: Array<{ label: string; value: string; hint: string | null }>;
+}
+
+export interface ChatRenderPath {
+  type: 'path';
+  title: string;
+  steps: Array<{ activity: string; wait: string | null; at: string | null }>;
+  more: number;
 }
 
 export interface ChatToolRenderFilterProposal {
@@ -38,39 +51,33 @@ export interface ChatToolRenderFilterProposal {
   }>;
 }
 
-/** Inline conformance chart emitted by the show_conformance chat tool. */
-export interface ChatToolRenderConformanceChart {
-  type: 'conformance_chart';
-  title: string;
-  emd_distance: number;
-  stochastic_fitness: number;
-  severity_breakdown: { minor: number; moderate: number; severe: number };
-  /** Top deviating variants, each with log_pct / model_pct / contribution_pct. */
-  data: Array<{
-    label: string;
-    log_pct: number;
-    model_pct: number;
-    contribution_pct: number;
-  }>;
-}
-
 export type ChatToolRender =
-  | ChatToolRenderBarChart
-  | ChatToolRenderLineChart
-  | ChatToolRenderMetricCard
-  | ChatToolRenderFilterProposal
-  | ChatToolRenderConformanceChart;
+  | ChatRenderChart
+  | ChatRenderTable
+  | ChatRenderKpis
+  | ChatRenderPath
+  | ChatToolRenderFilterProposal;
+
+/** An evidence link under an answer: an app path built by the server. */
+export interface ChatSource {
+  label: string;
+  href: string;
+}
 
 export interface ChatToolResult {
   data?: unknown;
   render?: ChatToolRender | null;
   summary?: string;
   error?: string;
+  sources?: ChatSource[];
+  case_links?: Record<string, string>;
 }
 
 export interface ChatToolStartEvent {
   id: string;
   name: string;
+  /** What the tool does, in plain words ("Checking waiting times"). */
+  label?: string;
   args: Record<string, unknown>;
 }
 
@@ -78,6 +85,12 @@ export interface ChatToolResultEvent {
   id: string;
   name: string;
   result: ChatToolResult;
+}
+
+/** One earlier turn, sent with a question so follow-ups have context. */
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 /** Why the AI gave no answer: no provider configured, or the provider
@@ -94,6 +107,14 @@ export interface ChatStreamHandlers {
   onWarning?: (message: string) => void;
   /** The AI could not answer; the stream ends after this. */
   onUnavailable?: (info: LlmUnavailable) => void;
+  /** Evidence links for the whole answer and {case id: path}. */
+  onSources?: (sources: ChatSource[], caseLinks: Record<string, string>) => void;
+  /** Suggested next questions. */
+  onFollowUps?: (questions: string[]) => void;
+  /** What the server is doing now, in plain words ("Checking waiting times"). */
+  onStatus?: (label: string) => void;
+  /** Any line arrived; the panel's stall timer restarts. */
+  onAnyEvent?: () => void;
 }
 
 export interface ChatStreamMessage {
@@ -103,8 +124,11 @@ export interface ChatStreamMessage {
   reason?: LlmUnavailable['reason'];
   id?: string;
   name?: string;
+  label?: string;
   args?: Record<string, unknown>;
   result?: ChatToolResult;
+  items?: unknown[];
+  case_links?: Record<string, string>;
 }
 
 // Response shape for /ai/explain-variant — structured delta stats

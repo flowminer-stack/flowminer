@@ -1,43 +1,35 @@
-import { useRef, useState, useEffect, useMemo } from 'react';
+import { useCallback, useRef, useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Send, Sparkles, Zap, User as UserIcon, Bot } from 'lucide-react';
-import Markdown from '@/components/common/Markdown';
 import clsx from 'clsx';
 import { Button, SegmentedControl } from '@/components/ui';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { ai as aiApi } from '@/api/client';
-import type { ChatToolStartEvent, ChatToolResultEvent } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import {
-  ToolResultRender,
-  type ToolCallState,
-} from '@/components/AI/ChatCharts';
+import { AssistantTurn, useAskAiChat, type AskMessage } from '@/components/AI/askAiThread';
 
 interface Props {
   eventLogId: string;
 }
 
-type Role = 'user' | 'assistant';
-
-interface Message {
-  id: number;
-  role: Role;
-  text: string;
-  streaming?: boolean;
-  toolCalls?: ToolCallState[];
-}
-
 type Mode = 'chat' | 'agent';
 
-let _msgCounter = 0;
+let _agentCounter = 1_000_000;
 
 export default function AskAI({ eventLogId }: Props) {
   const [mode, setMode] = useState<Mode>('chat');
   const [question, setQuestion] = useState('');
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [loading, setLoading] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const preamble = useCallback(() => {
+    const { chips, disabled } = useFilterStore.getState();
+    const on = chips.filter((c) => !disabled[c.id]);
+    return on.length ? `(Filters on the page: ${on.map((c) => c.label).join(', ')}. The tools see the whole log.) ` : '';
+  }, []);
+  const chat = useAskAiChat(eventLogId, preamble);
+  const { messages, setMessages, clear } = chat;
+  const [agentBusy, setAgentBusy] = useState(false);
+  const loading = chat.loading || agentBusy;
 
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
@@ -94,109 +86,34 @@ export default function AskAI({ eventLogId }: Props) {
     const text = q.trim();
     if (!text || loading) return;
     setQuestion('');
-
-    const userMsg: Message = { id: ++_msgCounter, role: 'user', text };
-    const assistantMsg: Message = {
-      id: ++_msgCounter,
-      role: 'assistant',
-      text: '',
-      streaming: true,
-      toolCalls: [],
-    };
-    setMessages((m) => [...m, userMsg, assistantMsg]);
-    setLoading(true);
-
-    const filterChips = useFilterStore.getState().chips;
-    const disabled = useFilterStore.getState().disabled;
-    const active = filterChips.filter((c) => !disabled[c.id]);
-    const filterPreamble =
-      active.length > 0
-        ? `Current analysis filters: ${active.map((c) => c.label).join(' · ')}. Take these into account.\n\n`
-        : '';
-    const enrichedText = filterPreamble + text;
-
+    if (mode === 'chat') {
+      chat.ask(text);
+      return;
+    }
+    // Agent mode: one non-streaming run that reports its tool calls.
+    const userId = ++_agentCounter;
+    const id = ++_agentCounter;
+    setMessages((m) => [
+      ...m,
+      { id: userId, role: 'user', text },
+      { id, role: 'assistant', text: '', question: text, streaming: true, status: 'Running the agent', startedAt: Date.now(), lastEventAt: Date.now() },
+    ]);
+    setAgentBusy(true);
     try {
-      if (mode === 'chat') {
-        await aiApi.chatStream(eventLogId, enrichedText, {
-          onChunk: (chunk: string) => {
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === assistantMsg.id
-                  ? { ...msg, text: msg.text + chunk }
-                  : msg,
-              ),
-            );
-          },
-          onToolStart: (event: ChatToolStartEvent) => {
-            setMessages((m) =>
-              m.map((msg) => {
-                if (msg.id !== assistantMsg.id) return msg;
-                const existing = msg.toolCalls ?? [];
-                if (existing.some((tc) => tc.id === event.id)) return msg;
-                return {
-                  ...msg,
-                  toolCalls: [
-                    ...existing,
-                    { id: event.id, name: event.name, args: event.args, result: null },
-                  ],
-                };
-              }),
-            );
-          },
-          onToolResult: (event: ChatToolResultEvent) => {
-            setMessages((m) =>
-              m.map((msg) => {
-                if (msg.id !== assistantMsg.id) return msg;
-                const existing = msg.toolCalls ?? [];
-                return {
-                  ...msg,
-                  toolCalls: existing.map((tc) =>
-                    tc.id === event.id ? { ...tc, result: event.result } : tc,
-                  ),
-                };
-              }),
-            );
-          },
-        });
-        setMessages((m) =>
-          m.map((msg) =>
-            msg.id === assistantMsg.id ? { ...msg, streaming: false } : msg,
-          ),
-        );
-      } else {
-        const result = await aiApi.agentRun(eventLogId, enrichedText);
-        setMessages((m) =>
-          m.map((msg) =>
-            msg.id === assistantMsg.id
-              ? {
-                  ...msg,
-                  text: result.text || '(no response)',
-                  streaming: false,
-                  toolCalls: result.tool_calls?.map((tc) => ({
-                    id: tc.name + Math.random(),
-                    name: tc.name,
-                    args: tc.args,
-                    result: null,
-                  })),
-                }
-              : msg,
-          ),
-        );
-      }
+      const result = await aiApi.agentRun(eventLogId, preamble() + text);
+      setMessages((m) =>
+        m.map((msg) => (msg.id === id ? { ...msg, text: result.text || '(no response)', streaming: false } : msg)),
+      );
     } catch (err) {
       setMessages((m) =>
         m.map((msg) =>
-          msg.id === assistantMsg.id
-            ? {
-                ...msg,
-                text: `Request failed: ${err instanceof Error ? err.message : 'unknown error'}`,
-                streaming: false,
-              }
+          msg.id === id
+            ? { ...msg, streaming: false, error: `The request failed${err instanceof Error ? ` (${err.message})` : ''}.` }
             : msg,
         ),
       );
     } finally {
-      setLoading(false);
+      setAgentBusy(false);
     }
   };
 
@@ -209,14 +126,14 @@ export default function AskAI({ eventLogId }: Props) {
           value={mode}
           onChange={setMode}
           options={[
-            { value: 'chat', label: <><Sparkles size={13} aria-hidden /> Chat</>, title: 'Single-turn chat with the log context loaded' },
+            { value: 'chat', label: <><Sparkles size={13} aria-hidden /> Chat</>, title: 'Answers with charts and evidence links' },
             { value: 'agent', label: <><Zap size={13} aria-hidden /> Agent</>, title: 'Agent mode, the model calls analysis tools as needed' },
           ]}
         />
       </AnalysisHeaderActions>
       <p className="text-[13px] leading-normal text-fg-secondary">
-        Ask a question in plain English. The model sees this log&apos;s summary, variants, bottlenecks and insights.
-        In agent mode it can also run analyses as tools.
+        Ask a question in plain English. Chat runs analyses on this log as it answers and links each number to
+        the page that shows it. Agent mode runs a longer tool loop and reports what it called.
       </p>
 
       <section className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2">
@@ -243,7 +160,7 @@ export default function AskAI({ eventLogId }: Props) {
             className="flex max-h-[520px] min-h-[240px] flex-col gap-3 overflow-y-auto px-[18px] py-4"
           >
             {messages.map((m) => (
-              <MessageBubble key={m.id} message={m} eventLogId={eventLogId} />
+              <MessageBubble key={m.id} message={m} onAsk={ask} onRetry={chat.retry} busy={loading} />
             ))}
           </div>
         )}
@@ -275,7 +192,7 @@ export default function AskAI({ eventLogId }: Props) {
             {loading ? 'Asking…' : 'Ask'}
           </Button>
           {messages.length > 0 && (
-            <Button onClick={() => setMessages([])} disabled={loading} title="Clear conversation">
+            <Button onClick={clear} disabled={loading} title="Clear conversation">
               Clear
             </Button>
           )}
@@ -285,7 +202,17 @@ export default function AskAI({ eventLogId }: Props) {
   );
 }
 
-function MessageBubble({ message, eventLogId }: { message: Message; eventLogId: string }) {
+function MessageBubble({
+  message,
+  onAsk,
+  onRetry,
+  busy,
+}: {
+  message: AskMessage;
+  onAsk: (q: string) => void;
+  onRetry: (id: number) => void;
+  busy: boolean;
+}) {
   const isUser = message.role === 'user';
   return (
     <div className={clsx('flex gap-2', isUser && 'flex-row-reverse')}>
@@ -297,35 +224,15 @@ function MessageBubble({ message, eventLogId }: { message: Message; eventLogId: 
       >
         {isUser ? <UserIcon size={13} aria-hidden /> : <Bot size={13} aria-hidden />}
       </div>
-      <div className={clsx('flex-1 space-y-1.5', isUser && 'text-right')}>
-        {/* Inline chart / tool results */}
-        {message.toolCalls && message.toolCalls.length > 0 && (
-          <div className="mb-1 space-y-1">
-            {message.toolCalls.map((tc) => (
-              <ToolResultRender key={tc.id} tc={tc} eventLogId={eventLogId} />
-            ))}
-          </div>
-        )}
-        <div
-          className={clsx(
-            'inline-block max-w-full rounded-[10px] px-3.5 py-2.5 text-[13.5px] leading-relaxed',
-            isUser ? 'bg-tint text-fg' : 'bg-surface-0 text-fg-secondary',
-          )}
-        >
-          {message.text ? (
-            isUser ? (
-              <span className="whitespace-pre-wrap">{message.text}</span>
-            ) : (
-              <Markdown text={message.text} variant="compact" />
-            )
-          ) : message.streaming ? (
-            <span>▊</span>
-          ) : null}
-          {message.streaming && message.text && (
-            <span className="ml-0.5 inline-block animate-pulse">▊</span>
-          )}
+      {isUser ? (
+        <div className="flex-1 text-right">
+          <span className="inline-block max-w-full whitespace-pre-wrap rounded-[10px] bg-tint px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg">
+            {message.text}
+          </span>
         </div>
-      </div>
+      ) : (
+        <AssistantTurn msg={message} onAsk={onAsk} onRetry={onRetry} busy={busy} />
+      )}
     </div>
   );
 }

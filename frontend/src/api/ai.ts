@@ -1,5 +1,7 @@
 import api from './http';
 import type {
+  ChatHistoryTurn,
+  ChatSource,
   ChatStreamHandlers,
   ChatStreamMessage,
   LlmUnavailable,
@@ -10,12 +12,15 @@ import type {
 // (which exposed these alongside the `ai` resource) keeps resolving
 // unchanged.
 export type {
-  ChatToolRenderBarChart,
-  ChatToolRenderLineChart,
-  ChatToolRenderMetricCard,
+  ChatRenderChart,
+  ChatRenderTable,
+  ChatRenderKpis,
+  ChatRenderPath,
   ChatToolRenderFilterProposal,
-  ChatToolRenderConformanceChart,
   ChatToolRender,
+  ChatSource,
+  ChatHistoryTurn,
+  ChatValueUnit,
   ChatToolResult,
   ChatToolStartEvent,
   ChatToolResultEvent,
@@ -32,13 +37,17 @@ export const ai = {
    * Yields partial text chunks via the callback as they arrive.
    */
   chatStream: async (
-    eventLogId: string,
+    /** null = all logs the user can see. */
+    eventLogId: string | null,
     question: string,
     handlers: ChatStreamHandlers,
+    history: ChatHistoryTurn[] = [],
+    signal?: AbortSignal,
   ): Promise<void> => {
     const token = localStorage.getItem('flowminer_token');
     const response = await fetch('/api/v1/ai/chat', {
       method: 'POST',
+      signal,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -48,6 +57,7 @@ export const ai = {
         question,
         stream: true,
         use_tools: true,
+        history: history.slice(-6).map((t) => ({ role: t.role, content: t.content.slice(0, 600) })),
       }),
     });
     if (!response.ok || !response.body) {
@@ -73,12 +83,16 @@ export const ai = {
           continue;
         }
         sawAnything = true;
-        if (msg.type === 'chunk' && typeof msg.text === 'string') {
+        handlers.onAnyEvent?.();
+        if (msg.type === 'status' && typeof msg.label === 'string') {
+          handlers.onStatus?.(msg.label);
+        } else if (msg.type === 'chunk' && typeof msg.text === 'string') {
           handlers.onChunk(msg.text);
         } else if (msg.type === 'tool_start') {
           handlers.onToolStart?.({
             id: msg.id ?? '',
             name: msg.name ?? '',
+            label: msg.label,
             args: msg.args ?? {},
           });
         } else if (msg.type === 'tool_result') {
@@ -87,6 +101,14 @@ export const ai = {
             name: msg.name ?? '',
             result: msg.result ?? {},
           });
+        } else if (msg.type === 'sources') {
+          const items = (msg.items ?? []).filter(
+            (x): x is ChatSource =>
+              !!x && typeof (x as ChatSource).href === 'string' && (x as ChatSource).href.startsWith('/'),
+          );
+          handlers.onSources?.(items, msg.case_links ?? {});
+        } else if (msg.type === 'follow_ups') {
+          handlers.onFollowUps?.((msg.items ?? []).filter((x): x is string => typeof x === 'string').slice(0, 3));
         } else if (msg.type === 'warning') {
           handlers.onWarning?.(msg.message ?? '');
         } else if (msg.type === 'unavailable') {
@@ -169,6 +191,14 @@ export const ai = {
     unavailable?: LlmUnavailable;
   }> => {
     const r = await api.get(`/ai/suggest-best-practice/${eventLogId}`);
+    return r.data;
+  },
+
+  /** Logs the Ask AI scope picker offers (all the user can see). */
+  chatScopes: async (): Promise<
+    Array<{ id: string; name: string; project_id: string; project: string; log_type: string }>
+  > => {
+    const r = await api.get('/ai/chat-scopes');
     return r.data;
   },
 
