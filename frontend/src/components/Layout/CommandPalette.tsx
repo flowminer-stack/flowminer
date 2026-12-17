@@ -687,7 +687,7 @@ export default function CommandPalette() {
                   <div
                     id={headerId}
                     role="presentation"
-                    className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-widest text-fg-faint"
+                    className="px-2.5 pb-1 pt-2 text-[12px] font-medium text-fg-muted"
                   >
                     {section.label}
                   </div>

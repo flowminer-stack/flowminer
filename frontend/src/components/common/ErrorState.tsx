@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Button, ButtonLink } from '@/components/ui';
 import { AlertCircle, ChevronDown, RefreshCw } from 'lucide-react';
 import { describeApiError, lookupApiError, type ApiErrorInfo, type ApiErrorKind } from '@/utils/apiError';
 
@@ -105,14 +105,14 @@ export default function ErrorState({
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
         {canRetry && (
-          <button onClick={onRetry} className="btn-secondary text-[12px]">
-            <RefreshCw size={12} /> Try again
-          </button>
+          <Button size="sm" icon={<RefreshCw size={12} />} onClick={onRetry}>
+            Try again
+          </Button>
         )}
         {(wrongPlace || !canRetry) && (
-          <Link to={backTo} className="btn-secondary text-[12px]">
+          <ButtonLink to={backTo} size="sm">
             {backLabel}
-          </Link>
+          </ButtonLink>
         )}
       </div>
       {details && (

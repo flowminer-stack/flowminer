@@ -32,6 +32,9 @@ import {
   Pill,
   SegmentedControl,
   EmptyState,
+  Input,
+  Select,
+  Textarea,
   type PillTone,
 } from '@/components/ui';
 import { RankedListDetail, RankedListCard, DetailHeader, DetailFacts, DetailActions, DetailInset } from '@/components/patterns';
@@ -326,19 +329,20 @@ export default function InboxPage() {
               title="Tasks"
               subtitle="Most urgent first"
               toolbar={
-                <label className="relative">
+                <label className="relative block w-44">
                   <span className="sr-only">Search tasks</span>
                   <Search
                     size={13}
                     aria-hidden
                     className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-muted"
                   />
-                  <input
+                  <Input
                     type="search"
+                    size="sm"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search tasks"
-                    className="input h-8 w-44 py-1 pl-7 pr-7 text-[13px]"
+                    controlClassName="pl-7 pr-7"
                   />
                   {search && (
                     <button
@@ -444,34 +448,28 @@ export default function InboxPage() {
         }
       >
         <div className="space-y-4">
-          <Field label="Project">
-            <select value={createProjectId} onChange={(e) => setCreateProjectId(e.target.value)} className="input w-full">
-              <option value="">Pick a project</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Title">
-            <input
-              type="text"
-              value={createTitle}
-              onChange={(e) => setCreateTitle(e.target.value)}
-              placeholder="Review late invoices for vendor X"
-              className="input w-full"
-              autoFocus
-            />
-          </Field>
-          <Field label="Description" hint="optional">
-            <textarea
-              value={createDescription}
-              onChange={(e) => setCreateDescription(e.target.value)}
-              rows={3}
-              className="input w-full resize-none"
-            />
-          </Field>
+          <Select
+            label="Project"
+            value={createProjectId}
+            onChange={(e) => setCreateProjectId(e.target.value)}
+            placeholder="Pick a project"
+            options={projects.map((p) => ({ value: p.id, label: p.name }))}
+          />
+          <Input
+            label="Title"
+            type="text"
+            value={createTitle}
+            onChange={(e) => setCreateTitle(e.target.value)}
+            placeholder="Review late invoices for vendor X"
+            autoFocus
+          />
+          <Textarea
+            label="Description (optional)"
+            value={createDescription}
+            onChange={(e) => setCreateDescription(e.target.value)}
+            rows={3}
+            controlClassName="resize-none"
+          />
           <Field label="Priority">
             <SegmentedControl<TaskPriority>
               label="Priority"
@@ -492,7 +490,7 @@ export default function InboxPage() {
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div>
-      <span className="mb-1.5 block text-[12px] font-medium text-fg-secondary">
+      <span className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
         {label} {hint && <span className="font-normal text-fg-muted">({hint})</span>}
       </span>
       {children}

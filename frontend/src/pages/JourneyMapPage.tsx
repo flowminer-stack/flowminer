@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Map, Plus, Trash2, Pencil, ChevronRight, X } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, Card, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Page, PageHeader, Pill, Select, Textarea } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import ErrorState from '@/components/common/ErrorState';
@@ -147,15 +147,13 @@ function StageEditor({ isOpen, initial, onClose, onSave }: StageEditorProps) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={initial?.id ? 'Edit stage' : 'Add stage'} size="sm">
       <div className="space-y-4">
-        <Field label="Stage name">
-          <input
-            className="input w-full"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Awareness"
-            autoFocus
-          />
-        </Field>
+        <Input
+          label="Stage name"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="Awareness"
+          autoFocus
+        />
 
         <Field label={`Sentiment, ${sentiment} of 100`}>
           <input
@@ -174,15 +172,15 @@ function StageEditor({ isOpen, initial, onClose, onSave }: StageEditorProps) {
           </div>
         </Field>
 
-        <Field label="Touchpoints" help="One per line.">
-          <textarea
-            className="input w-full resize-none"
-            rows={4}
-            value={touchpointText}
-            onChange={(e) => setTouchpointText(e.target.value)}
-            placeholder="Email campaign&#10;Sales call&#10;Demo"
-          />
-        </Field>
+        <Textarea
+          label="Touchpoints"
+          help="One per line."
+          rows={4}
+          controlClassName="resize-none"
+          value={touchpointText}
+          onChange={(e) => setTouchpointText(e.target.value)}
+          placeholder="Email campaign&#10;Sales call&#10;Demo"
+        />
 
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>
@@ -255,34 +253,30 @@ function JourneyEditor({ isOpen, projectId, initial, onClose, onSaved }: Journey
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={initial ? 'Edit journey' : 'New journey'} size="sm">
       <div className="space-y-4">
-        <Field label="Journey name">
-          <input
-            className="input w-full"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Customer onboarding"
-            autoFocus
-          />
-        </Field>
-        <Field label="Description" help="Optional. One line on what the journey covers.">
-          <input
-            className="input w-full"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </Field>
+        <Input
+          label="Journey name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Customer onboarding"
+          autoFocus
+        />
+        <Input
+          label="Description"
+          help="Optional. One line on what the journey covers."
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
         {!initial && (
-          <Field label="Journey type">
-            <select
-              className="input w-full"
-              value={journeyType}
-              onChange={(e) => setJourneyType(e.target.value)}
-            >
-              <option value="customer">Customer</option>
-              <option value="employee">Employee</option>
-              <option value="partner">Partner</option>
-            </select>
-          </Field>
+          <Select
+            label="Journey type"
+            value={journeyType}
+            onChange={(e) => setJourneyType(e.target.value)}
+            options={[
+              { value: 'customer', label: 'Customer' },
+              { value: 'employee', label: 'Employee' },
+              { value: 'partner', label: 'Partner' },
+            ]}
+          />
         )}
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>
@@ -645,7 +639,7 @@ export default function JourneyMapPage() {
 function Field({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-fg-secondary">{label}</span>
+      <span className="text-[13px] font-medium text-fg-secondary">{label}</span>
       {children}
       {help && <span className="text-[12px] text-fg-muted">{help}</span>}
     </label>

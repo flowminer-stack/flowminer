@@ -2,6 +2,7 @@ import type { InputHTMLAttributes, ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import clsx from 'clsx';
 import { Logo } from '@/components/Layout/Logo';
+import { controlClasses } from '@/components/ui';
 
 function Brand() {
   return (
@@ -125,7 +126,7 @@ export function AuthField({
           id={id}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className={clsx('input', trailing && 'pr-10', error && 'border-danger', className)}
+          className={controlClasses({ invalid: !!error, className: clsx(trailing && 'pr-10', className) })}
           {...input}
         />
         {trailing && <div className="absolute right-3 top-1/2 flex -translate-y-1/2">{trailing}</div>}

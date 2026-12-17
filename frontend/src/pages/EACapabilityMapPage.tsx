@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2, ChevronDown, ChevronRight, Search, FileText, Link2, Network, X } from 'lucide-react';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Select } from '@/components/ui';
 import { HowItWorks } from '@/components/Benchmark/HowItWorks';
 import { useWriteLock } from '@/store/authStore';
 import {
@@ -365,35 +365,22 @@ export default function EACapabilityMapPage() {
         size="sm"
       >
         <div className="space-y-4">
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-fg-muted">
-              Capability name
-            </label>
-            <input
-              ref={nameInputRef}
-              value={nameValue}
-              onChange={(e) => setNameValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submitName(); }}
-              placeholder="e.g. Purchase Orders"
-              className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-muted focus:border-ink focus:outline-none"
-            />
-          </div>
+          <Input
+            ref={nameInputRef}
+            label="Capability name"
+            value={nameValue}
+            onChange={(e) => setNameValue(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') submitName(); }}
+            placeholder="e.g. Purchase Orders"
+          />
           {!nameTarget?.parentId && (
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-fg-muted">Project</label>
-              <select
-                value={nameProjectId}
-                onChange={(e) => setNameProjectId(e.target.value)}
-                className="input w-full text-[12px]"
-              >
-                <option value="">Choose a project</option>
-                {[...projById.entries()].map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <Select
+              label="Project"
+              value={nameProjectId}
+              onChange={(e) => setNameProjectId(e.target.value)}
+              placeholder="Choose a project"
+              options={[...projById.entries()].map(([id, name]) => ({ value: id, label: name }))}
+            />
           )}
           <div className="flex justify-end gap-2">
             <Button onClick={() => setNameTarget(null)}>Cancel</Button>
@@ -444,11 +431,12 @@ export default function EACapabilityMapPage() {
                     size={13}
                     className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-faint"
                   />
-                  <input
+                  <Input
+                    aria-label="Search logs"
                     value={logSearch}
                     onChange={(e) => setLogSearch(e.target.value)}
                     placeholder="Search logs by name or project"
-                    className="w-full rounded-lg border border-line bg-surface-1 py-2 pl-8 pr-3 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+                    controlClassName="pl-8"
                   />
                 </div>
                 <div className="max-h-[50vh] space-y-1 overflow-y-auto">

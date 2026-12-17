@@ -128,7 +128,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
       blocks.push(
         <h4
           key={key++}
-          className={`${headingSpacing} ${textSize} font-semibold uppercase tracking-wide text-accent first:mt-0`}
+          className={`${headingSpacing} ${textSize} font-semibold text-fg-secondary first:mt-0`}
         >
           {renderInline(line.replace(/^##\s+/, ''))}
         </h4>,

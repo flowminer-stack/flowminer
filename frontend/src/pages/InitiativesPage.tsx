@@ -13,7 +13,7 @@ import { useProjectsStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import type { ValueCalculator } from '@/types/analytics';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
-import { Button, Card, Page, PageHeader, Pill, StatBar, StatCard, Table, num } from '@/components/ui';
+import { Button, Card, Input, Page, PageHeader, Pill, Select, StatBar, StatCard, Table, num } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -636,38 +636,38 @@ export default function InitiativesPage() {
 
       <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title="New initiative">
         <form className="space-y-3.5" onSubmit={onSubmit} noValidate>
-          <Field label="Name" error={errors.name?.message}>
-            <input className="input w-full" placeholder="Cut approval wait time" {...register('name')} />
-          </Field>
-          <Field label="Description" error={errors.description?.message}>
-            <input className="input w-full" placeholder="What are you changing?" {...register('description')} />
-          </Field>
-          <Field label="Metric" error={errors.metric?.message}>
-            <select className="select w-full" {...register('metric')}>
-              {METRIC_OPTIONS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Linked event log" hint="FlowMiner measures the metric again from this log.">
-            <select className="select w-full" {...register('event_log_id')}>
-              <option value="">None, I'll update it by hand</option>
-              {eventLogOptions.map((el) => (
-                <option key={el.id} value={el.id}>
-                  {el.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <Input label="Name" error={errors.name?.message} placeholder="Cut approval wait time" {...register('name')} />
+          <Input label="Description" error={errors.description?.message} placeholder="What are you changing?" {...register('description')} />
+          <Select
+            label="Metric"
+            error={errors.metric?.message}
+            options={METRIC_OPTIONS.map((m) => ({ value: m.value, label: m.label }))}
+            {...register('metric')}
+          />
+          <Select
+            label="Linked event log"
+            help="FlowMiner measures the metric again from this log."
+            placeholder="None, I'll update it by hand"
+            options={eventLogOptions.map((el) => ({ value: el.id, label: el.name }))}
+            {...register('event_log_id')}
+          />
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Baseline" error={errors.baseline_value?.message}>
-              <input type="number" step="any" className="input w-full font-mono" {...register('baseline_value', { valueAsNumber: true })} />
-            </Field>
-            <Field label="Target" error={errors.target_value?.message}>
-              <input type="number" step="any" className="input w-full font-mono" {...register('target_value', { valueAsNumber: true })} />
-            </Field>
+            <Input
+              label="Baseline"
+              type="number"
+              step="any"
+              controlClassName="font-mono"
+              error={errors.baseline_value?.message}
+              {...register('baseline_value', { valueAsNumber: true })}
+            />
+            <Input
+              label="Target"
+              type="number"
+              step="any"
+              controlClassName="font-mono"
+              error={errors.target_value?.message}
+              {...register('target_value', { valueAsNumber: true })}
+            />
           </div>
 
           <div className="rounded-[10px] bg-surface-1 p-3.5">
@@ -676,33 +676,27 @@ export default function InitiativesPage() {
               <span className="text-[12px] font-semibold text-fg">Value calculator</span>
               <span className="text-[12px] text-fg-muted">(optional)</span>
             </div>
-            <Field label="Start from a savings formula">
-              <select className="select w-full" value={selectedCalc?.id ?? ''} onChange={(e) => handleCalcChange(e.target.value)}>
-                <option value="">None, I'll enter the value below</option>
-                {calculators.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.category}: {c.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <Select
+              label="Start from a savings formula"
+              value={selectedCalc?.id ?? ''}
+              onChange={(e) => handleCalcChange(e.target.value)}
+              placeholder="None, I'll enter the value below"
+              options={calculators.map((c) => ({ value: c.id, label: `${c.category}: ${c.name}` }))}
+            />
             {selectedCalc && (
               <div className="mt-2.5 space-y-2">
                 <p className="text-[12px] text-fg-muted">{selectedCalc.description}</p>
                 <div className="grid grid-cols-2 gap-2">
                   {selectedCalc.inputs.map((inp) => (
-                    <label key={inp.key} className="block">
-                      <span className="text-[12px] text-fg-secondary">
-                        {inp.label} <span className="text-fg-muted">({inp.unit})</span>
-                      </span>
-                      <input
-                        type="number"
-                        step="any"
-                        className="input mt-1 w-full font-mono"
-                        value={calcInputs[inp.key] ?? inp.default}
-                        onChange={(e) => setCalcInputs((prev) => ({ ...prev, [inp.key]: Number(e.target.value) }))}
-                      />
-                    </label>
+                    <Input
+                      key={inp.key}
+                      label={`${inp.label} (${inp.unit})`}
+                      type="number"
+                      step="any"
+                      controlClassName="font-mono"
+                      value={calcInputs[inp.key] ?? inp.default}
+                      onChange={(e) => setCalcInputs((prev) => ({ ...prev, [inp.key]: Number(e.target.value) }))}
+                    />
                   ))}
                 </div>
                 <p className="rounded-md bg-tint px-2 py-1 font-mono text-[11.5px] text-fg-secondary">{selectedCalc.formula}</p>
@@ -710,14 +704,14 @@ export default function InitiativesPage() {
             )}
           </div>
 
-          <Field label="Value of one unit of improvement, in $" hint="Savings are the improvement times this value.">
-            <input
-              type="number"
-              step="any"
-              className="input w-full font-mono"
-              {...register('value_per_unit_improvement', { valueAsNumber: true })}
-            />
-          </Field>
+          <Input
+            label="Value of one unit of improvement, in $"
+            help="Savings are the improvement times this value."
+            type="number"
+            step="any"
+            controlClassName="font-mono"
+            {...register('value_per_unit_improvement', { valueAsNumber: true })}
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button onClick={() => setShowCreate(false)}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={isSubmitting || !!lock} title={lock ?? undefined}>
@@ -727,26 +721,5 @@ export default function InitiativesPage() {
         </form>
       </Modal>
     </Page>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  children,
-  error,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-  error?: string;
-}) {
-  return (
-    <div>
-      <label className="mb-1.5 block text-[12px] font-medium text-fg-secondary">{label}</label>
-      {children}
-      {hint && !error && <p className="mt-1 text-[12px] text-fg-muted">{hint}</p>}
-      {error && <p className="mt-1 text-[12px] text-accent-strong">{error}</p>}
-    </div>
   );
 }

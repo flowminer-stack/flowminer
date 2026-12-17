@@ -9,7 +9,7 @@ import type { CustomKpi, KpiCreate, KpiUpdate, KpiStatus, KpiMetric } from '@/ty
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import Modal from '@/components/common/Modal';
-import { Button, Card, EmptyState, Page, PageHeader, Pill, SegmentedControl, StatCard } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Page, PageHeader, Pill, SegmentedControl, Select, StatCard, Textarea } from '@/components/ui';
 import { TrendChart, readHistory } from '@/components/Value/TrendChart';
 import { useUIStore, useProjectsStore, useEventLogsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
@@ -326,8 +326,6 @@ function kpiToForm(kpi: CustomKpi): KpiFormData {
   };
 }
 
-const LABEL = 'block text-[12px] font-medium text-fg-secondary';
-const HINT = 'font-normal text-fg-muted';
 
 function KpiForm({
   form,
@@ -344,99 +342,76 @@ function KpiForm({
 
   return (
     <div className="space-y-4">
-      <div>
-        <label htmlFor="kpi-name" className={LABEL}>
-          Name
-        </label>
-        <input
-          id="kpi-name"
-          type="text"
-          value={form.name}
-          onChange={(e) => set('name', e.target.value)}
-          placeholder="Weekly rework rate"
-          className="input mt-1.5"
-          autoFocus
-        />
-      </div>
+      <Input
+        id="kpi-name"
+        label="Name"
+        type="text"
+        value={form.name}
+        onChange={(e) => set('name', e.target.value)}
+        placeholder="Weekly rework rate"
+        autoFocus
+      />
 
-      <div>
-        <label htmlFor="kpi-desc" className={LABEL}>
-          Description <span className={HINT}>(optional)</span>
-        </label>
-        <textarea
-          id="kpi-desc"
-          value={form.description}
-          onChange={(e) => set('description', e.target.value)}
-          placeholder="What does this KPI tell you?"
-          rows={2}
-          className="input mt-1.5 resize-none"
-        />
-      </div>
+      <Textarea
+        id="kpi-desc"
+        label="Description (optional)"
+        value={form.description}
+        onChange={(e) => set('description', e.target.value)}
+        placeholder="What does this KPI tell you?"
+        rows={2}
+        controlClassName="resize-none"
+      />
 
       {mode === 'create' && (
-        <div>
-          <label htmlFor="kpi-metric" className={LABEL}>
-            Metric
-          </label>
-          <select
-            id="kpi-metric"
-            value={form.metric}
-            onChange={(e) => set('metric', e.target.value as KpiMetric)}
-            className="select mt-1.5"
-          >
-            {METRIC_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                {METRIC_LABELS[m]}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-fg-muted">
-            {meta.description}
-            {meta.higherIsBetter !== undefined && (
-              <span className="ml-1 font-medium text-fg-secondary">
-                {meta.higherIsBetter ? 'Higher is better.' : 'Lower is better.'}
-              </span>
-            )}
-          </p>
-        </div>
+        <Select
+          id="kpi-metric"
+          label="Metric"
+          value={form.metric}
+          onChange={(e) => set('metric', e.target.value as KpiMetric)}
+          options={METRIC_OPTIONS.map((m) => ({ value: m, label: METRIC_LABELS[m] }))}
+          help={
+            <>
+              {meta.description}
+              {meta.higherIsBetter !== undefined && (
+                <span className="ml-1 font-medium text-fg-secondary">
+                  {meta.higherIsBetter ? 'Higher is better.' : 'Lower is better.'}
+                </span>
+              )}
+            </>
+          }
+        />
       )}
 
       {showExpression && (
-        <div>
-          <label htmlFor="kpi-expr" className={LABEL}>
-            Formula
-          </label>
-          <textarea
-            id="kpi-expr"
-            value={form.expression}
-            onChange={(e) => set('expression', e.target.value)}
-            placeholder={'rework_rate * case_count\nor a filter such as\ncase.duration > 7d'}
-            rows={3}
-            className="input mt-1.5 resize-none font-mono text-[12px]"
-          />
-          <p className="mt-1 text-[12px] text-fg-muted">
-            Use <span className="font-mono">avg_case_duration</span>, <span className="font-mono">case_count</span>,{' '}
-            <span className="font-mono">event_count</span>, <span className="font-mono">activity_count</span>,{' '}
-            <span className="font-mono">rework_rate</span>, <span className="font-mono">variant_count</span>,{' '}
-            <span className="font-mono">conformance_fitness</span>, <span className="font-mono">bottleneck_count</span>{' '}
-            and <span className="font-mono">median_case_duration</span>.
-          </p>
-        </div>
+        <Textarea
+          id="kpi-expr"
+          label="Formula"
+          value={form.expression}
+          onChange={(e) => set('expression', e.target.value)}
+          placeholder={'rework_rate * case_count\nor a filter such as\ncase.duration > 7d'}
+          rows={3}
+          controlClassName="resize-none font-mono text-[12px]"
+          help={
+            <>
+              Use <span className="font-mono">avg_case_duration</span>, <span className="font-mono">case_count</span>,{' '}
+              <span className="font-mono">event_count</span>, <span className="font-mono">activity_count</span>,{' '}
+              <span className="font-mono">rework_rate</span>, <span className="font-mono">variant_count</span>,{' '}
+              <span className="font-mono">conformance_fitness</span>, <span className="font-mono">bottleneck_count</span>{' '}
+              and <span className="font-mono">median_case_duration</span>.
+            </>
+          }
+        />
       )}
 
-      <div>
-        <label htmlFor="kpi-unit" className={LABEL}>
-          Unit <span className={HINT}>(optional, such as %, s or €)</span>
-        </label>
-        <input
-          id="kpi-unit"
-          type="text"
-          value={form.unit}
-          onChange={(e) => set('unit', e.target.value)}
-          placeholder="s"
-          className="input mt-1.5 w-32"
-        />
-      </div>
+      <Input
+        id="kpi-unit"
+        className="w-32"
+        label="Unit (optional, such as %, s or €)"
+        type="text"
+        value={form.unit}
+        onChange={(e) => set('unit', e.target.value)}
+        placeholder="s"
+      />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {(
@@ -446,20 +421,16 @@ function KpiForm({
             ['critical_threshold', 'Critical at or above'],
           ] as const
         ).map(([key, label]) => (
-          <div key={key}>
-            <label htmlFor={`kpi-${key}`} className={LABEL}>
-              {label}
-            </label>
-            <input
-              id={`kpi-${key}`}
-              type="number"
-              value={form[key]}
-              onChange={(e) => set(key, e.target.value)}
-              placeholder="Not set"
-              className="input mt-1.5"
-              step="any"
-            />
-          </div>
+          <Input
+            key={key}
+            id={`kpi-${key}`}
+            label={label}
+            type="number"
+            value={form[key]}
+            onChange={(e) => set(key, e.target.value)}
+            placeholder="Not set"
+            step="any"
+          />
         ))}
       </div>
       {mode === 'edit' && (
@@ -778,18 +749,14 @@ export default function KpisPage() {
           <label htmlFor="kpi-project" className="text-[13px] text-fg-secondary">
             Project
           </label>
-          <select
+          <Select
             id="kpi-project"
+            aria-label="Project"
+            className="min-w-[220px]"
             value={activeProjectId}
             onChange={(e) => setActiveProjectId(e.target.value)}
-            className="select w-auto min-w-[220px]"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            options={projects.map((p) => ({ value: p.id, label: p.name }))}
+          />
         </div>
       )}
 
@@ -849,21 +816,18 @@ export default function KpisPage() {
               <label htmlFor="kpi-log" className="text-[13px] text-fg-secondary">
                 Measure against
               </label>
-              <select
+              <Select
                 id="kpi-log"
+                aria-label="Measure against"
+                size="sm"
+                className="min-w-[180px] max-w-[260px]"
                 value={selectedLogId}
                 onChange={(e) => setSelectedLogId(e.target.value)}
-                className="select h-8 w-auto min-w-[180px] max-w-[260px] py-0 text-[13px]"
                 disabled={!!lock}
                 title={lock ?? undefined}
-              >
-                <option value="">Pick a log…</option>
-                {eventLogs.map((el) => (
-                  <option key={el.id} value={el.id}>
-                    {el.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Pick a log…"
+                options={eventLogs.map((el) => ({ value: el.id, label: el.name }))}
+              />
             </div>
           </div>
 
