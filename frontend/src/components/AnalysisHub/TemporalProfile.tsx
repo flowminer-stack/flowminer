@@ -4,7 +4,7 @@ import type { TemporalProfileResponse } from '@/types';
 import ErrorState from '@/components/common/ErrorState';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useProcessMap } from '@/hooks/useProcessMining';
-import { Button, Pill, SegmentedControl } from '@/components/ui';
+import { Button, Input, Pill, SegmentedControl } from '@/components/ui';
 import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
@@ -125,16 +125,16 @@ export default function TemporalProfile({ eventLogId }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <AnalysisHeaderActions>
-        <label className="sr-only" htmlFor="tp-search">
-          Find a hand-off
-        </label>
-        <input
+        <Input
           id="tp-search"
+          label="Find a hand-off"
+          hideLabel
+          size="sm"
           type="search"
           placeholder="Find a hand-off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="input h-8 w-44 text-[13px]"
+          className="w-44"
         />
         {!q && model.profiles.length > model.key.length && (
           <Button variant="secondary" size="sm" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)}>

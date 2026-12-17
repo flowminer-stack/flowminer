@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import ChartA11y from '@/components/common/ChartA11y';
+import type { EChartsOption } from 'echarts';
+import EChart from '@/components/common/EChart';
+import { useChartTheme, useResolvedColors } from '@/components/viz/echartsViz';
 import { Link, useParams } from 'react-router-dom';
 import { Activity, HeartPulse, Clock, ShieldCheck, Repeat, Gauge, TrendingUp } from 'lucide-react';
 import clsx from 'clsx';
-import {
-  RadialBarChart,
-  RadialBar,
-  PolarAngleAxis,
-  ResponsiveContainer,
-} from 'recharts';
 import { VizPageHeader } from '@/components/viz/vizKit';
 import { HowItWorks } from '@/components/Benchmark/HowItWorks';
 import { Card, CardHeader, Page, Pill, type PillTone } from '@/components/ui';
@@ -195,6 +191,37 @@ export default function ProcessHealthPage() {
     return t;
   }, [stats, conf, rework]);
 
+  const c = useChartTheme();
+  const bandColors = useResolvedColors([BAND_COLOR.good, BAND_COLOR.warn, BAND_COLOR.bad]);
+  const ringOption = useMemo((): EChartsOption => {
+    const rings = dimensions
+      .filter((d) => d.value != null)
+      .map((d) => ({ name: d.label, value: Math.round((d.value as number) * 100) }));
+    const ringBand = (v: number) => bandColors[['good', 'warn', 'bad'].indexOf(band(v))];
+    return {
+      animation: false,
+      // One gauge per ring. The first part is the innermost ring.
+      series: rings.map((r, i) => ({
+        type: 'gauge' as const,
+        name: r.name,
+        startAngle: 90,
+        endAngle: -270,
+        min: 0,
+        max: 100,
+        radius: `${100 - (rings.length - 1 - i) * 14}%`,
+        pointer: { show: false },
+        progress: { show: true, roundCap: true, width: 12, itemStyle: { color: ringBand(r.value) } },
+        axisLine: { roundCap: true, lineStyle: { width: 12, color: [[1, c.tint]] } },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: { show: false },
+        title: { show: false },
+        detail: { show: false },
+        data: [{ value: r.value, name: r.name }],
+      })),
+    };
+  }, [dimensions, bandColors, c.tint]);
+
   if (loading) {
     return <PageLoading title="Process health" icon={HeartPulse} backTo={eventLogId ? `/process/${eventLogId}` : -1} what="process health" />;
   }
@@ -211,13 +238,10 @@ export default function ProcessHealthPage() {
   }
 
   const b = band(score);
-  const ringData = dimensions
+  const ringLabel = dimensions
     .filter((d) => d.value != null)
-    .map((d) => ({
-      name: d.label,
-      value: Math.round((d.value as number) * 100),
-      fill: BAND_COLOR[band((d.value as number) * 100)],
-    }));
+    .map((d) => `${d.label} ${Math.round((d.value as number) * 100)}%`)
+    .join(', ');
 
   return (
     <Page width="narrow" gap="md">
@@ -250,14 +274,7 @@ export default function ProcessHealthPage() {
       <div className="flex flex-wrap items-stretch gap-3.5">
         <Card padding="md" className="flex min-w-0 flex-[1_1_280px] flex-col items-center justify-center">
           <div className="relative h-[240px] w-full">
-            <ChartA11y className="h-full w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RadialBarChart innerRadius="42%" outerRadius="100%" data={ringData} startAngle={90} endAngle={-270} barSize={12}>
-                  <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
-                  <RadialBar background={{ fill: 'rgb(var(--c-tint))' }} dataKey="value" cornerRadius={6} angleAxisId={0} />
-                </RadialBarChart>
-              </ResponsiveContainer>
-            </ChartA11y>
+            <EChart option={ringOption} height={240} ariaLabel={`Health score ${score} out of 100. ${ringLabel}.`} />
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
               <span className="text-[44px] font-semibold leading-none tracking-[-0.03em] tabular-nums" style={{ color: BAND_TEXT[b] }}>
                 {score}

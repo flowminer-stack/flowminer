@@ -14,7 +14,7 @@
 import { useState } from 'react';
 import { Check, Copy, Download, FileCode2, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
-import Modal from '@/components/common/Modal';
+import { Button, Dialog } from '@/components/ui';
 import ErrorState from '@/components/common/ErrorState';
 import { exportWorkflow } from '@/api/scorecards';
 import type { ExportTarget, ExportWorkflowResult } from '@/types/scorecards';
@@ -111,11 +111,11 @@ export default function ExportWorkflowModal({ eventLogId, isOpen, onClose }: Pro
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Export as Code" size="xl">
+    <Dialog open={isOpen} onClose={onClose} title="Export as code" size="xl">
       <div className="space-y-4">
         <div className="flex items-start gap-2">
-          <FileCode2 size={16} className="mt-0.5 shrink-0 text-accent" />
-          <p className="text-[12px] text-fg-muted">
+          <FileCode2 size={16} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+          <p className="m-0 text-[13px] text-fg-secondary">
             Turn the mined happy path into runnable orchestration code. Pick a
             target engine, then copy or download the generated source.
           </p>
@@ -130,23 +130,17 @@ export default function ExportWorkflowModal({ eventLogId, isOpen, onClose }: Pro
                 key={t.id}
                 onClick={() => handleSelect(t.id)}
                 disabled={loading}
+                aria-pressed={active}
                 className={clsx(
-                  'rounded-lg border px-3 py-2.5 text-left transition-colors',
+                  'rounded-xl border px-3 py-2.5 text-left transition-colors',
                   active
-                    ? 'border-accent bg-accent/10'
-                    : 'border-line hover:bg-tint/40',
+                    ? 'border-fg bg-tint'
+                    : 'border-line hover:border-line-strong hover:bg-row-hover',
                   loading && 'cursor-wait opacity-70',
                 )}
               >
-                <div
-                  className={clsx(
-                    'text-[13px] font-semibold',
-                    active ? 'text-accent' : 'text-fg',
-                  )}
-                >
-                  {t.label}
-                </div>
-                <div className="mt-0.5 text-[11px] text-fg-faint">{t.blurb}</div>
+                <div className="text-[13px] font-semibold text-fg">{t.label}</div>
+                <div className="mt-0.5 text-[12px] text-fg-muted">{t.blurb}</div>
               </button>
             );
           })}
@@ -154,18 +148,14 @@ export default function ExportWorkflowModal({ eventLogId, isOpen, onClose }: Pro
 
         {/* Generate button (initial action) */}
         {!result && !error && (
-          <button
+          <Button
+            variant="primary"
             onClick={() => generate(target)}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-[12px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-wait disabled:opacity-70"
+            icon={loading ? <Loader2 size={14} className="animate-spin" /> : <FileCode2 size={14} />}
           >
-            {loading ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <FileCode2 size={13} />
-            )}
             {loading ? 'Generating…' : 'Generate'}
-          </button>
+          </Button>
         )}
 
         {/* Error */}
@@ -175,7 +165,7 @@ export default function ExportWorkflowModal({ eventLogId, isOpen, onClose }: Pro
 
         {/* Loading after a result already exists (re-generate) */}
         {loading && result && (
-          <div className="flex items-center gap-2 text-[12px] text-fg-muted">
+          <div className="flex items-center gap-2 text-[13px] text-fg-muted">
             <Loader2 size={13} className="animate-spin" />
             Regenerating…
           </div>
@@ -183,42 +173,26 @@ export default function ExportWorkflowModal({ eventLogId, isOpen, onClose }: Pro
 
         {/* Code block */}
         {result && !loading && (
-          <div className="overflow-hidden rounded-lg border border-line">
+          <div className="overflow-hidden rounded-xl border border-line">
             <div className="flex items-center justify-between border-b border-line bg-surface-1 px-3 py-2">
-              <span className="font-mono text-[11px] uppercase tracking-wide text-fg-faint">
+              <span className="font-mono text-[12px] text-fg-muted">
                 {result.target} · {result.language}
               </span>
               <div className="flex items-center gap-1.5">
-                <button
-                  onClick={copyCode}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-                  aria-label="Copy code"
-                >
-                  {copied ? (
-                    <>
-                      <Check size={12} className="text-success" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} /> Copy
-                    </>
-                  )}
-                </button>
-                <button
-                  onClick={downloadCode}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-                  aria-label="Download code"
-                >
-                  <Download size={12} /> Download
-                </button>
+                <Button variant="ghost" size="sm" onClick={copyCode} aria-label="Copy code" icon={copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}>
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={downloadCode} aria-label="Download code" icon={<Download size={13} />}>
+                  Download
+                </Button>
               </div>
             </div>
-            <pre className="max-h-[48vh] overflow-auto bg-surface-0 p-3.5 text-[11.5px] leading-relaxed text-fg-secondary">
+            <pre className="max-h-[48vh] overflow-auto bg-surface-0 p-3.5 text-[12px] leading-relaxed text-fg-secondary">
               <code className="font-mono whitespace-pre">{result.code}</code>
             </pre>
           </div>
         )}
       </div>
-    </Modal>
+    </Dialog>
   );
 }

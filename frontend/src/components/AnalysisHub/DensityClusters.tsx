@@ -3,7 +3,7 @@ import { ScatterChart } from 'lucide-react';
 import advancedAnalyses, { type DensityClusterResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
-import { Button, SegmentedControl } from '@/components/ui';
+import { Button, Input, SegmentedControl } from '@/components/ui';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { VizCard, VizStat, fmtInt, vizColor } from '@/components/viz/vizKit';
 
@@ -58,17 +58,17 @@ export default function DensityClusters({ eventLogId }: Props) {
           onChange={(v) => setEps(parseFloat(v))}
           options={REACH.map((r) => ({ value: String(r.value), label: r.label }))}
         />
-        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-          Smallest group
-          <input
-            type="number"
-            min={2}
-            max={500}
-            value={minSamples}
-            onChange={(e) => setMinSamples(Math.max(2, Math.min(500, parseInt(e.target.value, 10) || 2)))}
-            className="input h-[30px] w-16 text-[13px]"
-          />
-        </label>
+        <Input
+          label="Smallest group"
+          size="sm"
+          type="number"
+          min={2}
+          max={500}
+          value={minSamples}
+          onChange={(e) => setMinSamples(Math.max(2, Math.min(500, parseInt(e.target.value, 10) || 2)))}
+          className="!flex-row items-center gap-2"
+          controlClassName="w-16"
+        />
         <Button variant="primary" size="sm" onClick={() => setAsked({ eps, minSamples })} disabled={req.loading} icon={<ScatterChart size={14} />}>
           Group cases
         </Button>

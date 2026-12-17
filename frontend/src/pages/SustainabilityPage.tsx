@@ -1,17 +1,9 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import type { EChartsOption } from 'echarts';
 import { useParams } from 'react-router-dom';
 import { Leaf } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  LineChart,
-  Line,
-} from 'recharts';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echartsViz';
 import { analytics as analyticsApi } from '@/api/client';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
@@ -19,21 +11,6 @@ import { VizPageHeader } from '@/components/viz/vizKit';
 import { Callout } from '@/components/patterns';
 import { Card, CardHeader, EmptyState, Page, StatCard, Table, num } from '@/components/ui';
 import { describeApiError } from '@/utils/apiError';
-
-// Recharts draws SVG, so CSS variables work straight in stroke and fill.
-const C = {
-  bar: 'rgb(var(--c-success))',
-  grid: 'var(--chart-grid)',
-  tick: 'var(--chart-tick)',
-};
-const TOOLTIP = {
-  background: 'var(--chart-tooltip-bg)',
-  border: '1px solid var(--chart-tooltip-border)',
-  color: 'var(--chart-tooltip-text)',
-  borderRadius: 8,
-  fontSize: 12,
-};
-const TICK = { fontSize: 11, fill: C.tick };
 
 /** CO2 in grams as kg or tonnes, whichever reads better. */
 function co2(grams: number): { value: string; unit: string } {
@@ -43,6 +20,93 @@ function co2(grams: number): { value: string; unit: string } {
 }
 
 const fmt = (n: number, digits = 0) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
+
+function ActivityBars({ rows, unit }: { rows: { activity: string; co2_kg: number }[]; unit: string }) {
+  const c = useChartTheme();
+  const option = useMemo((): EChartsOption => {
+    const base = baseChartOption(c);
+    // Category axes draw bottom to top, so reverse to list the heaviest step first.
+    const ordered = [...rows].reverse();
+    return {
+      ...base,
+      animation: false,
+      grid: { left: 8, right: 24, top: 4, bottom: 4, containLabel: true },
+      tooltip: {
+        ...base.tooltip,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: c.tint } },
+        formatter: (p: unknown) => {
+          const first = (p as { name: string; value: number }[])[0];
+          return safeHtml`${first.name}<br/>CO₂: ${fmt(first.value, 1)} ${unit}`;
+        },
+      },
+      xAxis: { type: 'value', ...chartAxis(c), axisLabel: { ...chartAxis(c).axisLabel, formatter: (v: number) => fmt(v) } },
+      yAxis: {
+        type: 'category',
+        data: ordered.map((r) => r.activity),
+        ...chartAxis(c),
+        splitLine: { show: false },
+        axisLabel: { ...chartAxis(c).axisLabel, interval: 0, width: 130, overflow: 'truncate' },
+      },
+      series: [
+        {
+          type: 'bar',
+          data: ordered.map((r) => r.co2_kg),
+          barWidth: 16,
+          itemStyle: { color: c.good, borderRadius: [0, 3, 3, 0] },
+        },
+      ],
+    };
+  }, [rows, unit, c]);
+  return (
+    <EChart
+      option={option}
+      height={340}
+      ariaLabel={`Bar chart of CO₂ in ${unit} for the ${rows.length} heaviest activities. ${rows
+        .map((r) => `${r.activity} ${fmt(r.co2_kg, 1)}`)
+        .join(', ')}.`}
+    />
+  );
+}
+
+function MonthLine({ rows, unit }: { rows: { month: string; co2_kg: number }[]; unit: string }) {
+  const c = useChartTheme();
+  const option = useMemo((): EChartsOption => {
+    const base = baseChartOption(c);
+    return {
+      ...base,
+      animation: false,
+      grid: { left: 8, right: 16, top: 8, bottom: 4, containLabel: true },
+      tooltip: {
+        ...base.tooltip,
+        trigger: 'axis',
+        formatter: (p: unknown) => {
+          const first = (p as { name: string; value: number }[])[0];
+          return safeHtml`${first.name}<br/>CO₂: ${fmt(first.value, 1)} ${unit}`;
+        },
+      },
+      xAxis: { type: 'category', data: rows.map((r) => r.month), boundaryGap: false, ...chartAxis(c), splitLine: { show: false } },
+      yAxis: { type: 'value', ...chartAxis(c), axisLabel: { ...chartAxis(c).axisLabel, formatter: (v: number) => fmt(v) } },
+      series: [
+        {
+          type: 'line',
+          data: rows.map((r) => r.co2_kg),
+          smooth: true,
+          showSymbol: false,
+          lineStyle: { width: 2, color: c.good },
+          itemStyle: { color: c.good },
+        },
+      ],
+    };
+  }, [rows, unit, c]);
+  return (
+    <EChart
+      option={option}
+      height={240}
+      ariaLabel={`Line chart of CO₂ in ${unit} by month, from ${rows[0]?.month} to ${rows[rows.length - 1]?.month}.`}
+    />
+  );
+}
 
 export default function SustainabilityPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
@@ -142,20 +206,8 @@ export default function SustainabilityPage() {
         {top10.length === 0 ? (
           <EmptyState variant="inline" title="No activities" />
         ) : (
-          <div className="h-[340px] px-3 py-3">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={top10} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 4 }}>
-                <CartesianGrid stroke={C.grid} horizontal={false} />
-                <XAxis type="number" tick={TICK} stroke={C.grid} tickFormatter={(v: number) => fmt(v)} />
-                <YAxis type="category" dataKey="activity" tick={TICK} width={130} stroke={C.grid} interval={0} />
-                <Tooltip
-                  contentStyle={TOOLTIP}
-                  cursor={{ fill: 'rgb(var(--c-tint))' }}
-                  formatter={(v: number) => [`${fmt(v, 1)} ${chartUnit}`, 'CO₂']}
-                />
-                <Bar dataKey="co2_kg" fill={C.bar} radius={[0, 3, 3, 0]} barSize={16} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="px-3 py-3">
+            <ActivityBars rows={top10} unit={chartUnit} />
           </div>
         )}
       </Card>
@@ -163,16 +215,8 @@ export default function SustainabilityPage() {
       {trendKg.length > 1 && (
         <Card aria-labelledby="sus-trend-h">
           <CardHeader id="sus-trend-h" title="CO₂ by month" subtitle={`In ${chartUnit === 't' ? 'tonnes' : 'kg'}. Months with more cases weigh more.`} />
-          <div className="h-[240px] px-3 py-3">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={trendKg} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
-                <CartesianGrid stroke={C.grid} vertical={false} />
-                <XAxis dataKey="month" tick={TICK} stroke={C.grid} />
-                <YAxis tick={TICK} stroke={C.grid} tickFormatter={(v: number) => fmt(v)} width={52} />
-                <Tooltip contentStyle={TOOLTIP} formatter={(v: number) => [`${fmt(v, 1)} ${chartUnit}`, 'CO₂']} />
-                <Line type="monotone" dataKey="co2_kg" stroke={C.bar} strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
+          <div className="px-3 py-3">
+            <MonthLine rows={trendKg} unit={chartUnit} />
           </div>
         </Card>
       )}

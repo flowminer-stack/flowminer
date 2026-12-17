@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import clsx from 'clsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Download, FileText, SlidersHorizontal } from 'lucide-react';
 import { blueprint as blueprintApi, tasks as tasksApi } from '@/api/client';
@@ -17,7 +16,7 @@ import ErrorState from '@/components/common/ErrorState';
 import { describeApiError } from '@/utils/apiError';
 import { csvCell } from '@/utils/csv';
 import { triggerDownload } from '@/utils/processMapExport';
-import { Button, ButtonLink, EmptyState, Pill, Table, num } from '@/components/ui';
+import { Button, ButtonLink, EmptyState, Input, Pill, Table, num } from '@/components/ui';
 import type { PillTone } from '@/components/ui';
 import {
   Callout,
@@ -365,17 +364,14 @@ export default function Blueprint({ eventLogId }: Props) {
           error={errors.delay_cost_per_day}
           onChange={(v) => setDraft({ ...draft, delay_cost_per_day: v })}
         />
-        <label className="flex flex-col gap-1 text-[13px] text-fg">
-          Currency label
-          <input
-            className="input h-9"
-            value={draft.currency}
-            maxLength={8}
-            placeholder="EUR, GBP, $"
-            onChange={(e) => setDraft({ ...draft, currency: e.target.value })}
-          />
-          <span className="text-[12px] text-fg-muted">Shown next to money. It doesn't convert anything.</span>
-        </label>
+        <Input
+          label="Currency label"
+          value={draft.currency}
+          maxLength={8}
+          placeholder="EUR, GBP, $"
+          help="Shown next to money. It doesn't convert anything."
+          onChange={(e) => setDraft({ ...draft, currency: e.target.value })}
+        />
         <NumberField
           label="Hands-on minutes per run"
           hint="Only for steps whose work time the log doesn't record."
@@ -726,26 +722,20 @@ function NumberField({
   /** Shown under the field in place of the hint. */
   error?: string | null;
 }) {
-  const noteId = useId();
   return (
-    <label className="flex flex-col gap-1 text-[13px] text-fg">
-      {label}
-      <input
-        className={clsx('input h-9 font-mono', error && 'border-danger')}
-        type="number"
-        inputMode="decimal"
-        min={0}
-        max={max}
-        step="any"
-        value={value}
-        placeholder={placeholder ?? 'Not set'}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={noteId}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <span id={noteId} className={clsx('text-[12px]', error ? 'text-danger' : 'text-fg-muted')}>
-        {error ?? hint}
-      </span>
-    </label>
+    <Input
+      label={label}
+      help={hint}
+      error={error ?? undefined}
+      controlClassName="font-mono"
+      type="number"
+      inputMode="decimal"
+      min={0}
+      max={max}
+      step="any"
+      value={value}
+      placeholder={placeholder ?? 'Not set'}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }

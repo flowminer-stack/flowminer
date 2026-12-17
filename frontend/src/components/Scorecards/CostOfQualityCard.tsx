@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DollarSign, Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { Button, Card, Input } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import { costOfQuality } from '@/api/scorecards';
@@ -34,9 +35,9 @@ const DEFAULT_INPUTS: CostInputs = {
 };
 
 const INPUT_FIELDS: { key: keyof CostInputs; label: string }[] = [
-  { key: 'fte_cost_per_hour', label: 'FTE cost / hour' },
-  { key: 'cost_per_rework_case', label: 'Cost / rework case' },
-  { key: 'cost_per_escalation', label: 'Cost / escalation' },
+  { key: 'fte_cost_per_hour', label: 'FTE cost per hour ($)' },
+  { key: 'cost_per_rework_case', label: 'Cost per rework case ($)' },
+  { key: 'cost_per_escalation', label: 'Cost per escalation ($)' },
 ];
 
 function errMessage(e: unknown): string {
@@ -76,9 +77,9 @@ export default function CostOfQualityCard({ eventLogId }: Props) {
 
   if (loading && !data) {
     return (
-      <div className="card flex min-h-[200px] items-center justify-center p-6">
+      <Card padding="md" className="flex min-h-[200px] items-center justify-center">
         <LoadingSpinner size="md" text="Costing quality issues…" />
-      </div>
+      </Card>
     );
   }
 
@@ -89,91 +90,82 @@ export default function CostOfQualityCard({ eventLogId }: Props) {
   if (!data) return null;
 
   return (
-    <div className="card p-5">
+    <Card padding="md">
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/10 text-accent">
-            <DollarSign size={17} />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-tint text-fg-secondary">
+            <DollarSign size={17} aria-hidden />
           </div>
           <div>
-            <h3 className="text-[14px] font-semibold text-fg">Cost of quality</h3>
-            <p className="text-[11px] text-fg-muted">
+            <h3 className="m-0 text-[16px] font-semibold text-fg">Cost of quality</h3>
+            <p className="m-0 text-[12px] text-fg-muted">
               Annualised dollar impact of rework, bottlenecks and escalations.
             </p>
           </div>
         </div>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           onClick={() => setEditing((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-tint hover:text-fg"
           aria-expanded={editing}
+          icon={<SlidersHorizontal size={13} />}
         >
-          <SlidersHorizontal size={12} />
           {editing ? 'Hide' : 'Adjust'}
-        </button>
+        </Button>
       </div>
 
       {/* Total */}
       <div className="mt-4">
-        <div className="text-3xl font-bold tabular-nums text-fg">
+        <div className="text-[34px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-fg">
           {usd.format(data.total)}
         </div>
-        <div className="mt-0.5 text-[11px] text-fg-faint">total cost of quality</div>
+        <div className="mt-1 text-[12px] text-fg-muted">total cost of quality</div>
       </div>
 
       {/* Assumptions editor */}
       {editing && (
-        <div className="mt-4 rounded-lg border border-line bg-surface-1 p-3">
-          <div className="grid grid-cols-3 gap-2.5">
+        <div className="mt-4 rounded-xl border border-line bg-surface-1 p-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5">
             {INPUT_FIELDS.map((f) => (
-              <label key={f.key} className="block">
-                <span className="mb-1 block text-[10.5px] font-medium text-fg-faint">
-                  {f.label}
-                </span>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-fg-faint">
-                    $
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={inputs[f.key]}
-                    onChange={(e) =>
-                      setInputs((prev) => ({
-                        ...prev,
-                        [f.key]: Number(e.target.value),
-                      }))
-                    }
-                    className="input w-full pl-5 text-[12px] tabular-nums"
-                  />
-                </div>
-              </label>
+              <Input
+                key={f.key}
+                label={f.label}
+                size="sm"
+                type="number"
+                min={0}
+                step="any"
+                value={inputs[f.key]}
+                onChange={(e) =>
+                  setInputs((prev) => ({
+                    ...prev,
+                    [f.key]: Number(e.target.value),
+                  }))
+                }
+                controlClassName="font-mono"
+              />
             ))}
           </div>
           <div className="mt-3 flex items-center gap-2">
-            <button
+            <Button
+              size="sm"
               onClick={() => load(inputs)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-wait disabled:opacity-70"
+              icon={loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             >
-              {loading ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <RefreshCw size={12} />
-              )}
               Recompute
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setInputs(DEFAULT_INPUTS);
                 load(DEFAULT_INPUTS);
               }}
               disabled={loading}
-              className="btn-secondary text-[11px]"
             >
               Reset
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -185,19 +177,19 @@ export default function CostOfQualityCard({ eventLogId }: Props) {
           return (
             <div key={li.label}>
               <div className="flex items-baseline justify-between">
-                <span className="text-[12px] font-medium text-fg">{li.label}</span>
-                <span className="text-[12px] font-semibold tabular-nums text-fg">
+                <span className="text-[13px] font-medium text-fg">{li.label}</span>
+                <span className="font-mono text-[13px] text-fg">
                   {usd.format(li.value)}
                 </span>
               </div>
               <div className="mt-1 flex items-center gap-2">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-tint">
                   <div
                     className="h-full rounded-full bg-accent"
                     style={{ width: `${Math.min(100, Math.max(0, share))}%` }}
                   />
                 </div>
-                <span className="w-28 shrink-0 text-right text-[10.5px] text-fg-faint">
+                <span className="w-28 shrink-0 text-right text-[12px] text-fg-muted">
                   {li.detail}
                 </span>
               </div>
@@ -207,10 +199,10 @@ export default function CostOfQualityCard({ eventLogId }: Props) {
       </div>
 
       {error && (
-        <p className="mt-3 text-[11px] text-danger" role="alert">
+        <p className="m-0 mt-3 text-[12px] text-danger" role="alert">
           {error}
         </p>
       )}
-    </div>
+    </Card>
   );
 }

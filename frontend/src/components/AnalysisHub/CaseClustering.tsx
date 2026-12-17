@@ -5,7 +5,7 @@ import { mining as miningApi } from '@/api/client';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import type { ClusterResponse, VariantResponse } from '@/types';
-import { Button, SegmentedControl } from '@/components/ui';
+import { Button, Input, SegmentedControl } from '@/components/ui';
 import { SetupAsideCard, SetupBullets } from '@/components/patterns';
 import { RequestError, useRequest } from './analysisKit';
 import { useAnalysisSubtitle } from './analysisHeader';
@@ -122,18 +122,18 @@ export default function CaseClustering({ eventLogId }: Props) {
                   ...KS.map((v) => ({ value: v, label: v })),
                 ]}
               />
-              <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-                Other
-                <input
-                  type="number"
-                  min={2}
-                  max={20}
-                  value={custom}
-                  placeholder="2–20"
-                  onChange={(e) => setCustom(e.target.value)}
-                  className="input h-[30px] w-20 text-[13px]"
-                />
-              </label>
+              <Input
+                label="Other"
+                size="sm"
+                type="number"
+                min={2}
+                max={20}
+                value={custom}
+                placeholder="2–20"
+                onChange={(e) => setCustom(e.target.value)}
+                className="!flex-row items-center gap-2"
+                controlClassName="w-20"
+              />
             </div>
             <span className="text-[12.5px] text-fg-muted">
               Auto, which would try 2 to 8 and keep the most distinct split, is not available yet. Pick a number.
