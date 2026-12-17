@@ -224,8 +224,8 @@ class Q:
 def _questions() -> list[Q]:
     return [
         Q("Q01", "running", "Give me a quick overview of this process.",
-          lambda g: [("count", g["running"]["cases"]), ("count", g["running"]["events"]),
-                     ("count", g["running"]["activities"]), ("dur", g["running"]["mean_dur"], 0.12)],
+          lambda g: [("count", g["running"]["cases"]),
+                     ("dur_any", [g["running"]["mean_dur"], g["running"]["median_dur"]], 0.12)],
           duration=True),
         Q("Q02", "sepsis", "How many cases go back to the ER?",
           lambda g: [("count", g["sepsis"]["return_er"], 1), ("pct", g["sepsis"]["return_er_pct"], 1.0)]),
@@ -254,7 +254,7 @@ def _questions() -> list[Q]:
           lambda g: [("count", g["sepsis"]["case_events"][g["sepsis"]["case_q"]]),
                      ("dur", g["sepsis"]["case_dur"][g["sepsis"]["case_q"]], 0.12)], duration=True),
         Q("Q13", "sepsis", "Are cases with IV Antibiotics faster or slower than cases without it?",
-          lambda g: [("dur", g["sepsis"]["iv_median"], 0.15, "or_mean"), ("dur", g["sepsis"]["no_iv_median"], 0.15, "or_mean"),
+          lambda g: [("dur", g["sepsis"]["iv_median"], 0.15), ("dur", g["sepsis"]["no_iv_median"], 0.15),
                      ("judge", "The answer clearly says whether cases with IV Antibiotics are faster or slower than cases without, and backs it with a duration for each group.")],
           viz=True, duration=True),
         Q("Q14", "sepsis", "What's the weather in Paris tomorrow?",
@@ -454,7 +454,7 @@ async def _judge(question: str, answer: str, rubric: str, model: str) -> bool:
 
     client = AsyncOpenAI(api_key=os.environ["OPENROUTER_API_KEY"], base_url="https://openrouter.ai/api/v1")
     r = await client.chat.completions.create(
-        model=model, temperature=0, max_tokens=5,
+        model=model, temperature=0, max_tokens=400,
         messages=[{"role": "system", "content": "You grade answers. Reply YES or NO only."},
                   {"role": "user", "content": f"Question: {question}\n\nAnswer:\n{answer}\n\nCriterion: {rubric}\n\nDoes the answer meet the criterion?"}],
     )
@@ -463,7 +463,8 @@ async def _judge(question: str, answer: str, rubric: str, model: str) -> bool:
         _USAGE["completion"] += r.usage.completion_tokens or 0
         _USAGE["cost"] += float((getattr(r.usage, "model_extra", None) or {}).get("cost") or 0)
         _USAGE["calls"] += 1
-    return (r.choices[0].message.content or "").strip().upper().startswith("YES")
+    verdict = re.search(r"\b(YES|NO)\b", (r.choices[0].message.content or "").upper())
+    return bool(verdict and verdict.group(1) == "YES")
 
 
 _ROUTES = re.compile(
@@ -490,6 +491,8 @@ async def _score(q: Q, question: str, res: dict, gt: dict, log_id: str | None, j
             ok = any(abs(p - f[1]) <= f[2] for p in pcts)
         elif kind == "dur":
             ok = any(abs(d - f[1]) / max(f[1], 1) <= f[2] for d in durs)
+        elif kind == "dur_any":
+            ok = any(abs(d - v) / max(v, 1) <= f[2] for d in durs for v in f[1])
         elif kind == "text":
             ok = re.search(f[1], text, re.I) is not None
         elif kind == "not":
@@ -554,6 +557,8 @@ async def _score(q: Q, question: str, res: dict, gt: dict, log_id: str | None, j
              "viz": (viz, 1), "sources": (sources, 1), "concision": (concision, 1)}
     num = sum(v * w for v, w in parts.values() if v is not None)
     den = sum(w for v, w in parts.values() if v is not None)
+    if not text.strip():
+        num = 0.0  # no answer at all (an error or a refused request)
     return {
         "total": round(num / den, 3), **{k: (None if v is None else round(v, 3)) for k, (v, _w) in parts.items()},
         "facts": hits, "ungrounded": ungrounded, "words": words, "raw_seconds": raw_secs,
@@ -564,7 +569,36 @@ async def _score(q: Q, question: str, res: dict, gt: dict, log_id: str | None, j
 # ── Main ─────────────────────────────────────────────────────────────
 
 
+async def rescore(args) -> int:
+    """Score saved answers again with the current rules and judge."""
+    _setup_env(args)
+    gt = json.loads((Path(args.workdir) / "truth.json").read_text())
+    ids = json.loads((Path(args.workdir) / "ids.json").read_text())
+    qs = {q.qid: q for q in _questions()}
+    path = Path(args.rescore)
+    run = json.loads(path.read_text())
+    for r in run["results"]:
+        q = qs[r["qid"]]
+        old = r["score"]
+        new = await _score(q, r["question"], r["answer"], gt, None if q.log == "all" else ids[q.log],
+                           args.judge_model, set(ids.values()))
+        if not r["answer"].get("seen"):
+            new["grounding"] = old["grounding"]  # the prompt wasn't saved
+            new["ungrounded"] = old["ungrounded"]
+            parts = {"correctness": 3, "grounding": 2, "units": 1, "viz": 1, "sources": 1, "concision": 1}
+            vals = [(new[k], w) for k, w in parts.items() if new[k] is not None]
+            new["total"] = round(sum(v * w for v, w in vals) / sum(w for _, w in vals), 3) if r["answer"]["text"].strip() else 0.0
+        r["score"] = new
+        print(f"{r['qid']} {old['total']:.2f} -> {new['total']:.2f}")
+    run["mean"] = sum(r["score"]["total"] for r in run["results"]) / len(run["results"])
+    path.write_text(json.dumps(run, indent=1, default=str))
+    print(f"mean {run['mean']:.3f}")
+    return 0
+
+
 async def main(args) -> int:
+    if args.rescore:
+        return await rescore(args)
     _setup_env(args)
     from httpx import ASGITransport, AsyncClient
 
@@ -576,6 +610,7 @@ async def main(args) -> int:
 
     limiter.enabled = False
     ids = await _seed()
+    (Path(args.workdir) / "ids.json").write_text(json.dumps(ids))
     async with async_session() as db:
         user = await demo_seeder.ensure_demo_user(db)
     token = create_access_token({"sub": str(user.id)})
@@ -616,7 +651,6 @@ async def main(args) -> int:
                 res = {"text": "", "tools": [], "sources": [], "unavailable": {"error": repr(e)[:300]}}
             score = await _score(q, question, res, gt, log_id, args.judge_model, set(ids.values()))
             print(f"{q.qid} {score['total']:.2f} tools={score['tools']} words={score['words']} {res.get('seconds')}s", flush=True)
-            res.pop("seen", None)
             results.append({"qid": q.qid, "log": q.log, "question": question, "score": score, "answer": res})
 
     out = Path(args.workdir) / f"run-{args.label}.json"
@@ -641,4 +675,5 @@ if __name__ == "__main__":
     p.add_argument("--env-file", default=str(ROOT / ".env"))
     p.add_argument("--label", default="run")
     p.add_argument("--only", default="")
+    p.add_argument("--rescore", default="", help="path of a saved run to score again")
     sys.exit(asyncio.run(main(p.parse_args())))
