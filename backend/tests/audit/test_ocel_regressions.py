@@ -175,4 +175,9 @@ async def test_heavy_ocel_routes_do_not_block_the_event_loop(audit, ocel_upload_
     for method, path in calls:
         stall, r = await _max_loop_stall(audit.raw(method, path))
         assert r.status_code == 200, (path, r.text[:300])
-        assert stall < 0.5, f"{path}: event loop stalled for {stall:.2f}s"
+        # The routes run their work in a thread, but pandas and pm4py hold
+        # the GIL in long stretches. Locally the worst route stalls the loop
+        # for about 0.13 s; GitHub runners are about 4x slower and landed at
+        # 0.51 to 0.52 s, right on a 0.5 s limit. Work run on the loop itself
+        # stalls it for seconds, so 1 s still catches what this test is for.
+        assert stall < 1.0, f"{path}: event loop stalled for {stall:.2f}s"
