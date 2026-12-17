@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { actionRules as actionRulesApi } from '@/api/actionRules';
+import { firstProjectWith } from '@/utils/firstProjectWith';
 import { connectors as connectorsApi } from '@/api/connectors';
 import { eventLogs as eventLogsApi } from '@/api/client';
 import type { Connector, ConnectorRegistryEntry, EventLog } from '@/types';
@@ -762,9 +763,16 @@ export default function ActionRulesPage() {
     fetchProjects();
   }, [fetchProjects]);
 
-  // Default to the first project once they load.
+  // Default to the first project that has rules, else the first project.
   useEffect(() => {
-    if (!projectId && projects.length > 0) setProjectId(projects[0].id);
+    if (projectId || projects.length === 0) return;
+    let live = true;
+    firstProjectWith(projects, async (pid) => (await actionRulesApi.list(pid)).length > 0).then((pid) => {
+      if (live && pid) setProjectId((cur) => cur || pid);
+    });
+    return () => {
+      live = false;
+    };
   }, [projects, projectId]);
 
   const loadForProject = useCallback(async (pid: string) => {

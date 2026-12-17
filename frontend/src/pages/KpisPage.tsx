@@ -4,6 +4,7 @@ import { Plus, Target, RefreshCw, Trash2, Pencil, Play, ArrowDownRight, ArrowUpR
 import clsx from 'clsx';
 import { formatDistanceToNow } from 'date-fns';
 import { customKpis as kpisApi } from '@/api/customKpis';
+import { firstProjectWith } from '@/utils/firstProjectWith';
 import type { CustomKpi, KpiCreate, KpiUpdate, KpiStatus, KpiMetric } from '@/types/customKpi';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
@@ -555,12 +556,23 @@ export default function KpisPage() {
     fetchProjects();
   }, [fetchProjects]);
 
-  // Default to the project the user was last in, then the first project.
+  // Default to the project the user was last in, else the first project
+  // that has KPIs, else the first project.
   useEffect(() => {
-    if (!activeProjectId && projects.length > 0) {
-      const last = useUIStore.getState().lastProjectId;
-      setActiveProjectId(projects.find((p) => p.id === last)?.id ?? projects[0].id);
+    if (activeProjectId || projects.length === 0) return;
+    const last = useUIStore.getState().lastProjectId;
+    const lastId = projects.find((p) => p.id === last)?.id;
+    if (lastId) {
+      setActiveProjectId(lastId);
+      return;
     }
+    let live = true;
+    firstProjectWith(projects, async (pid) => (await kpisApi.list(pid)).length > 0).then((pid) => {
+      if (live && pid) setActiveProjectId((cur) => cur || pid);
+    });
+    return () => {
+      live = false;
+    };
   }, [projects, activeProjectId]);
 
   const loadKpis = useCallback(async () => {

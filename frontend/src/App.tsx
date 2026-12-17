@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Target as TargetIcon, BarChart3 as BarChartIcon } from 'lucide-react';
 import { useAuthStore } from '@/store';
 import Layout from '@/components/Layout/Layout';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
@@ -20,8 +19,8 @@ import VerifyEmailPage from '@/pages/VerifyEmailPage';
 import LogFrame from '@/components/Layout/LogFrame';
 const ProjectsPage = lazy(() => import('@/pages/ProjectsPage'));
 const ProjectDetailPage = lazy(() => import('@/pages/ProjectDetailPage'));
-const ProjectPickerPage = lazy(() => import('@/pages/ProjectPickerPage'));
 const OverviewPage = lazy(() => import('@/pages/OverviewPage'));
+const InitiativesLanding = lazy(() => import('@/pages/InitiativesLanding'));
 const InboxPage = lazy(() => import('@/pages/InboxPage'));
 const UploadPage = lazy(() => import('@/pages/UploadPage'));
 const ProcessViewPage = lazy(() => import('@/pages/ProcessViewPage'));
@@ -318,17 +317,7 @@ export default function App() {
             <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
             <Route path="/compare-logs/:eventLogId" element={<LogComparisonPage />} />
             <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
-            <Route
-              path="/initiatives"
-              element={
-                <ProjectPickerPage
-                  title="Initiatives"
-                  description="Track savings initiatives across your projects. Pick a project to view or create initiatives."
-                  icon={TargetIcon}
-                  nextPathTemplate="/initiatives/:projectId"
-                />
-              }
-            />
+            <Route path="/initiatives" element={<InitiativesLanding />} />
             <Route path="/initiatives/:projectId" element={<InitiativesPage />} />
             <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
             <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
@@ -336,17 +325,7 @@ export default function App() {
             <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
             <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
             <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />
-            <Route
-              path="/benchmark"
-              element={
-                <ProjectPickerPage
-                  title="Benchmark"
-                  description="Compare process KPIs across event logs. Pick a project to run a benchmark."
-                  icon={BarChartIcon}
-                  nextPathTemplate="/benchmark/:projectId"
-                />
-              }
-            />
+            <Route path="/benchmark" element={<BenchmarkPage />} />
             <Route path="/benchmark/:projectId" element={<BenchmarkPage />} />
             <Route path="/builder/:projectId" element={<EventLogBuilderPage />} />
             <Route path="/animation/:eventLogId" element={<ProcessAnimationPage />} />
