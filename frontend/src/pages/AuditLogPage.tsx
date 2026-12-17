@@ -6,7 +6,7 @@ import api from '@/api/client';
 import { useAuthStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { csvCell } from '@/utils/csv';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, mono, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, Table, mono, num } from '@/components/ui';
 
 const label = (v: string) => (v ? (v.charAt(0).toUpperCase() + v.slice(1)).replace(/_/g, ' ') : '');
 
@@ -148,36 +148,30 @@ export default function AuditLogPage() {
           }
         />
         <div className="grid gap-3 border-b border-line-divider bg-surface-1 px-5 py-3.5 sm:grid-cols-3">
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
-            Record type
-            <select
-              className="select h-9 py-0 text-[13px]"
-              value={filters.resource_type}
-              onChange={(e) => setFilters({ ...filters, resource_type: e.target.value })}
-            >
-              {RESOURCE_OPTIONS.map((r) => (
-                <option key={r || 'all'} value={r}>{r ? label(r) : 'All records'}</option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
-            Action
-            <select
-              className="select h-9 py-0 text-[13px]"
-              value={filters.action}
-              onChange={(e) => setFilters({ ...filters, action: e.target.value })}
-            >
-              {ACTION_OPTIONS.map((a) => (
-                <option key={a || 'all'} value={a}>{a ? label(a) : 'All actions'}</option>
-              ))}
-            </select>
-          </label>
+          <Select
+            label="Record type"
+            value={filters.resource_type}
+            onChange={(e) => setFilters({ ...filters, resource_type: e.target.value })}
+          >
+            {RESOURCE_OPTIONS.map((r) => (
+              <option key={r || 'all'} value={r}>{r ? label(r) : 'All records'}</option>
+            ))}
+          </Select>
+          <Select
+            label="Action"
+            value={filters.action}
+            onChange={(e) => setFilters({ ...filters, action: e.target.value })}
+          >
+            {ACTION_OPTIONS.map((a) => (
+              <option key={a || 'all'} value={a}>{a ? label(a) : 'All actions'}</option>
+            ))}
+          </Select>
           <label className="flex flex-col gap-1.5 text-[13px] font-medium text-fg-secondary">
             Person
             <span className="relative">
-              <Search size={14} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted" />
-              <input
-                className="input h-9 py-0 pl-8 text-[13px]"
+              <Search size={14} aria-hidden className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-fg-muted" />
+              <Input
+                controlClassName="pl-8"
                 placeholder="Filter by email"
                 value={filters.user_email}
                 onChange={(e) => setFilters({ ...filters, user_email: e.target.value })}

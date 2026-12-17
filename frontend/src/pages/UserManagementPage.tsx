@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, UserPlus, Link2, KeyRound, X, UsersRound, Users } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, ButtonLink, Card, EmptyState, Page, PageHeader, Pill, Table } from '@/components/ui';
-import { Field } from '@/components/Settings/fields';
+import { Button, ButtonLink, Card, EmptyState, Input, Page, PageHeader, Pill, Select, Table } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, absoluteAppLink, auth as authApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
@@ -67,17 +66,18 @@ function RegistrationCard({ state, onChange }: { state: RegistrationState; onCha
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           New accounts get
-          <select
+          <Select
+            size="sm"
             value={state.default_role}
             disabled={saving || !!lock}
             title={lock ?? undefined}
             onChange={(e) => save({ default_role: e.target.value as RegistrationState['default_role'] })}
-            className="select h-8 w-auto py-0 text-[13px]"
+            className="w-32"
             aria-label="Role for new sign-ups"
           >
             <option value="viewer">Viewer</option>
             <option value="analyst">Analyst</option>
-          </select>
+          </Select>
         </label>
         <Button
           size="sm"
@@ -124,24 +124,35 @@ function InviteForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       {error && <p className="text-[13px] text-danger" role="alert">{error}</p>}
-      <Field id="invite-email" label="Email address">
-        <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-          placeholder="colleague@company.com" className="input" />
-      </Field>
-      <Field id="invite-name" label="Name" help="Optional. They can change it later.">
-        <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="input" />
-      </Field>
-      <Field id="invite-role" label="Role" help={ROLE_HELP[role]}>
-        <select value={role} onChange={(e) => setRole(e.target.value as Role)} className="select">
-          {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
-        </select>
-      </Field>
-      <Field id="invite-team" label="Team" help="Team members can open every project shared with the team.">
-        <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="select">
-          <option value="">No team</option>
-          {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-      </Field>
+      <Input
+        id="invite-email"
+        label="Email address"
+        type="email"
+        required
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        placeholder="colleague@company.com"
+      />
+      <Input
+        id="invite-name"
+        label="Name"
+        help="Optional. They can change it later."
+        value={fullName}
+        onChange={(e) => setFullName(e.target.value)}
+      />
+      <Select id="invite-role" label="Role" help={ROLE_HELP[role]} value={role} onChange={(e) => setRole(e.target.value as Role)}>
+        {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
+      </Select>
+      <Select
+        id="invite-team"
+        label="Team"
+        help="Team members can open every project shared with the team."
+        value={teamId}
+        onChange={(e) => setTeamId(e.target.value)}
+      >
+        <option value="">No team</option>
+        {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+      </Select>
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={busy || !email.trim()}>
@@ -355,16 +366,17 @@ export default function UserManagementPage() {
                     </td>
 
                     <td>
-                      <select
+                      <Select
+                        size="sm"
+                        className="w-32"
                         aria-label={`Role for ${user.email}`}
                         value={user.role}
                         onChange={(e) => handleRoleChange(user, e.target.value)}
                         disabled={busy || isCurrentUser || !!lock}
                         title={lock ?? (isCurrentUser ? "You can't change your own role." : ROLE_HELP[user.role as Role])}
-                        className="select h-8 w-auto py-0 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
-                      </select>
+                      </Select>
                     </td>
 
                     <td>

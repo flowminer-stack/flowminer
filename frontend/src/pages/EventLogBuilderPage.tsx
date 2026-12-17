@@ -19,7 +19,7 @@ import {
 import { logBuilder } from '@/api/client';
 import type { ProcessRecipe, SuggestMappingResponse } from '@/api/logBuilder';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardBody, CardHeader, Page, PageHeader, Pill, Table } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, Input, Page, PageHeader, Pill, Select, Table } from '@/components/ui';
 import { Callout, SetupFirst, SetupAsideCard, SetupBullets } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
@@ -776,8 +776,9 @@ export default function EventLogBuilderPage() {
               />
               <CardBody>
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  className="input min-w-[260px] flex-1"
+                <Select
+                  aria-label="Content pack"
+                  className="min-w-[260px] flex-1"
                   value={selectedRecipeId}
                   onChange={(e) => {
                     const next = recipes.find((r) => r.id === e.target.value);
@@ -792,7 +793,7 @@ export default function EventLogBuilderPage() {
                       {r.connector_type ? ` · ${r.connector_type}` : ''}
                     </option>
                   ))}
-                </select>
+                </Select>
                 {selectedRecipe && (
                   <Button variant="ghost" size="sm" onClick={clearRecipe} title="Drop the pack and map it yourself" icon={<X size={13} />}>
                     Clear pack
@@ -903,7 +904,7 @@ export default function EventLogBuilderPage() {
                   </div>
                 </Field>
                 <Field label="Name of the new log">
-                  <input className="input w-full" value={logName} onChange={(e) => setLogName(e.target.value)} />
+                  <Input aria-label="Name of the new log" value={logName} onChange={(e) => setLogName(e.target.value)} />
                 </Field>
                 {isOcel ? (
                   <Field label="Object types" help="Each column you pick becomes one object type. OCEL logs have no single case id.">
@@ -938,8 +939,8 @@ export default function EventLogBuilderPage() {
                         : undefined
                     }
                   >
-                    <select
-                      className="input w-full"
+                    <Select
+                      aria-label="Case id column"
                       value={caseIdColumn}
                       onChange={(e) => setCaseIdColumn(e.target.value)}
                     >
@@ -950,7 +951,7 @@ export default function EventLogBuilderPage() {
                           {isMultiSource ? ` (${c.sourceLabel})` : ''}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
                 )}
                 <Field
@@ -962,8 +963,8 @@ export default function EventLogBuilderPage() {
                       : undefined
                   }
                 >
-                  <select
-                    className="input w-full"
+                  <Select
+                    aria-label="Resource column"
                     value={resourceColumn}
                     onChange={(e) => setResourceColumn(e.target.value)}
                   >
@@ -974,7 +975,7 @@ export default function EventLogBuilderPage() {
                         {isMultiSource ? ` (${c.sourceLabel})` : ''}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
                 <Field label="Extra columns" help="Optional. Carried over to every event as attributes.">
                   <div className="flex flex-wrap gap-1">
@@ -1012,16 +1013,16 @@ export default function EventLogBuilderPage() {
                 )}
                 {events.map((ev) => (
                   <div key={ev.id} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface-1 p-2">
-                    <input
-                      className="input min-w-[140px] flex-1"
+                    <Input
+                      controlClassName="min-w-[140px] flex-1"
                       aria-label="Activity name"
                       placeholder="Activity name"
                       value={ev.activity_name}
                       onChange={(e) => updateEvent(ev.id, 'activity_name', e.target.value)}
                     />
                     <ArrowRight size={14} className="text-fg-muted" aria-hidden />
-                    <select
-                      className="input min-w-[140px] flex-1"
+                    <Select
+                      className="min-w-[140px] flex-1"
                       aria-label="Timestamp column"
                       value={ev.timestamp_column}
                       onChange={(e) => updateEvent(ev.id, 'timestamp_column', e.target.value)}
@@ -1033,7 +1034,7 @@ export default function EventLogBuilderPage() {
                           {isMultiSource ? ` (${c.sourceLabel})` : ''}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1090,8 +1091,8 @@ function JoinEditor({
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1">
           <span className="text-[12px] text-fg-muted">Tables above</span>
-          <select
-            className="input"
+          <Select
+            size="sm"
             aria-label="Join column on the tables above"
             value={source.joinLeftOn}
             onChange={(e) => onChange('joinLeftOn', e.target.value)}
@@ -1102,15 +1103,15 @@ function JoinEditor({
                 {c.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <Link2 size={14} className="text-fg-muted" aria-hidden />
         <div className="flex items-center gap-1">
           <span className="max-w-[140px] truncate font-mono text-[12px] text-fg-muted">
             {source.preview.file_name || 'New table'}
           </span>
-          <select
-            className="input"
+          <Select
+            size="sm"
             aria-label="Join column on this table"
             value={source.joinRightOn}
             onChange={(e) => onChange('joinRightOn', e.target.value)}
@@ -1121,10 +1122,11 @@ function JoinEditor({
                 {c.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
-        <select
-          className="input ml-auto"
+        <Select
+          size="sm"
+          className="ml-auto"
           aria-label="Join type"
           value={source.joinHow}
           onChange={(e) => onChange('joinHow', e.target.value)}
@@ -1134,7 +1136,7 @@ function JoinEditor({
               {h.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
     </div>
   );

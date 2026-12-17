@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Pencil, Plus, Trash2, UserMinus, UsersRound } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
-import { Field } from '@/components/Settings/fields';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
@@ -228,14 +227,15 @@ export default function TeamsPage() {
             </ul>
           )}
           <form onSubmit={createTeam} className="flex gap-2 border-t border-line-divider bg-surface-1 px-5 py-3.5">
-            <input
+            <Input
+              size="sm"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="New team name"
               maxLength={120}
               aria-label="New team name"
               disabled={!!lock}
-              className="input h-8 flex-1 py-0 text-[13px] disabled:opacity-60"
+              controlClassName="flex-1"
             />
             <Button type="submit" size="sm" disabled={busy || !newName.trim() || !!lock} title={lockTitle} icon={<Plus size={14} />}>
               Create
@@ -247,13 +247,13 @@ export default function TeamsPage() {
           <Card className="flex-[2_1_520px]" aria-labelledby="team-h">
             {renaming !== null ? (
               <form onSubmit={renameTeam} className="flex flex-wrap gap-2 border-b border-line-divider px-5 py-4">
-                <input
+                <Input
                   value={renaming}
                   onChange={(e) => setRenaming(e.target.value)}
                   autoFocus
                   maxLength={120}
                   aria-label="Team name"
-                  className="input h-9 flex-1 py-0"
+                  controlClassName="flex-1"
                 />
                 <Button type="submit" variant="primary" disabled={busy || !renaming.trim()}>Save</Button>
                 <Button variant="ghost" onClick={() => setRenaming(null)}>Cancel</Button>
@@ -301,16 +301,17 @@ export default function TeamsPage() {
                       <p className="text-[12px] text-fg-muted">{m.email}</p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select
+                      <Select
+                        size="sm"
+                        className="w-32"
                         value={m.role}
                         onChange={(e) => changeRole(m, e.target.value)}
                         disabled={m.id === currentUser?.id || !!lock}
                         title={lockTitle}
                         aria-label={`Role of ${m.full_name}`}
-                        className="select h-8 w-auto py-0 text-[13px] disabled:opacity-60"
                       >
                         {ROLES.map((r) => <option key={r} value={r}>{capitalize(r)}</option>)}
-                      </select>
+                      </Select>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -328,21 +329,22 @@ export default function TeamsPage() {
             )}
 
             <form onSubmit={addMember} className="flex flex-wrap items-end gap-2 border-t border-line-divider bg-surface-1 px-5 py-4">
-              <Field
+              <Select
                 id="add-member"
                 label="Add a person"
                 help="Someone already in a team moves to this one."
                 className="min-w-[16rem] flex-1"
+                value={addEmail}
+                onChange={(e) => setAddEmail(e.target.value)}
+                disabled={!!lock}
               >
-                <select value={addEmail} onChange={(e) => setAddEmail(e.target.value)} disabled={!!lock} className="select disabled:opacity-60">
-                  <option value="">Choose someone</option>
-                  {candidates.map((u) => (
-                    <option key={u.id} value={u.email}>
-                      {u.full_name} ({u.email}){u.team_id ? `, now in ${teamName.get(u.team_id) ?? 'another team'}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+                <option value="">Choose someone</option>
+                {candidates.map((u) => (
+                  <option key={u.id} value={u.email}>
+                    {u.full_name} ({u.email}){u.team_id ? `, now in ${teamName.get(u.team_id) ?? 'another team'}` : ''}
+                  </option>
+                ))}
+              </Select>
               <Button type="submit" variant="primary" disabled={busy || !chosen || !!lock} title={lockTitle} icon={<Plus size={14} />} className="mb-[26px] h-[38px]">
                 Add to team
               </Button>

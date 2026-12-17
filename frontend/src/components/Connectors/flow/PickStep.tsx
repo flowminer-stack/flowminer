@@ -29,11 +29,11 @@ function tableMeta(cols: number, rows: number | null) {
 export function PreviewTable({ preview }: { preview: PreviewResult }) {
   return (
     <div className="max-h-[520px] overflow-auto">
-      <table className="w-full border-separate border-spacing-0 text-[12.5px]">
+      <table className="fm-table">
         <thead>
-          <tr className="bg-surface-1 text-left">
+          <tr>
             {preview.columns.map((c) => (
-              <th key={c.name} scope="col" className="sticky top-0 whitespace-nowrap border-b border-line-divider bg-surface-1 px-3.5 py-[9px] font-semibold">
+              <th key={c.name} scope="col" className="sticky top-0 z-10 whitespace-nowrap bg-surface-2">
                 <span className="flex flex-col gap-px">
                   <span className="font-mono">{c.name}</span>
                   <span className="text-[11px] font-normal text-fg-muted">{c.type}</span>
@@ -46,7 +46,7 @@ export function PreviewTable({ preview }: { preview: PreviewResult }) {
           {preview.rows.map((r, i) => (
             <tr key={i}>
               {r.map((v, j) => (
-                <td key={j} className="whitespace-nowrap border-b border-line-divider px-3.5 py-[7px] font-mono text-fg-secondary">
+                <td key={j} className="whitespace-nowrap font-mono">
                   {v === null || v === undefined || v === '' ? '' : String(v)}
                 </td>
               ))}
@@ -267,7 +267,7 @@ export default function PickStep() {
                   className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-muted"
                 />
               </label>
-              <span className="px-1.5 pt-1 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-muted">
+              <span className="px-1.5 pt-1 text-[12px] font-medium text-fg-muted">
                 {typeof connector?.config.schema === 'string' && connector.config.schema ? connector.config.schema : 'Tables'}
               </span>
               <div className="flex max-h-[460px] flex-col gap-0.5 overflow-y-auto">

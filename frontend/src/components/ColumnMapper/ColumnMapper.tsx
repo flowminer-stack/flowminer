@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import clsx from 'clsx';
+import { Card, Select, Table, mono } from '@/components/ui';
 import type { ColumnMappingKeys, RoleGuess, RoleKey } from '@/types';
 
 // The column mapper from the ConnMap artboard. The connection flow and the
@@ -143,10 +144,7 @@ export default function ColumnMapper({
 
   return (
     <div className="flex flex-wrap items-start gap-3.5">
-      <section
-        aria-label="Column mapping"
-        className="min-w-0 flex-[1_1_420px] rounded-[14px] border border-line bg-surface-2 px-5 pb-[18px] pt-2"
-      >
+      <Card aria-label="Column mapping" className="flex-[1_1_420px] px-5 pb-[18px] pt-2">
         {ROLES.map((r) => {
           const id = `${idPrefix}-${r.key}`;
           const conf = confidenceLine(guesses[r.key], value[r.key]);
@@ -169,12 +167,13 @@ export default function ColumnMapper({
                 <span className="text-[12.5px] text-fg-muted">{r.help}</span>
               </span>
               <span className="flex flex-col items-stretch gap-[5px]">
-                <select
+                <Select
                   id={id}
+                  aria-label={r.label}
                   value={value[r.key]}
                   onChange={(e) => onChange({ ...value, [r.key]: e.target.value })}
                   aria-describedby={conf.text ? `${id}-conf` : undefined}
-                  className="h-[38px] rounded-lg border border-line-strong bg-surface-2 px-2.5 font-mono text-[13px] text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  controlClassName="h-[38px] font-mono"
                 >
                   <option value="">— Not mapped —</option>
                   {columns.map((c) => (
@@ -182,7 +181,7 @@ export default function ColumnMapper({
                       {c}
                     </option>
                   ))}
-                </select>
+                </Select>
                 {conf.text && (
                   <span
                     id={`${id}-conf`}
@@ -235,12 +234,9 @@ export default function ColumnMapper({
             </div>
           </fieldset>
         )}
-      </section>
+      </Card>
 
-      <section
-        aria-label="Preview"
-        className="min-w-0 flex-[1_1_560px] overflow-hidden rounded-[14px] border border-line bg-surface-2"
-      >
+      <Card aria-label="Preview" className="min-w-0 flex-[1_1_560px] overflow-hidden">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5 border-b border-line-divider px-4 py-3.5">
           <h2 className="m-0 text-[15px] font-semibold text-fg">Your event log, as FlowMiner will read it</h2>
           {stats && <span className="text-[13px] text-fg-secondary">{stats}</span>}
@@ -252,32 +248,30 @@ export default function ColumnMapper({
         ) : rows.length === 0 ? (
           <div className="px-5 py-7 text-[14px] text-fg-muted">No sample rows to show.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-0 text-[12.5px]">
-              <thead>
-                <tr className="bg-surface-1 text-left">
+          <Table pinFirst={false}>
+            <thead>
+              <tr>
+                {mapped.map((r) => (
+                  <th key={r.key} scope="col" className="whitespace-nowrap">
+                    {r.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, 20).map((row, i) => (
+                <tr key={i}>
                   {mapped.map((r) => (
-                    <th key={r.key} scope="col" className="whitespace-nowrap border-b border-line-divider px-3.5 py-[9px] font-semibold text-fg">
-                      {r.label}
-                    </th>
+                    <td key={r.key} className={clsx(mono, 'whitespace-nowrap')}>
+                      {cell(row[value[r.key]])}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, 20).map((row, i) => (
-                  <tr key={i}>
-                    {mapped.map((r) => (
-                      <td key={r.key} className="whitespace-nowrap border-b border-line-divider px-3.5 py-[7px] font-mono text-fg-secondary">
-                        {cell(row[value[r.key]])}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </Table>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

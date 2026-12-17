@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import {
-  ChevronDown,
   Mail,
   Globe,
   Hash,
@@ -13,7 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { eventLogs as eventLogsApi } from '@/api/client';
-import { Button } from '@/components/ui';
+import { Button, Card, Input, Select } from '@/components/ui';
 
 interface Alert {
   id: string;
@@ -206,7 +205,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
   const selectedMetric = metrics.find((m) => m.value === metric);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
+    <Card className="overflow-hidden">
       <div className="border-b border-line-divider px-6 py-4">
         <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em] text-fg">{alert ? 'Edit alert' : 'New alert'}</h2>
         <p className="m-0 mt-0.5 text-[13px] text-fg-muted">
@@ -216,118 +215,70 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
 
       <div className="p-6 space-y-6">
         {/* Alert name */}
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Name
-          </label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Cycle time over 10 days"
-            className={clsx(
-              'input w-full',
-              errors.name && 'border-danger/50'
-            )}
-          />
-          {errors.name && (
-            <p className="mt-1 text-[12px] text-danger">{errors.name}</p>
-          )}
-        </div>
+        <Input
+          label="Name"
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Cycle time over 10 days"
+          error={errors.name}
+        />
 
         {/* Project and event log */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="alert-project" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-              Project
-            </label>
-            <select id="alert-project" value={projectId} onChange={(e) => setProjectId(e.target.value)} className="select w-full">
-              {projects.length === 0 && <option value="">No projects yet</option>}
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="alert-log" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-              Event log
-            </label>
-            <select
-              id="alert-log"
-              value={eventLogId}
-              onChange={(e) => setEventLogId(e.target.value)}
-              className={clsx('select w-full', errors.eventLogId && 'border-danger/50')}
-            >
-              {eventLogs.length === 0 && <option value="">No logs in this project</option>}
-              {eventLogs.map((log) => (
-                <option key={log.id} value={log.id}>
-                  {log.name}
-                </option>
-              ))}
-            </select>
-            {errors.eventLogId && <p className="mt-1 text-[12px] text-danger">{errors.eventLogId}</p>}
-          </div>
+          <Select id="alert-project" label="Project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            {projects.length === 0 && <option value="">No projects yet</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            id="alert-log"
+            label="Event log"
+            value={eventLogId}
+            onChange={(e) => setEventLogId(e.target.value)}
+            error={errors.eventLogId}
+          >
+            {eventLogs.length === 0 && <option value="">No logs in this project</option>}
+            {eventLogs.map((log) => (
+              <option key={log.id} value={log.id}>
+                {log.name}
+              </option>
+            ))}
+          </Select>
         </div>
 
         {/* Condition builder */}
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Fires when
-          </label>
-          <div className="flex flex-wrap items-start gap-3 p-4 bg-surface-1 rounded-xl border border-line">
-            <div className="min-w-[180px] flex-1">
-              <label className="block text-[11px] text-fg-faint mb-1">Number</label>
-              <div className="relative">
-                <select
-                  value={metric}
-                  onChange={(e) => setMetric(e.target.value)}
-                  className="select w-full"
-                >
-                  {metrics.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-faint pointer-events-none" />
-              </div>
-            </div>
+          <p className="m-0 mb-3 text-[13px] font-medium text-fg-secondary">Fires when</p>
+          <div className="flex flex-wrap items-start gap-3 rounded-xl border border-line bg-surface-1 p-4">
+            <Select label="Number" className="min-w-[180px] flex-1" value={metric} onChange={(e) => setMetric(e.target.value)}>
+              {metrics.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
 
-            <div className="w-44">
-              <label className="block text-[11px] text-fg-faint mb-1">Is</label>
-              <div className="relative">
-                <select
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value)}
-                  className="select w-full"
-                >
-                  {conditions.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-faint pointer-events-none" />
-              </div>
-            </div>
+            <Select label="Is" className="w-44" value={condition} onChange={(e) => setCondition(e.target.value)}>
+              {conditions.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
 
-            <div className="w-36">
-              <label className="block text-[11px] text-fg-faint mb-1">
-                Threshold {selectedMetric?.unit ? `(${selectedMetric.unit})` : ''}
-              </label>
-              <input
-                type="number"
-                value={threshold}
-                onChange={(e) => setThreshold(Number(e.target.value))}
-                min={0}
-                className={clsx(
-                  'input w-full',
-                  errors.threshold && 'border-danger/50'
-                )}
-              />
-            </div>
+            <Input
+              label={`Threshold${selectedMetric?.unit ? ` (${selectedMetric.unit})` : ''}`}
+              className="w-36"
+              type="number"
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+              min={0}
+              error={errors.threshold}
+            />
           </div>
 
           {/* Human-readable summary */}
@@ -351,9 +302,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
 
         {/* Notification channel */}
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Send the message to
-          </label>
+          <p className="m-0 mb-3 text-[13px] font-medium text-fg-secondary">Send the message to</p>
 
           {/* Channel selector */}
           <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -381,9 +330,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
           <div className="p-4 bg-surface-1 rounded-xl border border-line">
             {channel === 'email' && (
               <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Recipients
-                </label>
+                <p className="m-0 mb-2 text-[13px] font-medium text-fg-secondary">Recipients</p>
                 <div className="flex flex-wrap gap-2 mb-2">
                   {emailRecipients.map((email) => (
                     <span
@@ -395,6 +342,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                       <button
                         onClick={() => removeEmailRecipient(email)}
                         className="ml-0.5 hover:text-accent-hover transition-colors"
+                        aria-label={`Remove ${email}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -402,7 +350,8 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                   ))}
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
+                  <Input
+                    aria-label="Add a recipient"
                     type="email"
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
@@ -413,77 +362,50 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
                       }
                     }}
                     placeholder="name@company.com, then Enter"
-                    className="input flex-1"
+                    controlClassName="flex-1"
                   />
-                  <button
-                    onClick={addEmailRecipient}
-                    className="btn-secondary p-2"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
+                  <Button iconOnly aria-label="Add recipient" onClick={addEmailRecipient} icon={<Plus className="w-4 h-4" />} />
                 </div>
               </div>
             )}
 
             {channel === 'webhook' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Webhook URL
-                </label>
-                <input
-                  type="url"
-                  value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
-                  placeholder="https://your-service.com/webhook"
-                  className="input w-full"
-                />
-                <p className="mt-1.5 text-[11px] text-fg-faint">
-                  FlowMiner POSTs the alert as JSON to this URL.
-                </p>
-              </div>
+              <Input
+                label="Webhook URL"
+                type="url"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder="https://your-service.com/webhook"
+                help="FlowMiner POSTs the alert as JSON to this URL."
+              />
             )}
 
             {channel === 'slack' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Slack webhook URL
-                </label>
-                <input
-                  type="url"
-                  value={slackWebhookUrl}
-                  onChange={(e) => setSlackWebhookUrl(e.target.value)}
-                  placeholder="https://hooks.slack.com/services/..."
-                  className="input w-full"
-                />
-                <p className="mt-1.5 text-[11px] text-fg-faint">
-                  Create an incoming webhook in your Slack workspace settings, then paste its URL.
-                </p>
-              </div>
+              <Input
+                label="Slack webhook URL"
+                type="url"
+                value={slackWebhookUrl}
+                onChange={(e) => setSlackWebhookUrl(e.target.value)}
+                placeholder="https://hooks.slack.com/services/..."
+                help="Create an incoming webhook in your Slack workspace settings, then paste its URL."
+              />
             )}
 
             {channel === 'teams' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Teams webhook URL
-                </label>
-                <input
-                  type="url"
-                  value={teamsWebhookUrl}
-                  onChange={(e) => setTeamsWebhookUrl(e.target.value)}
-                  placeholder="https://outlook.office.com/webhook/..."
-                  className="input w-full"
-                />
-                <p className="mt-1.5 text-[11px] text-fg-faint">
-                  Add an Incoming Webhook connector to your Teams channel and
-                  paste its URL. Alerts post as an Adaptive Card.
-                </p>
-              </div>
+              <Input
+                label="Teams webhook URL"
+                type="url"
+                value={teamsWebhookUrl}
+                onChange={(e) => setTeamsWebhookUrl(e.target.value)}
+                placeholder="https://outlook.office.com/webhook/..."
+                help="Add an Incoming Webhook connector to your Teams channel and paste its URL. Alerts post as an Adaptive Card."
+              />
             )}
 
             {channel === 'in_app' && (
               <div className="flex items-start gap-2">
                 <Inbox className="mt-0.5 w-4 h-4 text-fg-faint" />
-                <p className="text-[11px] text-fg-muted">
+                <p className="text-[12px] text-fg-muted">
                   No setup required. In-app alerts surface inside FlowMiner when
                   the condition is met. Nothing leaves FlowMiner.
                 </p>
@@ -508,7 +430,7 @@ const AlertConfig: React.FC<AlertConfigProps> = ({
           {alert ? 'Save alert' : 'Create alert'}
         </Button>
       </div>
-    </div>
+    </Card>
   );
 };
 

@@ -5,6 +5,7 @@ import type { Project, Team } from '@/types';
 import { useAuthStore, useUIStore } from '@/store';
 import Modal from '@/components/common/Modal';
 import { apiErrorMessage } from '@/utils/apiError';
+import { Button, Pill, Select } from '@/components/ui';
 
 /**
  * Who can open a project: only its creator (and admins), or everyone in a
@@ -59,23 +60,22 @@ export default function ProjectTeamControl({
 
   if (!canChange) {
     return project.team_id ? (
-      <span className="badge badge-slate inline-flex items-center gap-1" title="Everyone in this team can open the project">
+      <Pill tone="neutral" title="Everyone in this team can open the project">
         <Users size={11} />
         {label}
-      </span>
+      </Pill>
     ) : null;
   }
 
   return (
     <>
-      <button
+      <Button
         onClick={() => { setChoice(project.team_id ?? ''); setOpen(true); }}
-        className="btn-secondary"
         title="Choose who can open this project"
+        icon={<Icon size={14} />}
       >
-        <Icon size={14} />
         {label}
-      </button>
+      </Button>
       <Modal isOpen={open} onClose={() => setOpen(false)} title="Share this project" size="sm">
         <div className="space-y-4">
           <p className="text-[12px] text-fg-muted">
@@ -89,32 +89,22 @@ export default function ProjectTeamControl({
                 : "You aren't in a team yet. Ask an admin to add you to one."}
             </p>
           ) : (
-            <div>
-              <label htmlFor="project-team" className="block text-[12px] font-medium text-fg-muted">
-                Who can open it
-              </label>
-              <select
-                id="project-team"
-                value={choice}
-                onChange={(e) => setChoice(e.target.value)}
-                className="input mt-1.5"
-              >
-                <option value="">Only me (and admins)</option>
-                {teams.map((t) => (
-                  <option key={t.id} value={t.id}>Everyone in {t.name}</option>
-                ))}
-              </select>
-            </div>
+            <Select label="Who can open it" value={choice} onChange={(e) => setChoice(e.target.value)}>
+              <option value="">Only me (and admins)</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>Everyone in {t.name}</option>
+              ))}
+            </Select>
           )}
           <div className="flex justify-end gap-2">
-            <button onClick={() => setOpen(false)} className="btn-ghost">Cancel</button>
-            <button
+            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button
+              variant="primary"
               onClick={save}
               disabled={saving || teams.length === 0 || choice === (project.team_id ?? '')}
-              className="btn-primary"
             >
               {saving ? 'Saving...' : 'Save'}
-            </button>
+            </Button>
           </div>
         </div>
       </Modal>

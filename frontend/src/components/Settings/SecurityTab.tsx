@@ -3,10 +3,10 @@ import axios from 'axios';
 import { Eye, EyeOff } from 'lucide-react';
 import { auth as authApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
-import { Button, Card, CardBody, CardHeader } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, Input } from '@/components/ui';
 import MfaCard from './MfaCard';
 import ApiKeysCard from './ApiKeysCard';
-import { CardActions, Field, useSelfServiceLock } from './fields';
+import { CardActions, useSelfServiceLock } from './fields';
 
 type Errors = { current?: string; next?: string; confirm?: string };
 
@@ -79,36 +79,38 @@ export default function SecurityTab() {
           }
         />
         <CardBody className="grid gap-4 sm:grid-cols-2">
-          <Field id="pw-current" label="Current password" error={errors.current} className="sm:col-span-2 sm:max-w-[calc(50%-8px)]">
-            <input
-              type={type}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              autoComplete="current-password"
-              disabled={!!lock}
-              className="input disabled:opacity-60"
-            />
-          </Field>
-          <Field id="pw-new" label="New password" help="At least 10 characters." error={errors.next}>
-            <input
-              type={type}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              autoComplete="new-password"
-              disabled={!!lock}
-              className="input disabled:opacity-60"
-            />
-          </Field>
-          <Field id="pw-confirm" label="Confirm new password" error={errors.confirm}>
-            <input
-              type={type}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              autoComplete="new-password"
-              disabled={!!lock}
-              className="input disabled:opacity-60"
-            />
-          </Field>
+          <Input
+            id="pw-current"
+            label="Current password"
+            error={errors.current}
+            className="sm:col-span-2 sm:max-w-[calc(50%-8px)]"
+            type={type}
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            autoComplete="current-password"
+            disabled={!!lock}
+          />
+          <Input
+            id="pw-new"
+            label="New password"
+            help="At least 10 characters."
+            error={errors.next}
+            type={type}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+            disabled={!!lock}
+          />
+          <Input
+            id="pw-confirm"
+            label="Confirm new password"
+            error={errors.confirm}
+            type={type}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+            disabled={!!lock}
+          />
         </CardBody>
         <CardActions note={lock ?? undefined}>
           <Button

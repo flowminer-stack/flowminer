@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { auth as authApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
-import { Button, Card, CardBody, CardHeader, Pill } from '@/components/ui';
-import { CardActions, Field, FactRow, useSelfServiceLock } from './fields';
+import { Button, Card, CardBody, CardHeader, Input, Pill } from '@/components/ui';
+import { CardActions, FactRow, useSelfServiceLock } from './fields';
 
 export default function ProfileTab() {
   const user = useAuthStore((s) => s.user);
@@ -86,49 +86,41 @@ export default function ProfileTab() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="profile-full-name" label="Full name" error={errors.name}>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                autoComplete="name"
-                disabled={!!lock}
-                className="input disabled:opacity-60"
-              />
-            </Field>
-            <Field
+            <Input
+              id="profile-full-name"
+              label="Full name"
+              error={errors.name}
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              autoComplete="name"
+              disabled={!!lock}
+            />
+            <Input
               id="profile-email"
               label="Email address"
               help={emailChanged ? 'We send a confirmation link to the new address.' : undefined}
               error={errors.email}
-            >
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                disabled={!!lock}
-                className="input disabled:opacity-60"
-              />
-            </Field>
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              disabled={!!lock}
+            />
           </div>
 
           {emailChanged && (
-            <Field
+            <Input
               id="profile-current-password"
               label="Current password"
               help="Needed to change your email."
               error={errors.password}
               className="sm:max-w-[calc(50%-8px)]"
-            >
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                autoComplete="current-password"
-                className="input"
-              />
-            </Field>
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              autoComplete="current-password"
+            />
           )}
         </CardBody>
         <CardActions note={lock ?? undefined}>

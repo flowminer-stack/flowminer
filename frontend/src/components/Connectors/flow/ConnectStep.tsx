@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { Check, Lock, Minus, X } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector, ConnectorTypeId, SetupCheck, TestConfigResult } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, Select } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useCanWrite, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -353,13 +353,14 @@ export default function ConnectStep() {
             </button>
           </div>
         ) : f.kind === 'select' ? (
-          <select id={id} value={v} onChange={(e) => set(f.key, e.target.value)} className={clsx(INPUT, border, 'px-2.5')}>
-            {f.options?.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <Select
+            id={id}
+            aria-label={f.label}
+            value={v}
+            onChange={(e) => set(f.key, e.target.value)}
+            controlClassName={bad ? 'border-accent' : undefined}
+            options={f.options?.map((o) => ({ value: o.value, label: o.label }))}
+          />
         ) : f.kind === 'textarea' || f.kind === 'headers' ? (
           <textarea
             id={id}

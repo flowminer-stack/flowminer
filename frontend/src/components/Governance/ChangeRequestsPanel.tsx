@@ -5,7 +5,7 @@ import type { ChangeRequest, ChangeRequestCreate, ChangeRequestStatus } from '@/
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import Modal from '@/components/common/Modal';
-import { Button, Card, CardHeader, EmptyState, Pill, type PillTone } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Pill, Select, Textarea, type PillTone } from '@/components/ui';
 import { useAuthStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 
@@ -335,18 +335,13 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
         }
         action={
           <>
-            <select
+            <Select
+              size="sm"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               aria-label="Status"
-              className="h-8 rounded-lg border border-line-strong bg-surface-2 px-2 text-[13px] text-fg"
-            >
-              {STATUS_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+              options={STATUS_OPTIONS}
+            />
             <Button
               size="sm"
               onClick={() => setShowCreate(true)}
@@ -405,76 +400,58 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
         size="md"
         footer={
           <div className="flex items-center gap-2">
-            <button onClick={() => setShowCreate(false)} className="btn-secondary">
-              Cancel
-            </button>
-            <button
+            <Button onClick={() => setShowCreate(false)}>Cancel</Button>
+            <Button
+              variant="primary"
               onClick={handleCreate}
               disabled={creating || !form.title.trim() || !form.entity_id.trim()}
-              className="btn-primary"
+              icon={creating ? <LoadingSpinner size="sm" /> : <Plus size={13} />}
             >
-              {creating ? <LoadingSpinner size="sm" /> : <Plus size={13} />}
               Create
-            </button>
+            </Button>
           </div>
         }
       >
         <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-              Title <span className="text-accent-strong">*</span>
-            </label>
-            <input
-              type="text"
-              value={form.title}
-              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-              placeholder="e.g. Update invoice approval threshold"
-              className="input w-full"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-              Description
-            </label>
-            <textarea
-              value={form.description}
-              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              placeholder="Why is this change needed?"
-              className="input w-full resize-none"
-              rows={3}
-            />
-          </div>
+          <Input
+            label="Title"
+            required
+            type="text"
+            value={form.title}
+            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+            placeholder="e.g. Update invoice approval threshold"
+            autoFocus
+          />
+          <Textarea
+            label="Description"
+            value={form.description}
+            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+            placeholder="Why is this change needed?"
+            controlClassName="resize-none"
+            rows={3}
+          />
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-                Entity type
-              </label>
-              <select
-                value={form.entity_type}
-                onChange={(e) => setForm((f) => ({ ...f, entity_type: e.target.value }))}
-                className="input w-full"
-              >
-                <option value="dashboard">Dashboard</option>
-                <option value="event_log">Event log</option>
-                <option value="process_model">Process model</option>
-                <option value="governance_entry">Governance entry</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-                Entity ID <span className="text-accent-strong">*</span>
-              </label>
-              <input
-                type="text"
-                value={form.entity_id}
-                onChange={(e) => setForm((f) => ({ ...f, entity_id: e.target.value }))}
-                placeholder="Id of the thing to change"
-                className="input w-full font-mono text-[11px]"
-              />
-            </div>
+            <Select
+              label="Entity type"
+              value={form.entity_type}
+              onChange={(e) => setForm((f) => ({ ...f, entity_type: e.target.value }))}
+            >
+              <option value="dashboard">Dashboard</option>
+              <option value="event_log">Event log</option>
+              <option value="process_model">Process model</option>
+              <option value="governance_entry">Governance entry</option>
+            </Select>
+            <Input
+              label="Entity ID"
+              required
+              type="text"
+              value={form.entity_id}
+              onChange={(e) => setForm((f) => ({ ...f, entity_id: e.target.value }))}
+              placeholder="Id of the thing to change"
+              controlClassName="font-mono text-[12px]"
+            />
           </div>
-          <p className="text-[11px] text-fg-faint">
+          <p className="text-[12px] text-fg-muted">
             It starts as a draft. Submit it when it is ready for review.
           </p>
         </div>
@@ -488,33 +465,31 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
         size="sm"
         footer={
           <div className="flex items-center gap-2">
-            <button onClick={() => setRejectTarget(null)} className="btn-secondary">
-              Cancel
-            </button>
-            <button
+            <Button onClick={() => setRejectTarget(null)}>Cancel</Button>
+            <Button
+              variant="danger"
               onClick={handleConfirmReject}
               disabled={!!busy}
-              className="btn-primary"
+              icon={busy ? <LoadingSpinner size="sm" /> : <XCircle size={13} />}
             >
-              {busy ? <LoadingSpinner size="sm" /> : <XCircle size={13} />}
               Reject
-            </button>
+            </Button>
           </div>
         }
       >
-        <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-            Reason <span className="font-normal text-fg-faint">(optional)</span>
-          </label>
-          <textarea
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Explain why this request is being rejected…"
-            className="input w-full resize-none"
-            rows={3}
-            autoFocus
-          />
-        </div>
+        <Textarea
+          label={
+            <>
+              Reason <span className="font-normal text-fg-muted">(optional)</span>
+            </>
+          }
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+          placeholder="Explain why this request is being rejected…"
+          controlClassName="resize-none"
+          rows={3}
+          autoFocus
+        />
       </Modal>
     </Card>
   );
