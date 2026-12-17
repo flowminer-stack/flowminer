@@ -9,6 +9,51 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-17
+
+Polish for the public demo and the pages the 0.3.0 redesign didn't cover.
+
+### Upgrade notes
+
+- **Migration.** One migration runs on upgrade. It removes duplicate
+  "Conformance drift detected" tasks that versions before 0.2.0 created
+  every night, keeping the newest open one per log. Tasks a person or a
+  rule created are never touched.
+
+### Changed
+
+- **The rest of the app follows the new design**: Inbox (a list with a
+  task detail panel), automations, alerts, dashboards, initiatives, KPIs,
+  scheduled reports, Compare logs, governance, process landscape,
+  templates, simulation, sustainability, automation ROI, process health,
+  pulse, causal map, social network, settings, the admin pages, mission
+  control, lineage, object-centric mining, task mining, journeys, the
+  event log builder and the sign-in pages.
+- **Compare logs** opens on every log side by side, highlights the best
+  and worst value per column and shows durations in days.
+- **Viewers and demo visitors see write actions disabled** with the reason
+  on hover, instead of buttons that fail.
+- **Automations, KPIs and initiatives** open on a project that has some.
+
+### Added
+
+- **Demo showcase content**: automations with run history, alerts, Inbox
+  tasks across every status, KPIs and initiatives with trends, dashboards,
+  governance entries, a process landscape, templates, log versions and a
+  flattened log per object type. Demo mode only, added on start without a
+  reset.
+
+### Fixed
+
+- The privacy-preserving benchmark showed a duration of 0 for every log.
+- Initiatives counted savings when the metric got worse.
+- Creating an alert always failed because the form sent no project.
+- Compare two logs and two other compute-only actions were blocked in the
+  demo.
+- Disabled buttons didn't show their tooltip.
+- The demo's hourly reset failed once tasks pointed at the demo logs. It
+  now only adds what is missing.
+
 ## [0.3.0] — 2026-12-16
 
 A redesign of the whole app, a new way to connect systems, and Blueprint,
@@ -312,7 +357,8 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/flowminer-stack/flowminer/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/flowminer-stack/flowminer/releases/tag/v0.1.1

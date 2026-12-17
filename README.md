@@ -152,7 +152,7 @@ Check out the release you want, then run `make upgrade`:
 
 ```bash
 git fetch --tags
-git checkout v0.3.0      # docker-compose.yml names the images of its release
+git checkout v0.3.1      # docker-compose.yml names the images of its release
 make upgrade
 ```
 
