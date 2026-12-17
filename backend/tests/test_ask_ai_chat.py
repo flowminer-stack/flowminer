@@ -322,3 +322,42 @@ async def test_old_clients_without_history_still_work(client, db_session, make_u
     _fake_llm(monkeypatch, [], "Five cases.", [])
     ev = await _events(client, token, {"event_log_id": log_id, "question": "How many?", "stream": True, "use_tools": True})
     assert "".join(e["text"] for e in ev if e["type"] == "chunk").startswith("Five cases.")
+
+
+# ─── Source chips follow the answer ─────────────────────────────────────────
+
+
+def test_chips_follow_what_the_answer_cites():
+    lid = uuid.uuid4()
+    tool_sources = [
+        S.source("bottlenecks", lid, "Bottlenecks: Cancel Invoice Receipt", subject="Cancel Invoice Receipt",
+                 activity="Cancel Invoice Receipt"),
+        S.source("process", lid, "Map: Cancel Invoice Receipt", subject="Cancel Invoice Receipt",
+                 activity="Cancel Invoice Receipt"),
+        S.source("bottlenecks", lid, "Bottlenecks: Clear Invoice", subject="Clear Invoice", activity="Clear Invoice"),
+        S.source("process", lid, "Map: Clear Invoice", subject="Clear Invoice", activity="Clear Invoice"),
+        S.source("bottlenecks", lid, "Bottlenecks: Record Goods Receipt", subject="Record Goods Receipt",
+                 activity="Record Goods Receipt"),
+        S.source("bottlenecks", lid, "Bottlenecks"),
+    ]
+    answer = ("The biggest bottleneck by total impact is the wait before **Clear Invoice**: 40.6 days.\n"
+              "- The longest average wait is before **Cancel Invoice Receipt** at 50.5 days.")
+    chips = S.cited(tool_sources, answer)
+    assert [c["label"] for c in chips] == [
+        "Bottlenecks: Clear Invoice", "Map: Clear Invoice", "Bottlenecks: Cancel Invoice Receipt", "Bottlenecks"]
+    assert all("subject" not in c for c in chips)
+    # Nothing named: the page-level chip still links the evidence.
+    assert [c["label"] for c in S.cited(tool_sources, "Waits are long.")] == ["Bottlenecks"]
+
+
+@pytest.mark.asyncio
+async def test_stream_orders_chips_by_the_answer(client, db_session, make_user, tmp_path, monkeypatch):
+    _u, token = await make_user()
+    project = await make_project(client, token, "Ask AI chips")
+    log_id = await make_log(db_session, project, tmp_path)
+    # Case 3 waits 10 days before C; B is the other step. The answer leads with B.
+    _fake_llm(monkeypatch, [("show_waits", {})], "Cases wait longest before **B** overall; **C** has the top average.", [])
+    ev = await _events(client, token, {"event_log_id": log_id, "question": "Where is the bottleneck?"})
+    labels = [s["label"] for s in next(e for e in ev if e["type"] == "sources")["items"]]
+    assert labels[:3] == ["Bottlenecks: B", "Map: B", "Bottlenecks: C"]
+    assert labels[-1] == "Bottlenecks"

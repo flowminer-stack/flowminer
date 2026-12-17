@@ -13,6 +13,7 @@ each template against that file.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlencode
 
@@ -55,9 +56,14 @@ def href(kind: str, log_id: Any, **query: Any) -> str:
     return f"{path}?{urlencode(clean)}" if clean else path
 
 
-def source(kind: str, log_id: Any, label: str, **query: Any) -> dict:
-    """One evidence chip: ``{label, href}``."""
-    return {"label": label[:80], "href": href(kind, log_id, **query)}
+def source(kind: str, log_id: Any, label: str, *, subject: str | None = None, **query: Any) -> dict:
+    """One evidence chip: ``{label, href}``. ``subject`` is the name the chip
+    is about (an activity, a log); ``cited`` keeps it only when the answer
+    names that subject."""
+    out = {"label": label[:80], "href": href(kind, log_id, **query)}
+    if subject:
+        out["subject"] = str(subject)
+    return out
 
 
 def case_href(log_id: Any, case_id: Any) -> str:
@@ -79,4 +85,41 @@ def dedupe(sources: list[dict], limit: int = 6) -> list[dict]:
     return out
 
 
-__all__ = ["ROUTES", "case_href", "dedupe", "href", "source"]
+def _position(subject: str, text: str) -> int:
+    """Where the answer first names ``subject`` (any case, whole words), or -1."""
+    pat = re.compile(rf"(?<![\w]){re.escape(subject)}(?![\w])", re.IGNORECASE)
+    m = pat.search(text)
+    return m.start() if m else -1
+
+
+def cited(sources: list[dict], text: str, limit: int = 6) -> list[dict]:
+    """The chips for one answer, in the order the answer cites them.
+
+    Chips about a subject (an activity, a log) are kept only when the answer
+    names it, ordered by where it is first named, so the chip for the fact
+    the answer leads with comes first. Page-level chips (no subject) follow
+    in tool order. When the answer names none of the subjects, each tool's
+    page-level chip still links the evidence."""
+    named = []
+    for i, s in enumerate(sources):
+        subj = s.get("subject")
+        if subj:
+            pos = _position(subj, text)
+            if pos >= 0:
+                named.append((pos, -len(subj), i, s))
+    named.sort(key=lambda t: (t[0], t[1], t[2]))
+    # The lead subject keeps all its chips (evidence page and map); every
+    # other subject keeps its first, so one answer can't fill the row.
+    kept, per, lead = [], {}, None
+    for *_k, s in named:
+        subj = s["subject"].lower()
+        lead = lead or subj
+        if per.get(subj, 0) < (2 if subj == lead else 1):
+            per[subj] = per.get(subj, 0) + 1
+            kept.append(s)
+    general = [s for s in sources if not s.get("subject")]
+    out = dedupe(kept + general, limit)
+    return [{k: v for k, v in s.items() if k != "subject"} for s in out]
+
+
+__all__ = ["ROUTES", "case_href", "cited", "dedupe", "href", "source"]

@@ -166,7 +166,7 @@ def _envelope(summary: str, data: dict, *, render: dict | None = None, sources: 
         "data": _clean(data),
         "llm": text,
         "render": R.validate(render) if render else None,
-        "sources": S.dedupe(sources or []),
+        "sources": S.dedupe(sources or [], limit=40),
         "case_links": case_links or {},
     }
 
@@ -304,13 +304,16 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     top = data_rows[0] if data_rows else None
     summary = (f"Longest average wait is before {top['activity']}: {top['avg_wait']} over {top['events']} events."
                if top else "No step has enough events to rank waits.")
-    sources = [S.source("bottlenecks", ctx.log_id, f"Bottlenecks: {top['activity']}" if top else "Bottlenecks",
-                        activity=top["activity"] if top else None)]
-    if most is not None and top and str(most.get("activity")) != top["activity"]:
-        name = str(most.get("activity"))
-        sources.append(S.source("bottlenecks", ctx.log_id, f"Bottlenecks: {name}", activity=name))
-    if top:
-        sources.append(S.source("process", ctx.log_id, f"Map: {top['activity']}", activity=top["activity"]))
+    named = [r["activity"] for r in data_rows]
+    if most is not None and str(most.get("activity")) not in named:
+        named.append(str(most.get("activity")))
+    for t in transitions:
+        named += [n for n in (t["to"], t["from"]) if n not in named]
+    sources = []
+    for name in named:
+        sources.append(S.source("bottlenecks", ctx.log_id, f"Bottlenecks: {name}", subject=name, activity=name))
+        sources.append(S.source("process", ctx.log_id, f"Map: {name}", subject=name, activity=name))
+    sources.append(S.source("bottlenecks", ctx.log_id, "Bottlenecks"))
     return _envelope(summary, data, render=render, sources=sources, notes=notes, scope=scope, ctx=ctx)
 
 
@@ -338,8 +341,9 @@ def _rework(ctx: ToolContext, args: dict) -> dict:
                      y_label="Cases with a repeat", horizontal=True, links=links)
     summary = (f"{data['cases_with_any_repeat_pct']}% of cases ({data['cases_with_any_repeat']} of {data['cases']}) "
                "repeat at least one step.")
-    top = data_rows[0]["activity"] if data_rows else None
-    sources = [S.source("rework", ctx.log_id, f"Rework: {top}" if top else "Rework", activity=top)]
+    sources = [S.source("rework", ctx.log_id, f"Rework: {d['activity']}", subject=d["activity"], activity=d["activity"])
+               for d in data_rows]
+    sources.append(S.source("rework", ctx.log_id, "Rework"))
     return _envelope(summary, data, render=render, sources=sources, notes=notes, scope=scope, ctx=ctx)
 
 
@@ -598,7 +602,8 @@ async def _improvements(ctx: ToolContext, args: dict) -> dict:
         if kind:
             try:
                 sources.append(S.source(kind, ctx.log_id, str(ev.get("label") or kind)[:40] + (
-                    f": {it.get('activity')}" if it.get("activity") else ""), **(ev.get("query") or {})))
+                    f": {it.get('activity')}" if it.get("activity") else ""),
+                    subject=it.get("activity") or None, **(ev.get("query") or {})))
             except ValueError:
                 pass
     span = result.get("span") or {}
@@ -932,8 +937,8 @@ async def _compare_logs(ws: WorkspaceContext, args: dict) -> dict:
             "sla_breach_7d_pct": round(100 * e["sla_breach_rate"], 1) if e.get("sla_breach_rate") is not None else None,
             "health_score": e.get("health_score"),
         })
-    for e in entries[:3]:
-        sources.append(S.source(kind, e["event_log_id"], f"{e['name']}"[:40]))
+    for e in entries[:12]:
+        sources.append(S.source(kind, e["event_log_id"], f"{e['name']}"[:40], subject=e["name"]))
     skipped = [f"{s.get('name')}: {s.get('reason')}" for s in (m.get("skipped") or [])][:8]
     notes = ["Logs are sorted by the metric, highest first. Health score is 0-100, higher is better."]
     if skipped:
@@ -962,8 +967,8 @@ async def _fix_first_across(ws: WorkspaceContext, args: dict) -> dict:
     items.sort(key=lambda i: -(i["hours_per_year"] or 0))
     items = items[: max(1, min(int(args.get("top_n") or 5), 8))]
     for i in items:
-        sources.append(S.source("process", i["event_log_id"], f"Blueprint: {i['log']}"[:50], tab="analysis",
-                                analysis="blueprint"))
+        sources.append(S.source("process", i["event_log_id"], f"Blueprint: {i['log']}"[:50], subject=i["log"],
+                                tab="analysis", analysis="blueprint"))
     rows = [{"item": f"{i['log'][:18]} · {str(i['title'])[:40]}", "hours": i["hours_per_year"]} for i in items]
     render = R.chart("bar", "What to fix first across logs, hours a year", rows, "item", "hours", unit="count",
                      y_label="Hours a year", horizontal=True)

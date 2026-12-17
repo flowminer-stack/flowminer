@@ -551,7 +551,7 @@ async def ai_chat(
         if not sources and re.search(r"\d", splitter.answer):
             sources = [chat_sources.source(page_kind, log_id, "Process map" if page_kind == "process" else "Object-centric view")]
         if sources or case_links:
-            yield json.dumps({"type": "sources", "items": chat_sources.dedupe(sources),
+            yield json.dumps({"type": "sources", "items": chat_sources.cited(sources, splitter.answer),
                               "case_links": case_links}) + "\n"
         if follow_ups:
             yield json.dumps({"type": "follow_ups", "items": follow_ups}) + "\n"
@@ -805,7 +805,7 @@ async def _workspace_chat(body: ChatRequest, db: AsyncSession, current_user: Use
                         if rest:
                             yield json.dumps({"type": "chunk", "text": rest}) + "\n"
                         if sources or case_links:
-                            yield json.dumps({"type": "sources", "items": chat_sources.dedupe(sources, 8),
+                            yield json.dumps({"type": "sources", "items": chat_sources.cited(sources, splitter.answer, 8),
                                               "case_links": case_links}) + "\n"
                         if follow_ups:
                             yield json.dumps({"type": "follow_ups", "items": follow_ups}) + "\n"
