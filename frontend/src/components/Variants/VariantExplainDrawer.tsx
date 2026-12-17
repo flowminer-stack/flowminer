@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, X, Clock, User as UserIcon, ArrowRight } from 'lucide-react';
+import { Sparkles, Clock, User as UserIcon, ArrowRight } from 'lucide-react';
+import { Drawer } from '@/components/ui';
 import { ai as aiApi } from '@/api/client';
 import type { VariantExplanation } from '@/api/client';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
 
 interface VariantExplainDrawerProps {
   eventLogId: string;
@@ -28,8 +28,6 @@ export default function VariantExplainDrawer({
   const [data, setData] = useState<VariantExplanation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  useEscapeKey(onClose);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,87 +65,60 @@ export default function VariantExplainDrawer({
     ratio === null ? 'text-fg-muted' : ratio > 1 ? 'text-danger' : 'text-success';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40"
-      onClick={onClose}
+    <Drawer
+      open
+      onClose={onClose}
+      width="md"
+      title="Why this variant?"
+      description={variantLabel}
+      bodyClassName="px-4"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Variant explanation"
-        className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface-0 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* ── Header ─────────────────────────────────────────────────── */}
-        <div className="flex items-start justify-between border-b border-line px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Sparkles size={13} className="text-accent" />
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-                Why this variant?
-              </span>
-            </div>
-            <p className="mt-1 text-[13px] font-semibold leading-tight text-fg">
-              {variantLabel}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg"
-            aria-label="Close"
-          >
-            <X size={14} />
-          </button>
-        </div>
-
-        {/* ── Body ───────────────────────────────────────────────────── */}
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div>
           {loading ? (
-            <div className="flex items-center gap-2 text-[12px] text-fg-muted">
+            <div className="flex items-center gap-2 text-[13px] text-fg-muted">
               <div className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
               Comparing this variant against the rest of the log…
             </div>
           ) : error ? (
-            <p className="text-[12px] text-danger">{error}</p>
+            <p className="text-[13px] text-danger">{error}</p>
           ) : data && stats ? (
             <>
               {/* ── Quick facts ────────────────────────────────────── */}
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-line bg-surface-1 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                  <div className="text-[12px] text-fg-muted">
                     Cases
                   </div>
-                  <div className="text-[14px] font-bold tabular-nums text-fg">
+                  <div className="font-mono text-[15px] font-semibold tabular-nums text-fg">
                     {stats.variant_case_count.toLocaleString()}
-                    <span className="ml-1 text-[10px] font-normal text-fg-faint">
+                    <span className="ml-1 text-[12px] font-normal text-fg-muted">
                       / {(stats.variant_case_count + stats.other_case_count).toLocaleString()}
                     </span>
                   </div>
                 </div>
                 <div className="rounded-lg border border-line bg-surface-1 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                  <div className="text-[12px] text-fg-muted">
                     vs rest
                   </div>
-                  <div className={`text-[14px] font-bold ${ratioTone}`}>
+                  <div className={`text-[15px] font-semibold ${ratioTone}`}>
                     {ratioLabel ?? '—'}
                   </div>
                 </div>
                 <div className="rounded-lg border border-line bg-surface-1 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                  <div className="text-[12px] text-fg-muted">
                     This variant
                   </div>
                   <div className="flex items-center gap-1 text-[13px] font-semibold text-fg">
-                    <Clock size={11} />
+                    <Clock size={12} aria-hidden />
                     {fmtDur(stats.variant_avg_duration_seconds)}
                   </div>
                 </div>
                 <div className="rounded-lg border border-line bg-surface-1 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                  <div className="text-[12px] text-fg-muted">
                     Other variants
                   </div>
                   <div className="flex items-center gap-1 text-[13px] font-semibold text-fg-secondary">
-                    <Clock size={11} />
+                    <Clock size={12} aria-hidden />
                     {fmtDur(stats.other_avg_duration_seconds)}
                   </div>
                 </div>
@@ -155,9 +126,8 @@ export default function VariantExplainDrawer({
 
               {/* ── LLM configured banner ────────────────────────── */}
               {data.llm_configured === false && (
-                <div className="mt-3 rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[11px] text-warning-strong">
-                  No LLM provider is configured — showing the raw delta
-                  stats the model would have received. Set{' '}
+                <div className="mt-3 rounded-md border border-warning-line bg-warning-soft px-3 py-2 text-[12px] text-warning-strong">
+                  No LLM provider is configured. This shows the raw stats the model would have received. Set{' '}
                   <code className="mx-1 rounded bg-tint px-1 py-0.5 text-fg">
                     OPENROUTER_API_KEY
                   </code>{' '}
@@ -166,14 +136,14 @@ export default function VariantExplainDrawer({
               )}
 
               {/* ── LLM explanation ─────────────────────────────── */}
-              <div className="mt-4 rounded-lg border border-accent/30 bg-accent/5 p-3">
+              <div className="mt-4 rounded-lg border border-line bg-surface-1 p-3">
                 <div className="mb-1.5 flex items-center gap-1.5">
-                  <Sparkles size={11} className="text-accent" />
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
+                  <Sparkles size={12} className="text-fg-muted" aria-hidden />
+                  <span className="text-[12px] font-medium text-fg-secondary">
                     AI explanation
                   </span>
                 </div>
-                <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-fg-secondary">
+                <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg-secondary">
                   {data.explanation}
                 </div>
               </div>
@@ -182,15 +152,15 @@ export default function VariantExplainDrawer({
               <div className="mt-4 space-y-3">
                 {stats.longest_step && (
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                    <div className="text-[12px] text-fg-muted">
                       Slowest step inside this variant
                     </div>
                     <div className="mt-1 flex items-center gap-2 rounded-md border border-line bg-surface-1 px-3 py-2">
-                      <Clock size={12} className="text-fg-muted" />
+                      <Clock size={12} className="text-fg-muted" aria-hidden />
                       <span className="flex-1 text-[12px] font-semibold text-fg">
                         {stats.longest_step.activity}
                       </span>
-                      <span className="text-[11px] tabular-nums text-fg-muted">
+                      <span className="font-mono text-[12px] tabular-nums text-fg-muted">
                         {fmtDur(stats.longest_step.avg_seconds)} avg dwell
                       </span>
                     </div>
@@ -199,7 +169,7 @@ export default function VariantExplainDrawer({
 
                 {stats.top_resources_in_variant.length > 0 && (
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                    <div className="text-[12px] text-fg-muted">
                       Top resources in this variant
                     </div>
                     <div className="mt-1 space-y-1">
@@ -208,9 +178,9 @@ export default function VariantExplainDrawer({
                           key={r.name}
                           className="flex items-center gap-2 rounded-md border border-line bg-surface-1 px-3 py-1.5"
                         >
-                          <UserIcon size={11} className="text-fg-muted" />
+                          <UserIcon size={12} className="text-fg-muted" aria-hidden />
                           <span className="flex-1 text-[12px] text-fg-secondary">{r.name}</span>
-                          <span className="text-[11px] tabular-nums text-fg-muted">
+                          <span className="font-mono text-[12px] tabular-nums text-fg-muted">
                             {(r.share * 100).toFixed(0)}%
                           </span>
                         </div>
@@ -221,7 +191,7 @@ export default function VariantExplainDrawer({
 
                 {stats.root_cause_factor && (
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                    <div className="text-[12px] text-fg-muted">
                       Correlating attribute
                     </div>
                     <div className="mt-1 rounded-md border border-line bg-surface-1 px-3 py-2">
@@ -231,7 +201,7 @@ export default function VariantExplainDrawer({
                           {String(stats.root_cause_factor.value)}
                         </span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-fg-muted">
+                      <div className="mt-0.5 text-[12px] text-fg-muted">
                         covers {(stats.root_cause_factor.overlap_pct * 100).toFixed(0)}% of these cases
                       </div>
                     </div>
@@ -240,26 +210,26 @@ export default function VariantExplainDrawer({
 
                 {stats.happy_path && stats.happy_path.activities.length > 0 && (
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide text-fg-faint">
+                    <div className="text-[12px] text-fg-muted">
                       Happy path for comparison
                     </div>
                     <div className="mt-1 rounded-md border border-line bg-surface-1 px-3 py-2">
                       <div className="flex flex-wrap items-center gap-1">
                         {stats.happy_path.activities.slice(0, 8).map((act, i) => (
                           <span key={`${act}-${i}`} className="flex items-center gap-1">
-                            <span className="rounded bg-tint px-1.5 py-0.5 text-[10px] text-fg-secondary">
+                            <span className="rounded bg-tint px-1.5 py-0.5 text-[12px] text-fg-secondary">
                               {act}
                             </span>
                             {i < Math.min(stats.happy_path!.activities.length, 8) - 1 && (
-                              <ArrowRight size={8} className="text-fg-ghost" />
+                              <ArrowRight size={8} className="text-fg-muted" />
                             )}
                           </span>
                         ))}
                         {stats.happy_path.activities.length > 8 && (
-                          <span className="text-[10px] text-fg-faint">…</span>
+                          <span className="text-[12px] text-fg-muted">…</span>
                         )}
                       </div>
-                      <div className="mt-1 text-[11px] text-fg-muted">
+                      <div className="mt-1 text-[12px] text-fg-muted">
                         {stats.happy_path.case_count.toLocaleString()} cases · avg{' '}
                         {fmtDur(stats.happy_path.avg_duration)}
                       </div>
@@ -269,8 +239,7 @@ export default function VariantExplainDrawer({
               </div>
             </>
           ) : null}
-        </div>
       </div>
-    </div>
+    </Drawer>
   );
 }

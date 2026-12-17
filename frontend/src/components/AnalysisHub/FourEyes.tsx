@@ -4,7 +4,7 @@ import type { FourEyesResponse, EventLog } from '@/types';
 import { Eye } from 'lucide-react';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useActiveProcessFilter } from '@/store/filterStore';
-import { Button, ButtonLink, Table } from '@/components/ui';
+import { Button, ButtonLink, Select, Table } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -22,7 +22,6 @@ import { RequestError } from './analysisKit';
 
 interface Props { eventLogId: string; }
 
-const SELECT = 'input h-10 w-full max-w-[280px] py-0 text-[14px]';
 
 export default function FourEyes({ eventLogId }: Props) {
   const cachedLog = getCached<EventLog>(eventLogId, 'eventLog');
@@ -90,9 +89,13 @@ export default function FourEyes({ eventLogId }: Props) {
     loading ? (
       <div className="skeleton h-10 w-full max-w-[280px] rounded-lg" aria-label="Loading activities" />
     ) : (
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
-        {activities.map((a) => <option key={a} value={a}>{a}</option>)}
-      </select>
+      <Select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full max-w-[280px]"
+        options={activities.map((a) => ({ value: a, label: a }))}
+      />
     );
 
   const setup = (

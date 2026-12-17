@@ -1,4 +1,6 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
+import { Card, CardBody, CardHeader } from '@/components/ui';
+import { seriesColor } from '@/components/viz/echartsViz';
 
 interface Variant {
   id: number;
@@ -15,7 +17,7 @@ interface Props {
   totalCases: number;
 }
 
-// Hash a string to an index in the palette — deterministic & stable across renders.
+// Hash a string to an index in the palette. Deterministic and stable across renders.
 function hashStr(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
@@ -24,28 +26,9 @@ function hashStr(s: string): number {
   return Math.abs(h);
 }
 
-// 16-color palette chosen to be distinguishable in both light and dark contexts.
-const PALETTE = [
-  '#6ea8d8', // blue
-  '#5cc8a8', // teal
-  '#e0a458', // amber
-  '#cf6f8a', // rose
-  '#9b8bd4', // violet
-  '#5bb0c9', // cyan
-  '#d49a5b', // orange
-  '#7ec97e', // green
-  '#e87171', // red
-  '#c9a05b', // gold
-  '#a36dd4', // purple
-  '#5bcfb5', // mint
-  '#d4735b', // coral
-  '#7097d4', // periwinkle
-  '#bbd45b', // lime
-  '#d45b9b', // pink
-];
-
+// Token-derived categorical colours, so blocks follow the light and dark themes.
 function activityColor(name: string): string {
-  return PALETTE[hashStr(name) % PALETTE.length];
+  return seriesColor(hashStr(name));
 }
 
 // How many "steps" (columns) do we need?
@@ -75,7 +58,7 @@ export default function VariantDNA({ variants }: Props) {
   if (top.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border border-line bg-surface-1">
-        <p className="text-[12px] text-fg-muted">No variants to display.</p>
+        <p className="text-[13px] text-fg-muted">No variants to display.</p>
       </div>
     );
   }
@@ -85,16 +68,12 @@ export default function VariantDNA({ variants }: Props) {
   const META_W = 160; // px
 
   return (
-    <div className="card p-5">
-      <div className="mb-3">
-        <h3 className="text-[13px] font-semibold text-fg">Variant DNA</h3>
-        <p className="text-[11px] text-fg-muted">
-          Each row is a variant; each block is one activity step. Columns align so
-          common prefixes line up. Hover a block for the activity name.
-          Showing top {top.length} of {variants.length} variants.
-        </p>
-      </div>
-
+    <Card>
+      <CardHeader
+        title="Variant DNA"
+        subtitle={`Each row is a variant and each block is one activity step. Columns align so common prefixes line up. Hover a block for the activity name. Showing top ${top.length} of ${variants.length} variants.`}
+      />
+      <CardBody>
       <div className="overflow-auto">
         {/* Grid: meta column + one column per step */}
         <div
@@ -106,13 +85,13 @@ export default function VariantDNA({ variants }: Props) {
           }}
         >
           {/* Header row */}
-          <div className="flex items-center pb-1 text-[10px] font-medium text-fg-faint">
+          <div className="flex items-center pb-1 text-[12px] font-medium text-fg-muted">
             Variant
           </div>
           {Array.from({ length: steps }, (_, i) => (
             <div
               key={i}
-              className="pb-1 text-center text-[9px] text-fg-ghost"
+              className="pb-1 text-center font-mono text-[11px] text-fg-muted"
             >
               {i + 1}
             </div>
@@ -120,20 +99,20 @@ export default function VariantDNA({ variants }: Props) {
 
           {/* Variant rows */}
           {top.map((v, rowIdx) => (
-            <>
+            <Fragment key={v.id}>
               {/* Meta */}
               <div
                 key={`meta-${v.id}`}
                 className="flex items-center gap-2 pr-2"
                 style={{ minHeight: 24 }}
               >
-                <span className="shrink-0 text-[10px] font-medium text-fg-muted">
+                <span className="shrink-0 font-mono text-[11px] font-medium text-fg-secondary">
                   #{rowIdx + 1}
                 </span>
-                <span className="truncate text-[10px] text-fg-faint">
+                <span className="truncate font-mono text-[11px] text-fg-muted">
                   {v.frequency.toLocaleString()}
                 </span>
-                <span className="ml-auto shrink-0 text-[10px] text-fg-ghost">
+                <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-muted">
                   {v.percentage.toFixed(1)}%
                 </span>
               </div>
@@ -155,29 +134,29 @@ export default function VariantDNA({ variants }: Props) {
                   <div
                     key={`block-${v.id}-${col}`}
                     title={act}
-                    className="flex items-center justify-center overflow-hidden rounded-sm px-1 text-[9px] font-medium text-white"
+                    className="flex items-center justify-center overflow-hidden rounded-sm px-1 text-[11px] font-medium text-surface-0"
                     style={{
                       minHeight: 24,
                       backgroundColor: bg,
-                      opacity: 0.85,
+                      opacity: 0.92,
                     }}
                   >
                     <span className="truncate leading-none">{act}</span>
                   </div>
                 );
               })}
-            </>
+            </Fragment>
           ))}
         </div>
       </div>
 
       {/* Legend */}
       {legend.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
+        <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-line-divider pt-3">
           {legend.map((name) => (
             <span
               key={name}
-              className="flex items-center gap-1.5 text-[10px] text-fg-muted"
+              className="flex items-center gap-1.5 text-[12px] text-fg-secondary"
             >
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-sm"
@@ -188,6 +167,7 @@ export default function VariantDNA({ variants }: Props) {
           ))}
         </div>
       )}
-    </div>
+      </CardBody>
+    </Card>
   );
 }

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { SkeletonRow } from './LoadingSpinner';
+import { Input, Select, Table } from '@/components/ui';
 
 interface DataTableProps<T> {
   data: T[];
@@ -63,7 +64,7 @@ export default function DataTable<T>({
         <input
           type="checkbox"
           aria-label="Select all rows on this page"
-          className="h-3.5 w-3.5 rounded border-line-strong bg-surface-1 accent-accent focus:ring-accent/30"
+          className="h-3.5 w-3.5"
           checked={table.getIsAllPageRowsSelected()}
           onChange={table.getToggleAllPageRowsSelectedHandler()}
         />
@@ -72,7 +73,7 @@ export default function DataTable<T>({
         <input
           type="checkbox"
           aria-label="Select row"
-          className="h-3.5 w-3.5 rounded border-line-strong bg-surface-1 accent-accent focus:ring-accent/30"
+          className="h-3.5 w-3.5"
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
         />
@@ -119,14 +120,17 @@ export default function DataTable<T>({
           <div className="relative flex-1">
             <Search
               size={14}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-faint"
+              className="absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-fg-muted"
+              aria-hidden
             />
-            <input
+            <Input
               type="text"
+              size="sm"
+              aria-label={searchPlaceholder}
               value={globalFilter}
               onChange={(e) => setGlobalFilter(e.target.value)}
               placeholder={searchPlaceholder}
-              className="input pl-8 text-[12px]"
+              controlClassName="pl-8"
             />
           </div>
         </div>
@@ -134,18 +138,14 @@ export default function DataTable<T>({
 
       <div className="overflow-hidden rounded-lg border border-line bg-surface-2">
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <Table pinFirst={false}>
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
-                <tr
-                  key={headerGroup.id}
-                  className="border-b border-line"
-                >
+                <tr key={headerGroup.id}>
                   {headerGroup.headers.map((header) => (
                     <th
                       key={header.id}
                       className={clsx(
-                        'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-fg-muted',
                         header.column.getCanSort() &&
                           'cursor-pointer select-none hover:text-fg-secondary',
                       )}
@@ -155,6 +155,13 @@ export default function DataTable<T>({
                             ? header.getSize()
                             : undefined,
                       }}
+                      aria-sort={
+                        header.column.getIsSorted() === 'asc'
+                          ? 'ascending'
+                          : header.column.getIsSorted() === 'desc'
+                            ? 'descending'
+                            : undefined
+                      }
                       onClick={header.column.getToggleSortingHandler()}
                     >
                       <div className="flex items-center gap-1">
@@ -165,10 +172,10 @@ export default function DataTable<T>({
                               header.getContext(),
                             )}
                         {header.column.getIsSorted() === 'asc' && (
-                          <ChevronUp size={12} className="text-accent" />
+                          <ChevronUp size={12} className="text-fg-secondary" aria-hidden />
                         )}
                         {header.column.getIsSorted() === 'desc' && (
-                          <ChevronDown size={12} className="text-accent" />
+                          <ChevronDown size={12} className="text-fg-secondary" aria-hidden />
                         )}
                       </div>
                     </th>
@@ -185,14 +192,14 @@ export default function DataTable<T>({
                 <tr>
                   <td
                     colSpan={allColumns.length}
-                    className="px-3 py-12 text-center"
+                    className="py-12 text-center"
                   >
                     <div className="flex flex-col items-center gap-2">
-                      <Inbox size={20} className="text-fg-faint" />
-                      <p className="text-[12px] font-medium text-fg-muted">
+                      <Inbox size={20} className="text-fg-muted" aria-hidden />
+                      <p className="m-0 text-[13px] font-medium text-fg-secondary">
                         {emptyMessage}
                       </p>
-                      <p className="text-[11px] text-fg-faint">
+                      <p className="m-0 text-[12px] text-fg-muted">
                         {emptyDescription}
                       </p>
                     </div>
@@ -202,18 +209,10 @@ export default function DataTable<T>({
                 table.getRowModel().rows.map((row) => (
                   <tr
                     key={row.id}
-                    className={clsx(
-                      'border-b border-line/40 transition-colors last:border-0',
-                      row.getIsSelected()
-                        ? 'bg-accent/5'
-                        : 'hover:bg-tint/30',
-                    )}
+                    className={clsx(row.getIsSelected() && 'bg-tint')}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="px-3 py-2.5 text-[12px] text-fg-secondary"
-                      >
+                      <td key={cell.id}>
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext(),
@@ -224,12 +223,12 @@ export default function DataTable<T>({
                 ))
               )}
             </tbody>
-          </table>
+          </Table>
         </div>
 
         {paginated && !loading && data.length > 0 && (
-          <div className="flex items-center justify-between border-t border-line px-3 py-2.5">
-            <div className="flex items-center gap-2 text-[11px] text-fg-muted">
+          <div className="flex items-center justify-between border-t border-line-divider px-5 py-2.5">
+            <div className="flex items-center gap-2 text-[12px] text-fg-muted">
               <span>
                 <span className="font-medium text-fg-secondary">
                   {table.getState().pagination.pageIndex *
@@ -250,18 +249,14 @@ export default function DataTable<T>({
                 </span>
               </span>
 
-              <select
-                value={table.getState().pagination.pageSize}
-                onChange={(e) => table.setPageSize(Number(e.target.value))}
+              <Select
+                size="sm"
                 aria-label="Rows per page"
-                className="ml-1 rounded border border-line-strong bg-surface-1 px-1.5 py-0.5 text-[10px] text-fg-muted outline-none focus:border-line-strong"
-              >
-                {pageSizeOptions.map((size) => (
-                  <option key={size} value={size}>
-                    {size} / page
-                  </option>
-                ))}
-              </select>
+                value={String(table.getState().pagination.pageSize)}
+                onChange={(e) => table.setPageSize(Number(e.target.value))}
+                className="ml-1 w-[110px]"
+                options={pageSizeOptions.map((size) => ({ value: String(size), label: `${size} / page` }))}
+              />
             </div>
 
             <div className="flex items-center gap-0.5">
@@ -281,7 +276,7 @@ export default function DataTable<T>({
               >
                 <ChevronLeft size={14} />
               </button>
-              <span className="px-2 text-[11px] text-fg-muted">
+              <span className="px-2 text-[12px] text-fg-muted">
                 <span className="font-medium text-fg-secondary">
                   {table.getState().pagination.pageIndex + 1}
                 </span>

@@ -11,10 +11,9 @@ export interface RelatedAnalysis {
 }
 
 /**
- * A "where to look next" strip that turns an analysis page from a dead end into
- * a doorway — surfacing the 2-4 sibling analyses a user most likely wants next.
- * Keeps the discovery web tight and intent-driven rather than dumping the whole
- * catalog (that's what the ⌘K palette is for).
+ * A "where to look next" strip. It shows the 2 to 4 sibling analyses a user most
+ * likely wants after this one, so an analysis page is not a dead end. The full
+ * catalogue lives in the ⌘K palette.
  */
 export default function RelatedAnalyses({
   title = 'Where to look next',
@@ -28,7 +27,7 @@ export default function RelatedAnalyses({
 
   return (
     <div className="mt-6 rounded-xl border border-line bg-surface-1 p-4">
-      <p className="mb-2.5 text-[11px] font-bold uppercase tracking-widest text-fg-faint">
+      <p className="mb-2.5 text-[13px] font-medium text-fg-secondary">
         {title}
       </p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -38,20 +37,20 @@ export default function RelatedAnalyses({
             <button
               key={it.to}
               onClick={() => navigate(it.to)}
-              className="group flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 p-3 text-left transition-all hover:border-line-strong"
+              className="group flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong hover:bg-row-hover"
             >
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
-                <Icon size={14} />
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-tint text-fg-secondary">
+                <Icon size={14} aria-hidden />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1 text-[12px] font-semibold text-fg">
+                <p className="flex items-center gap-1 text-[13px] font-semibold text-fg">
                   {it.label}
                   <ArrowRight
                     size={11}
                     className="text-fg-faint transition-transform group-hover:translate-x-0.5"
                   />
                 </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">{it.hint}</p>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{it.hint}</p>
               </div>
             </button>
           );

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Columns } from 'lucide-react';
 import ProcessMap from '@/components/ProcessMap/ProcessMap';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { Card, Pill } from '@/components/ui';
 import { mining as miningApi } from '@/api/client';
 import type { DiscoveryResponse, ProcessNode, ReferenceModelInfo } from '@/types';
 
@@ -99,16 +100,16 @@ export default function SideBySideConformance({
 
   if (loading) {
     return (
-      <div className="card p-5">
-        <LoadingSpinner size="md" text="Running reference + mined discovery…" />
-      </div>
+      <Card padding="md">
+        <LoadingSpinner size="md" text="Running reference and mined discovery…" />
+      </Card>
     );
   }
   if (error || !reference || !mined) {
     return (
-      <div className="card p-5">
-        <p className="text-[11px] text-danger">{error}</p>
-      </div>
+      <Card padding="md">
+        <p className="text-[12px] text-danger">{error}</p>
+      </Card>
     );
   }
 
@@ -117,32 +118,32 @@ export default function SideBySideConformance({
   };
 
   return (
-    <div className="card p-5">
+    <Card padding="md">
       <div className="mb-2 flex items-center gap-2">
-        <Columns size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">
+        <Columns size={14} className="text-fg-muted" aria-hidden />
+        <h3 className="text-[14px] font-semibold text-fg">
           Side-by-side conformance
         </h3>
       </div>
-      <p className="text-[11px] text-fg-muted">
+      <p className="text-[12px] text-fg-muted">
         {stored
           ? `Left: the reference model "${stored.name ?? ''}", with how often the log takes each step it allows (0 means never).`
           : 'Left: a model the Inductive Miner discovered from this log, keeping its main behaviour. No reference model is stored with this log.'}{' '}
         Right: the map mined from the log. Click a node to highlight the same activity on the other side.
         {stored?.graph?.truncated ? ' The model has too many states to draw in full, so some steps may be missing.' : ''}
       </p>
-      <div className="mt-3 flex flex-wrap gap-3 text-[10px]">
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px]">
         <Legend color="bg-danger/20 border-danger/40" label={`${stored ? "Reference" : "Model"}-only (${refOnly.size})`} />
         <Legend color="bg-warning/20 border-warning/40" label={`Mined-only (${minedOnly.size})`} />
         {syncedNode && (
-          <span className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-accent">
-            Synced: {syncedNode}
-          </span>
+          <Pill tone="accent" shape="tag">
+            Synced to {syncedNode}
+          </Pill>
         )}
       </div>
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2" style={{ height: 420 }}>
         <div className="flex min-h-0 flex-col">
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-fg-faint">
+          <div className="mb-1 text-[12px] font-medium text-fg-secondary">
             {stored ? 'Reference model' : 'Discovered model'}
           </div>
           <div className="flex-1">
@@ -162,7 +163,7 @@ export default function SideBySideConformance({
           </div>
         </div>
         <div className="flex min-h-0 flex-col">
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-fg-faint">
+          <div className="mb-1 text-[12px] font-medium text-fg-secondary">
             Mined log
           </div>
           <div className="flex-1">
@@ -180,7 +181,7 @@ export default function SideBySideConformance({
           </div>
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 

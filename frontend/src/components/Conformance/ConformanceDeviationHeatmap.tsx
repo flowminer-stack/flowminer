@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import EChart, { safeHtml, useChartColors } from '@/components/common/EChart';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { baseChartOption, useChartTheme } from '@/components/viz/echartsViz';
+import { Card, CardBody, CardHeader } from '@/components/ui';
 import type { ConformanceResponse } from '@/types';
 
 interface Props {
@@ -18,7 +20,7 @@ function labelFor(type: string): string {
 }
 
 export default function ConformanceDeviationHeatmap({ conformance }: Props) {
-  const colors = useChartColors();
+  const c = useChartTheme();
 
   const { activities, types, cells, maxCount } = useMemo(() => {
     const deviations = conformance.deviations.filter((d) => d.activity !== null);
@@ -67,23 +69,23 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
   if (activities.length === 0) {
     const pct = (conformance.fitness * 100).toFixed(1);
     return (
-      <div className="card flex flex-col items-center justify-center gap-3 p-10">
-        <CheckCircle2 size={36} className="text-success" />
-        <p className="text-[14px] font-semibold text-fg">No deviations detected</p>
-        <p className="text-[12px] text-fg-muted">
+      <Card padding="md" className="flex flex-col items-center justify-center gap-3 py-10">
+        <CheckCircle2 size={36} className="text-success" aria-hidden />
+        <p className="m-0 text-[14px] font-semibold text-fg">No deviations detected</p>
+        <p className="m-0 text-[13px] text-fg-muted">
           Fitness {pct}%.{' '}
           {conformance.model_source === 'discovered_from_log'
             ? 'Expected: the model was discovered from this same log.'
             : 'All activities conform to the reference model.'}
         </p>
-      </div>
+      </Card>
     );
   }
 
   const typeLabels = types.map(labelFor);
 
   const option = {
-    backgroundColor: 'transparent',
+    ...baseChartOption(c),
     grid: {
       top: 16,
       right: 24,
@@ -91,10 +93,8 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
       left: Math.max(...activities.map((a) => a.length)) * 6 + 16,
     },
     tooltip: {
+      ...baseChartOption(c).tooltip,
       trigger: 'item' as const,
-      backgroundColor: colors.tooltipBg,
-      borderColor: colors.tooltipBorder,
-      textStyle: { color: colors.text, fontSize: 12 },
       formatter: (params: any) => {
         const [ti, ai, count] = params.data;
         const act = activities[ai] ?? '';
@@ -109,23 +109,18 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
       orient: 'horizontal' as const,
       left: 'center',
       bottom: 4,
-      textStyle: { color: colors.textMuted, fontSize: 11 },
-      inRange: {
-        color: [
-          colors.isDark ? '#1e2d3a' : '#f0f5fb',
-          '#e07070',
-          '#c0302a',
-        ],
-      },
+      textStyle: { color: c.textMuted, fontSize: 11 },
+      // Deviations are findings, so the high end is the accent.
+      inRange: { color: [c.tint, c.accent] },
       text: ['More', 'Fewer'],
     },
     xAxis: {
       type: 'category' as const,
       data: typeLabels,
-      axisLine: { lineStyle: { color: colors.axis } },
+      axisLine: { lineStyle: { color: c.axis } },
       axisTick: { show: false },
       axisLabel: {
-        color: colors.textMuted,
+        color: c.textMuted,
         fontSize: 11,
         interval: 0,
       },
@@ -137,52 +132,42 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
-        color: colors.text,
+        color: c.text,
         fontSize: 11,
       },
-      splitArea: {
-        show: true,
-        areaStyle: {
-          color: [colors.isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)', 'transparent'],
-        },
-      },
+      splitArea: { show: false },
     },
     series: [
       {
         type: 'heatmap' as const,
         data: cells,
+        itemStyle: { borderColor: c.surface, borderWidth: 1 },
         label: {
           show: true,
           formatter: (params: any) =>
             params.data[2] > 0 ? String(params.data[2]) : '',
-          color: colors.isDark ? '#e0e0e4' : '#1a1d24',
+          color: c.text,
           fontSize: 11,
         },
-        emphasis: {
-          itemStyle: {
-            shadowBlur: 8,
-            shadowColor: 'rgba(0,0,0,0.3)',
-          },
-        },
+        emphasis: { itemStyle: { borderColor: c.text, borderWidth: 1 } },
       },
     ],
   };
 
   return (
-    <div className="card p-5">
-      <h2 className="text-[14px] font-semibold text-fg">
-        Where deviations concentrate (by activity)
-      </h2>
-      <p className="mt-0.5 text-[12px] text-fg-muted">
-        Counts of deviations per activity and type — top {activities.length} activities by total deviations.
-      </p>
-      <div className="mt-4">
+    <Card>
+      <CardHeader
+        title="Where deviations concentrate"
+        subtitle={`Deviations per activity and type, top ${activities.length} activities by total deviations.`}
+      />
+      <CardBody>
         <EChart
           option={option}
           height={Math.max(220, activities.length * 28 + 100)}
           className="w-full"
+          ariaLabel="Heatmap of deviation counts by activity and deviation type"
         />
-      </div>
-    </div>
+      </CardBody>
+    </Card>
   );
 }

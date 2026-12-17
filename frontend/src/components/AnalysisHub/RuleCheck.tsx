@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ListChecks } from 'lucide-react';
-import { Button, ButtonLink, Table } from '@/components/ui';
+import { Button, ButtonLink, Input, Table } from '@/components/ui';
 import {
   Callout,
   DetailActions,
@@ -85,14 +85,14 @@ export default function RuleCheck({ eventLogId }: Props) {
             hint: 'Names must match the log exactly. Put a name in quotes when it has spaces or an operator word.',
             children: (
               <>
-                <input
+                <Input
                   id="r006-ltl"
                   aria-label="Rule"
                   value={formula}
                   onChange={(e) => setFormula(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && submit()}
                   placeholder={example ?? '"Approve order" BEFORE "Ship order"'}
-                  className="input h-10 py-0 font-mono text-[13px]"
+                  controlClassName="font-mono"
                 />
                 <details className="rounded-[10px] bg-surface-0 px-3.5 py-2.5 text-[13px]">
                   <summary className="cursor-pointer font-medium text-fg-secondary">Operators and activity names</summary>
