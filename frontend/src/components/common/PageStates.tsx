@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
-import PageHeader from '@/components/common/PageHeader';
+import { PageHeader } from '@/components/ui';
 import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { eventLogs as eventLogsApi } from '@/api/client';
@@ -13,10 +13,20 @@ const LARGE_LOG_CASES = 50_000;
 
 interface ShellProps {
   title: string;
+  /** Ignored. The redesign's page header has no icon tile. */
   icon?: LucideIcon;
-  /** Defaults to the previous page. */
+  /** A path shows a breadcrumb back to it. -1 (the default) shows none. */
   backTo?: string | -1;
   backLabel?: string;
+}
+
+function ShellHeader({ title, backTo, backLabel }: ShellProps) {
+  return (
+    <PageHeader
+      title={title}
+      breadcrumb={typeof backTo === 'string' ? [{ label: backLabel ?? 'Back', to: backTo }] : undefined}
+    />
+  );
 }
 
 function useLogSize(eventLogId: string | undefined): EventLog | null {
@@ -58,10 +68,10 @@ interface PageLoadingProps extends ShellProps {
  * been. On a large log it says plainly that this can take a minute or more
  * (U-039).
  */
-export function PageLoading({ title, icon, backTo = -1, backLabel, what }: PageLoadingProps) {
+export function PageLoading({ title, backTo = -1, backLabel, what }: PageLoadingProps) {
   return (
     <div>
-      <PageHeader title={title} icon={icon} backTo={backTo} backLabel={backLabel} filterScope="none" />
+      <ShellHeader title={title} backTo={backTo} backLabel={backLabel} />
       <LoadingPanel what={what} />
     </div>
   );
@@ -112,10 +122,10 @@ interface PageErrorProps extends ShellProps {
 }
 
 /** The error state for a whole page. The header, title and back link stay. */
-export function PageError({ title, icon, backTo = -1, backLabel, message, error, onRetry }: PageErrorProps) {
+export function PageError({ title, backTo = -1, backLabel, message, error, onRetry }: PageErrorProps) {
   return (
     <div>
-      <PageHeader title={title} icon={icon} backTo={backTo} backLabel={backLabel} filterScope="none" />
+      <ShellHeader title={title} backTo={backTo} backLabel={backLabel} />
       <div className="mt-6">
         <ErrorState message={message} error={error} onRetry={onRetry} />
       </div>

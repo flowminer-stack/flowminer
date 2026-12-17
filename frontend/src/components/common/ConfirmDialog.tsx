@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { AlertTriangle, HelpCircle } from 'lucide-react';
-import clsx from 'clsx';
+import { Button, Dialog, Input, Textarea } from '@/components/ui';
 
 /* ── Imperative confirm/prompt dialogs ────────────────────────────────────
  * Drop-in replacement for window.confirm / window.prompt: styled, themed,
@@ -31,7 +30,7 @@ interface DialogOptions {
   message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  /** Destructive styling: red confirm button + warning icon. */
+  /** Destructive styling: the soft red confirm button. */
   danger?: boolean;
   fields?: PromptField[];
 }
@@ -79,131 +78,79 @@ export default function ConfirmDialogHost() {
   const pending = useConfirmStore((s) => s.pending);
   const settle = useConfirmStore((s) => s.settle);
   const [values, setValues] = useState<Record<string, string>>({});
-  const confirmRef = useRef<HTMLButtonElement>(null);
-  const firstFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
-
   const opts = pending?.opts;
 
-  // Initialize field values + focus when a dialog opens; restore focus after.
   useEffect(() => {
     if (!pending) return;
-    previouslyFocused.current = document.activeElement as HTMLElement | null;
     const init: Record<string, string> = {};
     for (const f of pending.opts.fields ?? []) init[f.key] = f.initialValue ?? '';
     setValues(init);
-    requestAnimationFrame(() => (firstFieldRef.current ?? confirmRef.current)?.focus());
-    const previous = previouslyFocused.current;
-    return () => {
-      if (previous && document.body.contains(previous)) previous.focus();
-    };
   }, [pending]);
 
-  // Esc cancels from anywhere.
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        settle(null);
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [pending, settle]);
-
-  if (!pending || !opts) return null;
-
-  const fields = opts.fields ?? [];
+  const fields = opts?.fields ?? [];
   const requiredMissing = fields.some((f) => f.required && !(values[f.key] ?? '').trim());
   const submit = () => {
     if (requiredMissing) return;
     settle(fields.length > 0 ? values : {});
   };
+  const set = (key: string, v: string) => setValues((prev) => ({ ...prev, [key]: v }));
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 animate-fade-in bg-black/60 backdrop-blur-sm"
-        onClick={() => settle(null)}
-        aria-hidden="true"
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={opts.title}
-        className="relative w-full max-w-sm animate-slide-up rounded-2xl border border-line bg-surface-2 p-4"
-        style={{ boxShadow: 'var(--shadow-xl)' }}
-      >
-        <div className="flex items-start gap-3">
-          <div
-            className={clsx(
-              'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl',
-              opts.danger ? 'bg-danger/10 text-danger' : 'bg-accent/10 text-accent',
-            )}
-          >
-            {opts.danger ? <AlertTriangle size={15} /> : <HelpCircle size={15} />}
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[13px] font-semibold leading-snug text-fg">{opts.title}</h2>
-            {opts.message && (
-              <p className="mt-1 text-[12px] leading-relaxed text-fg-muted">{opts.message}</p>
-            )}
-          </div>
-        </div>
-
-        {fields.length > 0 && (
-          <div className="mt-3 space-y-2.5">
-            {fields.map((f, i) => (
-              <label key={f.key} className="block">
-                <span className="mb-1 block text-[11px] font-medium text-fg-muted">
-                  {f.label}
-                  {f.required && <span className="text-danger"> *</span>}
-                </span>
-                {f.multiline ? (
-                  <textarea
-                    ref={i === 0 ? (el) => { firstFieldRef.current = el; } : undefined}
-                    value={values[f.key] ?? ''}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                    placeholder={f.placeholder}
-                    rows={3}
-                    className="w-full rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-                  />
-                ) : (
-                  <input
-                    ref={i === 0 ? (el) => { firstFieldRef.current = el; } : undefined}
-                    value={values[f.key] ?? ''}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') submit();
-                    }}
-                    placeholder={f.placeholder}
-                    className="w-full rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-                  />
-                )}
-              </label>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button onClick={() => settle(null)} className="btn-secondary text-[12px]">
-            {opts.cancelLabel ?? 'Cancel'}
-          </button>
-          <button
-            ref={confirmRef}
+    <Dialog
+      open={!!pending}
+      onClose={() => settle(null)}
+      title={opts?.title}
+      description={opts?.message}
+      size="sm"
+      footer={
+        <>
+          <Button onClick={() => settle(null)}>{opts?.cancelLabel ?? 'Cancel'}</Button>
+          <Button
+            variant={opts?.danger ? 'danger' : 'primary'}
             onClick={submit}
             disabled={requiredMissing}
-            className={clsx(
-              'text-[12px] disabled:cursor-not-allowed disabled:opacity-50',
-              opts.danger ? 'btn-danger' : 'btn-primary',
-            )}
+            title={requiredMissing ? 'Fill in the required fields first' : undefined}
+            // With no fields the confirm button is the natural first focus.
+            autoFocus={fields.length === 0}
           >
-            {opts.confirmLabel ?? (opts.danger ? 'Delete' : 'Confirm')}
-          </button>
-        </div>
-      </div>
-    </div>
+            {opts?.confirmLabel ?? (opts?.danger ? 'Delete' : 'Confirm')}
+          </Button>
+        </>
+      }
+    >
+      {fields.length > 0 && (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          {fields.map((f) =>
+            f.multiline ? (
+              <Textarea
+                key={f.key}
+                label={f.label}
+                required={f.required}
+                value={values[f.key] ?? ''}
+                onChange={(e) => set(f.key, e.target.value)}
+                placeholder={f.placeholder}
+              />
+            ) : (
+              <Input
+                key={f.key}
+                label={f.label}
+                required={f.required}
+                value={values[f.key] ?? ''}
+                onChange={(e) => set(f.key, e.target.value)}
+                placeholder={f.placeholder}
+              />
+            ),
+          )}
+          {/* Enter in a single-line field submits. */}
+          <button type="submit" hidden />
+        </form>
+      )}
+    </Dialog>
   );
 }

@@ -45,3 +45,106 @@ export function useResolvedColors(colors: string[]): string[] {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => colors.map(resolveColor), [key, theme]);
 }
+
+const tok = (name: string, alpha?: number) =>
+  alpha === undefined ? `rgb(var(${name}))` : `rgb(var(${name}) / ${alpha})`;
+
+/**
+ * Categorical series colours from the theme tokens, for charts with several
+ * series or slices. The accent is left out: it marks findings. Past the end,
+ * cycle with seriesColor(i).
+ */
+export const SERIES_COLORS = [
+  tok('--c-info'),
+  tok('--c-success'),
+  tok('--c-warning'),
+  `color-mix(in srgb, ${tok('--c-info')} 50%, ${tok('--c-danger')})`,
+  tok('--c-fgm'),
+  `color-mix(in srgb, ${tok('--c-info')} 45%, ${tok('--c-success')})`,
+  `color-mix(in srgb, ${tok('--c-warning')} 55%, ${tok('--c-danger')})`,
+  `color-mix(in srgb, ${tok('--c-info')} 55%, ${tok('--c-s2')})`,
+  `color-mix(in srgb, ${tok('--c-success')} 55%, ${tok('--c-s2')})`,
+  `color-mix(in srgb, ${tok('--c-warning')} 50%, ${tok('--c-s2')})`,
+  `color-mix(in srgb, ${tok('--c-danger')} 45%, ${tok('--c-s2')})`,
+  tok('--c-fg'),
+];
+
+/** SERIES_COLORS[i], wrapping round. */
+export function seriesColor(i: number): string {
+  return SERIES_COLORS[((i % SERIES_COLORS.length) + SERIES_COLORS.length) % SERIES_COLORS.length];
+}
+
+const THEME_KEYS = {
+  text: tok('--c-fg'),
+  textSecondary: tok('--c-fg2'),
+  textMuted: tok('--c-fgm'),
+  grid: 'var(--chart-grid)',
+  tick: 'var(--chart-tick)',
+  axis: tok('--c-lines'),
+  surface: tok('--c-s2'),
+  tint: tok('--c-tint'),
+  tooltipBg: 'var(--chart-tooltip-bg)',
+  tooltipBorder: 'var(--chart-tooltip-border)',
+  tooltipText: 'var(--chart-tooltip-text)',
+  accent: tok('--c-accent'),
+  info: tok('--c-info'),
+  good: tok('--c-success'),
+  warn: tok('--c-warning'),
+  bad: tok('--c-danger'),
+} as const;
+
+export type ChartTheme = Record<keyof typeof THEME_KEYS, string> & {
+  isDark: boolean;
+  /** SERIES_COLORS resolved for the canvas. */
+  categorical: string[];
+};
+
+/**
+ * Theme colours resolved to rgb() for ECharts options (the canvas can't read
+ * CSS variables). Re-resolves when the theme flips.
+ *
+ *   const c = useChartTheme();
+ *   option = { textStyle: { color: c.textMuted }, color: c.categorical, ... }
+ */
+export function useChartTheme(): ChartTheme {
+  const isDark = useUIStore((s) => s.theme === 'dark');
+  const keys = Object.keys(THEME_KEYS) as (keyof typeof THEME_KEYS)[];
+  const resolved = useResolvedColors([...keys.map((k) => THEME_KEYS[k]), ...SERIES_COLORS]);
+  return useMemo(() => {
+    const out = { isDark, categorical: resolved.slice(keys.length) } as ChartTheme;
+    keys.forEach((k, i) => {
+      out[k] = resolved[i];
+    });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolved, isDark]);
+}
+
+/**
+ * The common pieces of an ECharts option in the design's look: muted ticks,
+ * grid lines in --chart-grid, and the token tooltip. Spread it into an option.
+ */
+export function baseChartOption(c: ChartTheme) {
+  return {
+    backgroundColor: 'transparent',
+    textStyle: { color: c.textMuted, fontFamily: 'inherit', fontSize: 12 },
+    color: c.categorical,
+    tooltip: {
+      backgroundColor: c.tooltipBg,
+      borderColor: c.tooltipBorder,
+      textStyle: { color: c.tooltipText, fontSize: 12 },
+      extraCssText: 'border-radius:8px;box-shadow:none;',
+    },
+    legend: { textStyle: { color: c.textSecondary, fontSize: 12 }, icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
+  };
+}
+
+/** Axis styling for value and category axes. */
+export function chartAxis(c: ChartTheme) {
+  return {
+    axisLine: { lineStyle: { color: c.axis } },
+    axisTick: { show: false },
+    axisLabel: { color: c.tick, fontSize: 11 },
+    splitLine: { lineStyle: { color: c.grid } },
+  };
+}
