@@ -510,7 +510,7 @@ export default function OCPMPage() {
 
           {pageTab === 'overview' && (
             <>
-              <Card aria-label="Object-centric process map" className="h-[480px] bg-surface-1">
+              <Card aria-label="Object-centric process map" className="h-[560px] bg-surface-1 max-sm:h-[520px]">
                 {discoverLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <LoadingSpinner size="lg" text="Drawing the object-centric map…" />

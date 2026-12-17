@@ -40,6 +40,11 @@ interface CyMinimapProps {
    * toggle.
    */
   defaultOpen?: boolean;
+  /**
+   * Controlled open state. When set, the parent owns the toggle (for example
+   * in its own canvas controls) and the built-in button is not drawn.
+   */
+  open?: boolean;
 }
 
 /**
@@ -55,8 +60,11 @@ export default function CyMinimap({
   cyEpoch,
   corner = 'top-right',
   defaultOpen = true,
+  open: openProp,
 }: CyMinimapProps) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [openState, setOpen] = useState(defaultOpen);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
   const idRef = useRef<string>('');
   if (!idRef.current) idRef.current = `cy-minimap-${++_seq}`;
   const containerId = idRef.current;
@@ -114,6 +122,7 @@ export default function CyMinimap({
           display: open ? 'block' : 'none',
         }}
       />
+      {!controlled && (
       <button
         onClick={() => setOpen((v) => !v)}
         className={`self-end rounded-md border border-line p-2 backdrop-blur-md transition-colors ${
@@ -126,6 +135,7 @@ export default function CyMinimap({
       >
         <MapIcon size={14} />
       </button>
+      )}
     </div>
   );
 }
