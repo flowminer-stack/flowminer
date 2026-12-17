@@ -340,7 +340,7 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
 
         if len(flat_df) < _OCPM_MIN_FLATTEN_EVENTS:
             section.error = (
-                f"Only {len(flat_df)} events after flattening — too small "
+                f"Only {len(flat_df)} events after flattening, too small "
                 "for reliable analysis."
             )
             per_type_sections.append(section)
@@ -364,13 +364,13 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
                 ImprovementFinding(
                     severity="info",
                     category="resource_marker",
-                    title=f"{ot} is a reusable resource — case-based analysis skipped",
+                    title=f"{ot} is a reusable resource, so case analysis is skipped",
                     description=(
                         f"{ot} has {section.total_cases} units handling "
                         f"{section.total_events:,} events "
                         f"({ratio:.0f} events per unit). Reusable resources "
                         f"repeat the same activities hundreds of times by "
-                        f"design — running rework or bottleneck detection "
+                        f"design. Running rework or bottleneck detection "
                         f"on them would mis-label normal utilization as a "
                         f"problem. Focus resource analysis on utilization, "
                         f"queue depth, and throughput rather than case "
@@ -456,8 +456,8 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
                 'will compound across every object view.'
             )
             rec = (
-                f'Prioritise "{activity}" over per-type bottlenecks — '
-                'work done on it pays off across the whole OCPM.'
+                f'Prioritise "{activity}" over per-type bottlenecks. '
+                'Work done on it pays off across the whole OCPM.'
             )
         elif cat == "waiting_time":
             title = f'Handoffs near "{activity}" wait across {len(types)} object types'
@@ -473,7 +473,7 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
                 f'{", ".join(types)}. A correctness issue here touches every '
                 'downstream object stream.'
             )
-            rec = 'Root-cause the rework on this activity once — the fix will land in multiple perspectives.'
+            rec = 'Find the cause of the rework on this activity once. The fix pays off in every object type it touches.'
         else:  # automation
             title = f'"{activity}" is an automation candidate across {len(types)} object types'
             desc = (
