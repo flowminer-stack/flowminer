@@ -448,10 +448,38 @@ async def test_connected_components_sizes(planted, mirrored_sync_db):
     audit, oid, _ = planted
     await mirror_rows(audit, mirrored_sync_db, oid)  # the handler checks access via the sync engine
     body = await audit.get(f"/ocel/{oid}/connected-components")
-    # {o1, i1, i2, inv1, e1, e3, e4, e6, e7, e9} and {o2, i3, e2, e5, e8}
+    # Sizes count objects: {o1, i1, i2, inv1} and {o2, i3}, linked through
+    # e1, e3, e4, e6, e7, e9 and e2, e5, e8.
     assert body["total_components"] == 2
-    assert body["largest_component_size"] == 10
-    assert body["size_distribution"] == [{"size": 5, "count": 1}, {"size": 10, "count": 1}]
+    assert body["largest_component_size"] == 4
+    assert body["avg_component_size"] == 3.0
+    assert body["size_distribution"] == [{"size": 2, "count": 1}, {"size": 4, "count": 1}]
+
+
+def test_connected_components_count_objects_not_events():
+    """Hand-built log. a1 and b1 share e1, b1 and c1 share e2, so {a1, b1, c1}
+    is one group of 3 objects even though 3 events link it. d1 is alone with
+    e4. z1 has no event and is a group of 1. e5 has no object and is not a
+    group of objects at all."""
+    import pandas as pd
+
+    from app.api.ocel import _compute_connected_components
+
+    class _Log:
+        relations = pd.DataFrame(
+            {
+                "ocel:eid": ["e1", "e1", "e2", "e2", "e3", "e4"],
+                "ocel:oid": ["a1", "b1", "b1", "c1", "c1", "d1"],
+            }
+        )
+        objects = pd.DataFrame({"ocel:oid": ["a1", "b1", "c1", "d1", "z1"]})
+        events = pd.DataFrame({"ocel:eid": ["e1", "e2", "e3", "e4", "e5"]})
+
+    r = _compute_connected_components(_Log())
+    assert r["total_components"] == 3
+    assert r["largest_component_size"] == 3
+    assert r["size_distribution"] == [{"size": 1, "count": 2}, {"size": 3, "count": 1}]
+    assert r["avg_component_size"] == round(5 / 3, 2)
 
 
 @pytest.mark.asyncio

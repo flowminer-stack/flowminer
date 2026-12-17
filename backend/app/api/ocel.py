@@ -1622,13 +1622,24 @@ def _compute_connected_components(ocel) -> dict:
     else:
         components = list(nx.connected_components(G))
 
-    sizes = [len(c) for c in components]
+    # A component's size is its number of objects. The graph also holds the
+    # events that link them, and counting those made the largest component
+    # 49,203 on a log with 13,882 objects. Components with only events (an
+    # event with no object) are not groups of objects and are left out.
+    sizes = [n for n in (sum(1 for node in c if str(node).startswith("o::")) for c in components) if n > 0]
+    if not sizes:
+        return {
+            "total_components": 0,
+            "size_distribution": [],
+            "largest_component_size": 0,
+            "avg_component_size": 0.0,
+        }
     size_dist = Counter(sizes)
     largest = max(sizes, default=0)
     avg = float(sum(sizes) / len(sizes)) if sizes else 0.0
 
     return {
-        "total_components": len(components),
+        "total_components": len(sizes),
         "size_distribution": [
             {"size": sz, "count": cnt} for sz, cnt in sorted(size_dist.items())
         ],
@@ -1934,7 +1945,7 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                 "category": "ocel_balance",
                 "severity": "warning",
                 "title": f"Extreme object type imbalance",
-                "description": f'"{biggest}" has {type_counts[biggest]:,} objects while "{smallest}" has only {type_counts[smallest]:,} — a {ratio:.0f}x difference.',
+                "description": f'"{biggest}" has {type_counts[biggest]:,} objects while "{smallest}" has only {type_counts[smallest]:,}, a {ratio:.0f}x difference.',
                 "metric_value": ratio,
                 "recommendation": f'The small number of "{smallest}" objects may create bottlenecks or indicate shared resources. Investigate if this is expected.',
             })
@@ -1985,7 +1996,7 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                             "category": "ocel_lifecycle",
                             "severity": "warning",
                             "title": f'"{ot}" has extreme lifecycle outliers',
-                            "description": f"The longest {ot} lifecycle is {max_dur/86400:.1f} days while the average is {mean_dur/86400:.1f} days — a {max_dur/max(mean_dur,1):.0f}x difference.",
+                            "description": f"The longest {ot} lifecycle is {max_dur/86400:.1f} days while the average is {mean_dur/86400:.1f} days, a {max_dur/max(mean_dur,1):.0f}x difference.",
                             "metric_value": max_dur / max(mean_dur, 1),
                             "recommendation": f"Investigate the slowest {ot} objects for stuck cases, waiting times, or data issues.",
                         })
