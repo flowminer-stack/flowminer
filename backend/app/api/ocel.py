@@ -2499,227 +2499,62 @@ async def ocel_state_aware(
 
 # ---------------------------------------------------------------------------
 # Endpoint — GET /ocel/{ocel_id}/opera-performance
-# OPerA object-centric performance metrics (Park, Adams, van der Aalst).
-# Computes synchronization / pooling / lagging / flow time per activity via
-# ocpa's token-replay-based performance over a discovered OC Petri net.
+# OPerA object-centric performance metrics (Park, Adams, van der Aalst),
+# computed from the object lifecycles in the log (app.services.ocel_opera).
 # ---------------------------------------------------------------------------
 
 
+class OPeraTypeMetrics(BaseModel):
+    pooling_time: float | None = None
+    lagging_time: float | None = None
+
+
 class OPeraActivityMetrics(BaseModel):
-    """Per-activity OPerA timing metrics, all in seconds (None when the
-    underlying replay produced no measurement for that activity)."""
+    """Per-activity OPerA timing metrics, mean seconds over the activity's
+    events. None when no event of the activity had an arriving object."""
 
     activity: str
-    flow_time: float | None = Field(
-        None,
-        description="Total time from the first to last object-token arrival at the activity",
+    events: int = Field(0, description="Events of this activity")
+    measured_events: int = Field(
+        0, description="Events with at least one object arriving from an earlier event"
     )
+    waiting_time: float | None = Field(None, description="Start minus the last object arrival")
+    service_time: float | None = Field(
+        None, description="Completion minus start, only when events carry a start timestamp"
+    )
+    sojourn_time: float | None = Field(None, description="Completion minus the last object arrival")
     synchronization_time: float | None = Field(
-        None,
-        description="Time the activity waits for the last required object to become available",
+        None, description="Last object arrival minus the first"
     )
     pooling_time: float | None = Field(
-        None,
-        description="Time spent pooling objects of a single type before the activity fires",
+        None, description="Largest gap between the first and last arrival of one object type"
     )
     lagging_time: float | None = Field(
-        None,
-        description="Time an object spends waiting because objects of other types lag behind",
+        None, description="Largest delay of one object type behind the first arrival of the other types"
     )
+    flow_time: float | None = Field(None, description="Completion minus the first object arrival")
+    by_object_type: dict[str, OPeraTypeMetrics] = Field(default_factory=dict)
 
 
 class OPeraPerformanceResponse(BaseModel):
     ocel_id: str
     activities: list[OPeraActivityMetrics]
-    method: str = "opera_token_replay_based_performance"
+    has_service_time: bool = False
+    method: str = "opera_object_lifecycles"
     note: str | None = None
 
 
-# Map the four user-facing OPerA metric names to the substrings that appear
-# in ocpa diagnostics keys across versions (e.g. ``agg_merged_flow_times``,
-# ``flow_time``, ``flow``). Order matters — more specific first.
-_OPERA_METRIC_KEYS: dict[str, tuple[str, ...]] = {
-    "flow_time": ("flow",),
-    "synchronization_time": ("synchronization", "sync"),
-    "pooling_time": ("pooling", "pool"),
-    "lagging_time": ("lagging", "lag"),
-}
-
-
-def _opera_coerce_seconds(value) -> float | None:
-    """Reduce an ocpa diagnostics value to a single float (seconds).
-
-    ocpa hands back numbers, timedeltas, or aggregates (lists / dicts of
-    per-trace measurements). We average lists and pull the mean out of an
-    aggregate dict so the response is a single comparable number.
-    """
-    if value is None:
-        return None
-    if hasattr(value, "total_seconds"):
-        try:
-            return float(value.total_seconds())
-        except Exception:
-            return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, dict):
-        # Prefer an explicit mean/avg key if ocpa already aggregated it.
-        for k in ("mean", "avg", "average"):
-            if k in value:
-                return _opera_coerce_seconds(value[k])
-        nums = [_opera_coerce_seconds(v) for v in value.values()]
-        nums = [n for n in nums if n is not None]
-        return float(sum(nums) / len(nums)) if nums else None
-    if isinstance(value, (list, tuple, set)):
-        nums = [_opera_coerce_seconds(v) for v in value]
-        nums = [n for n in nums if n is not None]
-        return float(sum(nums) / len(nums)) if nums else None
-    return None
-
-
-def _opera_extract_metrics(diagnostics: dict) -> dict[str, dict[str, float | None]]:
-    """Pull the four OPerA metrics per activity out of ocpa diagnostics.
-
-    ocpa's ``token_replay_based_performance`` returns a dict whose timing
-    sections are keyed by something like ``agg_merged_flow_times`` and map
-    activity (transition) name -> measurement. Key names drift across ocpa
-    releases, so we match defensively by substring and skip anything we
-    can't interpret rather than failing the whole request.
-    """
-    per_activity: dict[str, dict[str, float | None]] = {}
-    if not isinstance(diagnostics, dict):
-        return per_activity
-
-    for metric, needles in _OPERA_METRIC_KEYS.items():
-        # Find the diagnostics section for this metric: an activity->value
-        # mapping whose key name contains one of the needles plus "time".
-        section = None
-        for key, val in diagnostics.items():
-            key_l = str(key).lower()
-            if "time" not in key_l:
-                continue
-            if any(n in key_l for n in needles) and isinstance(val, dict):
-                section = val
-                break
-        if section is None:
-            continue
-        for activity, raw in section.items():
-            secs = _opera_coerce_seconds(raw)
-            per_activity.setdefault(str(activity), {})[metric] = secs
-
-    return per_activity
-
-
-def _resolve_ocel_disk_path_sync(ocel_id: str) -> str | None:
-    """Best-effort lookup of the on-disk OCEL file for a real EventLog id.
-
-    Mirrors the reload path in ``_get_ocel_or_404``. Returns None for
-    synthetic conversion ids (which never have a file on disk) — the
-    caller falls back to materialising the in-memory OCEL to a temp file.
-    """
-    from sqlalchemy.orm import Session as SyncSession
-    from app.database import sync_engine
-
-    try:
-        with SyncSession(sync_engine) as db:
-            event_log = db.query(EventLog).filter(
-                EventLog.id == UUID(ocel_id),
-                EventLog.log_type == LogType.ocel,
-            ).first()
-        if event_log and event_log.file_path and os.path.exists(event_log.file_path):
-            return event_log.file_path
-    except Exception as e:
-        logger.warning("OPerA: on-disk OCEL path lookup failed for %s: %s", ocel_id, e)
-    return None
-
-
-# Deliberately no install hint: following "pip install ocpa" downgrades
-# pm4py to 2.2.32 and breaks OCEL 2.0 reading for the whole OCPM page.
-OPERA_UNAVAILABLE = (
-    "OPerA metrics are not available in this build of FlowMiner. They need "
-    "the ocpa library, which requires an old pm4py that can't read OCEL 2.0 "
-    "logs, so FlowMiner ships without it. The other object-centric views "
-    "cover lifecycles, interactions and per-type performance."
-)
-
-
-def _ocpa_available() -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec("ocpa") is not None
-
-
 def _compute_opera_performance(ocel_id: str, ocel_obj) -> dict:
-    """Synchronous OPerA computation (dispatched to a thread).
+    from app.services.ocel_opera import compute_opera
 
-    Imports ocpa LAZILY — the import is allowed to raise ImportError so the
-    async endpoint can translate it into a 501. ocpa needs to import the OCEL
-    from a file via its own importer, so we feed it the original upload path
-    when available, otherwise we serialise the in-memory pm4py OCEL to a
-    temporary ``.jsonocel`` first.
-    """
-    import tempfile
-
-    # Lazy import — propagates ImportError to the endpoint for a clean 501.
-    from ocpa.objects.ocel.importer import factory as ocel_import_factory
-    from ocpa.algo.discovery.ocpn import algorithm as ocpn_discovery_factory
-    from ocpa.algo.enhancement.token_replay_based_performance import (
-        algorithm as performance_factory,
-    )
-
-    tmp_path: str | None = None
-    file_path = _resolve_ocel_disk_path_sync(ocel_id)
-
-    if file_path is None or os.path.splitext(file_path)[1].lower() not in (".jsonocel", ".json"):
-        # Materialise the in-memory OCEL to an OCEL 1.0 JSON file that ocpa's
-        # importer reliably reads (covers converted logs and OCEL 2.0
-        # sqlite/xml uploads ocpa can't parse directly).
-        import pm4py
-
-        fd, tmp_path = tempfile.mkstemp(suffix=".jsonocel", prefix="opera_")
-        os.close(fd)
-        try:
-            pm4py.write_ocel_json(ocel_obj, tmp_path)
-        except Exception:
-            writer = getattr(pm4py, "write_ocel2_json", None)
-            if writer is None:
-                raise
-            writer(ocel_obj, tmp_path)
-        file_path = tmp_path
-
-    try:
-        ocpa_ocel = ocel_import_factory.apply(file_path)
-        ocpn = ocpn_discovery_factory.apply(ocpa_ocel)
-        diagnostics = performance_factory.apply(ocpn, ocpa_ocel)
-    finally:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-
-    per_activity = _opera_extract_metrics(diagnostics)
-
-    activities = [
-        {
-            "activity": act,
-            "flow_time": metrics.get("flow_time"),
-            "synchronization_time": metrics.get("synchronization_time"),
-            "pooling_time": metrics.get("pooling_time"),
-            "lagging_time": metrics.get("lagging_time"),
-        }
-        for act, metrics in sorted(per_activity.items())
-    ]
-
-    return {
-        "ocel_id": ocel_id,
-        "activities": activities,
-        "method": "opera_token_replay_based_performance",
-        "note": None if activities else (
-            "ocpa produced no per-activity timing diagnostics for this OCEL. "
-            "The log may lack the multi-object overlaps OPerA measures."
-        ),
-    }
+    result = compute_opera(ocel_obj)
+    measured = any(a["measured_events"] for a in result["activities"])
+    note = None
+    if not measured:
+        note = "No event in this log has an object that arrived from an earlier event, so there is no time to split."
+    elif not result["has_service_time"]:
+        note = "Events have one timestamp, so service time is unknown and waiting time equals sojourn time."
+    return {"ocel_id": ocel_id, **result, "note": note}
 
 
 @router.get("/{ocel_id}/opera-performance", response_model=OPeraPerformanceResponse)
@@ -2730,40 +2565,24 @@ async def get_opera_performance(
 ):
     """Compute **OPerA** object-centric performance metrics for the OCEL.
 
-    OPerA (Object-centric Performance Analysis, Park / Adams / van der
-    Aalst) decomposes activity time into *flow*, *synchronization*,
-    *pooling* and *lagging* time — the object-centric analogue of the
-    waiting/service split in a flat log, and FlowMiner's named
-    anti-Celonis differentiator on the OCPM side.
-
-    The computation uses ocpa's token-replay-based performance over a
-    discovered object-centric Petri net. FlowMiner ships without ocpa:
-    ocpa 1.3.4 hard-pins pm4py 2.2.32, which can't read OCEL 2.0 and would
-    break every other OCPM view (see backend/requirements.txt). Without it
-    this endpoint answers ``501 Not Implemented`` before loading the log.
+    Splits the time at each activity into waiting, service and sojourn time
+    and the object-centric synchronization, pooling, lagging and flow time.
+    See app.services.ocel_opera for the definitions.
     """
-    import asyncio as _asyncio
-
     await _assert_ocel_access(ocel_id, db, current_user)
-
-    if not _ocpa_available():
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
 
     cached = _ocel_cache_get(ocel_id, "opera_performance")
     if cached is not None:
         return OPeraPerformanceResponse(**cached)
 
     ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
-
     try:
-        result = await _asyncio.to_thread(_compute_opera_performance, ocel_id, ocel_obj)
-    except ImportError:
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
+        result = await _run_in_thread(_compute_opera_performance, ocel_id, ocel_obj)
     except Exception as e:
         logger.error("OPerA performance computation failed: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OPerA performance computation failed: {e}",
+            detail="The OPerA timing split failed for this log.",
         )
 
     response = OPeraPerformanceResponse(**result)

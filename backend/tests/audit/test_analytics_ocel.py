@@ -219,10 +219,46 @@ async def test_flatten_unknown_type_is_a_clean_400(planted):
 
 
 @pytest.mark.asyncio
-async def test_opera_without_ocpa_is_a_clean_501(planted):
+async def test_opera_metrics_match_hand_computed_answers(planted):
+    """An object arrives at an event when its previous event ends.
+
+    Pick Item: i1 09:00->12:00, i2 09:00->13:00, i3 day1 09:00->day2 09:00.
+    Ship e6 at day2 10:00: o1 from 09:00, i1 from 12:00, i2 from 13:00.
+    Ship e8 at day4 09:00: o2 from day1 09:00.
+    Invoice e7: o1 from Ship day2 10:00, inv1 is new. Pay e9: inv1 from day3.
+    """
     audit, oid, _ = planted
-    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
-    assert r.status_code == 501
+    r = await audit.get(f"/ocel/{oid}/opera-performance")
+    acts = {a["activity"]: a for a in r["activities"]}
+    assert sorted(acts) == ACTIVITIES
+    assert r["has_service_time"] is False
+
+    # Every object starts its life at Create Order, so nothing arrives.
+    co = acts["Create Order"]
+    assert co["events"] == 2 and co["measured_events"] == 0 and co["flow_time"] is None
+
+    pick = acts["Pick Item"]
+    assert pick["flow_time"] == pytest.approx((3 + 4 + 24) / 3 * HOUR)
+    assert pick["synchronization_time"] == 0
+    assert pick["sojourn_time"] == pick["flow_time"] == pick["waiting_time"]
+
+    ship = acts["Ship"]
+    assert ship["flow_time"] == pytest.approx((25 + 72) / 2 * HOUR)
+    assert ship["synchronization_time"] == pytest.approx(2 * HOUR)  # (4h + 0) / 2
+    assert ship["sojourn_time"] == pytest.approx((21 + 72) / 2 * HOUR)
+    assert ship["pooling_time"] == pytest.approx(0.5 * HOUR)  # items 12:00..13:00 at e6
+    assert ship["lagging_time"] == pytest.approx(2 * HOUR)  # items last 13:00 after o1 09:00
+    assert ship["by_object_type"]["item"]["lagging_time"] == pytest.approx(4 * HOUR)
+    assert ship["by_object_type"]["order"]["lagging_time"] == 0
+    assert ship["service_time"] is None
+
+    assert acts["Invoice"]["flow_time"] == pytest.approx(23 * HOUR)
+    assert acts["Pay"]["flow_time"] == pytest.approx(2 * DAY)
+
+    # flow = synchronization + sojourn, for every measured activity.
+    for a in r["activities"]:
+        if a["measured_events"]:
+            assert a["flow_time"] == pytest.approx(a["synchronization_time"] + a["sojourn_time"])
 
 
 @pytest.mark.asyncio
@@ -397,14 +433,6 @@ async def test_narrate_not_cached_while_llm_missing(planted, monkeypatch):
     second = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
     assert second["llm_configured"] is True
     assert second["narrative"] == "Real narrative."
-
-
-@pytest.mark.asyncio
-async def test_opera_501_does_not_recommend_breaking_install(planted):
-    audit, oid, _ = planted
-    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
-    assert r.status_code == 501
-    assert "pip install ocpa" not in r.json()["detail"]
 
 
 @pytest.mark.asyncio
