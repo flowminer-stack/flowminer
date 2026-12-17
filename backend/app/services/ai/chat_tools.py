@@ -268,12 +268,16 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     min_events = max(5, int(n_cases * 0.01))
     acts = [b for b in result.get("bottlenecks") or [] if int(b.get("frequency") or 0) >= min_events]
     acts.sort(key=lambda b: -(_num(b.get("avg_duration")) or 0))
+    total_wait = sum((_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0) for b in acts) or None
     data_rows = [
         {"activity": str(b.get("activity")), "avg_wait_seconds": _num(b.get("avg_duration")),
          "avg_wait": human(b.get("avg_duration")), "median_wait": human(b.get("median_duration")),
-         "p95_wait": human(b.get("p95_duration")), "events": int(b.get("frequency") or 0)}
+         "p95_wait": human(b.get("p95_duration")), "events": int(b.get("frequency") or 0),
+         "share_of_all_waiting_pct": round(100.0 * (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0)
+                                           / total_wait, 1) if total_wait else None}
         for b in acts[:top_n]
     ]
+    most = max(acts, key=lambda b: (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0), default=None)
     waits = sorted(result.get("waiting_times") or [], key=lambda w: -(_num(w.get("avg_waiting")) or 0))
     waits = [w for w in waits if int(w.get("frequency") or 0) >= min_events][:5]
     transitions = [
@@ -282,10 +286,16 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
         for w in waits
     ]
     data = {"steps_by_wait_before": data_rows, "slowest_handovers": transitions}
+    if most is not None and total_wait:
+        data["most_total_waiting"] = {
+            "activity": str(most.get("activity")),
+            "share_of_all_waiting_pct": round(100.0 * (_num(most.get("avg_duration")) or 0) * int(most.get("frequency") or 0) / total_wait, 1)}
     notes = [
         "Wait = time from the previous event in the same case to this step (waiting plus any work, "
         "since the log has one timestamp per event). Say 'the wait before X', not 'X takes'.",
         f"Steps seen fewer than {min_events} times are left out.",
+        "steps_by_wait_before is ranked by average wait. most_total_waiting is the step where cases spend the "
+        "most waiting time in total (average x events); when the two differ, mention both.",
     ]
     rows = [{"activity": r["activity"], "avg_wait_seconds": r["avg_wait_seconds"]} for r in data_rows]
     links = {r["activity"]: S.href("bottlenecks", ctx.log_id, activity=r["activity"]) for r in data_rows}
@@ -296,6 +306,9 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
                if top else "No step has enough events to rank waits.")
     sources = [S.source("bottlenecks", ctx.log_id, f"Bottlenecks: {top['activity']}" if top else "Bottlenecks",
                         activity=top["activity"] if top else None)]
+    if most is not None and top and str(most.get("activity")) != top["activity"]:
+        name = str(most.get("activity"))
+        sources.append(S.source("bottlenecks", ctx.log_id, f"Bottlenecks: {name}", activity=name))
     if top:
         sources.append(S.source("process", ctx.log_id, f"Map: {top['activity']}", activity=top["activity"]))
     return _envelope(summary, data, render=render, sources=sources, notes=notes, scope=scope, ctx=ctx)

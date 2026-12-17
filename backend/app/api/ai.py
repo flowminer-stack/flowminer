@@ -103,6 +103,28 @@ async def _is_ocel_log(event_log_id: UUID, db: AsyncSession) -> bool:
     return (row.value if hasattr(row, "value") else str(row)) == "ocel"
 
 
+def _ocel_basics(ocel_id: str) -> list[str]:
+    """Object types with their object and event counts, read from the OCEL
+    itself, so the chat can answer basic questions before the improvement
+    report exists. Best effort: an OCEL that won't load gives no lines."""
+    try:
+        from app.api.ocel import _get_ocel_or_404
+
+        ocel = _get_ocel_or_404(ocel_id)
+        objects = ocel.objects["ocel:type"].value_counts()
+        rel = ocel.relations
+        events = rel.groupby("ocel:type")["ocel:eid"].nunique() if "ocel:type" in rel.columns else {}
+        lines = [f"Totals: {len(ocel.events):,} events, {len(ocel.objects):,} objects, {len(objects)} object types."]
+        lines.append("Object types (objects; events that touch them): " + "; ".join(
+            f"{t} ({int(n):,} objects; {int(events.get(t, 0)):,} events)" for t, n in objects.items()
+        ))
+        acts = ocel.events["ocel:activity"].value_counts().head(25)
+        lines.append("Activities (events): " + "; ".join(f"{a} ({int(n):,})" for a, n in acts.items()))
+        return lines
+    except Exception:  # noqa: BLE001
+        return []
+
+
 async def _build_ocel_context(event_log_id: UUID, db: AsyncSession, user: User) -> str:
     """OCEL-aware equivalent of ``_build_log_context``.
 
@@ -121,11 +143,11 @@ async def _build_ocel_context(event_log_id: UUID, db: AsyncSession, user: User) 
     report = cache_get(str(event_log_id), "improvement_report", "none")
 
     lines: list[str] = ["This is an OCEL (object-centric event log)."]
+    lines.extend(await asyncio.to_thread(_ocel_basics, str(event_log_id)))
     if not report:
         lines.append(
-            "No improvement report is cached yet — visit the OCPM "
-            "improvements tab once to populate it, then ask again "
-            "for richer grounding."
+            "No improvement report is cached yet, so findings are not available here; the OCPM "
+            "improvements view computes them."
         )
         return "\n".join(lines)
 
@@ -339,6 +361,9 @@ _CHAT_SYSTEM_PROMPT = with_data_rule(
     "- When a tool can't measure something (no model trained, no such column, a tool error), say so in one "
     "sentence and name the page in the app that has it.\n"
     "- Don't repeat every value from a chart. Pick the one or two that answer the question.\n"
+    "- For 'biggest bottleneck' questions, name the step with the longest average wait and, if different, "
+    "the step that holds the most waiting time in total.\n"
+    "- Don't announce tool calls ('I'll look at...'). Call the tools first, then write the answer.\n"
     "- Write case ids and activity names exactly as the tools return them, activity names in **bold**.\n"
     "- Ask a clarifying question only when the question could mean very different things and no sensible "
     "default exists. Otherwise pick the most useful reading, say which one in a few words, and answer.\n"
@@ -416,7 +441,8 @@ class _FollowUpSplitter:
             return rest, []
         items = []
         for line in self.full[self.cut:].splitlines():
-            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip("*_ ").strip()
+            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line)
+            line = re.sub(r"\*\*|__|`", "", line).strip().strip("*_ ").strip()
             if 3 <= len(line) <= 140:
                 items.append(line)
         return "", items[:3]
@@ -587,6 +613,12 @@ async def ai_chat(
                         if out:
                             yield json.dumps({"type": "chunk", "text": out}) + "\n"
                     elif kind == "tool_start":
+                        # Text the model wrote before calling a tool ends its
+                        # paragraph, so the answer doesn't run on from it.
+                        if splitter.full.strip() and not splitter.full.endswith("\n"):
+                            out = splitter.feed("\n\n")
+                            if out:
+                                yield json.dumps({"type": "chunk", "text": out}) + "\n"
                         name = event.get("name") or ""
                         label = chat_tools.TOOL_LABELS.get(name, "Working")
                         yield _status(label)
@@ -608,7 +640,7 @@ async def ai_chat(
                             "name": event.get("name"),
                             "result": result,
                         }, default=str) + "\n"
-                        yield _status("Writing the answer")
+                        yield _status("Reading the results")
                     elif kind == "tool_warning":
                         yield json.dumps({
                             "type": "warning",
@@ -747,6 +779,12 @@ async def _workspace_chat(body: ChatRequest, db: AsyncSession, current_user: Use
                         if out:
                             yield json.dumps({"type": "chunk", "text": out}) + "\n"
                     elif kind == "tool_start":
+                        # Text the model wrote before calling a tool ends its
+                        # paragraph, so the answer doesn't run on from it.
+                        if splitter.full.strip() and not splitter.full.endswith("\n"):
+                            out = splitter.feed("\n\n")
+                            if out:
+                                yield json.dumps({"type": "chunk", "text": out}) + "\n"
                         name = event.get("name") or ""
                         label = chat_tools.TOOL_LABELS.get(name, "Working")
                         yield json.dumps({"type": "status", "label": label}) + "\n"
@@ -759,7 +797,7 @@ async def _workspace_chat(body: ChatRequest, db: AsyncSession, current_user: Use
                         case_links.update(result.get("case_links") or {})
                         yield json.dumps({"type": "tool_result", "id": event.get("id"), "name": event.get("name"),
                                           "result": result}, default=str) + "\n"
-                        yield json.dumps({"type": "status", "label": "Writing the answer"}) + "\n"
+                        yield json.dumps({"type": "status", "label": "Reading the results"}) + "\n"
                     elif kind == "tool_warning":
                         yield json.dumps({"type": "warning", "message": event.get("text", "")}) + "\n"
                     elif kind == "done":
