@@ -260,7 +260,7 @@ jobs:
 
       - name: Design token check
         working-directory: frontend
-        run: node scripts/check-design-tokens.mjs
+        run: node scripts/check-design-tokens.mjs && node scripts/check-legacy-ui.mjs
 
       # Fails on ECharts tooltip formatters that return unescaped HTML
       # (security audit X-036). The script lands with that fix on

@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "check:chart-html": "node scripts/check-chart-html.mjs",
     "check:design-tokens": "node scripts/check-design-tokens.mjs",
-    "check:nav-coverage": "node scripts/check-nav-coverage.mjs"
+    "check:nav-coverage": "node scripts/check-nav-coverage.mjs",
+    "check:legacy-ui": "node scripts/check-legacy-ui.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
