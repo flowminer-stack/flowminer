@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Plus, Sparkles } from 'lucide-react';
 import Modal from '@/components/common/Modal';
+import { Button, Input, SegmentedControl, Textarea } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import EventLogPicker from '@/components/common/EventLogPicker';
 import { analytics } from '@/api/analytics';
@@ -230,71 +231,70 @@ export default function AddWidgetDialog({
               {blocker}
             </p>
           )}
-          <button type="button" onClick={onClose} className="btn-secondary shrink-0 whitespace-nowrap">
-            Cancel
-          </button>
+          <Button onClick={onClose}>Cancel</Button>
           {mode === 'ai' ? (
-            <button
-              type="button"
+            <Button
+              variant="primary"
               onClick={submitAi}
               disabled={saving || !question.trim()}
-              className="btn-primary shrink-0 whitespace-nowrap"
+              icon={saving ? <LoadingSpinner size="sm" /> : <Sparkles size={15} />}
             >
-              {saving ? <LoadingSpinner size="sm" /> : <Sparkles size={16} />}
               {saving ? 'Building…' : 'Generate widget'}
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
-              onClick={submitManual}
-              disabled={saving || !!blocker}
-              className="btn-primary shrink-0 whitespace-nowrap"
-            >
-              <Plus size={16} />
+            <Button variant="primary" onClick={submitManual} disabled={saving || !!blocker} icon={<Plus size={15} />}>
               {saving ? 'Adding…' : 'Add widget'}
-            </button>
+            </Button>
           )}
         </div>
       }
     >
-      <div className="segment-group mb-5 flex">
-        <button
-          type="button"
-          onClick={() => setMode('manual')}
-          className={clsx('segment-btn flex flex-1 items-center justify-center gap-1.5 py-1.5', mode === 'manual' && 'segment-btn-active')}
-        >
-          <Plus size={14} />
-          Build it
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('ai')}
-          className={clsx('segment-btn flex flex-1 items-center justify-center gap-1.5 py-1.5', mode === 'ai' && 'segment-btn-active')}
-        >
-          <Sparkles size={14} />
-          Ask AI
-        </button>
-      </div>
+      <SegmentedControl
+        label="How to add the widget"
+        className="mb-5"
+        value={mode}
+        onChange={setMode}
+        options={[
+          {
+            value: 'manual',
+            label: (
+              <>
+                <Plus size={14} />
+                Build it
+              </>
+            ),
+          },
+          {
+            value: 'ai',
+            label: (
+              <>
+                <Sparkles size={14} />
+                Ask AI
+              </>
+            ),
+          },
+        ]}
+      />
 
       {mode === 'ai' ? (
         <div className="space-y-5">
           {picker}
-          <Field label="Question" htmlFor="aw-question" hint="FlowMiner picks the chart or KPI that answers it.">
-            <textarea
-              id="aw-question"
-              value={question}
-              onChange={(e) => {
-                setQuestion(e.target.value);
-                if (aiError) setAiError(null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submitAi();
-              }}
-              placeholder="e.g. Which activities are the biggest bottlenecks?"
-              rows={3}
-              className="input resize-none"
-            />
-          </Field>
+          <Textarea
+            id="aw-question"
+            label="Question"
+            help="FlowMiner picks the chart or KPI that answers it."
+            value={question}
+            onChange={(e) => {
+              setQuestion(e.target.value);
+              if (aiError) setAiError(null);
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submitAi();
+            }}
+            placeholder="e.g. Which activities are the biggest bottlenecks?"
+            rows={3}
+            controlClassName="resize-none"
+          />
           {aiError && (
             <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">
               {aiError}
@@ -304,7 +304,7 @@ export default function AddWidgetDialog({
       ) : (
         <div className="space-y-5">
           <div>
-            <p className="mb-2 text-[12px] font-medium text-fg-muted">Widget</p>
+            <p className="mb-2 text-[13px] font-medium text-fg-secondary">Widget</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Widget type">
               {PICKER_TYPES.map((wt) => {
                 const Icon = wt.icon;
@@ -320,16 +320,16 @@ export default function AddWidgetDialog({
                       'flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
                       on
-                        ? 'border-accent bg-accent/10'
-                        : 'border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3',
+                        ? 'border-fg bg-tint'
+                        : 'border-line bg-surface-2 hover:border-line-strong hover:bg-row-hover',
                     )}
                   >
-                    <Icon size={16} className={clsx('mt-0.5 shrink-0', on ? 'text-accent' : 'text-fg-faint')} />
+                    <Icon size={16} className={clsx('mt-0.5 shrink-0', on ? 'text-fg' : 'text-fg-faint')} />
                     <span className="min-w-0">
                       <span className={clsx('block text-[12px] font-semibold', on ? 'text-fg' : 'text-fg-secondary')}>
                         {wt.label}
                       </span>
-                      <span className="mt-0.5 block text-[11px] leading-snug text-fg-faint">{wt.description}</span>
+                      <span className="mt-0.5 block text-[12px] leading-snug text-fg-muted">{wt.description}</span>
                     </span>
                   </button>
                 );
@@ -348,10 +348,17 @@ export default function AddWidgetDialog({
             idPrefix="aw"
           />
 
-          <Field
+          <Input
+            id="aw-title"
             label="Title"
-            htmlFor="aw-title"
-            hint={titleTouched && title !== autoTitle ? (
+            type="text"
+            value={effectiveTitle}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setTitleTouched(true);
+            }}
+            maxLength={120}
+            help={titleTouched && title !== autoTitle ? (
               <button
                 type="button"
                 className="text-accent hover:text-accent-hover"
@@ -363,19 +370,7 @@ export default function AddWidgetDialog({
                 Use the suggested title, {autoTitle}
               </button>
             ) : undefined}
-          >
-            <input
-              id="aw-title"
-              type="text"
-              value={effectiveTitle}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setTitleTouched(true);
-              }}
-              className="input"
-              maxLength={120}
-            />
-          </Field>
+          />
         </div>
       )}
     </Modal>

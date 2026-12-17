@@ -4,7 +4,7 @@ import { versions } from '@/api/versions';
 import type { VersionRecord } from '@/types/version';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import EmptyState from '@/components/common/EmptyState';
+import { Button, EmptyState, Input, Pill } from '@/components/ui';
 import Modal from '@/components/common/Modal';
 import { useUIStore } from '@/store';
 
@@ -14,7 +14,7 @@ interface DashboardVersionsPanelProps {
   /** UUID of the dashboard whose versions are managed. */
   dashboardId: string;
   /**
-   * Current dashboard state snapshot — passed to POST /snapshot when the
+   * Current dashboard state snapshot, passed to POST /snapshot when the
    * user manually saves a version. The caller (DashboardViewPage) already
    * holds this object; passing it as a prop avoids an extra fetch.
    */
@@ -26,7 +26,7 @@ interface DashboardVersionsPanelProps {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function formatDate(iso: string): string {
-  if (!iso) return '—';
+  if (!iso) return 'Unknown date';
   return new Date(iso).toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -52,55 +52,57 @@ function VersionRow({
     <div className="rounded-lg border border-line bg-surface-1">
       {/* Header row */}
       <div className="flex items-center gap-3 px-3 py-2.5">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-tint text-fg-secondary">
           <History size={13} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[12px] font-semibold text-fg">
+          <p className="truncate text-[13px] font-semibold text-fg">
             {version.version_number}
             {version.change_summary && (
-              <span className="ml-1.5 font-normal text-fg-muted">— {version.change_summary}</span>
+              <span className="ml-1.5 font-normal text-fg-muted">{version.change_summary}</span>
             )}
           </p>
-          <p className="text-[10px] text-fg-faint">{formatDate(version.created_at)}</p>
+          <p className="text-[12px] text-fg-muted">{formatDate(version.created_at)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
+          <Button
+            size="sm"
             onClick={() => onRestore(version)}
             disabled={restoring}
             title="Restore to this version"
-            className="flex items-center gap-1 rounded-md border border-line bg-surface-0 px-2 py-1 text-[10px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:pointer-events-none disabled:opacity-50"
+            icon={<RotateCcw size={13} />}
           >
-            <RotateCcw size={10} />
             Restore
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             onClick={() => setExpanded((v) => !v)}
-            className="rounded-md p-1 text-fg-faint transition-colors hover:bg-tint hover:text-fg-muted"
+            aria-expanded={expanded}
             aria-label={expanded ? 'Collapse snapshot' : 'Expand snapshot'}
-          >
-            {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
+            icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          />
         </div>
       </div>
 
       {/* Expandable snapshot preview */}
       {expanded && (
         <div className="border-t border-line/60 bg-surface-0 px-3 py-2">
-          <p className="mb-1 text-[10px] font-medium uppercase tracking-wide text-fg-faint">
+          <p className="mb-1 text-[12px] font-medium text-fg-secondary">
             Snapshot keys
           </p>
           <div className="flex flex-wrap gap-1">
             {Object.keys(version.snapshot).map((k) => (
               <span
                 key={k}
-                className="rounded-md bg-tint px-1.5 py-0.5 text-[10px] text-fg-muted"
+                className="rounded-md bg-tint px-1.5 py-0.5 text-[12px] text-fg-muted"
               >
                 {k}
               </span>
             ))}
             {Object.keys(version.snapshot).length === 0 && (
-              <span className="text-[10px] text-fg-faint">Empty snapshot</span>
+              <span className="text-[12px] text-fg-muted">Empty snapshot</span>
             )}
           </div>
         </div>
@@ -211,21 +213,15 @@ export default function DashboardVersionsPanel({
       {/* Panel header */}
       <div className="mb-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <History size={15} className="text-accent" />
+          <History size={15} className="text-fg-secondary" />
           <h3 className="text-[13px] font-semibold text-fg">Version history</h3>
           {!loading && versionList.length > 0 && (
-            <span className="rounded-full bg-tint px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
-              {versionList.length}
-            </span>
+            <Pill shape="count">{versionList.length}</Pill>
           )}
         </div>
-        <button
-          onClick={() => setShowSaveModal(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-line bg-surface-0 px-2.5 py-1.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-accent hover:text-accent"
-        >
-          <Save size={12} />
+        <Button size="sm" onClick={() => setShowSaveModal(true)} icon={<Save size={14} />}>
           Save version
-        </button>
+        </Button>
       </div>
 
       {/* Content */}
@@ -238,7 +234,7 @@ export default function DashboardVersionsPanel({
           icon={History}
           title="No versions yet"
           description="Save a version snapshot to preserve the current dashboard state."
-          compact
+          variant="inline"
         />
       ) : (
         <div className="space-y-2">
@@ -264,41 +260,38 @@ export default function DashboardVersionsPanel({
         size="sm"
         footer={
           <div className="flex items-center gap-2">
-            <button
+            <Button
               onClick={() => {
                 setShowSaveModal(false);
                 setSaveSummary('');
               }}
-              className="btn-secondary"
             >
               Cancel
-            </button>
-            <button onClick={handleSave} disabled={saving} className="btn-primary">
-              {saving ? <LoadingSpinner size="sm" /> : <Save size={13} />}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleSave}
+              disabled={saving}
+              icon={saving ? <LoadingSpinner size="sm" /> : <Save size={14} />}
+            >
               Save snapshot
-            </button>
+            </Button>
           </div>
         }
       >
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-fg-muted">
-            Change summary{' '}
-            <span className="font-normal text-fg-faint">(optional)</span>
-          </label>
-          <input
+          <Input
+            label="Change summary (optional)"
             type="text"
             value={saveSummary}
             onChange={(e) => setSaveSummary(e.target.value)}
             placeholder="e.g. Added Q2 KPI widgets"
-            className="input w-full"
             autoFocus
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSave();
             }}
+            help="A snapshot of the current dashboard configuration will be saved."
           />
-          <p className="mt-2 text-[11px] text-fg-faint">
-            A snapshot of the current dashboard configuration will be saved.
-          </p>
         </div>
       </Modal>
 
@@ -310,17 +303,15 @@ export default function DashboardVersionsPanel({
         size="sm"
         footer={
           <div className="flex items-center gap-2">
-            <button onClick={() => setPendingRestore(null)} className="btn-secondary">
-              Cancel
-            </button>
-            <button
+            <Button onClick={() => setPendingRestore(null)}>Cancel</Button>
+            <Button
+              variant="primary"
               onClick={handleConfirmRestore}
               disabled={restoring}
-              className="btn-primary"
+              icon={restoring ? <LoadingSpinner size="sm" /> : <RotateCcw size={14} />}
             >
-              {restoring ? <LoadingSpinner size="sm" /> : <RotateCcw size={13} />}
               Restore
-            </button>
+            </Button>
           </div>
         }
       >

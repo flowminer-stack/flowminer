@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import clsx from 'clsx';
 import { format as fmtDate } from 'date-fns';
 import { CalendarRange, ChevronDown, Filter, Search, Tag, UserRound, X } from 'lucide-react';
+import { Button, Input, Select } from '@/components/ui';
 import type { AttributeFilter, ProcessFilter } from '@/types';
 import type { DashboardFilterOptions } from '@/types/dashboardData';
 import { Segmented } from './WidgetConfigFields';
@@ -49,30 +50,23 @@ function Popover({
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <button
-        type="button"
+      <Button
+        size="sm"
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className={clsx(
-          'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors',
-          'disabled:cursor-not-allowed disabled:opacity-50',
-          active
-            ? 'border-accent/40 bg-accent/10 text-fg'
-            : 'border-line bg-surface-2 text-fg-secondary hover:border-line-strong hover:bg-surface-3',
-        )}
+        icon={icon}
+        className={clsx(active && '!border-fg-muted bg-tint')}
       >
-        {icon}
         {label}
         <ChevronDown className="h-3 w-3 text-fg-faint" aria-hidden="true" />
-      </button>
+      </Button>
       {open && (
         <div
           className={clsx(
-            'absolute left-0 top-full z-40 mt-1.5 rounded-xl border border-line bg-surface-2 p-3',
+            'absolute left-0 top-full z-40 mt-1.5 rounded-xl border border-line bg-surface-2 p-3 text-[13px] shadow-lg',
             width,
           )}
-          style={{ boxShadow: 'var(--shadow-lg)' }}
           role="dialog"
           aria-label={label}
         >
@@ -106,11 +100,12 @@ function CheckList({
       {options.length > 8 && (
         <div className="relative mb-2">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-faint" />
-          <input
+          <Input
+            size="sm"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search"
-            className="input h-8 py-1 pl-7 text-[12px]"
+            controlClassName="pl-7"
             aria-label="Search options"
           />
         </div>
@@ -123,7 +118,7 @@ function CheckList({
                 type="checkbox"
                 checked={sel.has(o)}
                 onChange={() => onChange(sel.has(o) ? selected.filter((s) => s !== o) : [...selected, o])}
-                className="h-3.5 w-3.5 accent-[rgb(var(--c-accent))]"
+                className="h-3.5 w-3.5 accent-[rgb(var(--c-fg))]"
               />
               <span className="min-w-0 truncate" title={o}>
                 {o}
@@ -141,15 +136,15 @@ function PanelActions({ onApply, onClear }: { onApply: () => void; onClear?: () 
   return (
     <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5">
       {onClear ? (
-        <button type="button" onClick={onClear} className="text-[12px] font-medium text-fg-muted hover:text-fg">
+        <Button variant="ghost" size="sm" onClick={onClear}>
           Clear
-        </button>
+        </Button>
       ) : (
         <span />
       )}
-      <button type="button" onClick={onApply} className="btn-primary px-3 py-1 text-[12px]">
+      <Button variant="primary" size="sm" onClick={onApply}>
         Apply
-      </button>
+      </Button>
     </div>
   );
 }
@@ -191,47 +186,42 @@ function DatePanel({
     <div>
       {presets.length > 0 && (
         <>
-          <p className="mb-1.5 text-[11px] text-fg-faint">Relative to the latest event ({max})</p>
+          <p className="mb-1.5 text-[12px] text-fg-muted">Relative to the latest event ({max})</p>
           <div className="mb-3 flex flex-wrap gap-1.5">
             {presets.map((p) => (
-              <button
+              <Button
                 key={p.days}
-                type="button"
+                size="sm"
                 onClick={() => {
                   setFrom(addDays(max, -(p.days - 1)));
                   setTo(max);
                 }}
-                className="rounded-md border border-line px-2 py-1 text-[11px] text-fg-secondary hover:border-line-strong hover:bg-surface-3"
               >
                 {p.label}
-              </button>
+              </Button>
             ))}
           </div>
         </>
       )}
       <div className="grid grid-cols-2 gap-2">
-        <label className="text-[11px] text-fg-muted">
-          From
-          <input
-            type="date"
-            value={from}
-            min={min || undefined}
-            max={to || max || undefined}
-            onChange={(e) => setFrom(e.target.value)}
-            className="input mt-1 h-8 py-1 text-[12px]"
-          />
-        </label>
-        <label className="text-[11px] text-fg-muted">
-          To
-          <input
-            type="date"
-            value={to}
-            min={from || min || undefined}
-            max={max || undefined}
-            onChange={(e) => setTo(e.target.value)}
-            className="input mt-1 h-8 py-1 text-[12px]"
-          />
-        </label>
+        <Input
+          label="From"
+          size="sm"
+          type="date"
+          value={from}
+          min={min || undefined}
+          max={to || max || undefined}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+        <Input
+          label="To"
+          size="sm"
+          type="date"
+          value={to}
+          min={from || min || undefined}
+          max={max || undefined}
+          onChange={(e) => setTo(e.target.value)}
+        />
       </div>
       <PanelActions
         onClear={() => onApply(undefined, undefined)}
@@ -473,14 +463,14 @@ export default function FilterBar({
       {chips.map((c) => (
         <span
           key={c.key}
-          className="inline-flex h-7 max-w-[20rem] items-center gap-1 rounded-full border border-accent/25 bg-accent/10 pl-2.5 pr-1 text-[12px] text-fg"
+          className="inline-flex h-7 max-w-[20rem] items-center gap-1 rounded-full border border-line-strong bg-surface-2 pl-2.5 pr-1 text-[12px] text-fg"
           title={c.title}
         >
           <span className="truncate">{c.label}</span>
           <button
             type="button"
             onClick={() => commit(c.remove(f))}
-            className="rounded-full p-0.5 text-fg-muted hover:bg-accent/15 hover:text-fg"
+            className="rounded-full p-0.5 text-fg-muted hover:bg-tint hover:text-fg"
             aria-label={`Remove filter: ${c.label}`}
             data-export-hide
           >
@@ -489,14 +479,9 @@ export default function FilterBar({
         </span>
       ))}
       {chips.length > 1 && (
-        <button
-          type="button"
-          onClick={() => onChange?.(null)}
-          className="text-[12px] font-medium text-fg-muted hover:text-fg"
-          data-export-hide
-        >
+        <Button variant="ghost" size="sm" onClick={() => onChange?.(null)} data-export-hide>
           Clear all
-        </button>
+        </Button>
       )}
       <div className="ml-auto flex items-center gap-3">
         {countText && (
@@ -539,7 +524,7 @@ function ActivityPanel({
         ]}
         onChange={setMode}
       />
-      <p className="my-2 text-[11px] text-fg-faint">
+      <p className="my-2 text-[12px] text-fg-muted">
         {mode === 'include'
           ? 'Keep cases that contain every checked activity.'
           : 'Drop cases that contain any checked activity.'}
@@ -609,16 +594,14 @@ function AttributePanel({
   }
   return (
     <div>
-      <label className="mb-2 block text-[11px] text-fg-muted">
-        Attribute
-        <select value={column} onChange={(e) => setColumn(e.target.value)} className="select mt-1 h-8 py-1 text-[12px]">
-          {columns.map((c) => (
-            <option key={c.column} value={c.column}>
-              {c.column}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Select
+        label="Attribute"
+        size="sm"
+        className="mb-2"
+        value={column}
+        onChange={(e) => setColumn(e.target.value)}
+        options={columns.map((c) => ({ value: c.column, label: c.column }))}
+      />
       <ValuesPanel
         key={column}
         options={col?.values ?? []}

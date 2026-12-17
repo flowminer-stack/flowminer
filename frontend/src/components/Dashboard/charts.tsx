@@ -1,49 +1,27 @@
-// Small chart building blocks for dashboard widgets. Colors come from the
-// theme's CSS variables, so the charts follow light and dark mode without
-// re-rendering. One series per chart means one accent color and no legend.
+// Small chart building blocks for dashboard widgets. Time series and the
+// histogram draw with the shared EChart wrapper and useChartTheme, so they
+// follow light and dark mode. One series per chart means one colour and no
+// legend. Tooltips build HTML with safeHtml (see common/escapeHtml.ts).
 
-import { useId, useMemo } from 'react';
-import type { ReactNode } from 'react';
+import { useMemo } from 'react';
 import clsx from 'clsx';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import type { TooltipProps } from 'recharts';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echartsViz';
+import type { ChartTheme } from '@/components/viz/echartsViz';
 import type { BucketUnit, MetricUnit, SeriesPoint } from '@/types/dashboardData';
 import { formatAxis, formatMetric, timeFormatters } from './format';
 
-export const ACCENT = 'rgb(var(--c-accent))';
-const TICK = { fontSize: 11, fill: 'var(--chart-tick)' };
+/** The one series colour on dashboard charts. The accent is kept for findings. */
+export const SERIES = 'rgb(var(--c-info))';
 
-// ── Tooltip ──────────────────────────────────────────────────────────────────
-
-export function ChartTooltipBox({ title, children }: { title?: string; children: ReactNode }) {
-  return (
-    <div
-      className="rounded-lg px-3 py-2 text-[12px]"
-      style={{
-        background: 'var(--chart-tooltip-bg)',
-        border: '1px solid var(--chart-tooltip-border)',
-        color: 'var(--chart-tooltip-text)',
-        boxShadow: 'var(--shadow-md)',
-      }}
-    >
-      {title && <p className="mb-0.5 text-[11px] text-fg-muted">{title}</p>}
-      {children}
-    </div>
-  );
+/** "rgb(r, g, b)" from the chart theme with an alpha, for canvas gradients. */
+function withAlpha(color: string, alpha: number): string {
+  const m = color.match(/\d+(\.\d+)?/g);
+  if (!m || m.length < 3) return color;
+  return `rgba(${m[0]}, ${m[1]}, ${m[2]}, ${alpha})`;
 }
+
+type TipParam = { name?: string; value?: unknown; dataIndex?: number };
 
 // ── Time series ──────────────────────────────────────────────────────────────
 
@@ -60,93 +38,85 @@ export function TimeSeriesChart({
   label: string;
   area?: boolean;
 }) {
-  const gradientId = useId().replace(/:/g, '');
+  const c: ChartTheme = useChartTheme();
   const fmt = useMemo(() => timeFormatters(series.map((p) => p.t), bucket), [series, bucket]);
-  const data = useMemo(() => series.map((p) => ({ t: p.t, value: p.value })), [series]);
   const showDots = series.length <= 24;
+  const color = c.info;
 
-  const tooltip = (props: TooltipProps<number, string>) => {
-    if (!props.active || !props.payload?.length) return null;
-    const point = props.payload[0];
-    const v = point.value as number | null;
-    return (
-      <ChartTooltipBox title={fmt.full(String(props.label))}>
-        <span className="font-semibold text-fg">{v == null ? 'No cases' : formatMetric(v, unit)}</span>{' '}
-        <span className="text-fg-muted">{label.toLowerCase()}</span>
-      </ChartTooltipBox>
-    );
-  };
-
-  const common = {
-    data,
-    margin: { top: 8, right: 12, bottom: 0, left: 0 },
-  };
-  const axes = (
-    <>
-      <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
-      <XAxis
-        dataKey="t"
-        tickFormatter={fmt.tick}
-        tick={TICK}
-        tickLine={false}
-        axisLine={{ stroke: 'var(--chart-grid)' }}
-        minTickGap={24}
-      />
-      <YAxis
-        tickFormatter={(v: number) => formatAxis(v, unit)}
-        tick={TICK}
-        tickLine={false}
-        axisLine={false}
-        width={44}
-        allowDecimals={unit !== 'count'}
-        domain={unit === 'ratio' ? [0, 'auto'] : [0, 'auto']}
-      />
-      <Tooltip content={tooltip} cursor={{ stroke: 'var(--chart-tick)', strokeDasharray: '3 3' }} />
-    </>
+  const option = useMemo(
+    () => ({
+      ...baseChartOption(c),
+      animation: false,
+      grid: { top: 8, right: 12, bottom: 0, left: 0, containLabel: true },
+      tooltip: {
+        ...baseChartOption(c).tooltip,
+        trigger: 'axis' as const,
+        axisPointer: { type: 'line' as const, lineStyle: { color: c.tick, type: 'dashed' as const } },
+        formatter: (raw: unknown) => {
+          const p = (Array.isArray(raw) ? raw[0] : raw) as TipParam;
+          const v = p.value as number | null | undefined;
+          return safeHtml`<div style="font-size:11px;opacity:0.7;margin-bottom:2px">${fmt.full(String(p.name))}</div><b>${
+            v == null ? 'No cases' : formatMetric(v, unit)
+          }</b> <span style="opacity:0.7">${label.toLowerCase()}</span>`;
+        },
+      },
+      xAxis: {
+        type: 'category' as const,
+        data: series.map((p) => p.t),
+        boundaryGap: false,
+        ...chartAxis(c),
+        axisLine: { lineStyle: { color: c.grid } },
+        splitLine: { show: false },
+        axisLabel: { color: c.tick, fontSize: 11, hideOverlap: true, formatter: (t: string) => fmt.tick(t) },
+      },
+      yAxis: {
+        type: 'value' as const,
+        min: 0,
+        minInterval: unit === 'count' ? 1 : undefined,
+        ...chartAxis(c),
+        axisLine: { show: false },
+        axisLabel: { color: c.tick, fontSize: 11, formatter: (v: number) => formatAxis(v, unit) },
+      },
+      series: [
+        {
+          type: 'line' as const,
+          name: label,
+          data: series.map((p) => p.value),
+          connectNulls: false,
+          symbol: 'circle',
+          symbolSize: showDots && !area ? 6 : 8,
+          showSymbol: showDots && !area,
+          lineStyle: { width: 2, color },
+          itemStyle: { color, borderColor: c.surface, borderWidth: 0 },
+          emphasis: { itemStyle: { color, borderColor: c.surface, borderWidth: 2 } },
+          areaStyle: area
+            ? {
+                color: {
+                  type: 'linear' as const,
+                  x: 0,
+                  y: 0,
+                  x2: 0,
+                  y2: 1,
+                  colorStops: [
+                    { offset: 0, color: withAlpha(color, 0.28) },
+                    { offset: 1, color: withAlpha(color, 0.02) },
+                  ],
+                },
+              }
+            : undefined,
+        },
+      ],
+    }),
+    [c, series, unit, label, fmt, showDots, area, color],
   );
 
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      {area ? (
-        <AreaChart {...common}>
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={ACCENT} stopOpacity={0.28} />
-              <stop offset="100%" stopColor={ACCENT} stopOpacity={0.02} />
-            </linearGradient>
-          </defs>
-          {axes}
-          <Area
-            type="linear"
-            dataKey="value"
-            name={label}
-            stroke={ACCENT}
-            strokeWidth={2}
-            fill={`url(#${gradientId})`}
-            dot={false}
-            activeDot={{ r: 4, fill: ACCENT, stroke: 'var(--chart-tooltip-bg)', strokeWidth: 2 }}
-            isAnimationActive={false}
-            connectNulls={false}
-          />
-        </AreaChart>
-      ) : (
-        <LineChart {...common}>
-          {axes}
-          <Line
-            type="linear"
-            dataKey="value"
-            name={label}
-            stroke={ACCENT}
-            strokeWidth={2}
-            dot={showDots ? { r: 3, fill: ACCENT, strokeWidth: 0 } : false}
-            activeDot={{ r: 4.5, fill: ACCENT, stroke: 'var(--chart-tooltip-bg)', strokeWidth: 2 }}
-            isAnimationActive={false}
-            connectNulls={false}
-          />
-        </LineChart>
-      )}
-    </ResponsiveContainer>
-  );
+  const first = series[0]?.t;
+  const last = series[series.length - 1]?.t;
+  const ariaLabel = `${area ? 'Area' : 'Line'} chart of ${label.toLowerCase()}${
+    first && last ? `, ${fmt.tick(first)} to ${fmt.tick(last)}` : ''
+  }`;
+
+  return <EChart option={option} height="100%" ariaLabel={ariaLabel} />;
 }
 
 // ── Sparkline ────────────────────────────────────────────────────────────────
@@ -198,7 +168,7 @@ export function Sparkline({
           key={i}
           points={seg}
           fill="none"
-          stroke={ACCENT}
+          stroke={SERIES}
           strokeWidth={1.5}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -210,7 +180,7 @@ export function Sparkline({
           cx={lastIdx * step}
           cy={lastY}
           r={2.5}
-          fill={ACCENT}
+          fill={SERIES}
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -263,7 +233,7 @@ export function BarList({
               <span
                 className={clsx(
                   'absolute inset-y-0 left-0 rounded-r',
-                  row.muted ? 'bg-fg-ghost/50' : 'bg-accent',
+                  row.muted ? 'bg-fg-ghost/50' : 'bg-info',
                 )}
                 style={{ width: `${pct}%` }}
               />
@@ -310,47 +280,77 @@ export function Histogram({
   markers: Array<{ value: number; label: string }>;
   formatEdge: (v: number) => string;
 }) {
-  const data = bins.map((b, i) => ({ i, mid: (b.start + b.end) / 2, ...b }));
+  const c: ChartTheme = useChartTheme();
   // Place a marker on the bin that contains it, as a category position.
   const markerAt = (v: number) => {
     const idx = bins.findIndex((b) => v >= b.start && v <= b.end);
     return idx >= 0 ? idx : v < (bins[0]?.start ?? 0) ? 0 : bins.length - 1;
   };
-  const tooltip = (props: TooltipProps<number, string>) => {
-    if (!props.active || !props.payload?.length) return null;
-    const p = props.payload[0].payload as (typeof data)[number];
-    return (
-      <ChartTooltipBox title={`${formatEdge(p.start)} to ${formatEdge(p.end)}`}>
-        <span className="font-semibold text-fg">{p.count.toLocaleString('en-US')}</span>{' '}
-        <span className="text-fg-muted">{p.count === 1 ? 'case' : 'cases'}</span>
-      </ChartTooltipBox>
-    );
-  };
+
+  const option = useMemo(
+    () => ({
+      ...baseChartOption(c),
+      animation: false,
+      grid: { top: 22, right: 12, bottom: 0, left: 0, containLabel: true },
+      tooltip: {
+        ...baseChartOption(c).tooltip,
+        trigger: 'axis' as const,
+        axisPointer: { type: 'shadow' as const, shadowStyle: { color: c.grid, opacity: 0.5 } },
+        formatter: (raw: unknown) => {
+          const p = (Array.isArray(raw) ? raw[0] : raw) as TipParam;
+          const b = bins[p.dataIndex ?? 0];
+          const n = b?.count ?? 0;
+          return safeHtml`<div style="font-size:11px;opacity:0.7;margin-bottom:2px">${formatEdge(b?.start ?? 0)} to ${formatEdge(
+            b?.end ?? 0,
+          )}</div><b>${n.toLocaleString('en-US')}</b> <span style="opacity:0.7">${n === 1 ? 'case' : 'cases'}</span>`;
+        },
+      },
+      xAxis: {
+        type: 'category' as const,
+        data: bins.map((_, i) => String(i)),
+        ...chartAxis(c),
+        axisLine: { lineStyle: { color: c.grid } },
+        splitLine: { show: false },
+        axisLabel: {
+          color: c.tick,
+          fontSize: 11,
+          hideOverlap: true,
+          formatter: (i: string) => formatEdge(bins[Number(i)]?.start ?? 0),
+        },
+      },
+      yAxis: {
+        type: 'value' as const,
+        minInterval: 1,
+        ...chartAxis(c),
+        axisLine: { show: false },
+      },
+      series: [
+        {
+          type: 'bar' as const,
+          data: bins.map((b) => b.count),
+          barCategoryGap: '8%',
+          itemStyle: { color: c.info, borderRadius: [4, 4, 0, 0] },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: c.tick, type: 'dashed' as const, width: 1 },
+            label: { position: 'end' as const, color: c.tick, fontSize: 10, formatter: '{b}' },
+            data: markers.map((m) => ({ name: m.label, xAxis: markerAt(m.value) })),
+          },
+        },
+      ],
+    }),
+    // markerAt closes over bins only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [c, bins, markers, formatEdge],
+  );
+
+  const total = bins.reduce((s, b) => s + b.count, 0);
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 18, right: 12, bottom: 0, left: 0 }} barCategoryGap={2}>
-        <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
-        <XAxis
-          dataKey="i"
-          tickFormatter={(i: number) => formatEdge(bins[i]?.start ?? 0)}
-          tick={TICK}
-          tickLine={false}
-          axisLine={{ stroke: 'var(--chart-grid)' }}
-          minTickGap={16}
-        />
-        <YAxis tick={TICK} tickLine={false} axisLine={false} width={36} allowDecimals={false} />
-        <Tooltip content={tooltip} cursor={{ fill: 'var(--chart-grid)', opacity: 0.5 }} />
-        <Bar dataKey="count" fill={ACCENT} radius={[4, 4, 0, 0]} isAnimationActive={false} />
-        {markers.map((m) => (
-          <ReferenceLine
-            key={m.label}
-            x={markerAt(m.value)}
-            stroke="var(--chart-tick)"
-            strokeDasharray="4 3"
-            label={{ value: m.label, position: 'top', fill: 'var(--chart-tick)', fontSize: 10 }}
-          />
-        ))}
-      </BarChart>
-    </ResponsiveContainer>
+    <EChart
+      option={option}
+      height="100%"
+      ariaLabel={`Histogram of case durations, ${total.toLocaleString('en-US')} cases in ${bins.length} bins`}
+    />
   );
 }

@@ -8,7 +8,7 @@ import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import type { Dashboard, Project } from '@/types';
 import type { DashboardTemplate, DataSourceLog } from '@/types/dashboardData';
 import TemplateGallery from './TemplateGallery';
-import { Button } from '@/components/ui';
+import { Button, Input, Select, Textarea } from '@/components/ui';
 import { Field } from './WidgetConfigFields';
 import { errorMessage } from './runtime';
 import { rememberLog } from './logOptions';
@@ -251,43 +251,36 @@ export default function CreateDashboardDialog({
         </div>
       ) : (
         <div className="space-y-4">
-          <Field label="Name" htmlFor="cd-name">
-            <input
-              id="cd-name"
-              autoFocus
-              value={effectiveName}
-              onChange={(e) => {
-                setName(e.target.value);
-                setNameTouched(true);
-              }}
-              placeholder="Order-to-cash weekly review"
-              className="input"
-              maxLength={200}
-            />
-          </Field>
-          <Field
+          <Input
+            id="cd-name"
+            label="Name"
+            autoFocus
+            value={effectiveName}
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameTouched(true);
+            }}
+            placeholder="Order-to-cash weekly review"
+            maxLength={200}
+          />
+          <Select
+            id="cd-scope"
             label="Scope"
-            htmlFor="cd-scope"
-            hint={
+            help={
               scope === ALL_PROJECTS
                 ? 'Widgets can read logs from any project you can access. Only you and admins can open it.'
                 : 'Widgets read logs from this project. Project members can open it.'
             }
-          >
-            <select id="cd-scope" value={scope} onChange={(e) => {
-                setScope(e.target.value);
-                setScopeTouched(true);
-              }}
-              className="select"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-              <option value={ALL_PROJECTS}>All projects (cross-project)</option>
-            </select>
-          </Field>
+            value={scope}
+            onChange={(e) => {
+              setScope(e.target.value);
+              setScopeTouched(true);
+            }}
+            options={[
+              ...projects.map((p) => ({ value: p.id, label: p.name })),
+              { value: ALL_PROJECTS, label: 'All projects (cross-project)' },
+            ]}
+          />
           {template && (
             <Field label="Event log" hint="Every widget in the template reads this log. You can change each one later.">
               {sources == null ? (
@@ -307,15 +300,14 @@ export default function CreateDashboardDialog({
             </Field>
           )}
           {!template && (
-            <Field label="Description (optional)" htmlFor="cd-desc">
-              <textarea
-                id="cd-desc"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-                className="input resize-none"
-              />
-            </Field>
+            <Textarea
+              id="cd-desc"
+              label="Description (optional)"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={2}
+              controlClassName="resize-none"
+            />
           )}
           {error && (
             <div role="alert" className="rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-[13px] text-accent-strong">

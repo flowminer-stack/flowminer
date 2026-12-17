@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Mail, MailWarning, Pause, Play, Trash2 } from 'lucide-react';
 import Modal from '@/components/common/Modal';
+import { Button, Input, Textarea } from '@/components/ui';
 import { scheduledReports } from '@/api/scheduledReports';
 import type { ReportFrequency, ScheduledReport } from '@/types/scheduledReport';
 import type { Dashboard } from '@/types';
@@ -142,9 +143,9 @@ export default function ScheduleEmailDialog({
       size="md"
       footer={
         created ? (
-          <button type="button" onClick={onClose} className="btn-primary shrink-0 whitespace-nowrap">
+          <Button variant="primary" onClick={onClose}>
             Done
-          </button>
+          </Button>
         ) : (
           <div className="flex w-full items-center justify-end gap-3">
             {blocker && recipients.trim() !== '' && (
@@ -152,13 +153,10 @@ export default function ScheduleEmailDialog({
                 {blocker}
               </p>
             )}
-            <button type="button" onClick={onClose} className="btn-secondary shrink-0 whitespace-nowrap">
-              Cancel
-            </button>
-            <button type="button" onClick={create} disabled={saving || !!blocker} className="btn-primary shrink-0 whitespace-nowrap">
-              <Mail size={16} />
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" onClick={create} disabled={saving || !!blocker} icon={<Mail size={15} />}>
               {saving ? 'Scheduling…' : 'Schedule'}
-            </button>
+            </Button>
           </div>
         )
       }
@@ -198,9 +196,7 @@ export default function ScheduleEmailDialog({
             The email lists each KPI with its change against the previous period and the top rows of the table
             widgets, using this dashboard's filters, plus a link back here.
           </p>
-          <Field label="Report name" htmlFor="se-name">
-            <input id="se-name" value={name} onChange={(e) => setName(e.target.value)} className="input" maxLength={200} />
-          </Field>
+          <Input id="se-name" label="Report name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
           <Field label="Frequency">
             <Segmented
               ariaLabel="Frequency"
@@ -212,16 +208,16 @@ export default function ScheduleEmailDialog({
               }}
             />
           </Field>
-          <Field label="Recipients" htmlFor="se-to" hint="Separate addresses with commas, spaces or new lines.">
-            <textarea
-              id="se-to"
-              value={recipients}
-              onChange={(e) => setRecipients(e.target.value)}
-              rows={3}
-              placeholder="ops-lead@example.com, finance@example.com"
-              className="input resize-none"
-            />
-          </Field>
+          <Textarea
+            id="se-to"
+            label="Recipients"
+            help="Separate addresses with commas, spaces or new lines."
+            value={recipients}
+            onChange={(e) => setRecipients(e.target.value)}
+            rows={3}
+            placeholder="ops-lead@example.com, finance@example.com"
+            controlClassName="resize-none"
+          />
           {error && (
             <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
           )}

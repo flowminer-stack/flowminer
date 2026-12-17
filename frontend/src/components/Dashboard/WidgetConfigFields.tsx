@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import clsx from 'clsx';
+import { Input, Select, SegmentedControl, Textarea } from '@/components/ui';
 import {
   BUCKETS,
   CASE_SORTS,
@@ -26,11 +26,11 @@ export function Field({
 }) {
   return (
     <div>
-      <label htmlFor={htmlFor} className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+      <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
         {label}
       </label>
       {children}
-      {hint && <p className="mt-1 text-[11px] text-fg-faint">{hint}</p>}
+      {hint && <p className="mt-1.5 text-[12px] text-fg-muted">{hint}</p>}
     </div>
   );
 }
@@ -46,22 +46,7 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   ariaLabel: string;
 }) {
-  return (
-    <div className="segment-group inline-flex" role="radiogroup" aria-label={ariaLabel}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={clsx('segment-btn', value === o.value && 'segment-btn-active')}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <SegmentedControl label={ariaLabel} value={value} options={[...options]} onChange={onChange} />;
 }
 
 const LIMITS = [5, 10, 15, 20];
@@ -69,25 +54,24 @@ const BIN_COUNTS = [8, 12, 20, 30];
 const NODE_COUNTS = [8, 12, 16, 24];
 
 function NumberSelect({
-  id,
+  label,
   value,
   options,
   onChange,
 }: {
-  id: string;
+  label: string;
   value: number;
   options: number[];
   onChange: (v: number) => void;
 }) {
   const opts = options.includes(value) ? options : [...options, value].sort((a, b) => a - b);
   return (
-    <select id={id} value={value} onChange={(e) => onChange(Number(e.target.value))} className="select">
-      {opts.map((n) => (
-        <option key={n} value={n}>
-          {n}
-        </option>
-      ))}
-    </select>
+    <Select
+      label={label}
+      value={String(value)}
+      onChange={(e) => onChange(Number(e.target.value))}
+      options={opts.map((n) => ({ value: String(n), label: String(n) }))}
+    />
   );
 }
 
@@ -123,21 +107,19 @@ function BenchmarkInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [factor]);
   return (
-    <Field label={`${label}${suffix ? ` (${suffix})` : ''}`} htmlFor={id}>
-      <input
-        id={id}
-        type="number"
-        step="any"
-        value={text}
-        placeholder={placeholder}
-        onChange={(e) => {
-          setText(e.target.value);
-          const n = parseFloat(e.target.value);
-          onChange(e.target.value.trim() === '' || Number.isNaN(n) ? undefined : n * factor);
-        }}
-        className="input"
-      />
-    </Field>
+    <Input
+      id={id}
+      label={`${label}${suffix ? ` (${suffix})` : ''}`}
+      type="number"
+      step="any"
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = parseFloat(e.target.value);
+        onChange(e.target.value.trim() === '' || Number.isNaN(n) ? undefined : n * factor);
+      }}
+    />
   );
 }
 
@@ -167,37 +149,24 @@ export default function WidgetConfigFields({
   return (
     <div className="space-y-4">
       {has('kpiMetric') && (
-        <Field label="Metric" htmlFor={`${idPrefix}-metric`} hint={kpiHint}>
-          <select
-            id={`${idPrefix}-metric`}
-            value={String(metric ?? 'total_cases')}
-            onChange={(e) => set('metric', e.target.value)}
-            className="select"
-          >
-            {KPI_METRICS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <Select
+          id={`${idPrefix}-metric`}
+          label="Metric"
+          help={kpiHint}
+          value={String(metric ?? 'total_cases')}
+          onChange={(e) => set('metric', e.target.value)}
+          options={KPI_METRICS.map((m) => ({ value: m.value, label: m.label }))}
+        />
       )}
 
       {has('trendMetric') && (
-        <Field label="Metric" htmlFor={`${idPrefix}-tmetric`}>
-          <select
-            id={`${idPrefix}-tmetric`}
-            value={String(metric === 'throughput' ? 'cases_completed' : metric ?? 'cases_completed')}
-            onChange={(e) => set('metric', e.target.value)}
-            className="select"
-          >
-            {TREND_METRICS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <Select
+          id={`${idPrefix}-tmetric`}
+          label="Metric"
+          value={String(metric === 'throughput' ? 'cases_completed' : metric ?? 'cases_completed')}
+          onChange={(e) => set('metric', e.target.value)}
+          options={TREND_METRICS.map((m) => ({ value: m.value, label: m.label }))}
+        />
       )}
 
       {has('bucket') && (
@@ -212,20 +181,20 @@ export default function WidgetConfigFields({
       )}
 
       {showSla && (
-        <Field label="SLA (days)" htmlFor={`${idPrefix}-sla`} hint="A case breaches when it runs longer than this.">
-          <input
-            id={`${idPrefix}-sla`}
-            type="number"
-            min={0.1}
-            step="any"
-            value={params.sla_days == null ? 7 : String(params.sla_days)}
-            onChange={(e) => {
-              const n = parseFloat(e.target.value);
-              set('sla_days', Number.isNaN(n) || n <= 0 ? undefined : n);
-            }}
-            className="input w-32"
-          />
-        </Field>
+        <Input
+          id={`${idPrefix}-sla`}
+          label="SLA (days)"
+          help="A case breaches when it runs longer than this."
+          type="number"
+          min={0.1}
+          step="any"
+          value={params.sla_days == null ? 7 : String(params.sla_days)}
+          onChange={(e) => {
+            const n = parseFloat(e.target.value);
+            set('sla_days', Number.isNaN(n) || n <= 0 ? undefined : n);
+          }}
+          className="w-32"
+        />
       )}
 
       {has('activityBy') && (
@@ -243,53 +212,40 @@ export default function WidgetConfigFields({
       )}
 
       {has('caseSort') && (
-        <Field label="Order" htmlFor={`${idPrefix}-sort`}>
-          <select
-            id={`${idPrefix}-sort`}
-            value={String(params.sort ?? 'duration_desc')}
-            onChange={(e) => set('sort', e.target.value)}
-            className="select"
-          >
-            {CASE_SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <Select
+          id={`${idPrefix}-sort`}
+          label="Order"
+          value={String(params.sort ?? 'duration_desc')}
+          onChange={(e) => set('sort', e.target.value)}
+          options={CASE_SORTS.map((o) => ({ value: o.value, label: o.label }))}
+        />
       )}
 
       {(has('limit') || has('bins') || has('maxNodes')) && (
         <div className="grid grid-cols-2 gap-3">
           {has('limit') && (
-            <Field label="Rows" htmlFor={`${idPrefix}-limit`}>
-              <NumberSelect
-                id={`${idPrefix}-limit`}
-                value={Number(params.limit ?? def.defaultParams.limit ?? 10)}
-                options={LIMITS}
-                onChange={(v) => set('limit', v)}
-              />
-            </Field>
+            <NumberSelect
+              label="Rows"
+              value={Number(params.limit ?? def.defaultParams.limit ?? 10)}
+              options={LIMITS}
+              onChange={(v) => set('limit', v)}
+            />
           )}
           {has('bins') && (
-            <Field label="Bins" htmlFor={`${idPrefix}-bins`}>
-              <NumberSelect
-                id={`${idPrefix}-bins`}
-                value={Number(params.bins ?? 12)}
-                options={BIN_COUNTS}
-                onChange={(v) => set('bins', v)}
-              />
-            </Field>
+            <NumberSelect
+              label="Bins"
+              value={Number(params.bins ?? 12)}
+              options={BIN_COUNTS}
+              onChange={(v) => set('bins', v)}
+            />
           )}
           {has('maxNodes') && (
-            <Field label="Activities shown" htmlFor={`${idPrefix}-nodes`}>
-              <NumberSelect
-                id={`${idPrefix}-nodes`}
-                value={Number(params.max_nodes ?? 12)}
-                options={NODE_COUNTS}
-                onChange={(v) => onParams({ ...params, max_nodes: v, max_edges: Math.round(v * 1.7) })}
-              />
-            </Field>
+            <NumberSelect
+              label="Activities shown"
+              value={Number(params.max_nodes ?? 12)}
+              options={NODE_COUNTS}
+              onChange={(v) => onParams({ ...params, max_nodes: v, max_edges: Math.round(v * 1.7) })}
+            />
           )}
         </div>
       )}
@@ -314,27 +270,23 @@ export default function WidgetConfigFields({
               onChange={(v) => onExtras({ ...extras, bestInClass: v })}
             />
           </div>
-          <p className="mt-1 text-[11px] text-fg-faint">
+          <p className="mt-1.5 text-[12px] text-fg-muted">
             Either one adds a bar under the value that shows how far it is from the mark.
           </p>
         </div>
       )}
 
       {has('text') && (
-        <Field
+        <Textarea
+          id={`${idPrefix}-text`}
           label="Text"
-          htmlFor={`${idPrefix}-text`}
-          hint="Supports # headings, **bold**, *italic*, - lists, 1. lists and [links](https://example.com)."
-        >
-          <textarea
-            id={`${idPrefix}-text`}
-            value={extras.text ?? ''}
-            onChange={(e) => onExtras({ ...extras, text: e.target.value })}
-            rows={6}
-            className="input resize-y font-mono text-[12px]"
-            placeholder={'## What this dashboard tracks\nCycle time for **priority** orders.'}
-          />
-        </Field>
+          help="Supports # headings, **bold**, *italic*, - lists, 1. lists and [links](https://example.com)."
+          value={extras.text ?? ''}
+          onChange={(e) => onExtras({ ...extras, text: e.target.value })}
+          rows={6}
+          controlClassName="resize-y font-mono text-[12px]"
+          placeholder={'## What this dashboard tracks\nCycle time for **priority** orders.'}
+        />
       )}
     </div>
   );

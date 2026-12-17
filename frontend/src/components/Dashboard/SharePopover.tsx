@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Share2 } from 'lucide-react';
+import { Button, Input } from '@/components/ui';
 import type { Dashboard } from '@/types';
 import { popoverAlign } from './Toolbar';
 
@@ -61,22 +62,20 @@ export default function SharePopover({
 
   return (
     <div ref={ref} className="relative" data-export-hide>
-      <button
-        type="button"
+      <Button
+        size="sm"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         disabled={!!disabledReason}
         title={disabledReason ?? undefined}
-        className="btn-secondary h-8 px-2.5 py-0 text-[13px]"
+        icon={<Share2 size={14} />}
       >
-        <Share2 className="h-3.5 w-3.5" />
         Share
         {dashboard.is_shared && <span className="h-1.5 w-1.5 rounded-full bg-success" aria-label="Link is on" />}
-      </button>
+      </Button>
       {open && (
         <div
-          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-80 rounded-xl border border-line bg-surface-2 p-3`}
-          style={{ boxShadow: 'var(--shadow-lg)' }}
+          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-80 rounded-xl border border-line bg-surface-2 p-3 shadow-lg`}
           role="dialog"
           aria-label="Share dashboard"
         >
@@ -89,8 +88,8 @@ export default function SharePopover({
               className="mt-0.5 h-4 w-4 accent-[rgb(var(--c-accent))]"
             />
             <span>
-              <span className="block text-[12px] font-semibold text-fg">Anyone with the link can view</span>
-              <span className="block text-[11px] text-fg-muted">
+              <span className="block text-[13px] font-medium text-fg">Anyone with the link can view</span>
+              <span className="block text-[12px] text-fg-muted">
                 Read-only, no sign-in. Viewers see the widgets with this dashboard's saved filters and cannot
                 drill into the data.
               </span>
@@ -98,17 +97,22 @@ export default function SharePopover({
           </label>
           {dashboard.is_shared && link && (
             <div className="mt-3 flex gap-1.5">
-              <input
+              <Input
                 readOnly
+                size="sm"
                 value={link}
                 onFocus={(e) => e.currentTarget.select()}
-                className="input h-8 py-1 text-[11px]"
                 aria-label="Share link"
+                className="flex-1"
+                controlClassName="text-[12px]"
               />
-              <button type="button" onClick={copy} className="btn-secondary h-8 shrink-0 px-2.5 py-0 text-[12px]">
-                {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+              <Button
+                size="sm"
+                onClick={copy}
+                icon={copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+              >
                 {copied ? 'Copied' : 'Copy'}
-              </button>
+              </Button>
             </div>
           )}
         </div>
