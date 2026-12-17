@@ -108,6 +108,24 @@ async def _blueprint(
     return result, event_log
 
 
+async def blueprint_for_df(event_log_id: UUID, df, user: User | None = None) -> dict:
+    """Blueprint with the default factors and no rates, for a log already
+    loaded and access-checked (Ask AI). Shares the page's cache entry."""
+    from app.api._mining_deps import _current_user_ctx
+
+    if user is not None:
+        _current_user_ctx.set(user)
+    risk = bp.trained_outcome_models(event_log_id)
+    params = _filter_cache_params(None, {"risk_models": risk} if risk else None)
+    base = _get_cached(event_log_id, CACHE_KIND, params)
+    if base is None:
+        base = await _run_in_thread(_measure, df, event_log_id, [k for k, _ in risk])
+        _set_cached(event_log_id, CACHE_KIND, base, params)
+    result = bp.price(base, event_log_id=str(event_log_id))
+    result["cases_at_risk"] = base.get("cases_at_risk")
+    return result
+
+
 def _factor_query(name: str, label: str):
     return Query(None, ge=0, le=1, description=f"{label}, 0 to 1. Default {bp.DEFAULT_FACTORS[name]}.")
 

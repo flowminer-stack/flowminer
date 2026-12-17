@@ -478,7 +478,7 @@ async def test_ai_context_and_chat_chart_report_variant_case_counts(audit, log):
     import uuid
 
     from app.api.ai import _build_log_context
-    from app.services.ai.chat_tools import _run_show_variants
+    from app.services.ai.chat_tools import ToolContext, _variants
     from app.services.mining_engine import mining_engine
 
     log_id, _df = log
@@ -492,5 +492,5 @@ async def test_ai_context_and_chat_chart_report_variant_case_counts(audit, log):
         case_id_col="case", activity_col="activity", timestamp_col="timestamp",
         resource_col="resource", cost_col="cost",
     )
-    chart = _run_show_variants(frame, {"top_n": 5})
-    assert [row["case_count"] for row in chart["data"]] == [v["frequency"] for v in rest[:5]]
+    chart = _variants(ToolContext(log_id=uuid.uuid4(), df=frame), {"top_n": 5})
+    assert [row["cases"] for row in chart["render"]["data"]] == [v["frequency"] for v in rest[:5]]

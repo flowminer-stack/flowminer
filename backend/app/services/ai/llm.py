@@ -49,6 +49,7 @@ import asyncio
 import contextlib
 import contextvars
 import functools
+import inspect
 import json
 import logging
 import os
@@ -1300,8 +1301,12 @@ async def stream_with_tools(
             }
 
             try:
-                # Tools run mining analyses; keep them off the event loop.
-                result = await asyncio.to_thread(tool_runner, tc_name, tc_args)
+                # Tools run mining analyses; keep them off the event loop. An
+                # async runner does that itself.
+                if inspect.iscoroutinefunction(tool_runner):
+                    result = await tool_runner(tc_name, tc_args)
+                else:
+                    result = await asyncio.to_thread(tool_runner, tc_name, tc_args)
             except Exception as e:
                 result = {
                     "error": f"{type(e).__name__}: {str(e)[:180]}",
@@ -1328,7 +1333,8 @@ async def stream_with_tools(
                     # Tool output holds log data: same untrusted block as
                     # the context in the user prompt (X-042).
                     "content": wrap_log_data(
-                        result.get("summary")
+                        result.get("llm")
+                        or result.get("summary")
                         or json.dumps(result.get("data"), default=str)[:1500]
                     ),
                 }
