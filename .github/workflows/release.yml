@@ -92,7 +92,7 @@ jobs:
       BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/flowminer-backend
       FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/flowminer-frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
