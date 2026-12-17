@@ -9,7 +9,7 @@ import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { VizPageHeader } from '@/components/viz/vizKit';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, Pill, Table, num, type PillTone } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, Pill, Select, Table, num, type PillTone } from '@/components/ui';
 import { formatDuration } from '@/utils/format';
 import type { ComparisonResponse, ComparisonEdge } from '@/types';
 
@@ -152,25 +152,24 @@ export default function ComparisonPage() {
             handleCompare();
           }}
         >
-          <label className="flex min-w-[180px] flex-1 flex-col gap-1.5">
-            <span className="text-[12px] text-fg-muted">Split by</span>
-            <select
-              value={splitAttribute}
-              onChange={(e) => {
-                setSplitAttribute(e.target.value);
-                setValueA('');
-                setValueB('');
-              }}
-              className={clsx(inputClass, 'font-mono')}
-            >
-              {availableColumns.length === 0 && <option value="">Loading columns…</option>}
-              {availableColumns.map((col) => (
-                <option key={col} value={col}>
-                  {col}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Select
+            label="Split by"
+            className="min-w-[180px] flex-1"
+            controlClassName="font-mono"
+            value={splitAttribute}
+            onChange={(e) => {
+              setSplitAttribute(e.target.value);
+              setValueA('');
+              setValueB('');
+            }}
+          >
+            {availableColumns.length === 0 && <option value="">Loading columns…</option>}
+            {availableColumns.map((col) => (
+              <option key={col} value={col}>
+                {col}
+              </option>
+            ))}
+          </Select>
           <label className="flex min-w-[160px] flex-1 flex-col gap-1.5">
             <span className="text-[12px] text-fg-muted">Group A value</span>
             <input

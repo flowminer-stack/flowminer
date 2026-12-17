@@ -74,9 +74,11 @@ Notes:
 - Chart colours for ECharts and Recharts read `--chart-grid`, `--chart-tick`
   and the `--chart-tooltip-*` variables.
 - Shared CSS classes (`.btn-primary`, `.btn-secondary`, `.card`, `.badge-*`,
-  `.segment-*`, `.page-title`, `.fm-table`) match the redesign. The button,
-  card, badge, input and select classes are gone from `.tsx` files; use the
-  components below. `npm run check:legacy-ui` fails on them.
+  `.segment-*`, `.page-title`, `.fm-table`) match the redesign. The old
+  button, card, badge and select classes are deleted; use the components
+  below. `.input` stays only until the OCPM and AI files move to `Input`.
+  `npm run check:legacy-ui` fails on any of them, on raw `<select>`, on
+  Recharts imports and on literal hex colours in `.tsx`.
 
 ## Shell
 

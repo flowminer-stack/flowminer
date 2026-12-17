@@ -23,7 +23,7 @@ import { join, relative, resolve } from 'node:path';
 const ROOT = resolve(new URL('..', import.meta.url).pathname, 'src');
 
 // Other work owns these right now. They are reported but don't fail.
-const EXEMPT = [
+const EXEMPT = process.env.NO_EXEMPT ? [] : [
   'components/AI/',
   'components/OCPM/',
   'pages/OCPMPage.tsx',
@@ -98,7 +98,7 @@ for (const file of files) {
     if (/from\s+['"]recharts['"]/.test(line) && !RECHARTS_ALLOWED.includes(rel)) {
       report(file, i + 1, 'recharts', 'import from recharts');
     }
-    if (!inUi && !isComment && /<select[\s>]/.test(line)) {
+    if (!inUi && !isComment && /<select(\s|>|$)/.test(line)) {
       report(file, i + 1, 'select', 'raw <select>');
     }
     if (!isComment && HEX.test(line.replace(/\/\/.*$/, ''))) {
