@@ -1,19 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
+import type { Core } from 'cytoscape';
+import clsx from 'clsx';
 import { ocel } from '@/api/client';
 import { Callout } from '@/components/patterns';
-import { useGraphColors } from './shared';
+import { getTypeColor, useGraphColors, useTypeColorResolver } from './shared';
+import { useResolvedColors } from '@/components/viz/echartsViz';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import type { OCPetriNetResponse } from '@/types';
+import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
 
-// ─── OCEL-Native: OC Petri Net (activity coverage) ────────────────────────────
+// ─── OCEL-Native: activity coverage ──────────────────────────────────────────
+//
+// A two-column graph: object types on the left, activities on the right, an
+// edge where objects of the type take part in the activity.
 
-export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
+const ROW = 46;
+const COL_GAP = 360;
+
+export default function OCPetriNetPanel({ ocelId, objectTypes }: { ocelId: string; objectTypes: string[] }) {
   const cached = getCached<OCPetriNetResponse>(ocelId, 'oc_petri_net');
   const [data, setData] = useState<OCPetriNetResponse | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
+  const [focusType, setFocusType] = useState<string | null>(null);
 
   useEffect(() => {
     const existing = getCached<OCPetriNetResponse>(ocelId, 'oc_petri_net');
@@ -26,52 +37,158 @@ export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
       .finally(() => setLoading(false));
   }, [ocelId]);
 
-  const cyContainerRef = useRef<HTMLDivElement>(null);
-  // Remembered zoom/pan so a theme rebuild doesn't snap back to the whole graph.
-  const viewRef = useRef<{ zoom: number; pan: { x: number; y: number } } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const cyRef = useRef<Core | null>(null);
+  const [cyEpoch, setCyEpoch] = useState(0);
   const colors = useGraphColors();
+  const [stage] = useResolvedColors(['rgb(var(--c-s1))']);
+  const allTypes = useMemo(
+    () => (objectTypes.length ? objectTypes : (data?.object_types.map((t) => t.object_type) ?? [])),
+    [objectTypes, data],
+  );
+  const typeColor = useTypeColorResolver(allTypes);
 
-  // Build cytoscape graph from petri net data
+  const styles = useMemo(
+    () => [
+      {
+        selector: 'node',
+        style: {
+          'label': 'data(label)',
+          'text-wrap': 'wrap',
+          'text-max-width': '150px',
+          'font-size': '11px',
+          'font-family': 'Geist, system-ui, sans-serif',
+          'font-weight': 500,
+          'background-color': colors.nodeBg,
+          'border-width': 1.5,
+          'border-color': colors.nodeBorder,
+          'shape': 'roundrectangle',
+          'width': 'label',
+          'height': 'label',
+          'padding': '8px',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'color': colors.nodeText,
+        },
+      },
+      { selector: 'node.objtype', style: { 'border-color': 'data(color)', 'border-width': 2.5, 'font-weight': 600 } },
+      {
+        selector: 'edge',
+        style: {
+          // Straight lines read best between two columns; elbows all turn
+          // at the same place and pile up.
+          'curve-style': 'straight',
+          'line-color': 'data(color)',
+          'width': 1.75,
+          'opacity': 1,
+          'target-arrow-shape': 'none',
+        },
+      },
+      { selector: '.faded', style: { 'opacity': 0.15 } },
+      { selector: 'edge.focus', style: { 'width': 3, 'z-index': 2 } },
+      { selector: 'node.focus', style: { 'border-width': 2.5, 'border-color': 'data(color)' } },
+      { selector: 'node.objtype.focus', style: { 'background-color': stage } },
+    ] as cytoscape.StylesheetJson,
+    [colors, stage],
+  );
+  const stylesRef = useRef(styles);
+  stylesRef.current = styles;
+  const typeColorRef = useRef(typeColor);
+  typeColorRef.current = typeColor;
+
   useEffect(() => {
-    if (!data || !cyContainerRef.current || data.object_types.length === 0) return;
-    const { nodeBg, nodeBorder, nodeText, edge: edgeColor, info, infoSoft } = colors;
+    const container = containerRef.current;
+    if (!data || !container || data.object_types.length === 0) return;
 
-    // Build nodes: activities across all object types + places as small dots
-    const allActivities = new Set<string>();
-    data.object_types.forEach((ot) => ot.activities.forEach((a) => allActivities.add(a)));
+    // Activities sit at the mean row of the types that use them, which keeps
+    // the edges short and few of them cross.
+    const types = data.object_types;
+    const typeRow = new Map(types.map((t, i) => [t.object_type, i]));
+    const acts = new Map<string, number[]>();
+    for (const t of types) for (const a of t.activities) {
+      if (!acts.has(a)) acts.set(a, []);
+      acts.get(a)!.push(typeRow.get(t.object_type)!);
+    }
+    const ordered = [...acts.entries()]
+      .map(([a, rows]) => ({ a, key: rows.reduce((s, r) => s + r, 0) / rows.length }))
+      .sort((x, y) => x.key - y.key || x.a.localeCompare(y.a));
+    const height = Math.max(ordered.length, types.length) * ROW;
+    const typeStep = height / types.length;
+    const actStep = height / ordered.length;
 
     const elements: cytoscape.ElementDefinition[] = [];
-    allActivities.forEach((act) => {
-      elements.push({ data: { id: `act_${act}`, label: act }, classes: 'activity' });
-    });
-    // Add object type nodes as group headers
-    data.object_types.forEach((ot) => {
-      elements.push({ data: { id: `ot_${ot.object_type}`, label: `${ot.object_type}\n${ot.activity_count} acts, ${ot.place_count} places` }, classes: 'objtype' });
-      // Connect type to its activities
-      ot.activities.forEach((act) => {
-        elements.push({ data: { id: `e_${ot.object_type}_${act}`, source: `ot_${ot.object_type}`, target: `act_${act}` } });
+    types.forEach((t, i) => {
+      elements.push({
+        data: {
+          id: `ot_${t.object_type}`,
+          label: `${t.object_type}\n${t.activity_count} activities`,
+          type: t.object_type,
+          color: typeColorRef.current(t.object_type),
+        },
+        classes: 'objtype',
+        position: { x: 0, y: (i + 0.5) * typeStep },
       });
     });
+    ordered.forEach(({ a }, i) => {
+      elements.push({ data: { id: `act_${a}`, label: a }, classes: 'activity', position: { x: COL_GAP, y: (i + 0.5) * actStep } });
+    });
+    for (const t of types) for (const a of t.activities) {
+      elements.push({
+        data: {
+          id: `e_${t.object_type}_${a}`,
+          source: `ot_${t.object_type}`,
+          target: `act_${a}`,
+          type: t.object_type,
+          color: typeColorRef.current(t.object_type),
+        },
+      });
+    }
 
     const cy = cytoscape({
-      container: cyContainerRef.current,
+      container,
       elements,
-      style: [
-        { selector: 'node.activity', style: { 'label': 'data(label)', 'background-color': nodeBg, 'border-width': 1, 'border-color': nodeBorder, 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '8px', 'font-size': '10px', 'font-family': 'Geist, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'color': nodeText } as any },
-        { selector: 'node.objtype', style: { 'label': 'data(label)', 'background-color': infoSoft, 'border-width': 1.5, 'border-color': info, 'shape': 'roundrectangle', 'width': 'label', 'height': 'label', 'padding': '12px', 'font-size': '11px', 'font-weight': 700, 'font-family': 'Geist, sans-serif', 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-max-width': '120px', 'color': info } as any },
-        { selector: 'edge', style: { 'width': 1, 'line-color': edgeColor, 'target-arrow-shape': 'none', 'opacity': 0.4, 'curve-style': 'bezier' } as any },
-      ],
-      layout: { name: 'cose', animate: false, fit: !viewRef.current, nodeRepulsion: () => 30000, idealEdgeLength: () => 80, gravity: 0.5, padding: 30 } as any,
-      userZoomingEnabled: true, userPanningEnabled: true, minZoom: 0.15, maxZoom: 5, wheelSensitivity: 1.0, pixelRatio: 'auto', textureOnViewport: false, hideEdgesOnViewport: false,
+      style: stylesRef.current,
+      layout: { name: 'preset', fit: false },
+      ...CY_VIEWPORT,
+      autoungrabify: true,
     });
-
-    if (viewRef.current) cy.viewport({ zoom: viewRef.current.zoom, pan: viewRef.current.pan });
-
+    cy.on('tap', 'node.objtype', (e) => {
+      const t = e.target.data('type') as string;
+      setFocusType((cur) => (cur === t ? null : t));
+    });
+    cy.on('tap', (e) => { if (e.target === cy) setFocusType(null); });
+    cyRef.current = cy;
+    setCyEpoch((n) => n + 1);
     return () => {
-      viewRef.current = { zoom: cy.zoom(), pan: { ...cy.pan() } };
-      cy.destroy();
+      destroyCy(cy);
+      if (cyRef.current === cy) cyRef.current = null;
     };
-  }, [data, colors]);
+  }, [data]);
+
+  // Theme change: restyle in place.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.batch(() => {
+      cy.style().fromJson(styles).update();
+      cy.elements('[type]').forEach((el) => { el.data('color', typeColor(el.data('type'))); });
+    });
+  }, [styles, typeColor, cyEpoch]);
+
+  // A chosen type keeps its edges and activities and fades the rest.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.batch(() => {
+      cy.elements().removeClass('faded focus');
+      if (!focusType) return;
+      const typeNode = cy.getElementById(`ot_${focusType}`);
+      const keep = typeNode.closedNeighborhood();
+      keep.nodes('.activity').forEach((n) => { n.data('color', typeColor(focusType)); });
+      cy.elements().not(keep).addClass('faded');
+      keep.addClass('focus');
+    });
+  }, [focusType, cyEpoch, typeColor]);
 
   if (loading) return <div className="flex justify-center py-8"><LoadingSpinner size="md" text="Finding which types touch which activities…" /></div>;
   if (error) return <Callout tone="warning">{error}</Callout>;
@@ -80,20 +197,42 @@ export default function OCPetriNetPanel({ ocelId }: { ocelId: string }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-[13px] text-fg-secondary">
-        Each object type links to the activities its objects take part in, taken from the discovered
-        object-centric Petri net. It shows membership only, not the full net.
+        Each object type links to the activities its objects take part in. Pick a type to see only
+        its activities.
       </p>
-      {/* Stats */}
-      <div className="flex flex-wrap gap-2">
-        {data.object_types.map((ot) => (
-          <div key={ot.object_type} className="rounded-[10px] border border-line bg-surface-1 px-3 py-2">
-            <p className="m-0 text-[13px] font-medium text-fg">{ot.object_type}</p>
-            <p className="m-0 font-mono text-[11px] text-fg-muted">{ot.activity_count} activities · {ot.place_count} places · {ot.arc_count} arcs</p>
-          </div>
-        ))}
+      <div role="group" aria-label="Object types" className="flex flex-wrap gap-2">
+        {data.object_types.map((ot) => {
+          const active = focusType === ot.object_type;
+          return (
+            <button
+              key={ot.object_type}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setFocusType(active ? null : ot.object_type)}
+              className={clsx(
+                'rounded-[10px] border px-3 py-2 text-left transition-colors',
+                active ? 'border-fg-muted bg-tint' : 'border-line bg-surface-1 hover:bg-surface-3',
+                focusType && !active && 'opacity-60',
+              )}
+            >
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+                <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: getTypeColor(allTypes, ot.object_type) }} />
+                {ot.object_type}
+              </span>
+              <span className="block font-mono text-[11px] text-fg-muted">
+                {ot.activity_count} activities · {ot.place_count} places · {ot.arc_count} arcs
+              </span>
+            </button>
+          );
+        })}
       </div>
-      {/* Graph */}
-      <div ref={cyContainerRef} className="h-[400px] w-full rounded-[10px] border border-line bg-surface-1" />
+      <GraphCanvas
+        cyRef={cyRef}
+        cyEpoch={cyEpoch}
+        containerRef={containerRef}
+        label="Activity coverage by object type"
+        className="h-[460px] rounded-[10px] border border-line bg-surface-1 max-sm:h-[400px]"
+      />
     </div>
   );
 }

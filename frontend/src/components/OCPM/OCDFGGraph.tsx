@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import type React from 'react';
-import { Boxes, Map as MapIcon, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Boxes } from 'lucide-react';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import clsx from 'clsx';
@@ -11,7 +10,7 @@ import type { OCELSummary, OCDFGResponse, OCDFGEdge } from '@/types';
 import { getTypeColor, formatNumber, useGraphColors, useTypeColorResolver } from './shared';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
-import CyMinimap from '@/components/common/CyMinimap';
+import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
 
 // ─── OC-DFG Cytoscape graph ───────────────────────────────────────────────────
 
@@ -29,10 +28,6 @@ const DETAIL_OPTIONS: { value: Detail; label: string; title: string }[] = [
   { value: 'full', label: 'All', title: 'Every path' },
 ];
 
-const FIT_PADDING = 32;
-// A small graph framed at the canvas size would blow its labels up.
-const FIT_MAX_ZOOM = 1.4;
-
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 
 function filterEdges(edges: OCDFGEdge[], detail: Detail): OCDFGEdge[] {
@@ -42,33 +37,6 @@ function filterEdges(edges: OCDFGEdge[], detail: Detail): OCDFGEdge[] {
   for (const e of edges) maxByType.set(e.object_type, Math.max(maxByType.get(e.object_type) ?? 0, e.frequency));
   return edges.filter((e) => e.frequency >= share * (maxByType.get(e.object_type) ?? 0));
 }
-
-/** Frame every visible element. Returns false while the canvas has no size yet. */
-function frameGraph(cy: Core, animate = false): boolean {
-  cy.resize();
-  if (cy.width() === 0 || cy.height() === 0) return false;
-  const eles = cy.elements(':visible');
-  if (eles.empty()) return true;
-  const bb = eles.boundingBox();
-  const zoom = Math.max(
-    cy.minZoom(),
-    Math.min(
-      FIT_MAX_ZOOM,
-      (cy.width() - FIT_PADDING * 2) / Math.max(bb.w, 1),
-      (cy.height() - FIT_PADDING * 2) / Math.max(bb.h, 1),
-    ),
-  );
-  const pan = {
-    x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * zoom,
-    y: cy.height() / 2 - ((bb.y1 + bb.y2) / 2) * zoom,
-  };
-  cy.stop();
-  if (animate) cy.animate({ zoom, pan }, { duration: 300, easing: 'ease-in-out-cubic' });
-  else cy.viewport({ zoom, pan });
-  return true;
-}
-
-const ctrlBtn = 'rounded-md p-2 text-fg-secondary transition-colors hover:bg-tint hover:text-fg';
 
 export default function OCDFGGraph({
   data,
@@ -80,17 +48,12 @@ export default function OCDFGGraph({
   const colors = useGraphColors();
   const [stage] = useResolvedColors(['rgb(var(--c-s1))']);
   const typeColor = useTypeColorResolver(summary.object_types);
-  const canvasRef = useRef<HTMLDivElement>(null);
   const cyContainerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
-  // Once the user zooms or pans, a resize keeps their camera.
-  const userMovedRef = useRef(false);
   // Bumped after each (re)build so the minimap rebinds to the new core.
   const [cyEpoch, setCyEpoch] = useState(0);
   const [detail, setDetail] = useState<Detail>(data.edges.length > 30 ? 'medium' : 'full');
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() => new Set());
-  const [showMinimap, setShowMinimap] = useState(data.nodes.length > 15);
-  const [canvasWidth, setCanvasWidth] = useState(0);
 
   const visibleEdges = useMemo(() => filterEdges(data.edges, detail), [data.edges, detail]);
 
@@ -218,58 +181,17 @@ export default function OCDFGGraph({
         animate: false,
         fit: false,
       } as cytoscape.LayoutOptions,
-      minZoom: 0.1,
-      maxZoom: 3,
-      // 1.0 is cytoscape's calibrated default; lower made wheel zoom crawl.
-      wheelSensitivity: 1.0,
-      boxSelectionEnabled: false,
+      ...CY_VIEWPORT,
       autoungrabify: true,
-      pixelRatio: 'auto',
-      textureOnViewport: false,
-      hideEdgesOnViewport: false,
-      userZoomingEnabled: true,
-      userPanningEnabled: true,
     });
     cyRef.current = cy;
-    userMovedRef.current = false;
-    // The canvas may have no size yet (the card is still laying out). The
-    // size watcher below frames it once it does.
-    frameGraph(cy);
     setCyEpoch((e) => e + 1);
 
-    const markMoved = () => { userMovedRef.current = true; cy.stop(); };
-    container.addEventListener('wheel', markMoved, { passive: true });
-    container.addEventListener('pointerdown', markMoved);
-    container.addEventListener('touchstart', markMoved, { passive: true });
-
     return () => {
-      container.removeEventListener('wheel', markMoved);
-      container.removeEventListener('pointerdown', markMoved);
-      container.removeEventListener('touchstart', markMoved);
-      cy.destroy();
+      destroyCy(cy);
       if (cyRef.current === cy) cyRef.current = null;
     };
   }, [data, visibleEdges, detail]);
-
-  // Frame the graph whenever the canvas changes size (first paint, a tab
-  // that becomes visible, a window resize) until the user moves the camera.
-  useEffect(() => {
-    const el = canvasRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ro = new ResizeObserver((entries) => {
-      setCanvasWidth(entries[0]?.contentRect.width ?? 0);
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const cy = cyRef.current;
-        if (!cy) return;
-        if (userMovedRef.current) cy.resize();
-        else frameGraph(cy);
-      }, 80);
-    });
-    ro.observe(el);
-    return () => { clearTimeout(timer); ro.disconnect(); };
-  }, []);
 
   // Theme change: restyle in place so the camera stays put.
   useEffect(() => {
@@ -294,42 +216,6 @@ export default function OCDFGGraph({
     });
   }, [hiddenTypes, cyEpoch]);
 
-  const zoomBy = useCallback((factor: number) => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    userMovedRef.current = true;
-    cy.stop();
-    const level = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor));
-    cy.animate({ zoom: { level, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } } }, { duration: 150, easing: 'ease-out' });
-  }, []);
-
-  const handleFit = useCallback(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    userMovedRef.current = false;
-    frameGraph(cy, true);
-  }, []);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const cy = cyRef.current;
-      if (!cy || e.altKey || e.ctrlKey || e.metaKey) return;
-      const step = e.shiftKey ? 240 : 80;
-      const moves: Record<string, [number, number]> = {
-        ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step],
-      };
-      if (moves[e.key]) {
-        userMovedRef.current = true;
-        cy.panBy({ x: moves[e.key][0], y: moves[e.key][1] });
-      } else if (e.key === '+' || e.key === '=') zoomBy(1.3);
-      else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.3);
-      else if (e.key === '0') handleFit();
-      else return;
-      e.preventDefault();
-    },
-    [zoomBy, handleFit],
-  );
-
   const toggleType = useCallback((type: string) => {
     setHiddenTypes((prev) => {
       const next = new Set(prev);
@@ -351,7 +237,6 @@ export default function OCDFGGraph({
   }
 
   const typesInGraph = new Set(data.edges.map((e) => e.object_type));
-  const wideEnoughForMinimap = canvasWidth >= 560;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -416,56 +301,15 @@ export default function OCDFGGraph({
         </div>
       </div>
 
-      <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={cyContainerRef}
-          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-          tabIndex={0}
-          role="application"
-          aria-label="Object-centric directly-follows graph. Drag to pan, scroll to zoom, arrow keys pan, plus and minus zoom, 0 fits."
-          onKeyDown={handleKeyDown}
-        />
-
-        <CyMinimap
-          cyRef={cyRef}
-          cyEpoch={cyEpoch}
-          corner="top-right"
-          open={showMinimap && wideEnoughForMinimap}
-        />
-
-        {/* Canvas controls, bottom-right, as on the process map. */}
-        <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-line bg-surface-2 p-0.5 shadow-sm">
-          <button type="button" onClick={() => zoomBy(1.3)} className={ctrlBtn} title="Zoom in" aria-label="Zoom in">
-            <ZoomIn size={14} aria-hidden />
-          </button>
-          <button type="button" onClick={() => zoomBy(1 / 1.3)} className={ctrlBtn} title="Zoom out" aria-label="Zoom out">
-            <ZoomOut size={14} aria-hidden />
-          </button>
-          <div className="mx-0.5 h-5 w-px bg-line" />
-          <button type="button" onClick={handleFit} className={ctrlBtn} title="Fit to screen" aria-label="Fit to screen">
-            <Maximize2 size={14} aria-hidden />
-          </button>
-          {wideEnoughForMinimap && (
-            <button
-              type="button"
-              onClick={() => setShowMinimap((v) => !v)}
-              className={clsx(
-                'rounded-md p-2 transition-colors',
-                showMinimap ? 'bg-tint text-fg' : 'text-fg-secondary hover:bg-tint hover:text-fg',
-              )}
-              title={showMinimap ? 'Hide minimap' : 'Show minimap'}
-              aria-label="Minimap"
-              aria-pressed={showMinimap}
-            >
-              <MapIcon size={14} aria-hidden />
-            </button>
-          )}
-        </div>
-
-        <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] text-[11px] leading-snug text-fg-muted max-sm:hidden">
-          Numbers count how often an object of that type went directly from one activity to the next.
-        </p>
-      </div>
+      <GraphCanvas
+        cyRef={cyRef}
+        cyEpoch={cyEpoch}
+        containerRef={cyContainerRef}
+        label="Object-centric directly-follows graph"
+        minimapDefault={data.nodes.length > 15}
+        className="flex-1"
+        footnote="Numbers count how often an object of that type went directly from one activity to the next."
+      />
     </div>
   );
 }

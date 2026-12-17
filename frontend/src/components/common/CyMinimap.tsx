@@ -94,6 +94,10 @@ export default function CyMinimap({
       console.warn('CyMinimap init failed', err);
     }
     return () => {
+      // The thumbnail redraw is throttled. A redraw still pending when the
+      // parent destroys its core would call png() on a dead core, so cancel it.
+      const nav = navRef.current as { _onRenderHandler?: { cancel?: () => void } } | null;
+      try { nav?._onRenderHandler?.cancel?.(); } catch { /* nothing pending */ }
       try { navRef.current?.destroy(); } catch { /* core already gone */ }
       navRef.current = null;
     };
