@@ -35,6 +35,23 @@ export function formatValue(v: unknown, unit: ChatValueUnit | null | undefined):
   return v.toLocaleString();
 }
 
+/** Axis ticks: one unit, no spaces ("12d", "5h"), so they never collide. */
+function axisValue(v: number, unit: ChatValueUnit): string {
+  if (unit === 'percent') return `${Math.round(v)}%`;
+  if (unit === 'seconds') {
+    const a = Math.abs(v);
+    if (a >= 86400) return `${Math.round(v / 86400)}d`;
+    if (a >= 3600) return `${Math.round(v / 3600)}h`;
+    if (a >= 60) return `${Math.round(v / 60)}m`;
+    return `${Math.round(v)}s`;
+  }
+  return compactCount(v);
+}
+
+function compactCount(v: number): string {
+  return Math.abs(v) >= 10000 ? `${Math.round(v / 1000)}k` : v.toLocaleString();
+}
+
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <figure className="m-0 mt-2 rounded-[10px] border border-line bg-surface-1 px-3 py-2.5">
@@ -72,7 +89,8 @@ export function ChartRender({ render }: { render: ChatRenderChart }) {
     };
     const valAxis = {
       type: 'value' as const,
-      axisLabel: { color: c.textMuted, fontSize: 10, formatter: (v: number) => fmt(v) },
+      splitNumber: 3,
+      axisLabel: { color: c.textMuted, fontSize: 10, hideOverlap: true, formatter: (v: number) => axisValue(v, render.unit) },
       splitLine: { lineStyle: { color: c.grid } },
     };
     return {

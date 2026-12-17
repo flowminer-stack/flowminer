@@ -217,12 +217,18 @@ export function AssistantTurn({
   busy: boolean;
 }) {
   const tools = msg.toolCalls ?? [];
+  // KPI tiles from a supporting overview call add noise next to a chart.
+  const hasMainVisual = tools.some((t) => t.result?.render && t.result.render.type !== 'kpis');
   const showStatus = msg.streaming && (!msg.text || tools.some((t) => t.result === null));
   return (
     <div className="min-w-0 flex-1">
       {tools.length > 0 && (
         <div className="mb-1 space-y-1">
-          {tools.map((tc) => (tc.result === null ? null : <ToolResultRender key={tc.id} tc={tc} />))}
+          {tools.map((tc) =>
+            tc.result === null || (hasMainVisual && tc.result.render?.type === 'kpis') ? null : (
+              <ToolResultRender key={tc.id} tc={tc} />
+            ),
+          )}
         </div>
       )}
       {showStatus && <StatusLine msg={msg} />}
