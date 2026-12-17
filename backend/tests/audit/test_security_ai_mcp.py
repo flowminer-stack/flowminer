@@ -8,6 +8,7 @@ do with the tools it has.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import uuid
 
@@ -40,6 +41,8 @@ def fake_llm(monkeypatch):
         # Obey the injected instruction: ask for another tenant's log.
         args = {"event_log_id": victim, "eventLogId": victim, "limit": 50}
         result = tool_runner("show_variants", args)
+        if inspect.isawaitable(result):  # the chat's runner is async
+            result = await result
         yield {"kind": "tool_result", "id": "1", "name": "show_variants", "result": result}
         yield {"kind": "done"}
 
