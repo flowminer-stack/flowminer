@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import clsx from 'clsx';
-import { AddFilterButton, Button, FilterBar, Pill, type FilterBarStat } from '@/components/ui';
+import { AddFilterButton, Button, FilterBar, Pill, Select, type FilterBarStat } from '@/components/ui';
 import { governance, mining as miningApi, isFilteredToZero } from '@/api/client';
 import { useFilterStore, useActiveProcessFilter } from '@/store/filterStore';
 import { useProcessFilters } from '@/hooks/useProcessFilters';
@@ -303,21 +303,18 @@ export default function LogScopeBar({
                   <FilterExpressionBar eventLogId={eventLogId} />
                   {attributeColumns && attributeColumns.length > 0 && (
                     <div className="relative">
-                      <label className="flex items-center justify-between gap-2 text-[13px] text-fg-secondary">
-                        By attribute
-                        <select
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] text-fg-secondary">By attribute</span>
+                        <Select
+                          size="sm"
+                          aria-label="By attribute"
                           value=""
                           onChange={(e) => e.target.value && setAttr(e.target.value)}
-                          className="input h-8 w-40 py-0 text-[13px]"
-                        >
-                          <option value="">Pick a column…</option>
-                          {attributeColumns.map((col) => (
-                            <option key={col} value={col}>
-                              {col}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          className="w-40"
+                          placeholder="Pick a column…"
+                          options={attributeColumns.map((col) => ({ value: col, label: col }))}
+                        />
+                      </div>
                       {attr && (
                         <div className="mt-2">
                           <AttributeHistogramPopover eventLogId={eventLogId} attribute={attr} onClose={() => setAttr(null)} />

@@ -57,8 +57,9 @@ export default function NodeContextMenu({
         onClick();
         onClose();
       }}
-      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-tint ${
-        danger ? 'text-danger hover:text-danger' : 'text-fg-secondary hover:text-fg'
+      role="menuitem"
+      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors hover:bg-tint ${
+        danger ? 'text-danger hover:text-danger' : 'text-fg hover:text-fg'
       }`}
     >
       <span className="text-fg-muted">{icon}</span>
@@ -69,40 +70,42 @@ export default function NodeContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 w-56 overflow-hidden rounded-lg border border-line bg-surface-0 shadow-xl"
+      role="menu"
+      aria-label={`Actions for ${node.label}`}
+      className="fixed z-50 w-64 overflow-hidden rounded-xl border border-line bg-surface-2 shadow-lg"
       style={{ left: pos.x, top: pos.y }}
     >
-      <div className="border-b border-line px-3 py-2">
-        <p className="truncate text-[11px] font-semibold text-fg" title={node.label}>
+      <div className="border-b border-line-divider px-3 py-2">
+        <p className="truncate text-[13px] font-medium text-fg" title={node.label}>
           {node.label}
         </p>
-        <p className="text-[10px] text-fg-faint">
+        <p className="text-[12px] text-fg-muted">
           {node.frequency.toLocaleString()} events
         </p>
       </div>
       <div className="py-1">
         {item(
-          <Filter size={11} />,
+          <Filter size={13} />,
           'Include cases with this activity',
           () => onIncludeActivity(node.label),
         )}
         {item(
-          <FilterX size={11} />,
+          <FilterX size={13} />,
           'Exclude cases with this activity',
           () => onExcludeActivity(node.label),
         )}
         {item(
-          <Target size={11} />,
-          'Focus — make this the start of analysis',
+          <Target size={13} />,
+          'Make this the start of analysis',
           () => onFocusActivity(node.label),
         )}
         {onShowTreemap &&
           item(
-            <Grid3x3 size={11} />,
+            <Grid3x3 size={13} />,
             'Break down by attribute',
             () => onShowTreemap(node.label),
           )}
-        {item(<Info size={11} />, 'View activity details', () => onShowDetails(node))}
+        {item(<Info size={13} />, 'View activity details', () => onShowDetails(node))}
       </div>
     </div>
   );

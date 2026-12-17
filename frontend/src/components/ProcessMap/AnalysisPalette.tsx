@@ -29,7 +29,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import clsx from 'clsx';
+import { buttonClasses } from '@/components/ui';
 import { ANALYSIS_ITEMS } from '@/components/AnalysisHub/AnalysisHub';
 import { useUIStore } from '@/store';
 
@@ -119,8 +119,8 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     items: [
       // ?tab=map: a link that says "Process Map" must open the 2D map, never
       // the City tab that large logs otherwise auto-land on.
-      page('process', 'Process Map', 'The discovered flow of your process', MapIcon, ['flow', 'dfg', 'diagram', 'graph', 'model'], '?tab=map'),
-      page('process-city', 'Process City', 'Your process as a 3D city', Building2, ['3d', 'skyline', 'city']),
+      page('process', 'Process map', 'The discovered flow of your process', MapIcon, ['flow', 'dfg', 'diagram', 'graph', 'model'], '?tab=map'),
+      page('process-city', 'Process city', 'Your process as a 3D city', Building2, ['3d', 'skyline', 'city']),
     ],
   },
   {
@@ -128,15 +128,15 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     items: [
       // Mission Control has no sidebar entry of its own, so this registration
       // is how users find it from anywhere in the product.
-      page('mission-control', 'Mission Control', 'Live command center: priorities, risks & ROI', Gauge, ['dashboard', 'overview', 'kpi', 'home']),
+      page('mission-control', 'Mission control', 'Live command center: priorities, risks and ROI', Gauge, ['dashboard', 'overview', 'kpi', 'home']),
     ],
   },
   {
     label: 'Performance',
     items: [
-      page('bottlenecks', 'Bottlenecks', 'Slowest activities & queues', AlertTriangle, ['slow', 'queue', 'wait', 'delay', 'stuck']),
+      page('bottlenecks', 'Bottlenecks', 'Slowest activities and queues', AlertTriangle, ['slow', 'queue', 'wait', 'delay', 'stuck']),
       page('rework', 'Rework', 'Repeated activities per case', Repeat, ['loops', 'repeat', 'ping-pong', 'redo']),
-      page('root-cause', 'Root Cause', 'Attributes driving slow cases', Search, ['why', 'drivers', 'correlation', 'factors']),
+      page('root-cause', 'Root cause', 'Attributes driving slow cases', Search, ['why', 'drivers', 'correlation', 'factors']),
       hub('performance-dfg'),
       hub('temporal-profile'),
       hub('spectrum'),
@@ -148,7 +148,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Conformance',
     items: [
-      page('conformance', 'Conformance', 'Fitness & precision checks', CheckCircle2, ['fitness', 'deviations', 'compliance', 'model', 'violations']),
+      page('conformance', 'Conformance', 'Fitness and precision checks', CheckCircle2, ['fitness', 'deviations', 'compliance', 'model', 'violations']),
       hub('timed-compliance'),
       hub('declare'),
       hub('log-skeleton'),
@@ -157,15 +157,15 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     ],
   },
   {
-    label: 'Behavior & Variants',
+    label: 'Behavior and variants',
     items: [
       page('variants', 'Variants', 'Unique process paths', GitBranch, ['paths', 'flows', 'sequences', 'traces']),
-      page('drift', 'Concept Drift', 'Detect process behavioural shifts', TrendingUp, ['change', 'shift', 'over time']),
+      page('drift', 'Concept drift', 'Detect process behavioural shifts', TrendingUp, ['change', 'shift', 'over time']),
       page('dotted-chart', 'Case timelines', 'One row per case, one mark per event', ScatterChart, ['scatter', 'events', 'timeline']),
       page('comparison', 'Compare', 'Diff two time periods', GitCompareArrows, ['diff', 'before', 'after', 'periods']),
       page('compare-logs', 'Compare two logs', 'Two logs side by side: map, variants, numbers', GitCompareArrows, ['diff', 'versus', 'benchmark', 'two logs', 'other log']),
       page('animation', 'Replay', 'Watch cases move through the process', Film, ['replay', 'token', 'movie', 'playback']),
-      page('pulse', 'Live Pulse', 'Watch cases flow through the map', Radio, ['live', 'streaming', 'real-time']),
+      page('pulse', 'Live pulse', 'Watch cases flow through the map', Radio, ['live', 'streaming', 'real-time']),
       hub('efg'),
       hub('clustering'),
       hub('density-clusters'),
@@ -174,7 +174,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Organization',
     items: [
-      page('social-network', 'Social Network', 'Resource handover graph', Network, ['handover', 'handoff', 'people', 'collaboration']),
+      page('social-network', 'Social network', 'Resource handover graph', Network, ['handover', 'handoff', 'people', 'collaboration']),
       hub('org-roles'),
       hub('sna'),
       hub('agent-mining'),
@@ -182,24 +182,24 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     ],
   },
   {
-    label: 'Value & Prediction',
+    label: 'Value and prediction',
     items: [
       hub('blueprint'),
-      page('health', 'Process Health', 'One composite health score', HeartPulse, ['score', 'grade']),
-      page('cases-at-risk', 'Cases at Risk', 'Predicted SLA breaches, live', ShieldAlert, ['sla', 'breach', 'prediction', 'risk', 'late']),
+      page('health', 'Process health', 'One composite health score', HeartPulse, ['score', 'grade']),
+      page('cases-at-risk', 'Cases at risk', 'Predicted SLA breaches, live', ShieldAlert, ['sla', 'breach', 'prediction', 'risk', 'late']),
       page('automation-roi', 'Automation ROI', 'Where automation pays off, in $', Bot, ['savings', 'cost', 'money', 'rpa']),
-      page('causal-map', 'Causal Map', 'What actually causes slowdowns', Workflow, ['causality', 'cause', 'why']),
+      page('causal-map', 'Causal map', 'What actually causes slowdowns', Workflow, ['causality', 'cause', 'why']),
       page('simulate', 'Simulate', 'What-if modifications', FlaskConical, ['what-if', 'scenario', 'forecast']),
       hub('predictions'),
       hub('counterfactual'),
       hub('monte-carlo'),
-      page('sustainability', 'Sustainability', 'CO₂ & ESG footprint', Leaf, ['co2', 'carbon', 'esg', 'green']),
+      page('sustainability', 'Sustainability', 'CO₂ and ESG footprint', Leaf, ['co2', 'carbon', 'esg', 'green']),
     ],
   },
   {
-    label: 'Advanced & Data',
+    label: 'Advanced and data',
     items: [
-      page('lineage', 'Data Lineage', 'What depends on this log', Share2, ['dependencies', 'provenance']),
+      page('lineage', 'Data lineage', 'What depends on this log', Share2, ['dependencies', 'provenance']),
       hub('features'),
       hub('sql-sandbox'),
       hub('ask'),
@@ -210,10 +210,10 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Project tools',
     items: [
-      projectTool('task-mining', 'Task Mining', 'Discover repeated desktop tasks from recordings', Cpu, ['desktop', 'recordings', 'rpa', 'user actions']),
-      projectTool('journeys', 'Journey Maps', 'Customer and employee journeys across logs', Route, ['customer journey', 'touchpoints', 'experience']),
-      projectTool('builder', 'Log Builder', 'Join tables and build an event log', Wand2, ['etl', 'transform', 'join', 'build', 'tables', 'ocel']),
-      projectTool('scheduled-reports', 'Scheduled Reports', 'Recurring report emails', CalendarRange, ['email', 'schedule', 'recurring']),
+      projectTool('task-mining', 'Task mining', 'Discover repeated desktop tasks from recordings', Cpu, ['desktop', 'recordings', 'rpa', 'user actions']),
+      projectTool('journeys', 'Journey maps', 'Customer and employee journeys across logs', Route, ['customer journey', 'touchpoints', 'experience']),
+      projectTool('builder', 'Log builder', 'Join tables and build an event log', Wand2, ['etl', 'transform', 'join', 'build', 'tables', 'ocel']),
+      projectTool('scheduled-reports', 'Scheduled reports', 'Recurring report emails', CalendarRange, ['email', 'schedule', 'recurring']),
       projectTool('upload', 'Upload data', 'Add an event log to a project', Upload, ['import', 'csv', 'xes', 'file', 'add log']),
     ],
   },
@@ -257,14 +257,14 @@ export function AnalysisPaletteButton({ className }: { className?: string }) {
   return (
     <button
       onClick={openPalette}
-      className={clsx('btn-secondary text-[12px]', className)}
+      className={buttonClasses({ size: 'sm', className })}
       title="Search analyses (/ or Ctrl+K, Cmd+K on Mac)"
       data-tour="analysis-palette"
     >
-      <BarChart3 size={13} />
+      <BarChart3 size={14} aria-hidden />
       Analyze
       <kbd className="ml-1 hidden items-center gap-0.5 rounded border border-line bg-surface-1 px-1 py-px text-[11px] font-medium text-fg-muted sm:inline-flex">
-        {isMac ? <Command size={9} /> : 'Ctrl'}K
+        {isMac ? <Command size={10} /> : 'Ctrl'}K
       </kbd>
     </button>
   );

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X, Layers, Grid3x3 } from 'lucide-react';
 import { competitive } from '@/api/client';
 import type { ActivityTreemapResponse } from '@/api/client';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
+import { Drawer, Input } from '@/components/ui';
 
 // ABBYY Timeline-style mid-map treemap drill-down. When a user asks
 // "break this activity down by X", we fetch the attribute split and
@@ -94,8 +93,6 @@ export default function ActivityTreemapDrawer({ eventLogId, activity, onClose }:
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEscapeKey(onClose);
-
   useEffect(() => {
     setLoading(true);
     setError(null);
@@ -117,111 +114,82 @@ export default function ActivityTreemapDrawer({ eventLogId, activity, onClose }:
   const maxAvg = Math.max(...rects.map((r) => r.avg ?? 0), 1);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/40"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Activity breakdown"
-        className="flex h-full w-full max-w-xl flex-col border-l border-line bg-surface-0 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between border-b border-line px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Grid3x3 size={13} className="text-accent" />
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-                Activity breakdown
-              </span>
-            </div>
-            <p className="mt-1 text-[13px] font-semibold leading-tight text-fg">
-              {activity}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
-            aria-label="Close Activity breakdown"
-          >
-            <X size={14} />
-          </button>
-        </div>
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-[11px]">
-          <Layers size={11} className="text-fg-faint" />
-          <span className="text-fg-muted">Split by</span>
-          <input
-            value={splitBy}
-            onChange={(e) => setSplitBy(e.target.value)}
-            className="input w-40 py-1 text-[11px]"
-          />
-        </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4">
-          {loading ? (
-            <p className="text-[11px] text-fg-muted">Loading…</p>
-          ) : error ? (
-            <p className="text-[11px] text-danger">{error}</p>
-          ) : rects.length === 0 ? (
-            <p className="text-[11px] text-fg-muted">No data for this split.</p>
-          ) : (
-            <>
-              <p className="mb-2 text-[11px] text-fg-muted">
-                Cell area = volume · colour intensity = average time from the
-                activity to the next step (wait plus work). Hover each cell for
-                exact numbers.
-              </p>
-              <svg width={540} height={320} className="rounded-lg bg-surface-1">
-                {rects.map((r, i) => {
-                  const intensity = r.avg ? r.avg / maxAvg : 0;
-                  const fill = `rgba(6, 182, 212, ${0.15 + intensity * 0.55})`;
-                  return (
-                    <g key={i}>
-                      <rect
-                        x={r.r.x}
-                        y={r.r.y}
-                        width={Math.max(0, r.r.w - 1)}
-                        height={Math.max(0, r.r.h - 1)}
-                        fill={fill}
-                        stroke="#06b6d4"
-                        strokeWidth={0.5}
-                      >
-                        <title>
-                          {r.label}: {r.value} events
-                          {r.avg ? `, avg ${fmtDur(r.avg)} until the next step` : ''}
-                        </title>
-                      </rect>
-                      {r.r.w > 60 && r.r.h > 18 && (
-                        <text
-                          x={r.r.x + 4}
-                          y={r.r.y + 14}
-                          fontSize={10}
-                          fill="#e0e0e4"
-                          style={{ pointerEvents: 'none' }}
-                        >
-                          {r.label.slice(0, 22)}
-                        </text>
-                      )}
-                      {r.r.w > 60 && r.r.h > 30 && (
-                        <text
-                          x={r.r.x + 4}
-                          y={r.r.y + 26}
-                          fontSize={9}
-                          fill="#9a9ca3"
-                          style={{ pointerEvents: 'none' }}
-                        >
-                          {r.value} · {r.avg ? fmtDur(r.avg) : '—'}
-                        </text>
-                      )}
-                    </g>
-                  );
-                })}
-              </svg>
-            </>
-          )}
-        </div>
+    <Drawer open onClose={onClose} title="Activity breakdown" description={activity} width="lg">
+      <div className="mb-4 flex items-center gap-2">
+        <Input
+          size="sm"
+          label="Split by"
+          value={splitBy}
+          onChange={(e) => setSplitBy(e.target.value)}
+          className="w-56"
+          controlClassName="font-mono"
+        />
       </div>
-    </div>
+      {loading ? (
+        <p className="text-[13px] text-fg-muted">Loading…</p>
+      ) : error ? (
+        <p className="text-[13px] text-danger">{error}</p>
+      ) : rects.length === 0 ? (
+        <p className="text-[13px] text-fg-muted">No data for this split.</p>
+      ) : (
+        <>
+          <p className="mb-2 text-[12px] text-fg-muted">
+            Cell area is volume. Colour intensity is the average time from the
+            activity to the next step (wait plus work). Hover a cell for exact numbers.
+          </p>
+          <svg
+            viewBox="0 0 540 320"
+            width="100%"
+            role="img"
+            aria-label={`Treemap of ${activity} split by ${splitBy}`}
+            className="rounded-lg bg-surface-1"
+          >
+            {rects.map((r, i) => {
+              const intensity = r.avg ? r.avg / maxAvg : 0;
+              return (
+                <g key={i}>
+                  <rect
+                    x={r.r.x}
+                    y={r.r.y}
+                    width={Math.max(0, r.r.w - 1)}
+                    height={Math.max(0, r.r.h - 1)}
+                    style={{
+                      fill: `rgb(var(--c-info) / ${(0.15 + intensity * 0.55).toFixed(2)})`,
+                      stroke: 'rgb(var(--c-info))',
+                      strokeWidth: 0.5,
+                    }}
+                  >
+                    <title>
+                      {r.label}: {r.value} events
+                      {r.avg ? `, avg ${fmtDur(r.avg)} until the next step` : ''}
+                    </title>
+                  </rect>
+                  {r.r.w > 60 && r.r.h > 18 && (
+                    <text
+                      x={r.r.x + 4}
+                      y={r.r.y + 14}
+                      fontSize={10}
+                      style={{ pointerEvents: 'none', fill: 'rgb(var(--c-fg))' }}
+                    >
+                      {r.label.slice(0, 22)}
+                    </text>
+                  )}
+                  {r.r.w > 60 && r.r.h > 30 && (
+                    <text
+                      x={r.r.x + 4}
+                      y={r.r.y + 26}
+                      fontSize={9}
+                      style={{ pointerEvents: 'none', fill: 'rgb(var(--c-fgm))' }}
+                    >
+                      {r.value} · {r.avg ? fmtDur(r.avg) : '—'}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </>
+      )}
+    </Drawer>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, AlertTriangle, Info, ShieldCheck, Wrench } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Info, ShieldCheck, Wrench, X } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi, eventLogs as eventLogsApi } from '@/api/client';
 import type { DataQualityResponse, DataQualityIssue, TimestampRepairResult } from '@/types';
@@ -7,9 +7,14 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
+import { Button, Card, Pill, type PillTone } from '@/components/ui';
 
 interface DataQualityCardProps {
   eventLogId: string;
+  /** Spacing around the card. Defaults to a gap above it. */
+  className?: string;
+  /** Adds a Close button to the header. */
+  onClose?: () => void;
 }
 
 function scoreColor(score: number): string {
@@ -32,26 +37,14 @@ function scoreLabel(score: number): string {
 
 const severityConfig: Record<
   DataQualityIssue['severity'],
-  { icon: typeof AlertCircle; color: string; badge: string }
+  { icon: typeof AlertCircle; color: string; tone: PillTone }
 > = {
-  error: {
-    icon: AlertCircle,
-    color: 'text-danger',
-    badge: 'bg-danger/10 text-danger border border-danger/20',
-  },
-  warning: {
-    icon: AlertTriangle,
-    color: 'text-warning',
-    badge: 'bg-warning/10 text-warning border border-warning/20',
-  },
-  info: {
-    icon: Info,
-    color: 'text-accent',
-    badge: 'bg-accent/10 text-accent border border-accent/20',
-  },
+  error: { icon: AlertCircle, color: 'text-danger', tone: 'critical' },
+  warning: { icon: AlertTriangle, color: 'text-warning', tone: 'warning' },
+  info: { icon: Info, color: 'text-info', tone: 'info' },
 };
 
-export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
+export default function DataQualityCard({ eventLogId, className = 'mt-6', onClose }: DataQualityCardProps) {
   const writeLock = useWriteLock();
   const { data, loading, error } = useAnalysisData<DataQualityResponse>(
     eventLogId, 'data_quality', miningApi.getQuality, 'Failed to load quality report.',
@@ -93,26 +86,26 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
 
   if (loading) {
     return (
-      <div className="card mt-6 p-6">
+      <Card padding="md" className={clsx('py-6', className)}>
         <LoadingSpinner text="Checking data quality" />
-      </div>
+      </Card>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="card mt-6 p-4 text-[12px] text-fg-muted">
+      <Card padding="sm" className={clsx('text-[13px] text-fg-muted', className)}>
         {error ?? 'No quality data available.'}
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className="card mt-6 p-6">
+    <Card padding="md" className={clsx('py-5', className)} aria-label="Data quality report">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-[14px] font-semibold text-fg">Data quality report</h2>
-          <p className="mt-0.5 text-[12px] text-fg-muted">
+          <h2 className="text-[16px] font-semibold text-fg">Data quality report</h2>
+          <p className="mt-0.5 text-[13px] text-fg-muted">
             {data.total_events.toLocaleString()} events checked
             {data.rows_read != null && data.rows_read !== data.total_events &&
               ` (of ${data.rows_read.toLocaleString()} rows in the file)`}
@@ -121,48 +114,48 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
           </p>
         </div>
 
-        {/* Score badge */}
-        <div
-          className={clsx(
-            'flex min-w-[72px] flex-col items-center rounded-lg border px-4 py-2',
-            scoreBg(data.overall_score),
+        <div className="flex items-start gap-2">
+          {/* Score badge */}
+          <div
+            className={clsx(
+              'flex min-w-[72px] flex-col items-center rounded-lg border px-4 py-2',
+              scoreBg(data.overall_score),
+            )}
+          >
+            <span className={clsx('text-2xl font-semibold tabular-nums', scoreColor(data.overall_score))}>
+              {data.overall_score}
+            </span>
+            <span className={clsx('text-[12px] font-medium', scoreColor(data.overall_score))}>
+              {scoreLabel(data.overall_score)}
+            </span>
+          </div>
+          {onClose && (
+            <Button variant="ghost" size="sm" iconOnly aria-label="Close data quality" icon={<X size={15} />} onClick={onClose} />
           )}
-        >
-          <span className={clsx('text-2xl font-bold tabular-nums', scoreColor(data.overall_score))}>
-            {data.overall_score}
-          </span>
-          <span className={clsx('text-[10px] font-semibold', scoreColor(data.overall_score))}>
-            {scoreLabel(data.overall_score)}
-          </span>
         </div>
       </div>
 
       {data.issues.length === 0 ? (
         <div className="mt-5 flex items-center gap-2 text-[13px] text-success">
-          <ShieldCheck size={15} />
+          <ShieldCheck size={15} aria-hidden />
           No issues found. The log looks clean.
         </div>
       ) : (
-        <div className="mt-5 divide-y divide-line/60 rounded-lg border border-line">
+        <div className="mt-5 divide-y divide-line-divider rounded-xl border border-line">
           {data.issues.map((issue, i) => {
             const cfg = severityConfig[issue.severity];
             const Icon = cfg.icon;
             return (
               <div key={i} className="flex items-start gap-3 px-3.5 py-3">
-                <Icon size={14} className={clsx('mt-0.5 shrink-0', cfg.color)} />
+                <Icon size={14} className={clsx('mt-0.5 shrink-0', cfg.color)} aria-hidden />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={clsx(
-                        'rounded px-1.5 py-0.5 text-[10px] font-semibold',
-                        cfg.badge,
-                      )}
-                    >
+                    <Pill tone={cfg.tone} shape="tag">
                       {issue.category}
-                    </span>
-                    <p className="text-[12px] text-fg">{issue.message}</p>
+                    </Pill>
+                    <p className="text-[13px] text-fg">{issue.message}</p>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-fg-faint">
+                  <p className="mt-0.5 text-[12px] text-fg-muted">
                     Affects {issue.affected_count.toLocaleString()} rows (
                     {issue.affected_percentage.toFixed(1)}%)
                     {issue.pattern && (
@@ -172,13 +165,13 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
                     )}
                   </p>
                   {issue.examples && issue.examples.length > 0 && (
-                    <p className="mt-1 text-[11px] text-fg-muted">
+                    <p className="mt-1 text-[12px] text-fg-muted">
                       For example: {issue.examples.join('; ')}
                     </p>
                   )}
                   {issue.fix && (
-                    <p className="mt-1 text-[11px] text-fg-secondary">
-                      <span className="font-semibold">What to do: </span>
+                    <p className="mt-1 text-[12px] text-fg-secondary">
+                      <span className="font-medium">What to do. </span>
                       {issue.fix}
                     </p>
                   )}
@@ -190,13 +183,13 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
       )}
 
       {/* Timestamp repair */}
-      <div className="mt-5 border-t border-line pt-4">
+      <div className="mt-5 border-t border-line-divider pt-4">
         {repairPreview ? (
-          <div className="rounded-lg border border-line bg-surface-1 p-3">
-            <p className="text-[12px] font-semibold text-fg mb-1">Repair preview</p>
-            <div className="text-[11px] text-fg-muted space-y-0.5">
-              <p>Ties to fix: <span className="font-semibold text-fg">{repairPreview.ties_fixed}</span></p>
-              <p>Inversions to fix: <span className="font-semibold text-fg">{repairPreview.inversions_fixed}</span></p>
+          <div className="rounded-xl border border-line bg-surface-1 p-3">
+            <p className="mb-1 text-[13px] font-medium text-fg">Repair preview</p>
+            <div className="space-y-0.5 text-[12px] text-fg-muted">
+              <p>Ties to fix: <span className="font-medium text-fg">{repairPreview.ties_fixed}</span></p>
+              <p>Inversions to fix: <span className="font-medium text-fg">{repairPreview.inversions_fixed}</span></p>
               {repairPreview.outliers_found > 0 && (
                 <p className="text-warning">Outliers detected: {repairPreview.outliers_found} (manual review recommended)</p>
               )}
@@ -206,37 +199,32 @@ export default function DataQualityCard({ eventLogId }: DataQualityCardProps) {
             </div>
             {(repairPreview.ties_fixed > 0 || repairPreview.inversions_fixed > 0) && (
               <div className="mt-3 flex gap-2">
-                <button
+                <Button
+                  variant="primary"
+                  size="sm"
                   onClick={handleApplyRepair}
                   disabled={repairing || !!writeLock}
                   title={writeLock ?? undefined}
-                  className="btn-primary text-xs"
                 >
                   {repairing ? 'Repairing…' : 'Apply repair'}
-                </button>
-                <button
-                  onClick={() => setRepairPreview(null)}
-                  className="btn-ghost text-xs"
-                >
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setRepairPreview(null)}>
                   Cancel
-                </button>
+                </Button>
               </div>
             )}
             {repairPreview.ties_fixed === 0 && repairPreview.inversions_fixed === 0 && (
-              <button onClick={() => setRepairPreview(null)} className="mt-2 btn-ghost text-xs">Dismiss</button>
+              <Button variant="ghost" size="sm" className="mt-2" onClick={() => setRepairPreview(null)}>
+                Dismiss
+              </Button>
             )}
           </div>
         ) : (
-          <button
-            onClick={handlePreviewRepair}
-            disabled={repairing}
-            className="flex items-center gap-1.5 text-[12px] text-fg-muted hover:text-fg transition-colors"
-          >
-            <Wrench size={12} />
+          <Button variant="ghost" size="sm" icon={<Wrench size={14} />} onClick={handlePreviewRepair} disabled={repairing}>
             {repairing ? 'Checking…' : 'Repair timestamps'}
-          </button>
+          </Button>
         )}
       </div>
-    </div>
+    </Card>
   );
 }

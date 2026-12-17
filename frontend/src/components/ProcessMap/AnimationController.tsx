@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
 import { mining } from '@/api/client';
 import { toNodeId } from '@/utils/nodeId';
+import { useResolvedColors } from '@/components/viz/echartsViz';
 import type { TimelineEvent, ProcessFilter } from '@/types';
 
 interface AnimationControllerProps {
@@ -45,6 +46,8 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
   onReset,
   filters,
 }) => {
+  // Replay flash uses the info blue so it reads apart from slow (orange) edges.
+  const [flashColor, flashFill] = useResolvedColors(['rgb(var(--c-info))', 'rgb(var(--c-info) / 0.18)']);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [totalEvents, setTotalEvents] = useState<number | null>(null);
   const fKey = filters ? JSON.stringify(filters) : '';
@@ -148,17 +151,17 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
       (cy.style() as any)
         .selector('node.anim-flash')
         .css({
-          'border-color': '#06b6d4',
+          'border-color': flashColor,
           'border-width': 3,
-          'background-color': 'rgba(6, 182, 212, 0.18)',
+          'background-color': flashFill,
           'z-index': 999,
           'transition-property': 'border-color border-width background-color',
           'transition-duration': '0.08s',
         })
         .selector('edge.anim-flash-edge')
         .css({
-          'line-color': '#06b6d4',
-          'target-arrow-color': '#06b6d4',
+          'line-color': flashColor,
+          'target-arrow-color': flashColor,
           'width': 4,
           'opacity': 1,
           'z-index': 999,
@@ -169,7 +172,7 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
     } catch {
       // harmless if cy not fully ready
     }
-  }, [isReady, cyRef]);
+  }, [isReady, cyRef, flashColor, flashFill]);
 
   // Advance one frame
   const advanceFrame = useCallback(() => {

@@ -6,7 +6,7 @@ import { formatDuration, formatNumber } from '@/utils/format';
 import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
-import { EmptyState, ScrollFade, SegmentedControl, useScrollEdges } from '@/components/ui';
+import { EmptyState, ScrollFade, SegmentedControl, Select, useScrollEdges } from '@/components/ui';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
 
@@ -332,7 +332,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
           {useCustom &&
             (adding ? (
               <li>
-                <select
+                <Select
                   autoFocus
                   aria-label="Add a step"
                   defaultValue=""
@@ -341,17 +341,9 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
                     if (e.target.value) saveCustom([...reference, e.target.value]);
                     setAdding(false);
                   }}
-                  className="input h-[34px] text-[13px]"
-                >
-                  <option value="" disabled>
-                    Pick an activity
-                  </option>
-                  {activities.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Pick an activity"
+                  options={activities.map((a) => ({ value: a, label: a }))}
+                />
               </li>
             ) : (
               <li>
