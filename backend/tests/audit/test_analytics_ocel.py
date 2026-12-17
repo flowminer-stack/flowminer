@@ -262,6 +262,40 @@ async def test_opera_metrics_match_hand_computed_answers(planted):
 
 
 @pytest.mark.asyncio
+async def test_object_attributes_list_states_with_counts(planted):
+    """Orders start "new" and o1 changes to "invoiced", so status has one
+    change and two values for orders."""
+    audit, oid, _ = planted
+    r = await audit.get(f"/ocel/{oid}/object-attributes", object_type="order")
+    assert r["object_count"] == 2
+    status_attr = next(a for a in r["attributes"] if a["name"] == "status")
+    assert status_attr["changes"] == 1
+    assert status_attr["objects_with_value"] == 2
+    assert {v["value"]: v["count"] for v in status_attr["top_values"]} == {"new": 2, "invoiced": 1}
+    everything = await audit.get(f"/ocel/{oid}/object-attributes")
+    assert everything["object_count"] == 6
+
+
+@pytest.mark.asyncio
+async def test_relationship_graph_reads_object_to_object_relations(planted):
+    """The planted log records no object-to-object relations, so the
+    relationship graph is empty, not an error. The helper reads the o2o
+    table of a log that has one."""
+    import pandas as pd
+
+    from app.api.ocel import _o2o_edges
+
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type="object_relationship")
+    assert body["edges"] == [] and body["total_edges"] == 0
+
+    class _Log:
+        o2o = pd.DataFrame({"ocel:oid": ["o1", "o2"], "ocel:oid_2": ["inv1", "i3"], "ocel:qualifier": ["bills", "has"]})
+
+    assert _o2o_edges(_Log()) == [("o1", "inv1"), ("o2", "i3")]
+
+
+@pytest.mark.asyncio
 async def test_narrate_and_explain_without_llm_fail_cleanly(planted):
     audit, oid, _ = planted
     narr = await audit.post(f"/ocel/{oid}/improvement-report/narrate")

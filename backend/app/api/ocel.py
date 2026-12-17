@@ -956,8 +956,7 @@ async def get_object_lifecycle(
                 None,
             )
             if type_col and oid_col:
-                for _, row in obj_df.iterrows():
-                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+                oid_to_type = dict(zip(obj_df[oid_col].astype(str), obj_df[type_col].astype(str)))
         except Exception as e:
             logger.warning("OCEL object lifecycle: oid→type index build failed: %s", e)
 
@@ -1264,13 +1263,22 @@ async def get_oc_petri_net(
 # ---------------------------------------------------------------------------
 
 _VALID_GRAPH_TYPES = {
+    "object_relationship",
     "object_interaction",
     "object_descendants",
     "object_inheritance",
     "object_cobirth",
     "object_codeath",
 }
-_DIRECTED_GRAPH_TYPES = {"object_descendants", "object_inheritance"}
+_DIRECTED_GRAPH_TYPES = {"object_relationship", "object_descendants", "object_inheritance"}
+
+
+def _o2o_edges(ocel) -> list[tuple[str, str]]:
+    """Object-to-object relations recorded in an OCEL 2.0 log."""
+    o2o = getattr(ocel, "o2o", None)
+    if o2o is None or o2o.empty or "ocel:oid_2" not in o2o.columns:
+        return []
+    return list(zip(o2o["ocel:oid"].astype(str), o2o["ocel:oid_2"].astype(str)))
 
 
 @router.get("/{ocel_id}/objects-graph", response_model=ObjectsGraphResponse)
@@ -1282,6 +1290,7 @@ async def get_objects_graph(
 ):
     """
     Discover an object-level graph.  Supports graph_type values:
+    object_relationship (the log's own object-to-object relations),
     object_interaction (default), object_descendants, object_inheritance,
     object_cobirth, object_codeath.  Returns up to 1000 edges.
     """
@@ -1306,7 +1315,10 @@ async def get_objects_graph(
         ocel = _get_ocel_or_404(ocel_id)
 
         try:
-            graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
+            if graph_type == "object_relationship":
+                graph = _o2o_edges(ocel)
+            else:
+                graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
         except Exception as e:
             logger.error("discover_objects_graph failed: %s", e, exc_info=True)
             raise HTTPException(
@@ -1338,8 +1350,7 @@ async def get_objects_graph(
             type_col = next((c for c in obj_df.columns if c.lower() in ("ocel:type", "type")), None)
             oid_col = next((c for c in obj_df.columns if c.lower() in ("ocel:oid", "oid")), None)
             if type_col and oid_col:
-                for _, row in obj_df.iterrows():
-                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+                oid_to_type = dict(zip(obj_df[oid_col].astype(str), obj_df[type_col].astype(str)))
         except Exception as e:
             logger.warning("OCEL objects graph: oid→type index build failed: %s", e)
 
@@ -2356,6 +2367,99 @@ async def generate_ocel_report(
     response = OCELReportResponse(html=html, event_log_name=log_name)
     if cacheable:
         _set_cached(ocel_id, "improvement_report_html", response.model_dump(), cache_params)
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Endpoint — GET /ocel/{ocel_id}/object-attributes
+# The object attributes of a type, with their most common values, so the
+# state-aware picker can show which attribute holds states.
+# ---------------------------------------------------------------------------
+
+
+class ObjectAttributeValue(BaseModel):
+    value: str
+    count: int
+
+
+class ObjectAttributeInfo(BaseModel):
+    name: str
+    objects_with_value: int = Field(0, description="Objects of the type with a value")
+    distinct_values: int = 0
+    changes: int = Field(0, description="Later value changes recorded for the attribute")
+    top_values: list[ObjectAttributeValue] = Field(default_factory=list)
+
+
+class ObjectAttributesResponse(BaseModel):
+    ocel_id: str
+    object_type: str | None
+    object_count: int
+    attributes: list[ObjectAttributeInfo]
+
+
+def _object_attributes(ocel_obj, object_type: str | None) -> dict:
+    import pandas as pd
+
+    objects = ocel_obj.objects
+    if object_type:
+        objects = objects[objects["ocel:type"] == object_type]
+    changes = getattr(ocel_obj, "object_changes", None)
+    if changes is not None and not changes.empty and "ocel:field" in changes.columns:
+        if object_type and "ocel:type" in changes.columns:
+            changes = changes[changes["ocel:type"] == object_type]
+    else:
+        changes = None
+
+    skip = {"ocel:oid", "ocel:type", "ocel:timestamp", "ocel:field"}
+    names = [c for c in objects.columns if c not in skip]
+    if changes is not None:
+        names += [f for f in changes["ocel:field"].dropna().astype(str).unique() if f not in names]
+
+    out = []
+    for name in names:
+        initial = objects[name].dropna() if name in objects.columns else pd.Series(dtype=object)
+        later = pd.Series(dtype=object)
+        n_changes = 0
+        if changes is not None and name in changes.columns:
+            rows = changes[changes["ocel:field"].astype(str) == name]
+            later = rows[name].dropna()
+            n_changes = int(len(rows))
+        values = pd.concat([initial.astype(str), later.astype(str)])
+        if values.empty:
+            continue
+        counts = values.value_counts()
+        out.append(
+            {
+                "name": name,
+                "objects_with_value": int(len(initial)),
+                "distinct_values": int(len(counts)),
+                "changes": n_changes,
+                "top_values": [{"value": str(v), "count": int(c)} for v, c in counts.head(6).items()],
+            }
+        )
+    # Attributes that change over time come first, those with few values
+    # first among them. A state attribute looks like that.
+    out.sort(key=lambda a: (a["changes"] == 0, a["distinct_values"], a["name"]))
+    return {"object_type": object_type, "object_count": int(len(objects)), "attributes": out}
+
+
+@router.get("/{ocel_id}/object-attributes", response_model=ObjectAttributesResponse)
+async def get_object_attributes(
+    ocel_id: str,
+    object_type: str | None = Query(None),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List the object attributes of a type with their common values."""
+    await _assert_ocel_access(ocel_id, db, current_user)
+    params = {"object_type": object_type}
+    cached = _ocel_cache_get(ocel_id, "object_attributes", params)
+    if cached is not None:
+        return ObjectAttributesResponse(**cached)
+    ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
+    result = await _run_in_thread(_object_attributes, ocel_obj, object_type)
+    response = ObjectAttributesResponse(ocel_id=ocel_id, **result)
+    _ocel_cache_set(ocel_id, "object_attributes", response.model_dump(), params)
     return response
 
 
