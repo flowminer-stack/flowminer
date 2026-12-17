@@ -68,7 +68,8 @@ export default function OcpmChart({
     const valAxis = {
       type: 'value' as const,
       splitLine: { lineStyle: { color: grid } },
-      axisLabel: { color: tick, fontSize: 11, formatter: (v: number) => format(v) },
+      // Long duration ticks collide on a phone; ECharts drops the ones that overlap.
+      axisLabel: { color: tick, fontSize: 11, hideOverlap: true, formatter: (v: number) => format(v) },
     };
     return {
       animation: false,

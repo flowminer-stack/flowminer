@@ -39,7 +39,7 @@ export default function ConnectedComponentsPanel({ ocelId }: { ocelId: string })
         items={[
           { label: 'Components', value: data.total_components.toLocaleString() },
           { label: 'Largest', value: data.largest_component_size.toLocaleString() },
-          { label: 'Average size', value: data.avg_component_size.toFixed(1) },
+          { label: 'Average size', value: data.avg_component_size.toLocaleString(undefined, { maximumFractionDigits: 1 }) },
           { label: 'Size buckets', value: data.size_distribution.length.toLocaleString() },
         ]}
       />
