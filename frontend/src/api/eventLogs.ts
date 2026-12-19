@@ -22,7 +22,6 @@ export const eventLogs = {
       `/event-logs/upload`,
       formData,
       {
-        headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: onProgress,
       },
     );

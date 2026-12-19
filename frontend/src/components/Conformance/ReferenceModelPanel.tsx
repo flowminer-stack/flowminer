@@ -4,15 +4,11 @@ import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
 import { useCanWrite, useWriteLock } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
+import { apiErrorMessage } from '@/utils/apiError';
 import { Button, Card, CardHeader, CardBody, Pill } from '@/components/ui';
 import type { ReferenceModelInfo } from '@/types';
 
 const ACCEPT = '.bpmn,.pnml,.xml';
-
-function detailOf(err: unknown): string | null {
-  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
-  return typeof detail === 'string' ? detail : null;
-}
 
 /** Upload and removal of the stored model, with their busy and error state. */
 function useReferenceModelActions(eventLogId: string, onModelChanged: (info: ReferenceModelInfo) => void) {
@@ -25,7 +21,7 @@ function useReferenceModelActions(eventLogId: string, onModelChanged: (info: Ref
     try {
       onModelChanged(await miningApi.uploadReferenceModel(eventLogId, file));
     } catch (err) {
-      setError(detailOf(err) ?? 'The model could not be uploaded.');
+      setError(apiErrorMessage(err, 'The model could not be uploaded.'));
     } finally {
       setBusy(null);
     }
@@ -40,7 +36,7 @@ function useReferenceModelActions(eventLogId: string, onModelChanged: (info: Ref
     try {
       onModelChanged(await miningApi.deleteReferenceModel(eventLogId));
     } catch (err) {
-      setError(detailOf(err) ?? 'The model could not be removed.');
+      setError(apiErrorMessage(err, 'The model could not be removed.'));
     } finally {
       setBusy(null);
     }

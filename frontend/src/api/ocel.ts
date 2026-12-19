@@ -39,9 +39,7 @@ export const ocel = {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('project_id', projectId);
-    const r = await api.post<OCELUploadResponse>('/ocel/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    const r = await api.post<OCELUploadResponse>('/ocel/upload', formData);
     return r.data;
   },
 
