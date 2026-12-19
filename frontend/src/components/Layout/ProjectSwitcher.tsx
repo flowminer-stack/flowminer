@@ -30,7 +30,7 @@ const PROJECT_LINKS: SwitcherLink[] = [
   { label: 'KPIs', icon: Activity, to: (id) => `/kpis/${id}` },
   { label: 'Journeys', icon: Map, to: (id) => `/journeys/${id}` },
   { label: 'Compare logs', icon: BarChart3, to: (id) => `/benchmark/${id}` },
-  { label: 'Initiatives & savings', icon: Target, to: (id) => `/initiatives/${id}` },
+  { label: 'Initiatives', icon: Target, to: (id) => `/initiatives/${id}` },
   { label: 'Log builder', icon: Wrench, to: (id) => `/builder/${id}` },
   { label: 'Reports', icon: FileText, to: (id) => `/scheduled-reports/${id}` },
 ];

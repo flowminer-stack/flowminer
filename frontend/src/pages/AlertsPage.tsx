@@ -12,6 +12,7 @@ import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { apiErrorMessage } from '@/utils/apiError';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { InboxAlertsTabs } from '@/components/Inbox/InboxAlertsTabs';
 
 const CHANNELS: Record<string, { label: string; icon: typeof Mail; hint: string }> = {
   email: { label: 'Email', icon: Mail, hint: 'Any list of people' },
@@ -213,6 +214,7 @@ export default function AlertsPage() {
           </Button>
         }
       />
+      <InboxAlertsTabs active="alerts" />
 
       {loading ? (
         <LoadingSpinner size="lg" text="Loading alerts…" />

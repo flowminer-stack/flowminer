@@ -38,6 +38,7 @@ import {
   type PillTone,
 } from '@/components/ui';
 import { RankedListDetail, RankedListCard, DetailHeader, DetailFacts, DetailActions, DetailInset } from '@/components/patterns';
+import { InboxAlertsTabs } from '@/components/Inbox/InboxAlertsTabs';
 
 type Filter = TaskStatus | 'all';
 
@@ -292,6 +293,7 @@ export default function InboxPage() {
         }
         actions={newTaskButton}
       />
+      <InboxAlertsTabs active="inbox" />
 
       <WhatsChangedDigest />
 

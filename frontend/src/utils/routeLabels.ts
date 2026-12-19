@@ -3,11 +3,11 @@
 // "Scheduled reports"). Add an entry when the slug reads badly, such as
 // "ocpm" or an acronym (U-056).
 const ROUTE_LABELS: Record<string, string> = {
-  ocpm: 'Object-centric',
+  ocpm: 'Object-centric mining',
   'automation-roi': 'Automation ROI',
   'cases-at-risk': 'Cases at risk',
   kpis: 'KPIs',
-  'action-rules': 'Action rules',
+  'action-rules': 'Automations',
   'causal-map': 'Causal map',
   'dotted-chart': 'Case timelines',
   'social-network': 'Resource network',
@@ -15,7 +15,9 @@ const ROUTE_LABELS: Record<string, string> = {
   'process-city': 'Process city',
   'mission-control': 'Mission control',
   'task-mining': 'Task mining',
-  'capability-map': 'Capability map',
+  'capability-map': 'Process landscape',
+  governance: 'Process governance',
+  templates: 'Process templates',
   'scheduled-reports': 'Scheduled reports',
   simulate: 'Simulation',
   health: 'Process health',

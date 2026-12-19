@@ -7,9 +7,10 @@ import ProfileTab from '@/components/Settings/ProfileTab';
 import SecurityTab from '@/components/Settings/SecurityTab';
 import AISettingsTab from '@/components/Settings/AISettingsTab';
 import HealthTab from '@/components/Settings/HealthTab';
+import ConnectorsTab from '@/components/Settings/ConnectorsTab';
 import VersionNote from '@/components/Settings/VersionNote';
 
-type Tab = 'profile' | 'security' | 'workspace' | 'ai' | 'health';
+type Tab = 'profile' | 'security' | 'connectors' | 'workspace' | 'ai' | 'health';
 
 const ADMIN_LINKS = [
   { to: '/admin/users', icon: Users, title: 'Users', text: 'Invite people, change roles and decide who can sign up.' },
@@ -51,13 +52,14 @@ export default function SettingsPage() {
   const requested = searchParams.get('tab') as Tab | null;
   const adminOnly: Tab[] = ['workspace', 'ai', 'health'];
   const activeTab: Tab =
-    requested && ['profile', 'security', ...adminOnly].includes(requested) && (isAdmin || !adminOnly.includes(requested))
+    requested && ['profile', 'security', 'connectors', ...adminOnly].includes(requested) && (isAdmin || !adminOnly.includes(requested))
       ? requested
       : 'profile';
 
   const tabs = [
     { id: 'profile', label: 'Profile', to: '?tab=profile' },
     { id: 'security', label: 'Security', to: '?tab=security' },
+    { id: 'connectors', label: 'Connectors', to: '?tab=connectors' },
     ...(isAdmin
       ? [
           { id: 'workspace', label: 'Workspace', to: '?tab=workspace' },
@@ -85,6 +87,7 @@ export default function SettingsPage() {
 
       {activeTab === 'profile' && <ProfileTab />}
       {activeTab === 'security' && <SecurityTab />}
+      {activeTab === 'connectors' && <ConnectorsTab />}
       {activeTab === 'workspace' && isAdmin && <WorkspaceTab />}
       {activeTab === 'ai' && isAdmin && <AISettingsTab />}
       {activeTab === 'health' && isAdmin && <HealthTab />}
