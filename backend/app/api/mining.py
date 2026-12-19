@@ -335,7 +335,7 @@ async def get_bottlenecks(
             detail=f"Bottleneck analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "bottlenecks", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "bottlenecks_v2", result, _filter_cache_params(filters))
     return BottleneckResponse(**result)
 
 

@@ -263,7 +263,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     case, _act, _ts, _res = _cols()
     df, pf, scope = _filtered(ctx, args.get("filters"))
     top_n = max(1, min(int(args.get("top_n") or 5), 10))
-    result = _cached(ctx, "bottlenecks", mining_engine.run_bottleneck_analysis, df, pf)
+    result = _cached(ctx, "bottlenecks_v2", mining_engine.run_bottleneck_analysis, df, pf)
     n_cases = int(df[case].nunique()) if len(df) else 0
     min_events = max(5, int(n_cases * 0.01))
     acts = [b for b in result.get("bottlenecks") or [] if int(b.get("frequency") or 0) >= min_events]

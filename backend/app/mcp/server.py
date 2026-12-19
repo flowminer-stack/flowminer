@@ -1006,7 +1006,7 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
 
     event_log, _df, df, env, pf = await _load_filtered_pf(args)
     top_n = _int(args, "top_n", 10, 1, 50)
-    result = await _shared(event_log.id, "bottlenecks", pf, None, mining_engine.run_bottleneck_analysis, df)
+    result = await _shared(event_log.id, "bottlenecks_v2", pf, None, mining_engine.run_bottleneck_analysis, df)
     acts = []
     for b in (result.get("bottlenecks") or [])[:top_n]:
         acts.append({
@@ -1204,7 +1204,7 @@ async def _tool_get_insights(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
     event_log, _df, df, env = await _load_filtered({"event_log_id": args.get("event_log_id")})
-    result = await _shared(event_log.id, "insights", None, None, mining_engine.generate_insights, df)
+    result = await _shared(event_log.id, "insights_v2", None, None, mining_engine.generate_insights, df)
     return {**env, **result, "ui_url": _ui_url(f"/process/{event_log.id}")}
 
 
@@ -1251,7 +1251,7 @@ async def _compare_side(raw_id: Any, sla_days: float) -> dict:
         try:
             event_log, _df, df, env = await _load_filtered({"event_log_id": str(log_id)})
             variants = await _shared(log_id, "variants", None, None, mining_engine.run_variant_analysis, df, write=False)
-            bottlenecks = await _shared(log_id, "bottlenecks", None, None, mining_engine.run_bottleneck_analysis, df)
+            bottlenecks = await _shared(log_id, "bottlenecks_v2", None, None, mining_engine.run_bottleneck_analysis, df)
             h = await _in_thread(_headline, df, sla_days, variants, bottlenecks)
         finally:
             await _in_thread(_release_memory)
