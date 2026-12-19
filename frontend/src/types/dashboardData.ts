@@ -239,12 +239,24 @@ export interface OverviewLogMetrics {
   total_cost: number | null;
   cost_per_case: number | null;
   health_score: number | null;
+  // Good, Fair or Poor. Poor only with enough cases and a clear miss; the
+  // note says why a low score stayed Fair.
+  health_band?: 'Good' | 'Fair' | 'Poor' | null;
+  health_note?: string | null;
+  // The SLA target this log was measured against, and where it came from.
+  sla_days?: number | null;
+  sla_source?: 'derived' | 'custom' | 'override' | null;
+  /** "Target: 9 days (set from this log's typical duration)". */
+  sla_label?: string | null;
   sparkline: SeriesPoint[];
 }
 
 export interface OverviewMetricsResponse {
   generated_at: string;
-  sla_days: number;
+  /** One target for every log (the Overview switch), or null when each log uses its own. */
+  sla_days: number | null;
+  sla_mode?: 'per_log' | 'override';
+  sla_rule?: string;
   health_formula: string;
   rollup: {
     logs_measured: number;

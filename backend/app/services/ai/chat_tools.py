@@ -917,7 +917,8 @@ async def _metrics(ws: WorkspaceContext) -> dict:
     if ws._metrics is None:
         from app.api.overview import get_overview_metrics
 
-        ws._metrics = await get_overview_metrics(sla_days=7, db=ws.db, current_user=ws.user)
+        # Each log against its own target, like the Overview's default.
+        ws._metrics = await get_overview_metrics(sla_days=None, log_sla=None, db=ws.db, current_user=ws.user)
     return ws._metrics
 
 
@@ -925,7 +926,7 @@ _COMPARE = {
     # metric: (entry key, label, unit, scale, higher is worse, evidence kind)
     "median_case_duration": ("median_cycle_time_s", "Median case duration", "seconds", 1, True, "process"),
     "rework": ("rework_rate", "Cases with rework", "percent", 100, True, "rework"),
-    "sla_breach": ("sla_breach_rate", "Cases over a 7 day SLA", "percent", 100, True, "health"),
+    "sla_breach": ("sla_breach_rate", "Cases over the log's target", "percent", 100, True, "health"),
     "cases": ("cases", "Cases", "count", 1, False, "process"),
     "health": ("health_score", "Health score", "count", 1, False, "health"),
 }
@@ -949,13 +950,16 @@ async def _compare_logs(ws: WorkspaceContext, args: dict) -> dict:
             "event_log_id": e["event_log_id"], "log": e["name"], "project": e.get("project_name"),
             "cases": e.get("cases"), "median_case_duration": human(e.get("median_cycle_time_s")),
             "rework_pct": round(100 * e["rework_rate"], 1) if e.get("rework_rate") is not None else None,
-            "sla_breach_7d_pct": round(100 * e["sla_breach_rate"], 1) if e.get("sla_breach_rate") is not None else None,
-            "health_score": e.get("health_score"),
+            "sla_breach_pct": round(100 * e["sla_breach_rate"], 1) if e.get("sla_breach_rate") is not None else None,
+            "sla_target": e.get("sla_label"),
+            "health_score": e.get("health_score"), "health_band": e.get("health_band"),
         })
     for e in entries[:12]:
         sources.append(S.source(kind, e["event_log_id"], f"{e['name']}"[:40], subject=e["name"]))
     skipped = [f"{s.get('name')}: {s.get('reason')}" for s in (m.get("skipped") or [])][:8]
-    notes = ["Logs are sorted by the metric, highest first. Health score is 0-100, higher is better."]
+    notes = ["Logs are sorted by the metric, highest first. Health score is 0-100, higher is better.",
+             "Each log's SLA target is in sla_target. Unless the user set one, it comes from the log's own "
+             "typical duration, so say so when you quote a breach share."]
     if skipped:
         notes.append("Not measured (object-centric, failed or beyond the 25 newest): " + "; ".join(skipped))
     render = R.chart("bar", f"{label} by log", rows, "log", "value", unit=unit, y_label=label, horizontal=True, links=links)

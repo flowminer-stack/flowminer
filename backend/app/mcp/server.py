@@ -167,12 +167,13 @@ TOOLS: list[types.Tool] = [
     _tool(
         "get_kpis",
         "Process health KPIs for one log, the numbers on the Overview page: median and average cycle time, "
-        "SLA breach share (sla_breach_pct) for the given sla_days, rework share (cases repeating an activity), "
+        "SLA breach share (sla_breach_pct) for the given sla_days (left out: the log's own target, the 80th "
+        "percentile case duration rounded up, named in sla_target), rework share (cases repeating an activity), "
         "cost (null without a cost column), a 0-100 health_score with its formula, and a trend: cases completed and "
         "median cycle time in the latest period vs the period before. The periods are the last period_days of the "
         "log's own timeline (dates in period), plus cases completed per day/week/month for the last 24 buckets; "
         "check the notes before calling a change a trend.",
-        {"event_log_id": _LOG_ID, "sla_days": _SLA, "filters": _FILTERS},
+        {"event_log_id": _LOG_ID, "sla_days": {k: v for k, v in _SLA.items() if k != "default"}, "filters": _FILTERS},
         ["event_log_id"],
         _out(health_score=_NUM, sla_breach_pct=_NUM, rework_pct=_NUM, period=_OBJ),
     ),
@@ -933,9 +934,10 @@ async def _tool_get_log_summary(args: dict) -> dict:
 async def _tool_get_kpis(args: dict) -> dict:
     from app.services.dashboard_metrics import _Log, compute_log_summary
 
-    sla_days = _sla(args)
+    # Without sla_days the log's own target is used, as on the Overview.
+    sla_days = _sla(args) if args.get("sla_days") is not None else None
     event_log, _df, df, env = await _load_filtered(args)
-    s = await _in_thread(compute_log_summary, df, sla_days=sla_days)
+    s = await _in_thread(compute_log_summary, df, sla_days=sla_days, sla_source="custom")
     log_view = _Log(df) if len(df) else None
     period = await _in_thread(log_view.period, None) if log_view is not None else {}
     bucket = log_view.end_buckets()[0] if log_view is not None else None
@@ -944,7 +946,9 @@ async def _tool_get_kpis(args: dict) -> dict:
     trend_score = 0.5 if change is None else min(1.0, max(0.0, 0.5 + change / 200.0))
     out = {
         **env,
-        "sla_days": sla_days,
+        "sla_days": sla_days if sla_days is not None else s.get("sla_days"),
+        "sla_target": s.get("sla_label"),
+        "health_band": s.get("health_band"),
         "cases": s["cases"],
         "events": s["events"],
         "median_cycle_time_seconds": s["median_cycle_time_s"],
