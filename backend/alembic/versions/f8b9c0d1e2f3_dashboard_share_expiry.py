@@ -10,6 +10,7 @@ Create Date: 2026-12-19
 """
 
 from alembic import op
+from sqlalchemy import inspect
 import sqlalchemy as sa
 
 revision = "f8b9c0d1e2f3"
@@ -19,6 +20,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # [idempotent-guard] baseline create_all already builds this on fresh DBs.
+    cols = {c["name"] for c in inspect(op.get_bind()).get_columns("dashboards")}
+    if "share_expires_at" in cols:
+        return
     op.add_column("dashboards", sa.Column("share_expires_at", sa.DateTime(timezone=True), nullable=True))
 
 

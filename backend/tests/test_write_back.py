@@ -32,6 +32,24 @@ from app.services.connectors.jira_connector import JiraConnector
 from app.services.connectors.github_connector import GitHubConnector
 
 
+@pytest.fixture(autouse=True)
+def _public_dns_for_vendor_hosts(monkeypatch):
+    """The HTTP calls here are mocked with respx, but the outbound URL guard
+    still resolves the host. Real DNS made these tests depend on the runner's
+    network (a CI runner once answered api.github.com with 127.0.0.2), so
+    vendor hosts resolve to a public documentation address instead."""
+    import socket
+
+    real = socket.getaddrinfo
+
+    def fake(host, *args, **kwargs):
+        if isinstance(host, str) and (host.endswith("github.com") or host.endswith("atlassian.net")):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 CASE = {
