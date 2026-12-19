@@ -60,7 +60,7 @@ function useOverlay(open: boolean, onClose: () => void, panelRef: RefObject<HTML
     };
     document.addEventListener('keydown', onKey, true);
 
-    // Focus the first field, else the first button that isn't Close.
+    // Focus the first field, else the first control in the body.
     // preventScroll stops tall dialogs opening partway down.
     const raf = requestAnimationFrame(() => {
       const root = panelRef.current;
@@ -69,7 +69,8 @@ function useOverlay(open: boolean, onClose: () => void, panelRef: RefObject<HTML
         root.querySelector<HTMLElement>('[autofocus]') ??
         root.querySelector<HTMLElement>('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])') ??
         bodyRef.current?.querySelector<HTMLElement>(FOCUSABLE) ??
-        root.querySelector<HTMLElement>(FOCUSABLE) ??
+        // Nothing to act on yet (still loading): focus the panel, not Close,
+        // so no focus ring sits on the Close button.
         root;
       target.focus({ preventScroll: true });
       if (bodyRef.current) bodyRef.current.scrollTop = 0;
