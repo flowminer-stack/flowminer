@@ -86,6 +86,9 @@ DEMO_EXCLUDED_COMPUTE: dict[str, str] = {
     "POST /api/v1/analytics/sql-sandbox": (
         "runs arbitrary SQL on the event loop with no time limit (X-022)"
     ),
+    "POST /api/v1/initiatives/measure-preview": (
+        "only the create-initiative dialog calls it, and the demo can't create initiatives"
+    ),
 }
 
 

@@ -101,14 +101,16 @@ async def get_overview(
     logs_q = select(EventLog).where(EventLog.project_id.in_(project_ids))
     logs = (await db.execute(logs_q)).scalars().all()
     # One count for every page: the logs a user can open, object-centric ones
-    # included, hidden flattened views left out (same as GET /projects).
-    visible_logs = [l for l in logs if not l.hidden]
+    # included, hidden flattened views and unbuilt uploads left out (same as
+    # GET /projects).
+    visible_logs = [l for l in logs if not l.hidden and l.is_built]
     ocel_logs = [l for l in visible_logs if (l.log_type or "standard") == "ocel"]
     ready_logs = [
         l for l in logs
         if l.status == EventLogStatus.ready
         and not l.hidden
         and (l.log_type or "standard") == "standard"
+        and l.is_built
     ]
 
     total_cases = sum(int(l.total_cases or 0) for l in ready_logs)
@@ -338,6 +340,7 @@ async def get_overview_metrics(
             if l.status == EventLogStatus.ready
             and not l.hidden
             and (l.log_type or "standard") == "standard"
+            and l.is_built
         ]
     logs.sort(
         key=lambda l: l.created_at or datetime.min.replace(tzinfo=timezone.utc),

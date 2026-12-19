@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { Link } from 'react-router-dom';
 import { Download, FileText, SlidersHorizontal } from 'lucide-react';
 import { blueprint as blueprintApi, tasks as tasksApi } from '@/api/client';
 import type {
@@ -198,10 +199,10 @@ function downloadCsv(data: BlueprintResponse, logName: string) {
 }
 
 export default function Blueprint({ eventLogId }: Props) {
-  const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
   const { eventLog } = useEventLogData(eventLogId);
   const projectId = eventLog?.project_id;
+  const { track, dialog: trackDialog } = useTrackInitiative(projectId);
   const filters = useActiveProcessFilter(eventLogId);
   const fKey = filterKey(filters);
 
@@ -289,20 +290,18 @@ export default function Blueprint({ eventLogId }: Props) {
     }
   };
 
+  // Opens the create dialog in place. Each item's initiative block says
+  // which metric matches its baseline.
   const trackAsInitiative = (item: BlueprintItem) => {
     if (!projectId) return;
-    navigate(`/initiatives/${projectId}`, {
-      state: {
-        prefill: {
-          name: item.title,
-          description: `${item.why} ${item.hours_formula}.${item.saving_formula ? ` ${item.saving_formula}.` : ''}`,
-          metric: item.initiative.metric,
-          unit: item.initiative.unit,
-          baseline_value: item.initiative.baseline_value,
-          target_value: item.initiative.target_value,
-          event_log_id: eventLogId,
-        },
-      },
+    track({
+      name: item.title,
+      description: `${item.why} ${item.hours_formula}.${item.saving_formula ? ` ${item.saving_formula}.` : ''}`,
+      metric: item.initiative.metric,
+      unit: item.initiative.unit,
+      baseline_value: item.initiative.baseline_value,
+      target_value: item.initiative.target_value,
+      event_log_id: eventLogId,
     });
   };
 
@@ -442,6 +441,7 @@ export default function Blueprint({ eventLogId }: Props) {
 
   return (
     <div className="flex flex-col gap-3.5" aria-busy={loading}>
+      {trackDialog}
       {header}
       {inputsPanel}
 

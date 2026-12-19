@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Info } from 'lucide-react';
 import clsx from 'clsx';
-import { useActiveProcessFilter } from '@/store/filterStore';
+import { slowWaitChip, useActiveProcessFilter, useFilterStore } from '@/store/filterStore';
 import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData, useQueueAnalysis } from '@/hooks/useProcessMining';
 import { useFilterUrlSync } from '@/hooks/useFilterUrlSync';
@@ -17,6 +17,8 @@ import { mining } from '@/api/client';
 import { formatDuration, plural } from '@/utils/format';
 import type { Bottleneck } from '@/types';
 import { useWriteLock } from '@/store/authStore';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { bottleneckPrefill } from '@/components/Value/prefills';
 
 type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low';
 
@@ -138,21 +140,16 @@ export default function BottlenecksPage() {
       : undefined,
   );
 
-  const trackAsInitiative = (b: Bottleneck) => {
-    if (!eventLog?.project_id) return;
-    navigate(`/initiatives/${eventLog.project_id}`, {
-      state: {
-        prefill: {
-          name: `Reduce the time before "${b.activity}"`,
-          description: `Cases currently take ${formatDuration(b.avg_duration)} on average (median ${formatDuration(b.median_duration)}) to get from the previous step to "${b.activity}".`,
-          metric: 'avg_case_duration',
-          unit: 'seconds',
-          baseline_value: b.avg_duration,
-          target_value: b.median_duration,
-          event_log_id: eventLogId,
-        },
-      },
-    });
+  const { track, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
+  const trackAsInitiative = (b: Bottleneck) => track(bottleneckPrefill(b, eventLogId));
+
+  // The slow tail: cases that waited longer than the median before the
+  // step. It lands as a filter chip on the Cases view (P2-6).
+  const addChip = useFilterStore((s) => s.addChip);
+  const showSlowCases = (b: Bottleneck) => {
+    if (!eventLogId) return;
+    addChip(slowWaitChip(b.activity, b.median_duration, 'the median'));
+    navigate(`/process/${eventLogId}?tab=cases`);
   };
 
   const downloadCsv = async () => {
@@ -172,6 +169,7 @@ export default function BottlenecksPage() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {trackDialog}
       {singleTimestamp && view !== 'automation' && (
         <div className="flex flex-wrap items-center gap-2.5 self-end rounded-[9px] border border-info/30 bg-info/10 py-[7px] pl-3 pr-2 text-[13px] text-info">
           <Info size={15} aria-hidden className="shrink-0" />
@@ -368,6 +366,17 @@ export default function BottlenecksPage() {
                   Track as initiative
                 </Button>
                 <LockNote reason={writeLock} />
+                <Button
+                  size="lg"
+                  className="w-full text-[13px]"
+                  onClick={() => showSlowCases(current)}
+                  title={`Open the cases that waited longer than the median (${formatDuration(current.median_duration)}) before this step`}
+                >
+                  Show these cases
+                </Button>
+                <span className="-mt-1 text-center text-[12px] text-fg-muted">
+                  Opens the cases that waited over {formatDuration(current.median_duration)}, the median, as a filter you can remove.
+                </span>
                 <div className="flex gap-2">
                   <ButtonLink
                     to={`/process/${eventLogId}?tab=map&activity=${encodeURIComponent(current.activity)}`}

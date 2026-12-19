@@ -22,10 +22,15 @@ export const eventLogs = {
       `/event-logs/upload`,
       formData,
       {
-        headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: onProgress,
       },
     );
+    return response.data;
+  },
+
+  /** Uploads of the project whose columns were never mapped, for Resume and Delete. */
+  listUnbuilt: async (projectId: string): Promise<EventLog[]> => {
+    const response = await api.get<EventLog[]>('/event-logs', { params: { project_id: projectId, unbuilt: true } });
     return response.data;
   },
 

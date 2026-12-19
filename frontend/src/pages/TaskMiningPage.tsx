@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { logOptionLabel } from '@/utils/logLabel';
 import { useParams } from 'react-router-dom';
 import { Cpu, Link2, Play, Video } from 'lucide-react';
 import {
@@ -239,7 +240,7 @@ export default function TaskMiningPage() {
                   className="max-w-[220px]"
                   value={selectedLogId ?? ''}
                   onChange={(e) => setSelectedLogId(e.target.value)}
-                  options={logs.map((l) => ({ value: l.id, label: l.name }))}
+                  options={logs.map((l) => ({ value: l.id, label: logOptionLabel(l, logs) }))}
                 />
                 <Button
                   variant="secondary"

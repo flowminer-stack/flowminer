@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { Link, useParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useActiveProcessFilter, useFilterStore } from '@/store/filterStore';
 import { useMiningStore } from '@/store';
@@ -47,8 +48,8 @@ function factorKey(f: Factor): string {
 export default function RootCausePage() {
   const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const navigate = useNavigate();
   const { eventLog } = useEventLogData(eventLogId);
+  const { track, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
   const { rootCause, rootCauseLoading, error, fetchRootCause } = useMiningStore();
   const addChip = useFilterStore((s) => s.addChip);
   // The filter chips scope this page (A-007).
@@ -94,18 +95,15 @@ export default function RootCausePage() {
 
   const trackFix = (f: Factor) => {
     if (!eventLog?.project_id) return;
-    navigate(`/initiatives/${eventLog.project_id}`, {
-      state: {
-        prefill: {
-          name: `Speed up cases where ${f.attribute} is "${f.value}"`,
-          description: `Cases where ${f.attribute} is "${f.value}" average ${formatDuration(f.avg_duration_affected)}, against ${formatDuration(f.avg_duration_normal)} for the rest (${plural(f.case_count, 'case')}).`,
-          metric: 'avg_duration',
-          unit: 's',
-          baseline_value: f.avg_duration_affected,
-          target_value: f.avg_duration_normal,
-          event_log_id: eventLogId,
-        },
-      },
+    // Measured on the cases with this value, as the factor was.
+    track({
+      name: `Speed up cases where ${f.attribute} is "${f.value}"`,
+      description: `Cases where ${f.attribute} is "${f.value}" average ${formatDuration(f.avg_duration_affected)}, against ${formatDuration(f.avg_duration_normal)} for the rest (${plural(f.case_count, 'case')}).`,
+      metric: 'segment_case_duration',
+      baseline_value: f.avg_duration_affected,
+      target_value: f.avg_duration_normal,
+      event_log_id: eventLogId,
+      scope: { attribute: f.attribute, value: f.value },
     });
   };
 
@@ -115,6 +113,7 @@ export default function RootCausePage() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {trackDialog}
       <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
       {factors.length === 0 ? (
         <EmptyState

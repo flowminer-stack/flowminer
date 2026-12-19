@@ -59,6 +59,22 @@ def test_initiative_response_carries_metric_label():
     assert out["metric_label"] == "Invoices booked before goods receipt (%)"
 
 
+@pytest.mark.parametrize(
+    "metric, scope, label",
+    [
+        ("activity_wait", {"activity": "Approve"}, 'Average wait before "Approve"'),
+        ("activity_wait", None, "Average wait before a step"),
+        ("activity_rework_rate", {"activity": "Check"}, 'Rework rate of "Check"'),
+        ("segment_case_duration", {"attribute": "region", "value": "EU"}, 'Average case duration where region is "EU"'),
+        ("avg_duration", None, "Average case duration"),
+    ],
+)
+def test_initiative_metric_label_names_its_subject(metric, scope, label):
+    from app.api.initiatives import _metric_label
+
+    assert _metric_label(metric, scope) == label
+
+
 # ─── Task evidence ──────────────────────────────────────────────────────────
 
 

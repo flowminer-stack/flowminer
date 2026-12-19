@@ -120,6 +120,12 @@ celery_app.conf.beat_schedule = {
         "schedule": 300.0,  # every 5 minutes
         "options": {"expires": 300},
     },
+    # Uploads left at the column mapping step for a week (P2-2).
+    "delete-unbuilt-uploads-daily": {
+        "task": "app.workers.tasks.delete_unbuilt_uploads",
+        "schedule": crontab(hour=4, minute=0),  # 04:00 UTC daily
+        "options": {"expires": 6 * 3600},
+    },
     # Demo instance: wipe and re-seed every hour. The task itself
     # no-ops unless settings.DEMO_MODE is true, so this entry is safe
     # to ship on every deployment.

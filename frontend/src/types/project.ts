@@ -9,6 +9,8 @@ export interface Project {
   created_at: string;
   updated_at: string;
   event_log_count: number;
+  /** Uploads left at the column mapping step, not counted in event_log_count. */
+  unbuilt_log_count?: number;
   cost_log_count: number;
   ocel_log_count: number;
 }

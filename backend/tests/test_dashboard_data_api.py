@@ -252,6 +252,8 @@ async def test_sources_lists_accessible_logs_across_projects(client, db_session,
     assert r.status_code == 200, r.text
     rows = r.json()
     assert [row["id"] for row in rows] == [a1, a2, b_log]
+    # The upload date tells two logs with one name apart in pickers.
+    assert rows[0].pop("created_at")
     assert rows[0] == {
         "id": a1,
         "name": "a.csv",

@@ -36,6 +36,32 @@ class EventLogStatus(str, enum.Enum):
     error = "error"
 
 
+def is_unbuilt_values(source_type, log_type, case_id_column) -> bool:
+    source = getattr(source_type, "value", source_type)
+    return source == SourceType.upload.value and (log_type or LogType.standard.value) == LogType.standard.value and not case_id_column
+
+
+def unbuilt_clause():
+    """SQL condition for uploads still waiting for their column mapping.
+
+    The upload saves the file and a row; "Build the event log" sets the
+    mapping. Until then the log has no cases, so lists, pickers and counts
+    leave it out, the project page offers Resume and Delete, and a daily
+    job deletes the ones left for UNBUILT_UPLOAD_MAX_AGE_DAYS.
+    """
+    from sqlalchemy import and_, or_
+
+    return and_(
+        EventLog.source_type == SourceType.upload,
+        EventLog.log_type == LogType.standard.value,
+        or_(EventLog.case_id_column.is_(None), EventLog.case_id_column == ""),
+    )
+
+
+# Unbuilt uploads older than this are deleted by the scheduled cleanup.
+UNBUILT_UPLOAD_MAX_AGE_DAYS = 7
+
+
 class EventLog(Base):
     __tablename__ = "event_logs"
 
@@ -86,6 +112,12 @@ class EventLog(Base):
 
     # Relationships
     project = relationship("Project", back_populates="event_logs")
+
+    @property
+    def is_built(self) -> bool:
+        """False for an uploaded file whose columns were never mapped: the
+        user left the upload at the mapping step (P2-2)."""
+        return not is_unbuilt_values(self.source_type, self.log_type, self.case_id_column)
 
     __table_args__ = (
         # Project detail page list query: filter by project + hidden, sort by created_at desc

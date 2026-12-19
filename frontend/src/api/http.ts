@@ -16,6 +16,12 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // The instance defaults to JSON. With that header axios turns a FormData
+    // body into JSON and drops any file in it, so for FormData we remove the
+    // header and let the browser write multipart/form-data with its boundary.
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      config.headers.delete('Content-Type');
+    }
     return config;
   },
   (error) => Promise.reject(error),

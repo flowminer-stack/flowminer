@@ -13,8 +13,8 @@ from app.api.deps import assert_event_log_in_project, assert_project_access, get
 from app.database import get_db
 from app.models import User
 from app.models.initiative import Initiative
+from app.services import initiative_metrics
 from app.services.humanize import metric_label
-from app.services.ingestion import CASE_COL, TIMESTAMP_COL
 from app.services.mining_engine import mining_engine
 from app.services.value_calculators import get_calculators, get_calculator
 
@@ -90,6 +90,24 @@ def _savings(init: Initiative) -> float:
     return max(0.0, improvement) * init.value_per_unit_improvement
 
 
+def _metric_label(metric: str | None, scope: dict | None) -> str:
+    """A readable metric name that names its subject when it has one:
+    'Average wait before "Leucocytes"' rather than "Activity wait"."""
+    key = initiative_metrics.canonical(metric) if metric else metric
+    scope = scope if isinstance(scope, dict) else {}
+    activity = str(scope.get("activity") or "").strip()
+    if key == "activity_wait" and activity:
+        return f'Average wait before "{activity}"'
+    if key == "activity_rework_rate" and activity:
+        return f'Rework rate of "{activity}"'
+    if key == "segment_case_duration":
+        attr = str(scope.get("attribute") or "").strip()
+        val = str(scope.get("value") or "").strip()
+        if attr and val:
+            return f'Average case duration where {attr} is "{val}"'
+    return metric_label(key)
+
+
 def _to_response(init: Initiative) -> dict:
     return {
         "id": str(init.id),
@@ -98,7 +116,7 @@ def _to_response(init: Initiative) -> dict:
         "name": init.name,
         "description": init.description,
         "metric": init.metric,
-        "metric_label": metric_label(init.metric),
+        "metric_label": _metric_label(init.metric, init.scope),
         "unit": init.unit,
         "baseline_value": init.baseline_value,
         "baseline_at": str(init.baseline_at) if init.baseline_at else None,
@@ -114,6 +132,61 @@ def _to_response(init: Initiative) -> dict:
         "owner_id": str(init.owner_id) if init.owner_id else None,
         "created_at": str(init.created_at) if init.created_at else "",
         "updated_at": str(init.updated_at) if init.updated_at else "",
+    }
+
+
+def _load_log_df(event_log):
+    return mining_engine.load_event_log(
+        file_path=event_log.file_path,
+        case_id_col=event_log.case_id_column,
+        activity_col=event_log.activity_column,
+        timestamp_col=event_log.timestamp_column,
+        resource_col=event_log.resource_column,
+        cost_col=event_log.cost_column,
+    )
+
+
+async def _measure_from_log(event_log, metric: str, scope: dict | None) -> float:
+    """The metric's value on the whole log, or 400 with a reason."""
+    import asyncio
+
+    if not event_log.file_path or not os.path.exists(event_log.file_path):
+        raise HTTPException(status_code=404, detail="Event log file not found")
+
+    def work() -> float:
+        df = _load_log_df(event_log)
+        return initiative_metrics.measure(
+            df, metric, scope, cost_column=event_log.cost_column, stored_model_path=event_log.file_path
+        )
+
+    try:
+        return await asyncio.to_thread(work)
+    except initiative_metrics.MetricError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+class MetricPreview(BaseModel):
+    event_log_id: UUID
+    metric: str
+    scope: dict | None = None
+
+
+@router.post("/measure-preview")
+async def measure_preview(
+    body: MetricPreview,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The value a new initiative's baseline would have: the metric measured
+    on the whole linked log, the same way "Measure again" will measure it."""
+    from app.api.deps import assert_event_log_access
+
+    event_log = await assert_event_log_access(body.event_log_id, db, current_user)
+    value = await _measure_from_log(event_log, body.metric, body.scope)
+    return {
+        "metric": initiative_metrics.canonical(body.metric),
+        "kind": initiative_metrics.METRIC_KINDS[initiative_metrics.canonical(body.metric)],
+        "value": value,
     }
 
 
@@ -141,12 +214,16 @@ async def create_initiative(
     await assert_project_access(body.project_id, db, current_user)
     if body.event_log_id is not None:
         await assert_event_log_in_project(body.event_log_id, body.project_id, db, current_user)
+    try:
+        initiative_metrics.check_scope(body.metric, body.scope)
+    except initiative_metrics.MetricError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     init = Initiative(
         project_id=body.project_id,
         event_log_id=body.event_log_id,
         name=body.name,
         description=body.description,
-        metric=body.metric,
+        metric=initiative_metrics.canonical(body.metric),
         unit=body.unit,
         baseline_value=body.baseline_value,
         baseline_at=datetime.now(timezone.utc),
@@ -225,37 +302,7 @@ async def measure_initiative(
     if not event_log.file_path or not os.path.exists(event_log.file_path):
         raise HTTPException(status_code=404, detail="Event log file not found")
 
-    df = mining_engine.load_event_log(
-        file_path=event_log.file_path,
-        case_id_col=event_log.case_id_column,
-        activity_col=event_log.activity_column,
-        timestamp_col=event_log.timestamp_column,
-        resource_col=event_log.resource_column,
-        cost_col=event_log.cost_column,
-    )
-
-    value = None
-    m = init.metric
-    if m == "avg_case_duration":
-        d = df.groupby(CASE_COL)[TIMESTAMP_COL].apply(lambda x: (x.max() - x.min()).total_seconds())
-        value = float(d.mean()) if len(d) > 0 else 0
-    elif m == "rework_rate":
-        r = mining_engine.get_rework(df)
-        value = float(r.get("overall_rework_rate", 0))
-    elif m == "throughput":
-        value = float(df[CASE_COL].nunique())
-    elif m == "fitness":
-        c = mining_engine.run_conformance(df)
-        value = float(c.get("fitness", 0))
-    elif m == "cost_per_case":
-        if event_log.cost_column and event_log.cost_column in df.columns:
-            total = float(df[event_log.cost_column].fillna(0).sum())
-            cases = df[CASE_COL].nunique()
-            value = total / cases if cases else 0
-        else:
-            raise HTTPException(status_code=400, detail="No cost column mapped")
-    else:
-        raise HTTPException(status_code=400, detail=f"Unsupported metric: {m}")
+    value = await _measure_from_log(event_log, init.metric, init.scope)
 
     init.current_value = value
     init.last_measured_at = datetime.now(timezone.utc)

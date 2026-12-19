@@ -90,6 +90,7 @@ READ_ONLY_COMPUTE: dict[str, str] = {
     "POST /api/v1/competitive/cohort-significance": "analysis",
     "POST /api/v1/competitive/filter-expression": "analysis",
     "POST /api/v1/competitive/hierarchy": "analysis",
+    "POST /api/v1/initiatives/measure-preview": "measures a metric on a readable log, saves nothing",
     "POST /api/v1/competitive/whatif-bottleneck": "analysis",
     "POST /api/v1/compliance/timed-declare/{event_log_id}": "analysis",
     "POST /api/v1/dashboard-data/widget": "widget data for dashboards the viewer reads",

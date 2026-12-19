@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiErrorMessage } from '@/utils/apiError';
 import { useParams } from 'react-router-dom';
 import { Eye, LayoutDashboard, RotateCw } from 'lucide-react';
 import { Logo } from '@/components/Layout/Logo';
@@ -33,7 +34,16 @@ export default function SharedDashboardPage() {
     dashboards
       .getShared(shareToken)
       .then((d) => !cancelled && setDashboard(d))
-      .catch(() => !cancelled && setError('This dashboard is not available or the share link was turned off.'))
+      .catch((e) => {
+        if (cancelled) return;
+        // 410: the link expired. The server says so in its own words.
+        const status = (e as { response?: { status?: number } })?.response?.status;
+        setError(
+          status === 410
+            ? apiErrorMessage(e, 'This share link has expired. Ask the person who sent it for a new one.')
+            : 'This dashboard is not available or the share link was turned off.',
+        );
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;

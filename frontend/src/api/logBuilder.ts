@@ -126,9 +126,6 @@ export const logBuilder = {
     const r = await api.post<LogBuilderUploadResponse>(
       '/log-builder/upload-raw',
       formData,
-      {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      },
     );
     return r.data;
   },

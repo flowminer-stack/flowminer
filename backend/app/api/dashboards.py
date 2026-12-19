@@ -7,6 +7,7 @@ only by its creator and admins). See ``assert_dashboard_access``.
 """
 
 import uuid as uuid_mod
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -34,6 +35,24 @@ from app.services.dashboard_templates import (
 )
 
 router = APIRouter()
+
+# A public link works for 30 days unless the owner picks 7 days or never (P2-8).
+DEFAULT_SHARE_EXPIRY = "30d"
+_EXPIRY_DAYS = {"7d": 7, "30d": 30, "never": None}
+
+
+def share_expiry_from(choice: str) -> datetime | None:
+    days = _EXPIRY_DAYS.get(choice, 30)
+    return None if days is None else datetime.now(timezone.utc) + timedelta(days=days)
+
+
+def share_link_expired(dashboard: Dashboard) -> bool:
+    expires = dashboard.share_expires_at
+    if expires is None:
+        return False
+    if expires.tzinfo is None:  # SQLite hands back naive UTC
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires <= datetime.now(timezone.utc)
 
 DEFAULT_LAYOUT = {"filters": None, "refresh_interval_s": 0}
 
@@ -202,6 +221,11 @@ async def get_shared_dashboard(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Shared dashboard not found",
         )
+    if share_link_expired(dashboard):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This share link has expired. Ask the person who sent it for a new one.",
+        )
 
     return dashboard
 
@@ -240,10 +264,20 @@ async def update_dashboard(
     if body.is_shared is not None:
         # Turning sharing off issues a new token, so the link that was handed
         # out dies for good and turning sharing on again gives a link nobody
-        # has seen. Before, re-sharing revived the old link (X-046).
-        if (dashboard.is_shared and not body.is_shared) or not dashboard.share_token:
+        # has seen. Before, re-sharing revived the old link (X-046). An
+        # expired link counts as off: sharing again gives a new one.
+        was_live = bool(dashboard.is_shared) and not share_link_expired(dashboard)
+        if (dashboard.is_shared and not was_live) or (dashboard.is_shared and not body.is_shared) or not dashboard.share_token:
             dashboard.share_token = uuid_mod.uuid4().hex
         dashboard.is_shared = body.is_shared
+        if not body.is_shared:
+            dashboard.share_expires_at = None
+        elif not was_live:
+            dashboard.share_expires_at = share_expiry_from(body.share_expiry or DEFAULT_SHARE_EXPIRY)
+        elif body.share_expiry is not None:
+            dashboard.share_expires_at = share_expiry_from(body.share_expiry)
+    elif body.share_expiry is not None and dashboard.is_shared:
+        dashboard.share_expires_at = share_expiry_from(body.share_expiry)
 
     await db.commit()
     await db.refresh(dashboard)

@@ -6,6 +6,8 @@ import { TOURS, type TourStep } from './tours.config';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { Button } from '@/components/ui';
+import { useAuthStore } from '@/store/authStore';
+import { demoWelcomeDismissed } from './DemoWelcome';
 
 // Guided product tour (Signavio / most enterprise tools).
 // A tour is an ordered list of steps, each pointing at a DOM element
@@ -35,6 +37,7 @@ function toursDisabled(): boolean {
 
 export function ProductTour() {
   const location = useLocation();
+  const demoMode = useAuthStore((s) => s.demoMode);
   const [tourId, setTourId] = useState<string | null>(null);
   const [steps, setSteps] = useState<TourStep[]>([]);
   const [idx, setIdx] = useState<number | null>(null);
@@ -48,8 +51,12 @@ export function ProductTour() {
   // the generic welcome one.
   useEffect(() => {
     if (toursDisabled()) return;
-    const candidates = TOURS.filter((t) =>
-      location.pathname.startsWith(t.routePrefix),
+    // The demo has its own welcome panel on Projects; don't stack a tour
+    // on top of it until it is closed.
+    if (demoMode && location.pathname === '/projects' && !demoWelcomeDismissed()) return;
+    const mode = demoMode ? 'demo' : 'full';
+    const candidates = TOURS.filter(
+      (t) => location.pathname.startsWith(t.routePrefix) && (!t.mode || t.mode === mode),
     ).sort((a, b) => b.routePrefix.length - a.routePrefix.length);
     const tour = candidates[0];
     if (!tour) return;
@@ -62,7 +69,7 @@ export function ProductTour() {
       setIdx(0);
     }, 800);
     return () => clearTimeout(t);
-  }, [location.pathname]);
+  }, [location.pathname, demoMode]);
 
   useEffect(() => {
     if (idx === null) return;

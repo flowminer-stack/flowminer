@@ -447,6 +447,38 @@ export default function ProcessCityCanvas({
     return w == null ? 'No wait measured' : formatDuration(w);
   };
 
+  // Labels sit above their roofs. Two tall buildings close together put
+  // their labels on top of each other ("Record Invoice R" under "Cancel
+  // Invoice Receipt"), so each label after the first moves up until it
+  // clears the ones already placed. The selected one and the highest
+  // ranked go first and stay closest to their buildings.
+  const labelTops = (() => {
+    const order = buildings
+      .filter((b) => labelled.has(b.p.node.id))
+      .sort(
+        (a, b) =>
+          Number(b.p.node.id === sel) - Number(a.p.node.id === sel) || rankValue(b.p.node) - rankValue(a.p.node),
+      );
+    const placed: { x1: number; x2: number; y1: number; y2: number }[] = [];
+    const tops = new Map<string, number>();
+    const H = 40;
+    for (const b of order) {
+      const w = Math.max(b.p.node.label.length * 6.8, metricText(b.p.node).length * 6.6) + 18;
+      const x1 = b.roof.sx - w / 2;
+      const x2 = b.roof.sx + w / 2;
+      let bottom = b.roof.sy - 10;
+      for (let guard = 0; guard < placed.length + 1; guard++) {
+        const hit = placed.find((r) => x1 < r.x2 && x2 > r.x1 && bottom - H < r.y2 && bottom > r.y1);
+        if (!hit) break;
+        bottom = hit.y1 - 4;
+      }
+      placed.push({ x1, x2, y1: bottom - H, y2: bottom });
+      tops.set(b.p.node.id, bottom);
+    }
+    return tops;
+  })();
+
+
   const legend = dur
     ? [
         { colour: TOKEN.accent, label: 'Critical' },
@@ -581,7 +613,7 @@ export default function ProcessCityCanvas({
                 className={`pointer-events-none absolute flex -translate-x-1/2 -translate-y-full flex-col items-center gap-px whitespace-nowrap rounded-[7px] bg-surface-2/95 px-2 py-1 shadow-sm ${
                   b.p.node.id === sel ? 'z-[2] outline outline-[1.5px] outline-fg' : 'z-[1]'
                 }`}
-                style={{ left: b.roof.sx, top: b.roof.sy - 10 }}
+                style={{ left: b.roof.sx, top: labelTops.get(b.p.node.id) ?? b.roof.sy - 10 }}
               >
                 <span className="text-[12px] font-semibold text-fg">{b.p.node.label}</span>
                 <span className="font-mono text-[11px] text-fg-secondary">{metricText(b.p.node)}</span>

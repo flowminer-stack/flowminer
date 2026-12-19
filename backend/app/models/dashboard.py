@@ -23,6 +23,8 @@ class Dashboard(Base):
     widgets = Column(JSON, default=[])
     is_shared = Column(Boolean, default=False)
     share_token = Column(String, unique=True, nullable=True)
+    # When the public link stops working. Null: it doesn't expire.
+    share_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(

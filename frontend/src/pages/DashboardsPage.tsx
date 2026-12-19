@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { shareState } from '@/components/Dashboard/SharePopover';
 import { Link, useNavigate } from 'react-router-dom';
 import { Globe2, LayoutDashboard, Link2, Plus, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -159,9 +160,9 @@ export default function DashboardsPage() {
                         {d.name}
                       </Link>
                     </h2>
-                    {d.is_shared && (
-                      <Pill tone="info" shape="tag" title="Anyone with the link can view it">
-                        <Link2 size={11} aria-hidden /> Shared
+                    {shareState(d) === 'live' && (
+                      <Pill tone="info" shape="tag">
+                        <Link2 size={11} aria-hidden /> Public link
                       </Pill>
                     )}
                   </div>

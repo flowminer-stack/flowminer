@@ -21,7 +21,7 @@ import AddWidgetDialog from '@/components/Dashboard/AddWidgetDialog';
 import type { WidgetDraft } from '@/components/Dashboard/AddWidgetDialog';
 import WidgetSettingsDialog from '@/components/Dashboard/WidgetSettingsDialog';
 import ScheduleEmailDialog from '@/components/Dashboard/ScheduleEmailDialog';
-import SharePopover from '@/components/Dashboard/SharePopover';
+import SharePopover, { shareExpiryText, shareState } from '@/components/Dashboard/SharePopover';
 import FilterBar from '@/components/Dashboard/FilterBar';
 import type { CaseCounts } from '@/components/Dashboard/FilterBar';
 import {
@@ -45,9 +45,25 @@ import DashboardVersionsPanel from '@/components/Versions/DashboardVersionsPanel
 import { dashboardData } from '@/api/dashboardData';
 import { useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
 import { useAuthStore, useWriteLock } from '@/store/authStore';
-import { PageHeader, Button, EmptyState } from '@/components/ui';
+import { PageHeader, Button, EmptyState, Pill } from '@/components/ui';
+import type { Dashboard } from '@/types';
 import type { ProcessFilter, WidgetConfig } from '@/types';
 import type { DashboardFilterOptions, DataSourceLog } from '@/types/dashboardData';
+
+/** A visible "Public" state in the header while the link works (P2-8). */
+function PublicLinkPill({ dashboard }: { dashboard: Dashboard }) {
+  const state = shareState(dashboard);
+  if (state === 'off') return null;
+  return state === 'live' ? (
+    <Pill tone="info" shape="tag" className="text-[12px] font-medium tracking-normal">
+      <Globe2 size={11} aria-hidden /> Public · {shareExpiryText(dashboard, true)}
+    </Pill>
+  ) : (
+    <Pill tone="neutral" shape="tag" className="text-[12px] font-medium tracking-normal">
+      Public link expired
+    </Pill>
+  );
+}
 
 export default function DashboardViewPage() {
   const { dashboardId } = useParams<{ dashboardId: string }>();
@@ -358,7 +374,12 @@ export default function DashboardViewPage() {
       <PageHeader
         level="sub"
         breadcrumb={[{ label: 'Dashboards', to: '/dashboards' }]}
-        title={dashboard.name}
+        title={
+          <span className="flex flex-wrap items-center gap-2.5">
+            {dashboard.name}
+            <PublicLinkPill dashboard={dashboard} />
+          </span>
+        }
         subtitle={
             <span className="flex flex-wrap items-center gap-x-2 text-[14px] text-fg-secondary">
               {crossProject ? (
@@ -418,9 +439,11 @@ export default function DashboardViewPage() {
             <SharePopover
               dashboard={dashboard}
               disabledReason={lock}
-              onToggle={async (shared) => {
+              onShare={async (change) => {
                 try {
-                  await updateDashboard({ is_shared: shared });
+                  await updateDashboard(change);
+                  if (change.is_shared === true) addNotification({ type: 'success', title: 'Public link created' });
+                  if (change.is_shared === false) addNotification({ type: 'success', title: 'Public link turned off' });
                 } catch {
                   addNotification({ type: 'error', title: 'Could not change sharing' });
                 }

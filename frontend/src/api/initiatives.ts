@@ -23,6 +23,15 @@ export const initiatives = {
     const r = await api.post(`/initiatives/${id}/measure`);
     return r.data;
   },
+  /** The metric measured on the whole log now, as "Measure again" will read it. */
+  measurePreview: async (body: {
+    event_log_id: string;
+    metric: string;
+    scope?: Record<string, unknown> | null;
+  }): Promise<{ metric: string; kind: string; value: number }> => {
+    const r = await api.post('/initiatives/measure-preview', body);
+    return r.data;
+  },
   summary: async (projectId: string): Promise<any> => {
     const r = await api.get(`/initiatives/summary/${projectId}`);
     return r.data;

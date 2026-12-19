@@ -64,6 +64,33 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+// Category labels such as 'Cut the wait between "Release E" and "Return ER"'
+// are the point of the chart, so a horizontal bar chart wraps them onto up to
+// three lines instead of cutting them to "Cut the wait between ...". The
+// tooltip has the full text either way.
+const WRAP_CHARS = 28;
+const WRAP_LINES = 3;
+function wrapLabel(text: string): string {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
+  for (const w of words) {
+    if (line && (line + ' ' + w).length > WRAP_CHARS) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = line ? `${line} ${w}` : w;
+    }
+  }
+  if (line) lines.push(line);
+  if (lines.length > WRAP_LINES) {
+    const kept = lines.slice(0, WRAP_LINES);
+    kept[WRAP_LINES - 1] = truncate(`${kept[WRAP_LINES - 1]} ${lines.slice(WRAP_LINES).join(' ')}`, WRAP_CHARS);
+    return kept.map((l) => truncate(l, WRAP_CHARS + 6)).join('\n');
+  }
+  return lines.map((l) => truncate(l, WRAP_CHARS + 6)).join('\n');
+}
+
 export function ChartRender({ render }: { render: ChatRenderChart }) {
   const theme = useChartTheme();
   // Plain series use the info blue; the accent is kept for findings.
@@ -83,9 +110,12 @@ export function ChartRender({ render }: { render: ChatRenderChart }) {
       axisLabel: {
         color: c.textMuted,
         fontSize: 10,
-        width: horizontal ? 120 : 80,
-        overflow: 'truncate' as const,
+        lineHeight: 12,
+        // Horizontal bars wrap; vertical ones have no room and are cut.
+        width: horizontal ? undefined : 80,
+        overflow: horizontal ? undefined : ('truncate' as const),
         interval: horizontal ? 0 : ('auto' as const),
+        formatter: (v: string) => (horizontal ? wrapLabel(v) : v),
       },
       axisLine: { lineStyle: { color: c.axis } },
       axisTick: { show: false },
@@ -135,7 +165,8 @@ export function ChartRender({ render }: { render: ChatRenderChart }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [render, c.isDark]);
 
-  const height = horizontal ? Math.max(120, cats.length * 28 + 24) : 180;
+  const lineCount = horizontal ? cats.map((t) => wrapLabel(t).split('\n').length) : [];
+  const height = horizontal ? Math.max(120, lineCount.reduce((sum, n) => sum + Math.max(28, n * 12 + 10), 0) + 24) : 180;
   return (
     <Card title={render.title}>
       <EChart

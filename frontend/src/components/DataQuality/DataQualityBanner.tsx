@@ -21,7 +21,7 @@ function readDismissed(eventLogId: string): boolean {
 /**
  * Data-quality warning for pages a user lands on after an upload.
  *
- * The upload flow goes straight to Mission Control, so the quality report
+ * The upload flow lands on the process map (and used to land on Mission control), so the quality report
  * on the upload page's last step was never seen (U-051). This banner shows
  * when the score is below 80 or any issue is an error or a warning, lists
  * the first two issues and opens the full report in place. Dismissing it

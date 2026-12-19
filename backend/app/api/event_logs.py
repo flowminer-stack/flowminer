@@ -295,12 +295,23 @@ async def list_event_logs(
     project: Project = Depends(get_owned_project),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    unbuilt: bool = Query(
+        False,
+        description=(
+            "False (the default): the project's logs, without uploads whose columns were never "
+            "mapped. True: only those unbuilt uploads, for the project page's Resume and Delete."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
 ):
     """List event logs for a project. Access-checked via get_owned_project."""
+    from app.models.event_log import unbuilt_clause
+
+    pending = unbuilt_clause()
     query = (
         select(EventLog)
         .where(EventLog.project_id == project.id, EventLog.hidden == False)  # noqa: E712
+        .where(pending if unbuilt else ~pending)
         .order_by(EventLog.created_at.desc())
         .limit(limit)
         .offset(offset)

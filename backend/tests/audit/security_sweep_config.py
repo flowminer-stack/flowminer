@@ -50,6 +50,7 @@ OVERRIDES: dict[str, dict] = {
     "POST /api/v1/initiatives": {"json": {"name": "sweep", "metric": "avg_case_duration",
                                           "baseline_value": 10, "target_value": 5}},
     "PUT /api/v1/initiatives/{initiative_id}": {"json": {"name": "renamed"}},
+    "POST /api/v1/initiatives/measure-preview": {"json": {"metric": "avg_case_duration"}},
     "POST /api/v1/analytics/sql-sandbox": {"json": {"query": "SELECT * FROM log"}},
     "POST /api/v1/analytics/text-to-widget": {"json": {"question": "how many cases"}},
     "POST /api/v1/task-mining/recordings/{recording_id}/events": {"json": {"events": [{
