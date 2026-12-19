@@ -226,9 +226,15 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
     ]
 
 
-def _repeats(f: pd.DataFrame, min_n: int) -> list[dict]:
-    """Steps done again in the same case: every occurrence after the first."""
+def _repeats(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> list[dict]:
+    """Steps done again in the same case: every occurrence after the first.
+    A step done again right after a return visit (``visits``) belongs to
+    the new visit, so it is not counted as a repeat."""
     rep = f[f["_occ"] >= 1]
+    if visits:
+        keys = {f"{a}\x1f{b}" for a, b in visits.edges}
+        hop = rep["_prev"].astype(str) + "\x1f" + rep[ACTIVITY_COL].astype(str)
+        rep = rep[~hop.isin(keys)]
     if rep.empty:
         return []
     g = rep.groupby(ACTIVITY_COL, sort=False)
@@ -352,6 +358,7 @@ def measure(
     span_days = float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0
 
     cases_with_repeat = f.loc[f["_occ"] >= 1, CASE_COL].nunique()
+    visits = detect_return_visits(df)
 
     cost_by_act: dict[str, float] = {}
     if has_cost:
@@ -371,8 +378,8 @@ def measure(
         },
         "mean_case_duration_seconds": float(durations.mean()) if len(durations) else None,
         "rework_rate_pct": round(100.0 * cases_with_repeat / total_cases, 2) if total_cases else 0.0,
-        "waits": _waits(f, min_n, detect_return_visits(df)),
-        "repeats": _repeats(f, min_n),
+        "waits": _waits(f, min_n, visits),
+        "repeats": _repeats(f, min_n, visits),
         "deviations": _deviations(f, durations, min_n),
         "automation": automation,
         "work_time_source": work_time_source,

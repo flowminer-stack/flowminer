@@ -212,3 +212,20 @@ def test_single_case_wait_is_info_with_its_sample():
         if "X" in (i.get("related_activities") or []):
             assert i["severity"] == "info", i["title"]
             assert i["cases"] == 1
+
+
+def test_blueprint_repeat_after_a_return_is_a_new_visit():
+    # On return the patient is released again: that second Release follows
+    # "Return ER", not a loop. But a test done again after coming back is
+    # also a new visit, so the time at home must not count as rework.
+    rows = []
+    for i in range(60):
+        t = T0 + timedelta(days=i)
+        rows += [(f"c{i}", "Register", t), (f"c{i}", "Lab", t + timedelta(hours=1)),
+                 (f"c{i}", "Release", t + timedelta(hours=5))]
+        if i < 30:
+            back = t + timedelta(days=60)
+            rows += [(f"c{i}", "Lab", back), (f"c{i}", "Release", back + timedelta(hours=2))]
+    res = _blueprint(_frame(rows))
+    lab = [i for i in res["items"] if i["kind"] == "rework" and i["activity"] == "Lab"]
+    assert not lab, "the 60 days at home were counted as rework"
