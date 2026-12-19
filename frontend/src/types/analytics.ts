@@ -139,6 +139,10 @@ export interface Insight {
   recommendation: string | null;
   related_activities?: string[] | null;
   impact_estimate?: string | null;
+  /** Cases the finding rests on. Severity is capped when there are too few. */
+  cases?: number | null;
+  /** "Based on 1 case of 1,050." when the case rule capped the finding to info. */
+  sample_label?: string | null;
 }
 
 export interface InsightsResponse {

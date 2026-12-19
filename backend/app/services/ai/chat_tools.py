@@ -274,7 +274,8 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
          "avg_wait": human(b.get("avg_duration")), "median_wait": human(b.get("median_duration")),
          "p95_wait": human(b.get("p95_duration")), "events": int(b.get("frequency") or 0),
          "share_of_all_waiting_pct": round(100.0 * (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0)
-                                           / total_wait, 1) if total_wait else None}
+                                           / total_wait, 1) if total_wait else None,
+         **({"time_between_visits": True} if b.get("return_visit") else {})}
         for b in acts[:top_n]
     ]
     most = max(acts, key=lambda b: (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0), default=None)
@@ -282,7 +283,8 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     waits = [w for w in waits if int(w.get("frequency") or 0) >= min_events][:5]
     transitions = [
         {"from": str(w.get("source")), "to": str(w.get("target")), "avg_wait": human(w.get("avg_waiting")),
-         "median_wait": human(w.get("median_waiting")), "times": int(w.get("frequency") or 0)}
+         "median_wait": human(w.get("median_waiting")), "times": int(w.get("frequency") or 0),
+         **({"time_between_visits": True} if w.get("return_visit") else {})}
         for w in waits
     ]
     data = {"steps_by_wait_before": data_rows, "slowest_handovers": transitions}
@@ -297,6 +299,11 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
         "steps_by_wait_before is ranked by average wait. most_total_waiting is the step where cases spend the "
         "most waiting time in total (average x events); when the two differ, mention both.",
     ]
+    if any(r.get("time_between_visits") for r in data_rows + transitions):
+        from app.services.evidence_rules import RETURN_VISIT_NOTE
+
+        notes.append("Rows with time_between_visits: " + RETURN_VISIT_NOTE
+                     + " Never call that gap a bottleneck or a saving.")
     rows = [{"activity": r["activity"], "avg_wait_seconds": r["avg_wait_seconds"]} for r in data_rows]
     links = {r["activity"]: S.href("bottlenecks", ctx.log_id, activity=r["activity"]) for r in data_rows}
     render = R.chart("bar", "Average wait before each step", rows, "activity", "avg_wait_seconds",
@@ -611,6 +618,14 @@ async def _improvements(ctx: ToolContext, args: dict) -> dict:
             "money": "hours only, no cost rate set" if not (result.get("rates") or {}).get("configured") else "priced"}
     notes = ["hours_per_year: case hours (waiting) or staff hours (work) a year, scaled from the log's span, "
              "with Blueprint's default reduction factors."]
+    visits = result.get("return_visits") or []
+    if visits:
+        data["time_between_visits_left_out"] = [
+            {"from": v.get("source_activity"), "to": v.get("activity"), "cases": v.get("cases_affected")}
+            for v in visits[:5]
+        ]
+        notes.append(str(result.get("return_visit_note") or "")
+                     + " Blueprint leaves these out of the ranking. Don't present them as savings.")
     rows = [{"item": f"{i['rank']}. {str(i['title'])[:48]}", "hours": i["hours_per_year"]} for i in items]
     render = R.chart("bar", "What to fix first, hours a year", rows, "item", "hours", unit="count",
                      y_label="Hours a year", horizontal=True)

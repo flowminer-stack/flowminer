@@ -320,7 +320,7 @@ async def get_bottlenecks(
 ):
     """Run bottleneck analysis on the event log."""
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "bottlenecks", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "bottlenecks_v2", _filter_cache_params(filters))
     if cached is not None:
         return BottleneckResponse(**cached)
 
@@ -2126,7 +2126,7 @@ async def get_insights(
     severity (critical → warning → info) with a short summary string.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "insights", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, "insights_v2", _filter_cache_params(filters))
     if cached is not None:
         return InsightsResponse(**cached)
 
@@ -2141,7 +2141,7 @@ async def get_insights(
             detail=f"Insights generation failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "insights", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "insights_v2", result, _filter_cache_params(filters))
     return InsightsResponse(**result)
 
 

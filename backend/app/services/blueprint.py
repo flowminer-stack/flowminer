@@ -45,6 +45,13 @@ The maths per type, with the default factors:
   Only patterns that make cases slower are listed.
 
 Effort tags follow simple rules (see ``_effort``).
+
+Waits that start after the case had ended (a patient released and later
+coming back, see ``app.services.evidence_rules``) are time between visits,
+not a queue. ``price`` leaves them out of the ranking and the totals by
+default and lists them under ``return_visits``; ``include_return_visits``
+puts them back, each with the caveat in its text. Items on fewer cases than
+the warning bar of the same rules carry a ``sample_label``.
 """
 
 from __future__ import annotations
@@ -55,6 +62,15 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from app.services.evidence_rules import (
+    RETURN_VISIT_LABEL,
+    RETURN_VISIT_NOTE,
+    ReturnVisits,
+    detect_return_visits,
+    max_severity,
+    sample_label,
+)
 
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
@@ -170,10 +186,11 @@ def _ordered_frame(df: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
-def _waits(f: pd.DataFrame, min_n: int) -> list[dict]:
+def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> list[dict]:
     """Hand-offs A -> B where B happens for the first time in the case.
     Waits before a repeat belong to the rework items, so the two never
-    count the same time twice."""
+    count the same time twice. Return visits (``visits``) are kept apart
+    so they can't push real waits out of the top ``MAX_PER_KIND``."""
     m = f["_gap"].notna() & (f["_occ"] == 0)
     sub = f.loc[m, [CASE_COL, ACTIVITY_COL, "_prev", "_gap"]]
     if sub.empty:
@@ -187,7 +204,12 @@ def _waits(f: pd.DataFrame, min_n: int) -> list[dict]:
         "cases": g[CASE_COL].nunique(),
     })
     table = table[(table["n"] >= min_n) & (table["total"] > 0)]
-    table = table.sort_values("total", ascending=False).head(MAX_PER_KIND)
+    visits = visits or ReturnVisits()
+    is_return = np.array([visits.is_edge(str(a), str(b)) for a, b in table.index], dtype=bool)
+    keep = pd.concat([
+        table[~is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+    ])
     return [
         {
             "source": str(src),
@@ -197,8 +219,10 @@ def _waits(f: pd.DataFrame, min_n: int) -> list[dict]:
             "avg_wait_seconds": float(row.avg),
             "median_wait_seconds": float(row["med"]),
             "cases": int(row.cases),
+            "return_visit": visits.is_edge(str(src), str(tgt)),
+            "return_reason": visits.reasons.get((str(src), str(tgt))),
         }
-        for (src, tgt), row in table.iterrows()
+        for (src, tgt), row in keep.iterrows()
     ]
 
 
@@ -347,7 +371,7 @@ def measure(
         },
         "mean_case_duration_seconds": float(durations.mean()) if len(durations) else None,
         "rework_rate_pct": round(100.0 * cases_with_repeat / total_cases, 2) if total_cases else 0.0,
-        "waits": _waits(f, min_n),
+        "waits": _waits(f, min_n, detect_return_visits(df)),
         "repeats": _repeats(f, min_n),
         "deviations": _deviations(f, durations, min_n),
         "automation": automation,
@@ -402,8 +426,11 @@ def price(
     delay_cost_per_day: float | None = None,
     minutes_per_run: float | None = None,
     currency: str = "",
+    include_return_visits: bool = False,
 ) -> dict:
-    """Items with hours and money a year, ranked."""
+    """Items with hours and money a year, ranked. Return visits are listed
+    under ``return_visits`` and left out of the items unless
+    ``include_return_visits``."""
     given = {k: v for k, v in (factors or {}).items() if v is not None}
     fx = {**DEFAULT_FACTORS, **given}
     overridden = {k for k in given if given[k] != DEFAULT_FACTORS[k]}
@@ -453,27 +480,58 @@ def price(
     items: list[dict] = []
     mean_dur = base.get("mean_case_duration_seconds") or 0.0
 
-    # Waits between two steps.
+    # Waits between two steps. Time between visits is listed on its own.
     wr = fx["wait_reduction"]
+    return_visits: list[dict] = []
     for w in base.get("waits", []):
         total_h = w["total_wait_seconds"] / 3600.0
         hours = total_h * annual * wr
         if hours <= 0:
             continue
         share = w["cases"] / total_cases if total_cases else 0.0
+        is_return = bool(w.get("return_visit"))
+        if is_return:
+            return_visits.append({
+                "id": _item_id("wait", w["source"], w["target"]),
+                "source_activity": w["source"],
+                "activity": w["target"],
+                "label": RETURN_VISIT_LABEL,
+                "why": (
+                    f'{w["cases"]:,} cases come back to "{w["target"]}" after "{w["source"]}", '
+                    f'{fmt_duration(w["avg_wait_seconds"])} later on average (median '
+                    f'{fmt_duration(w["median_wait_seconds"])}).'
+                ),
+                "reason": w.get("return_reason"),
+                "cases_affected": w["cases"],
+                "case_share": share,
+                "avg_gap_seconds": w["avg_wait_seconds"],
+                "median_gap_seconds": w["median_wait_seconds"],
+                "hours_per_year": hours,
+                "included": include_return_visits,
+            })
+            if not include_return_visits:
+                continue
         saving, saving_formula, basis, missing = delay_money(hours)
         effort, effort_reason = _effort("wait", share)
+        why = (
+            f'Cases wait {fmt_duration(w["avg_wait_seconds"])} on average (median '
+            f'{fmt_duration(w["median_wait_seconds"])}) to go from "{w["source"]}" to '
+            f'"{w["target"]}". That happened {w["occurrences"]:,} times, {_num(total_h)} hours '
+            f"of waiting in the log."
+        )
+        if is_return:
+            why = f"{why} {RETURN_VISIT_NOTE}"
         items.append({
             "id": _item_id("wait", w["source"], w["target"]),
             "type": "process_fix",
             "kind": "wait",
-            "title": f'Cut the wait between "{w["source"]}" and "{w["target"]}"',
-            "why": (
-                f'Cases wait {fmt_duration(w["avg_wait_seconds"])} on average (median '
-                f'{fmt_duration(w["median_wait_seconds"])}) to go from "{w["source"]}" to '
-                f'"{w["target"]}". That happened {w["occurrences"]:,} times, {_num(total_h)} hours '
-                f"of waiting in the log."
+            "return_visit": is_return,
+            "title": (
+                f'Time between visits, "{w["source"]}" to "{w["target"]}" (not a queue)'
+                if is_return
+                else f'Cut the wait between "{w["source"]}" and "{w["target"]}"'
             ),
+            "why": why,
             "activity": w["target"],
             "source_activity": w["source"],
             "evidence": {
@@ -747,6 +805,14 @@ def price(
             },
         })
 
+    # Items on a small sample say so (app.services.evidence_rules).
+    for item in items:
+        item.setdefault("return_visit", False)
+        if max_severity(item["cases_affected"], total_cases) == "info":
+            item["sample_label"] = sample_label(item["cases_affected"], total_cases)
+        else:
+            item["sample_label"] = None
+
     # Rank: money first when any item has it, then hours.
     priced = [i for i in items if i["saving_per_year"] is not None]
     ranked_by = "money" if priced else "hours"
@@ -787,6 +853,17 @@ def price(
         "Policy items measure the extra time of cases that leave the usual path. That time "
         "can include waits listed above, so read the total as an upper bound.",
     ]
+    if return_visits:
+        notes.append(
+            f"{len(return_visits)} hand-off{'s' if len(return_visits) != 1 else ''} start after the case had "
+            "ended, for example a patient released and later coming back. That is time between visits, "
+            + (
+                "not a queue. They are included in the ranking because you asked for it, so read those "
+                "items with care."
+                if include_return_visits
+                else "not a queue, so they are left out of the ranking and the totals."
+            )
+        )
     if staff_rate is None and delay_rate is None and not has_cost:
         notes.append("No cost rate is set and the log has no cost column, so items show hours only.")
 
@@ -829,6 +906,9 @@ def price(
         "items": items,
         "skipped": skipped,
         "notes": notes,
+        "return_visits": return_visits,
+        "return_visit_note": RETURN_VISIT_NOTE if return_visits else None,
+        "include_return_visits": include_return_visits,
     }
 
 

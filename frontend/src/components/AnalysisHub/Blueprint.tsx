@@ -208,7 +208,13 @@ export default function Blueprint({ eventLogId }: Props) {
   const [draft, setDraft] = useState<Stored>(stored);
   const [showInputs, setShowInputs] = useState(false);
   useEffect(() => setDraft(stored), [stored]);
-  const inputs = useMemo(() => toInputs(stored), [stored]);
+  // Time between visits (a case that ends and later comes back) is not a
+  // queue, so it stays out of the ranking unless the user asks for it.
+  const [includeReturns, setIncludeReturns] = useState(false);
+  const inputs = useMemo(
+    () => ({ ...toInputs(stored), include_return_visits: includeReturns }),
+    [stored, includeReturns],
+  );
   const inputsKey = JSON.stringify(inputs);
 
   const [data, setData] = useState<BlueprintResponse | null>(null);
@@ -466,6 +472,38 @@ export default function Blueprint({ eventLogId }: Props) {
         </Callout>
       )}
 
+      {(data.return_visits?.length ?? 0) > 0 && (
+        <Callout
+          action={
+            <button
+              type="button"
+              className={calloutButtonClass()}
+              aria-pressed={includeReturns}
+              onClick={() => setIncludeReturns((v) => !v)}
+            >
+              {includeReturns ? 'Leave them out' : 'Include them in the ranking'}
+            </button>
+          }
+        >
+          <span className="block font-medium">Time until cases come back, not a queue</span>
+          <span className="block">
+            {includeReturns
+              ? 'These gaps start after the case had ended, for example a patient released and later coming back. They are in the ranking because you included them, so shortening them is not a real saving.'
+              : 'These gaps start after the case had ended, for example a patient released and later coming back. Shortening them means cases come back sooner, so they are not in the ranking or the totals.'}
+          </span>
+          <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
+            {data.return_visits!.map((v) => (
+              <li key={v.id}>
+                <span className="font-medium">
+                  {v.source_activity} to {v.activity}
+                </span>
+                . {v.why}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+
       {items.length === 0 ? (
         <EmptyState
           title="Nothing to rank yet"
@@ -650,6 +688,7 @@ function ItemDetail({
     <>
       <DetailHeader eyebrow={`${item.rank}. ${TYPE_LABEL[item.type]}`} title={item.title}>
         {item.why}
+        {item.sample_label && <span className="mt-1 block text-fg-muted">{item.sample_label}</span>}
       </DetailHeader>
       <DetailFacts
         facts={[

@@ -43,6 +43,26 @@ export interface BlueprintItem {
   effort_reason: string;
   assumptions: BlueprintAssumption[];
   initiative: { metric: string; unit: string; baseline_value: number; target_value: number };
+  /** True for a wait that starts after the case had ended (only when return visits are included). */
+  return_visit?: boolean;
+  /** "Based on 3 cases of 1,050." when the item rests on too few cases to be sure. */
+  sample_label?: string | null;
+}
+
+/** A wait that starts after the case had ended: time between visits, not a queue. */
+export interface BlueprintReturnVisit {
+  id: string;
+  source_activity: string;
+  activity: string;
+  label: string;
+  why: string;
+  reason: string | null;
+  cases_affected: number;
+  case_share: number;
+  avg_gap_seconds: number;
+  median_gap_seconds: number;
+  hours_per_year: number;
+  included: boolean;
 }
 
 export interface BlueprintFactor {
@@ -83,6 +103,10 @@ export interface BlueprintResponse {
   items: BlueprintItem[];
   skipped: { type: string; reason: string }[];
   notes: string[];
+  /** Left out of items and totals unless include_return_visits was set. */
+  return_visits?: BlueprintReturnVisit[];
+  return_visit_note?: string | null;
+  include_return_visits?: boolean;
   cases_at_risk: {
     sla_seconds: number;
     open_cases: number;
@@ -100,6 +124,8 @@ export interface BlueprintInputs {
   minutes_per_run?: number | null;
   currency?: string;
   factors?: Partial<Record<BlueprintFactorKey, number>>;
+  /** Rank time between visits like other waits. Off by default. */
+  include_return_visits?: boolean;
 }
 
 function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
@@ -108,6 +134,7 @@ function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
   if (inputs.delay_cost_per_day != null && inputs.delay_cost_per_day > 0) out.delay_cost_per_day = inputs.delay_cost_per_day;
   if (inputs.minutes_per_run != null && inputs.minutes_per_run > 0) out.minutes_per_run = inputs.minutes_per_run;
   if (inputs.currency) out.currency = inputs.currency;
+  if (inputs.include_return_visits) out.include_return_visits = true;
   for (const [k, v] of Object.entries(inputs.factors ?? {})) if (v != null) out[k] = v;
   return out;
 }

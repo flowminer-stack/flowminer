@@ -33,6 +33,14 @@ class Bottleneck(BaseModel):
         default=False,
         description="True when the activity has fewer gaps than min_events_to_rate, so it is not rated",
     )
+    cases: int | None = Field(default=None, description="Distinct cases with a measured gap before this activity")
+    return_visit: bool = Field(
+        default=False,
+        description=(
+            "True when cases reach this activity after they had ended (time between visits, for example "
+            "a patient coming back). Never flagged as a bottleneck."
+        ),
+    )
 
 
 class WaitingTime(BaseModel):
@@ -42,6 +50,16 @@ class WaitingTime(BaseModel):
     median_waiting: float = Field(..., description="Median of the same gaps, in seconds")
     max_waiting: float = Field(..., description="Longest of the same gaps, in seconds")
     frequency: int = Field(..., description="Number of transitions observed")
+    cases: int | None = Field(default=None, description="Distinct cases with this transition")
+    return_visit: bool = Field(
+        default=False,
+        description="True when the gap starts after the case had ended: time between visits, not a queue",
+    )
+
+
+class ReturnVisit(WaitingTime):
+    label: str = Field(..., description="Plain label for the gap")
+    reason: str | None = Field(default=None, description="Why the gap counts as time between visits")
 
 
 class DBSMScore(BaseModel):
@@ -60,6 +78,13 @@ class BottleneckResponse(BaseModel):
     min_events_to_rate: int | None = Field(
         default=None, description="Activities with fewer gaps than this are listed but not rated"
     )
+    total_cases: int | None = None
+    return_visits: list[ReturnVisit] = Field(
+        default_factory=list,
+        description="Hand-offs that are time between visits. Left out of bottleneck flags and savings.",
+    )
+    return_visit_note: str | None = None
+    severity_rule: str | None = Field(default=None, description="How many cases each severity needs")
 
 
 # --- Performance DFG ---
