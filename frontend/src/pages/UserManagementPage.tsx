@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ShieldCheck, UserPlus, Link2, KeyRound, X, UsersRound, Users } from 'lucide-react';
 import clsx from 'clsx';
 import { Button, ButtonLink, Card, EmptyState, Input, Page, PageHeader, Pill, Select, Table, LockNote, useLockProps } from '@/components/ui';
@@ -48,7 +48,7 @@ function RegistrationCard({ state, onChange }: { state: RegistrationState; onCha
 
   const lock = useWriteLock();
   return (
-    <Card padding="md" className="flex flex-wrap items-center justify-between gap-4" aria-label="Sign-up">
+    <Card id="sign-up" padding="md" className="flex scroll-mt-6 flex-wrap items-center justify-between gap-4" aria-label="Sign-up">
       <div className="max-w-xl">
         <p className="flex items-center gap-2 text-[14px] font-semibold text-fg">
           Sign-up
@@ -177,6 +177,16 @@ export default function UserManagementPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
   const [notice, setNotice] = useState<LinkNotice | null>(null);
+
+  // "Invite a user" in the command palette opens this page with ?invite=1.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('invite') !== '1') return;
+    if (!lock) setInviting(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('invite');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, lock]);
 
   // Guard: redirect non-admins
   useEffect(() => {

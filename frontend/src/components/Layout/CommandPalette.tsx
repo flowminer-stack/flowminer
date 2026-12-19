@@ -6,12 +6,22 @@ import {
   CornerDownLeft,
   FileText,
   FolderKanban,
+  HeartPulse,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   Lock,
+  LogOut,
   MessageSquare,
+  Moon,
+  Plug,
   Search,
+  ShieldCheck,
+  Sparkles,
   Star,
+  Sun,
+  User,
+  UserPlus,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,6 +45,20 @@ import {
   type AnalysisPaletteItem,
 } from '@/components/ProcessMap/AnalysisPalette';
 import { NAV_SECTIONS } from './navConfig';
+
+/** A settings page, admin page or app action the palette finds by name. */
+type Command = {
+  id: string;
+  label: string;
+  detail: string;
+  icon: LucideIcon;
+  /** Extra words people type for it ("invite", "llm", "postgres"). */
+  keywords: string[];
+  adminOnly?: boolean;
+  /** Hidden for viewers and in the demo (needs write access). */
+  writeOnly?: boolean;
+  run: () => void;
+};
 
 /* ── Command palette ──────────────────────────────────────────────────────
  * The one search in the app. Layout mounts it once; it opens from the header
@@ -105,6 +129,10 @@ export default function CommandPalette() {
   const lastProjectId = useUIStore((s) => s.lastProjectId);
   const setLastEventLogId = useUIStore((s) => s.setLastEventLogId);
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
+  const canWrite = useAuthStore((s) => !s.demoMode && (s.user?.role === 'admin' || s.user?.role === 'analyst'));
+  const logout = useAuthStore((s) => s.logout);
+  const theme = useUIStore((s) => s.theme);
+  const toggleTheme = useUIStore((s) => s.toggleTheme);
 
   const [query, setQuery] = useState('');
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -298,6 +326,18 @@ export default function CommandPalette() {
     navigate(path);
   };
 
+  // Go to a page, then scroll to one card on it once it has rendered.
+  const goTo = (path: string, elementId: string) => {
+    go(path);
+    let tries = 0;
+    const find = () => {
+      const el = document.getElementById(elementId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (++tries < 20) window.setTimeout(find, 100);
+    };
+    window.setTimeout(find, 50);
+  };
+
   const runAnalysis = (item: AnalysisPaletteItem, logId: string) => {
     markOnboardingStep('analysis');
     go(analysisPath(item, logId));
@@ -434,6 +474,129 @@ export default function CommandPalette() {
       return out;
     }
 
+    // The project a "Connect a system" row points at: the one in the route,
+    // else the one the target log belongs to, else the last one opened.
+    const connectProjectId =
+      getActiveProjectId(location.pathname) ?? targetLog?.project_id ?? candidateLog?.project_id ?? lastProjectId;
+    const commands: Command[] = [
+      {
+        id: 'profile',
+        label: 'Profile',
+        detail: 'Settings: your name, email and password',
+        icon: User,
+        keywords: ['settings', 'account', 'name', 'email', 'password', 'preferences'],
+        run: () => go('/settings?tab=profile'),
+      },
+      {
+        id: 'security',
+        label: 'Security',
+        detail: 'Settings: two-step sign-in and API keys',
+        icon: ShieldCheck,
+        keywords: ['settings', 'mfa', '2fa', 'two factor', 'totp', 'password'],
+        run: () => go('/settings?tab=security'),
+      },
+      {
+        id: 'api-keys',
+        label: 'API keys',
+        detail: 'Settings, Security: create and revoke keys for scripts and BI tools',
+        icon: KeyRound,
+        keywords: ['api key', 'token', 'access token', 'settings'],
+        run: () => goTo('/settings?tab=security', 'keys-h'),
+      },
+      {
+        id: 'connectors-settings',
+        label: 'Connected systems',
+        detail: 'Settings: every connector across your projects',
+        icon: Plug,
+        keywords: ['connectors', 'integrations', 'sources', 'connect database', 'database', 'settings'],
+        run: () => go('/settings?tab=connectors'),
+      },
+      ...(connectProjectId
+        ? [
+            {
+              id: 'connect-system',
+              label: 'Connect a system',
+              detail: 'Pull an event log from a database, SAP, Jira, Salesforce and more into this project',
+              icon: Plug,
+              keywords: ['connect database', 'database', 'postgres', 'postgresql', 'mysql', 'sql server', 'sap', 'jira', 'import', 'connector', 'integration'],
+              writeOnly: true,
+              run: () => go(`/projects/${connectProjectId}/connect`),
+            } satisfies Command,
+          ]
+        : []),
+      {
+        id: 'invite',
+        label: 'Invite a user',
+        detail: 'Admin: send someone an invitation link',
+        icon: UserPlus,
+        keywords: ['invite', 'add user', 'new user', 'add member', 'add people'],
+        adminOnly: true,
+        writeOnly: true,
+        run: () => go('/admin/users?invite=1'),
+      },
+      {
+        id: 'registration',
+        label: 'Open sign-up',
+        detail: 'Admin: let people create their own account, or keep it invitation only',
+        icon: UserPlus,
+        keywords: ['registration', 'sign up', 'signup', 'self sign-up', 'invitation only'],
+        adminOnly: true,
+        run: () => goTo('/admin/users', 'sign-up'),
+      },
+      {
+        id: 'ai-provider',
+        label: 'AI provider',
+        detail: 'Settings: the model and key behind Ask AI',
+        icon: Sparkles,
+        keywords: ['llm', 'openrouter', 'openai', 'model', 'ai key', 'ask ai settings'],
+        adminOnly: true,
+        run: () => go('/settings?tab=ai'),
+      },
+      {
+        id: 'health',
+        label: 'System health',
+        detail: 'Settings: database, workers and storage on this server',
+        icon: HeartPulse,
+        keywords: ['status', 'server', 'workers', 'celery', 'redis', 'database', 'version'],
+        adminOnly: true,
+        run: () => go('/settings?tab=health'),
+      },
+      {
+        id: 'theme',
+        label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+        detail: 'Change how FlowMiner looks on this device',
+        icon: theme === 'dark' ? Sun : Moon,
+        keywords: ['theme', 'dark mode', 'light mode', 'appearance', 'colors'],
+        run: () => {
+          toggleTheme();
+          closePalette();
+        },
+      },
+      {
+        id: 'sign-out',
+        label: 'Sign out',
+        detail: 'End your session on this device',
+        icon: LogOut,
+        keywords: ['log out', 'logout', 'sign off', 'exit'],
+        run: () => {
+          closePalette();
+          logout();
+          navigate('/login');
+        },
+      },
+    ];
+    const commandRows: Row[] = commands
+      .filter((c) => (!c.adminOnly || isAdmin) && (!c.writeOnly || canWrite))
+      .filter((c) => includes(q, c.label, c.detail, ...c.keywords))
+      .map((c) => ({
+        id: `command-${c.id}`,
+        label: c.label,
+        detail: c.detail,
+        icon: c.icon,
+        tone: 'muted' as const,
+        onSelect: c.run,
+      }));
+
     const pages: Row[] = NAV_SECTIONS.flatMap((s) =>
       s.items
         .filter((i) => !i.adminOnly || isAdmin)
@@ -449,6 +612,7 @@ export default function CommandPalette() {
         })),
     ).slice(0, LIMIT.pages);
     if (pages.length) out.push({ id: 'pages', label: 'Go to', rows: pages });
+    if (commandRows.length) out.push({ id: 'settings', label: 'Settings and actions', rows: commandRows });
 
     const analyses = ANALYSIS_PALETTE_GROUPS.flatMap((g) =>
       g.items
@@ -524,7 +688,7 @@ export default function CommandPalette() {
     return out;
     // The row callbacks read the latest state through closures rebuilt here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin]);
+  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin, canWrite, theme]);
 
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const foundIdx = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
