@@ -18,6 +18,14 @@ import logging
 import numpy as np
 import pandas as pd
 
+from app.services.evidence_rules import (
+    RETURN_VISIT_LABEL,
+    RETURN_VISIT_NOTE,
+    SEVERITY_RULE,
+    calibrate_bottleneck_severity,
+    detect_return_visits,
+)
+
 logger = logging.getLogger(__name__)
 
 CASE_COL = "case:concept:name"
@@ -31,11 +39,12 @@ _MIN_EVENTS_TO_RATE = 5
 _MIN_SHARE_TO_RATE = 0.005
 
 
-def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
+def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], np.ndarray]:
     """Every consecutive pair of events in a case, as activity codes.
 
-    Returns ``(source_codes, target_codes, seconds, labels)``: one entry per
-    pair, ``labels[code]`` is the activity name. Events are ordered by case,
+    Returns ``(source_codes, target_codes, seconds, labels, cases)``: one
+    entry per pair, ``labels[code]`` is the activity name and ``cases`` the
+    case id of the pair. Events are ordered by case,
     then timestamp, then file order (ties keep the order of the file).
     Uses the shared Rust transition arrays when they are available.
     """
@@ -47,7 +56,8 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
         cur = np.asarray(pd.Categorical(df[ACTIVITY_COL], categories=t.act_labels).codes)
         keep = ~np.asarray(t.is_last)
         secs = np.asarray(t.duration_secs)[keep]
-        return cur[keep], np.asarray(t.next_act_code)[keep], secs, labels
+        cases = df[CASE_COL].to_numpy()[keep]
+        return cur[keep], np.asarray(t.next_act_code)[keep], secs, labels, cases
 
     acts = df[ACTIVITY_COL].astype("category")
     labels = [str(a) for a in acts.cat.categories]
@@ -63,7 +73,7 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
     ts = frame["ts"]
     same_case = case[1:] == case[:-1]
     secs = (ts.shift(-1) - ts).dt.total_seconds().to_numpy()[:-1]
-    return act[:-1][same_case], act[1:][same_case], secs[same_case], labels
+    return act[:-1][same_case], act[1:][same_case], secs[same_case], labels, case[1:][same_case]
 
 
 def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
@@ -122,23 +132,41 @@ class BottleneckService:
         if df.empty:
             return empty
 
-        src, tgt, secs, labels = _gap_codes(df)
+        src, tgt, secs, labels, cases = _gap_codes(df)
         finite = np.isfinite(secs)
-        src, tgt, secs = src[finite], tgt[finite], secs[finite]
+        src, tgt, secs, cases = src[finite], tgt[finite], secs[finite], cases[finite]
         if secs.size == 0:
             return empty
 
-        activity_stats = self._compute_activity_stats(tgt, secs, labels)
+        total_cases = int(df[CASE_COL].nunique())
+        visits = detect_return_visits(df)
+        activity_stats = self._compute_activity_stats(tgt, secs, labels, cases)
         min_events = max(_MIN_EVENTS_TO_RATE, int(secs.size * _MIN_SHARE_TO_RATE))
-        bottlenecks = self._classify_bottlenecks(activity_stats, min_events)
-        waiting_times = self._compute_waiting_times(src, tgt, secs, labels)
-        dbsm_scores = self.compute_dbsm_scores(None, activity_stats, waiting_times)
+        bottlenecks = self._classify_bottlenecks(
+            activity_stats, min_events, total_cases=total_cases, return_activities=visits.activities,
+        )
+        waiting_times = self._compute_waiting_times(src, tgt, secs, labels, cases)
+        for w in waiting_times:
+            w["return_visit"] = visits.is_edge(w["source"], w["target"])
+        dbsm_scores = self.compute_dbsm_scores(
+            None,
+            [s for s in activity_stats if s["activity"] not in visits.activities],
+            [w for w in waiting_times if not w["return_visit"]],
+        )
 
         return {
             "bottlenecks": bottlenecks,
             "waiting_times": waiting_times,
             "dbsm_scores": dbsm_scores,
             "min_events_to_rate": min_events,
+            "total_cases": total_cases,
+            "return_visits": [
+                {**w, "label": RETURN_VISIT_LABEL, "reason": visits.reasons.get((w["source"], w["target"]))}
+                for w in waiting_times
+                if w["return_visit"]
+            ],
+            "return_visit_note": RETURN_VISIT_NOTE if visits else None,
+            "severity_rule": SEVERITY_RULE,
         }
 
     def compute_dbsm_scores(
@@ -240,8 +268,11 @@ class BottleneckService:
 
         return results
 
-    def _compute_activity_stats(self, tgt: np.ndarray, secs: np.ndarray, labels: list[str]) -> list:
-        """Per-activity statistics of the gaps that end at that activity."""
+    def _compute_activity_stats(
+        self, tgt: np.ndarray, secs: np.ndarray, labels: list[str], cases: np.ndarray | None = None,
+    ) -> list:
+        """Per-activity statistics of the gaps that end at that activity.
+        ``cases`` (the case of each gap) adds the number of distinct cases."""
         grouped = pd.Series(secs).groupby(tgt)
         table = pd.DataFrame({
             "avg": grouped.mean(),
@@ -250,6 +281,10 @@ class BottleneckService:
             "top": grouped.max(),
             "n": grouped.size(),
         })
+        if cases is not None and len(cases) == len(tgt):
+            table["cases"] = pd.Series(cases).groupby(tgt).nunique()
+        else:
+            table["cases"] = table["n"]
         return [
             {
                 "activity": labels[int(row.Index)],
@@ -258,11 +293,19 @@ class BottleneckService:
                 "p95_duration": float(row.p95),
                 "max_duration": float(row.top),
                 "frequency": int(row.n),
+                "cases": int(row.cases),
             }
             for row in table.itertuples()
         ]
 
-    def _classify_bottlenecks(self, activity_stats: list, min_events: int = _MIN_EVENTS_TO_RATE) -> list:
+    def _classify_bottlenecks(
+        self,
+        activity_stats: list,
+        min_events: int = _MIN_EVENTS_TO_RATE,
+        *,
+        total_cases: int | None = None,
+        return_activities: set[str] | None = None,
+    ) -> list:
         """
         Classify activities as bottlenecks based on duration percentiles.
 
@@ -277,14 +320,23 @@ class BottleneckService:
         ``is_bottleneck`` False and ``too_few_events`` True: one long gap is
         not evidence of a bottleneck, and the UI says so instead of "low".
 
+        With ``total_cases``, severity is capped by the case rule in
+        ``app.services.evidence_rules`` (critical needs 20 cases and 2% of
+        the log). Activities in ``return_activities`` are reached after the
+        case had ended (time between visits): they are never flagged, carry
+        ``return_visit`` True and stay out of the percentile basis.
+
         Returns:
             list of Bottleneck-compatible dicts.
         """
         if not activity_stats:
             return []
 
-        representative = [s for s in activity_stats if s["frequency"] >= min_events]
-        basis = representative if representative else activity_stats
+        returns = return_activities or set()
+        representative = [
+            s for s in activity_stats if s["frequency"] >= min_events and s["activity"] not in returns
+        ]
+        basis = representative or [s for s in activity_stats if s["activity"] not in returns] or activity_stats
         avg_durations = [s["avg_duration"] for s in basis]
         p75 = float(np.percentile(avg_durations, 75))
         p90 = float(np.percentile(avg_durations, 90))
@@ -294,8 +346,9 @@ class BottleneckService:
         for stat in activity_stats:
             avg = stat["avg_duration"]
             too_few = stat["frequency"] < min_events
+            is_return = stat["activity"] in returns
 
-            if too_few:
+            if too_few or is_return:
                 severity = "low"
                 is_bottleneck = False
             elif avg > p95:
@@ -311,6 +364,12 @@ class BottleneckService:
                 severity = "low"
                 is_bottleneck = False
 
+            if is_bottleneck and total_cases:
+                severity = calibrate_bottleneck_severity(
+                    severity, stat.get("cases", stat["frequency"]), total_cases,
+                )
+                is_bottleneck = severity != "low"
+
             bottlenecks.append(
                 {
                     "activity": stat["activity"],
@@ -322,6 +381,8 @@ class BottleneckService:
                     "is_bottleneck": is_bottleneck,
                     "severity": severity,
                     "too_few_events": too_few,
+                    "cases": stat.get("cases", stat["frequency"]),
+                    "return_visit": is_return,
                 }
             )
 
@@ -336,7 +397,8 @@ class BottleneckService:
         return bottlenecks
 
     def _compute_waiting_times(
-        self, src: np.ndarray, tgt: np.ndarray, secs: np.ndarray, labels: list[str]
+        self, src: np.ndarray, tgt: np.ndarray, secs: np.ndarray, labels: list[str],
+        cases: np.ndarray | None = None,
     ) -> list:
         """Seconds between each pair of consecutive activities (source -> target)."""
         grouped = pd.Series(secs).groupby([src, tgt])
@@ -346,6 +408,10 @@ class BottleneckService:
             "top": grouped.max(),
             "n": grouped.size(),
         })
+        if cases is not None and len(cases) == len(src):
+            table["cases"] = pd.Series(cases).groupby([src, tgt]).nunique()
+        else:
+            table["cases"] = table["n"]
         waiting_times = [
             {
                 "source": labels[int(row.Index[0])],
@@ -354,6 +420,7 @@ class BottleneckService:
                 "median_waiting": float(row.med),
                 "max_waiting": float(row.top),
                 "frequency": int(row.n),
+                "cases": int(row.cases),
             }
             for row in table.itertuples()
         ]

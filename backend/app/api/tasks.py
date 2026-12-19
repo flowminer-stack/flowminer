@@ -12,7 +12,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from app.database import get_db
 from app.models.project import Project
 from app.models.task import TASK_PRIORITIES, TASK_STATUSES, Task
 from app.models.user import User, UserRole
+from app.services.humanize import task_evidence
 
 router = APIRouter()
 
@@ -66,6 +67,13 @@ class TaskResponse(BaseModel):
     updated_at: datetime
     snoozed_until: Optional[datetime]
     resolved_at: Optional[datetime]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def evidence(self) -> list[dict]:
+        """The case snapshot in ``context`` as ``[{label, value}]`` with
+        plain labels and durations in days or hours, ready to show."""
+        return task_evidence(self.context)
 
     class Config:
         from_attributes = True

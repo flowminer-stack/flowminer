@@ -75,12 +75,18 @@ async def _project_response(db: AsyncSession, project: Project) -> dict:
     """Build a ProjectResponse dict with computed log counts.
 
     Returns:
-        - event_log_count: every event log on the project
+        - event_log_count: every event log on the project a user can open,
+          object-centric ones included. Hidden logs (the per-object-type
+          views flattened from an OCEL log) are not counted, the same rule
+          as the Overview's count.
         - cost_log_count:  ready standard logs with cost_column populated
         - ocel_log_count:  ready OCEL logs
     """
     count_result = await db.execute(
-        select(func.count(EventLog.id)).where(EventLog.project_id == project.id)
+        select(func.count(EventLog.id)).where(
+            EventLog.project_id == project.id,
+            EventLog.hidden.is_(False),
+        )
     )
     event_log_count = count_result.scalar() or 0
 
@@ -88,6 +94,7 @@ async def _project_response(db: AsyncSession, project: Project) -> dict:
         select(func.count(EventLog.id)).where(
             EventLog.project_id == project.id,
             EventLog.status == EventLogStatus.ready,
+            EventLog.hidden.is_(False),
             EventLog.cost_column.isnot(None),
             EventLog.cost_column != "",
         )
@@ -98,6 +105,7 @@ async def _project_response(db: AsyncSession, project: Project) -> dict:
         select(func.count(EventLog.id)).where(
             EventLog.project_id == project.id,
             EventLog.status == EventLogStatus.ready,
+            EventLog.hidden.is_(False),
             EventLog.log_type == "ocel",
         )
     )

@@ -653,12 +653,18 @@ async def dispatch_action(
             params.get("title") or f"FlowMiner: case {case['case_id']} needs attention",
             case,
         )
-        description = _render(
-            params.get("description")
-            or "Auto-created by a FlowMiner action rule for case {case_id} "
-            "(current activity: {current_activity}, duration: {case_duration}s).",
-            case,
-        )
+        if params.get("description"):
+            description = _render(params["description"], case)
+        else:
+            from app.services.humanize import format_value
+
+            description = _render(
+                "Auto-created by a FlowMiner action rule for case {case_id} "
+                "(current step: {current_activity}, open for "
+                + format_value("case_duration", case.get("case_duration") or 0)
+                + ").",
+                case,
+            )
         detail = {
             "action": "create_external_record",
             "connector_id": str(connector_id) if connector_id else None,

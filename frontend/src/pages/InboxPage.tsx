@@ -578,9 +578,7 @@ function TaskDetail({
   const finding = ctxString(task, 'finding');
   const link = ctxString(task, 'link');
   const assigneeEmail = ctxString(task, 'assignee_email');
-  const caseAttrs = Object.entries((task.context?.case as Record<string, unknown> | undefined) ?? {}).filter(
-    ([k, v]) => k !== 'case_id' && v != null && typeof v !== 'object',
-  );
+  const caseAttrs = task.evidence ?? [];
   const evidenceTo =
     link ??
     (task.event_log_id
@@ -652,7 +650,7 @@ function TaskDetail({
       <DetailFacts
         facts={[
           { label: 'Opened', value: `${age(task.created_at)} ago` },
-          { label: 'Case', value: task.case_id ?? 'None' },
+          ...(task.case_id ? [{ label: 'Case', value: task.case_id }] : []),
         ]}
       />
 
@@ -662,10 +660,10 @@ function TaskDetail({
           {logName && <p className="m-0 font-mono text-[12px] text-fg-muted">{logName}</p>}
           {caseAttrs.length > 0 && (
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
-              {caseAttrs.slice(0, 5).map(([k, v]) => (
-                <div key={k} className="contents">
-                  <dt className="text-fg-muted">{k.replace(/_/g, ' ')}</dt>
-                  <dd className="m-0 truncate font-mono text-fg">{String(v)}</dd>
+              {caseAttrs.slice(0, 5).map(({ label, value }) => (
+                <div key={label} className="contents">
+                  <dt className="text-fg-muted">{label}</dt>
+                  <dd className="m-0 truncate font-mono text-fg">{value}</dd>
                 </div>
               ))}
             </dl>

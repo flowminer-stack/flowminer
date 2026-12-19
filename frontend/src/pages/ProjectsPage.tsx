@@ -26,9 +26,10 @@ import { markOnboardingStep } from '@/utils/onboarding';
 import { Button, ButtonLink, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, num } from '@/components/ui';
 import { MenuButton } from '@/components/Project/MenuButton';
 import {
-  healthBand,
+  groupBand,
   plural,
   readSlaDays,
+  slaSourceText,
   useWorkspaceMetrics,
   weightedHealth,
 } from '@/components/Project/workspaceMetrics';
@@ -546,7 +547,7 @@ export default function ProjectsPage() {
                   <th scope="col" style={{ width: '14%' }} className="text-right">
                     Cases
                   </th>
-                  <th scope="col" style={{ width: '14%' }}>
+                  <th scope="col" style={{ width: '14%' }} title={slaSourceText(metrics)}>
                     Health
                   </th>
                   <th scope="col" style={{ width: '14%' }} className="text-right">
@@ -564,7 +565,7 @@ export default function ProjectsPage() {
                   const logs = logsByProject.get(p.id) ?? [];
                   const cases = logs.reduce((s, l) => s + l.cases, 0);
                   const health = weightedHealth(logs);
-                  const band = health !== null ? healthBand(health) : null;
+                  const band = groupBand(logs, health);
                   const onlyOcel = (p.event_log_count ?? 0) > 0 && p.ocel_log_count === p.event_log_count;
                   const pendingMetrics = metricsLoading && !metrics && (p.event_log_count ?? 0) > 0;
                   return (
@@ -660,6 +661,11 @@ export default function ProjectsPage() {
                 })}
               </tbody>
             </Table>
+          )}
+          {filteredProjects.length > 0 && metrics && (
+            <p className="border-t border-line-divider px-5 py-3 text-[12px] text-fg-muted">
+              Health counts SLA breaches, rework and the throughput trend. {slaSourceText(metrics)}
+            </p>
           )}
 
           {filteredProjects.length === 0 && (

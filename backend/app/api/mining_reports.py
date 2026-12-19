@@ -442,8 +442,9 @@ async def generate_report(
     ingest, so they are attacker-controlled.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    # "report-v2": entries cached under "report" predate the escaping fix.
-    cached = _get_cached(event_log_id, "report-v2")
+    # "report-v3": earlier entries predate the escaping fix (v2) and the
+    # time-between-visits label (v3).
+    cached = _get_cached(event_log_id, "report-v3")
     if cached is not None:
         return ReportResponse(**cached)
 
@@ -527,6 +528,17 @@ async def generate_report(
     for b in bottlenecks:
         color = severity_colors.get(b.get("severity", "low"), "#27ae60")
         flag = " &#9888;" if b.get("is_bottleneck") else ""
+        if b.get("return_visit"):
+            # Reached after the case had ended: time between visits, not a queue.
+            bottleneck_rows += (
+                f"<tr>"
+                f"<td>{escape(str(b.get('activity', '')))}</td>"
+                f"<td style='text-align:center'>{escape(_fmt_duration(b.get('avg_duration')))}</td>"
+                f"<td style='text-align:center'>{b.get('frequency', 0):,}</td>"
+                f"<td style='text-align:center;color:#666'>Time between visits, not a queue</td>"
+                f"</tr>"
+            )
+            continue
         bottleneck_rows += (
             f"<tr>"
             f"<td>{escape(str(b.get('activity', '')))}{flag}</td>"
@@ -616,5 +628,5 @@ async def generate_report(
 </html>"""
 
     result = {"html": html, "event_log_name": log_name}
-    _set_cached(event_log_id, "report-v2", result)
+    _set_cached(event_log_id, "report-v3", result)
     return ReportResponse(**result)

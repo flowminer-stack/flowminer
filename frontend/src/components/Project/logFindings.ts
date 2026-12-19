@@ -65,6 +65,7 @@ export function findingPath(logId: string, f: Insight): string {
   switch (f.category) {
     case 'bottleneck':
     case 'waiting_time':
+    case 'return_visit':
     case 'timing_anomaly':
     case 'duration':
       return `/bottlenecks/${logId}`;
@@ -82,6 +83,7 @@ export function findingPath(logId: string, f: Insight): string {
 const CATEGORY_LABEL: Record<string, string> = {
   bottleneck: 'Bottleneck',
   waiting_time: 'Waiting',
+  return_visit: 'Between visits',
   rework: 'Rework',
   variant: 'Variants',
   duration: 'Duration',

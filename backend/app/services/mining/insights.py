@@ -23,6 +23,12 @@ from app.services.rust_accel import (
     compute_edge_stats as _rs_edge_stats,
 )
 
+from app.services.evidence_rules import (
+    RETURN_VISIT_LABEL,
+    RETURN_VISIT_NOTE,
+    calibrate_severity,
+)
+
 logger = logging.getLogger(__name__)
 
 # ── Automation dollar-ROI defaults ───────────────────────────────────────────
@@ -102,12 +108,14 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     try:
         bottleneck_result = engine.run_bottleneck_analysis(df)
         bottlenecks = bottleneck_result.get('bottlenecks', [])
+        # Return visits (a step reached after the case had ended) are never
+        # flagged by the bottleneck service, so they can't lead here.
         critical = [b for b in bottlenecks if b.get('is_bottleneck')]
         if critical:
             worst = max(critical, key=lambda b: b.get('avg_duration', 0))
             avg_dur = worst['avg_duration']
             dur_str = _fmt_dur(avg_dur)
-            median_all = sorted([b['avg_duration'] for b in bottlenecks])
+            median_all = sorted([b['avg_duration'] for b in bottlenecks if not b.get('return_visit')])
             median_val = median_all[len(median_all) // 2] if median_all else avg_dur
             half_saved = avg_dur * 0.5
 
@@ -124,6 +132,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'recommendation': f'Focus optimization efforts on "{worst["activity"]}". Find out how much of that time cases sit in a queue before it and how much is the work itself, then add capacity, automate or redesign the step.',
                 'related_activities': [worst['activity']],
                 'impact_estimate': f'Halving the time before "{worst["activity"]}" would save ~{_fmt_dur(half_saved)} per occurrence.',
+                'support_cases': worst.get('cases', worst.get('frequency')),
             })
 
         if len(critical) > 1:
@@ -135,6 +144,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'metric_value': len(critical),
                 'recommendation': 'Prioritize the slowest bottleneck first, then work through the list.',
                 'related_activities': [b['activity'] for b in critical[:5]],
+                'support_cases': min(b.get('cases', b.get('frequency', 0)) for b in critical),
             })
     except Exception:
         pass
@@ -142,7 +152,30 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     # ── 3. Waiting time / handoff bottleneck ─────────────────────────────
     try:
         if bottleneck_result and avg_case_duration > 0:
-            waiting_times = bottleneck_result.get('waiting_times', [])
+            all_waits = bottleneck_result.get('waiting_times', [])
+            # Time between visits is not a queue: leave it out here and
+            # report it on its own below.
+            waiting_times = [w for w in all_waits if not w.get('return_visit')]
+            returns = [w for w in all_waits if w.get('return_visit')]
+            if returns:
+                top_return = max(returns, key=lambda w: w['avg_waiting'] * int(w.get('frequency') or 1))
+                n_ret = int(top_return.get('cases') or top_return.get('frequency') or 0)
+                insights.append({
+                    'category': 'return_visit',
+                    'severity': 'info',
+                    'title': f'{RETURN_VISIT_LABEL}: "{top_return["source"]}" to "{top_return["target"]}"',
+                    'description': (
+                        f'{n_ret:,} of {total_cases:,} cases come back after "{top_return["source"]}", '
+                        f'on average {_fmt_dur(top_return["avg_waiting"])} later. {RETURN_VISIT_NOTE}'
+                    ),
+                    'metric_value': top_return['avg_waiting'],
+                    'recommendation': (
+                        f'Treat "{top_return["target"]}" as a new visit. If fewer returns is the goal, look at '
+                        f'what happens before "{top_return["source"]}", not at this gap.'
+                    ),
+                    'related_activities': [top_return['source'], top_return['target']],
+                    'support_cases': n_ret,
+                })
             if waiting_times:
                 top_wait = waiting_times[0]  # already sorted desc by avg_waiting
                 avg_wait = top_wait['avg_waiting']
@@ -176,6 +209,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                             f'{_fmt_dur(total_wait / 2 / n_affected)}, and the average case by about '
                             f'{_fmt_dur(total_wait / 2 / max(total_cases, 1))}.'
                         ),
+                        'support_cases': n_affected,
                     })
     except Exception:
         pass
@@ -283,6 +317,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'metric_value': overall_rework_rate,
                 'recommendation': 'Rework often indicates errors, incomplete work, or unclear requirements. Investigate the root cause of repeated activities and consider adding quality checks earlier in the process.',
                 'related_activities': [a['activity'] for a in rework_acts[:3]] if rework_acts else None,
+                'support_cases': int(rework_result.get('cases_with_rework', 0) or 0),
             })
 
         self_loops = rework_result.get('self_loops', [])
@@ -442,6 +477,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                             'metric_value': ratio,
                             'recommendation': f'This attribute strongly predicts slow cases. Look at what is different about "{factor["value"]}", such as staffing, data quality or the way the work is done.',
                             'impact_estimate': f'~{_fmt_dur(diff)} extra per case, affecting {case_count} cases.',
+                            'support_cases': int(case_count),
                         })
     except Exception:
         pass
@@ -748,6 +784,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'metric_value': float(violations),
                         'recommendation': f'Enforce role separation in your workflow so the person requesting "{req_acts[0]}" cannot approve it. Each violation is an audit finding waiting to happen.',
                         'related_activities': [req_acts[0], app_acts[0]],
+                        'support_cases': int(violations),
                     })
     except Exception:
         pass
@@ -905,6 +942,19 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     })
     except Exception:
         pass
+
+    # ── Severity needs enough cases (app.services.evidence_rules) ────────
+    # A finding without its own case count rests on the whole log.
+    for ins in insights:
+        support = ins.pop('support_cases', None)
+        support = total_cases if support is None else int(support)
+        sev, label = calibrate_severity(ins['severity'], support, total_cases)
+        ins['severity'] = sev
+        ins['cases'] = support
+        if label:
+            ins['sample_label'] = label
+            if f"{support:,} case" not in ins['description']:
+                ins['description'] = f"{ins['description']} {label}"
 
     # ── Sort & summarize ─────────────────────────────────────────────────
     severity_order = {'critical': 0, 'warning': 1, 'info': 2}

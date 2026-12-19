@@ -100,6 +100,10 @@ async def get_overview(
     # --- Event logs ---
     logs_q = select(EventLog).where(EventLog.project_id.in_(project_ids))
     logs = (await db.execute(logs_q)).scalars().all()
+    # One count for every page: the logs a user can open, object-centric ones
+    # included, hidden flattened views left out (same as GET /projects).
+    visible_logs = [l for l in logs if not l.hidden]
+    ocel_logs = [l for l in visible_logs if (l.log_type or "standard") == "ocel"]
     ready_logs = [
         l for l in logs
         if l.status == EventLogStatus.ready
@@ -189,10 +193,14 @@ async def get_overview(
         for l in recent_logs
     ]
 
+    initiative_projects = {i.project_id for i in initiatives}
     return {
         "totals": {
             "projects": len(projects),
-            "event_logs": len(ready_logs),
+            "event_logs": len(visible_logs),
+            "ocel_logs": len(ocel_logs),
+            # Ready standard logs: the ones the health metrics measure.
+            "measured_logs": len(ready_logs),
             "total_cases": total_cases,
             "total_events": total_events,
             "total_activities": len(activity_union),
@@ -208,6 +216,10 @@ async def get_overview(
             "active": len(active_initiatives),
             "achieved": len(achieved_initiatives),
             "realized_savings": round(realized_savings, 2),
+            # Where the savings card links: one project opens its list, more
+            # open the all-projects view.
+            "projects": len(initiative_projects),
+            "project_id": str(next(iter(initiative_projects))) if len(initiative_projects) == 1 else None,
         },
         "working_capital": working_capital,
         "recent_event_logs": recent_event_logs,
@@ -219,6 +231,8 @@ def _empty_overview(project_count: int) -> dict:
         "totals": {
             "projects": project_count,
             "event_logs": 0,
+            "ocel_logs": 0,
+            "measured_logs": 0,
             "total_cases": 0,
             "total_events": 0,
             "total_activities": 0,
@@ -230,6 +244,8 @@ def _empty_overview(project_count: int) -> dict:
             "active": 0,
             "achieved": 0,
             "realized_savings": 0.0,
+            "projects": 0,
+            "project_id": None,
         },
         "working_capital": None,
         "recent_event_logs": [],
@@ -259,9 +275,39 @@ def _case_weighted(entries: list[dict], key: str, weight_key: str = "cases") -> 
     return sum(v * c for v, c in pairs) / weight
 
 
+def _parse_log_sla(values) -> dict[str, float]:
+    """``["<log id>:<days>", ...]`` to ``{log id: days}``. Bad entries are
+    dropped: a stale browser setting must not fail the page."""
+    out: dict[str, float] = {}
+    if not isinstance(values, (list, tuple)):
+        return out
+    for raw in values:
+        log_id, _, days = str(raw).partition(":")
+        try:
+            d = float(days)
+        except ValueError:
+            continue
+        if 0 < d <= 3650 and log_id:
+            out[log_id.strip()] = d
+    return out
+
+
+SLA_RULE = (
+    "Each log is measured against its own target: the one you set for it, or else the 80th percentile of "
+    "its case durations, rounded up. The 7, 14 and 30 day switch on the Overview replaces every target at once."
+)
+
+
 @router.get("/overview/metrics")
 async def get_overview_metrics(
-    sla_days: float = Query(7, gt=0, le=3650, description="SLA threshold in days"),
+    sla_days: float | None = Query(
+        None, gt=0, le=3650,
+        description="One SLA target in days for every log (the Overview switch). Leave out to use each log's own target.",
+    ),
+    log_sla: list[str] | None = Query(
+        None,
+        description="Per-log targets as <event log id>:<days>, repeated. Used when sla_days is not set.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -300,15 +346,22 @@ async def get_overview_metrics(
 
     entries: list[dict] = []
     failed: list[dict] = []
-    cache_params = {"sla_days": sla_days}
+    custom = {} if sla_days is not None else _parse_log_sla(log_sla)
     for log in logs[:OVERVIEW_METRICS_MAX_LOGS]:
+        if sla_days is not None:
+            target, source = float(sla_days), "override"
+        elif str(log.id) in custom:
+            target, source = custom[str(log.id)], "custom"
+        else:
+            target, source = None, "derived"
+        cache_params = {"sla_days": target, "sla_source": source}
         # Scope cached summaries by role, like every mining result.
         _current_user_ctx.set(current_user)
-        summary = _get_cached(log.id, "overview:summary", cache_params)
+        summary = _get_cached(log.id, "overview:summary:v2", cache_params)
         if summary is None:
             try:
                 _event_log, df = await _load_event_log_and_df(log.id, db, current_user)
-                summary = await _run_in_thread(compute_log_summary, df, sla_days=sla_days)
+                summary = await _run_in_thread(compute_log_summary, df, sla_days=target, sla_source=source)
             except Exception as exc:  # noqa: BLE001 - one bad log must not fail the page
                 if not isinstance(exc, HTTPException):
                     logger.warning("overview metrics failed for log %s: %s", log.id, exc)
@@ -316,7 +369,7 @@ async def get_overview_metrics(
                     {"event_log_id": str(log.id), "name": log.name, "reason": _skip_reason(exc)}
                 )
                 continue
-            _set_cached(log.id, "overview:summary", summary, cache_params)
+            _set_cached(log.id, "overview:summary:v2", summary, cache_params)
         project = proj_by_id.get(log.project_id)
         entries.append({
             "event_log_id": str(log.id),
@@ -339,6 +392,11 @@ async def get_overview_metrics(
             "total_cost": summary["total_cost"],
             "cost_per_case": summary["cost_per_case"],
             "health_score": summary["health_score"],
+            "health_band": summary.get("health_band"),
+            "health_note": summary.get("health_note"),
+            "sla_days": summary.get("sla_days"),
+            "sla_source": summary.get("sla_source"),
+            "sla_label": summary.get("sla_label"),
             "sparkline": summary["sparkline"],
         })
 
@@ -380,7 +438,10 @@ async def get_overview_metrics(
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "sla_days": int(sla_days) if float(sla_days).is_integer() else sla_days,
+        # None when each log uses its own target (see each log's sla_label).
+        "sla_days": (int(sla_days) if float(sla_days).is_integer() else sla_days) if sla_days is not None else None,
+        "sla_mode": "override" if sla_days is not None else "per_log",
+        "sla_rule": SLA_RULE,
         "health_formula": HEALTH_FORMULA,
         # sla_breach_rate and rework_rate are ratios from 0 to 1 here;
         # GET /mining/rework reports a percent (A-020).

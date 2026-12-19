@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Bump when measure() changes what it returns.
-CACHE_KIND = "blueprint_v1"
+CACHE_KIND = "blueprint_v2"
 
 
 def _measure(df, event_log_id: UUID, risk_kinds: list[str]) -> dict:
@@ -71,6 +71,7 @@ async def _blueprint(
     delay_cost_per_day: float | None,
     minutes_per_run: float | None,
     currency: str | None,
+    include_return_visits: bool = False,
 ) -> tuple[dict, object]:
     await _assert_event_log_access(event_log_id, db, user)
     risk = bp.trained_outcome_models(event_log_id)
@@ -97,6 +98,7 @@ async def _blueprint(
         delay_cost_per_day=delay_cost_per_day,
         minutes_per_run=minutes_per_run,
         currency=(currency or "").strip()[:8],
+        include_return_visits=include_return_visits,
     )
     risk_block = base.get("cases_at_risk")
     result["cases_at_risk"] = (
@@ -162,6 +164,13 @@ async def get_blueprint(
         description="Hands-on minutes one run takes, for steps whose work time the log doesn't record.",
     ),
     currency: str | None = Query(None, max_length=8, description="Label for money, for example EUR. Display only."),
+    include_return_visits: bool = Query(
+        False,
+        description=(
+            "Rank waits that start after the case had ended (time between visits, for example a patient "
+            "coming back) like other waits. Off by default: they are listed under return_visits instead."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -193,6 +202,7 @@ async def get_blueprint(
         delay_cost_per_day=delay_cost_per_day,
         minutes_per_run=minutes_per_run,
         currency=currency,
+        include_return_visits=include_return_visits,
     )
     return result
 
@@ -211,6 +221,7 @@ async def get_blueprint_pdf(
     delay_cost_per_day: float | None = Query(None, ge=0),
     minutes_per_run: float | None = Query(None, ge=0, le=60 * 24),
     currency: str | None = Query(None, max_length=8),
+    include_return_visits: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -245,6 +256,7 @@ async def get_blueprint_pdf(
         delay_cost_per_day=delay_cost_per_day,
         minutes_per_run=minutes_per_run,
         currency=currency,
+        include_return_visits=include_return_visits,
     )
     if event_log is None:
         from sqlalchemy import select
@@ -337,7 +349,7 @@ async def get_blueprint_pdf(
     for it in result["items"]:
         block = [
             Paragraph(f"<b>{it['rank']}. {esc(it['title'])}</b>", body),
-            Paragraph(esc(it["why"]), body),
+            Paragraph(esc(it["why"]) + (f" {esc(it['sample_label'])}" if it.get("sample_label") else ""), body),
             Paragraph("Hours: " + esc(it["hours_formula"]), small),
             Paragraph("Money: " + esc(it["saving_formula"] or it["saving_missing"] or ""), small),
             Paragraph("Effort: " + esc(f"{it['effort']}. {it['effort_reason']}"), small),
@@ -347,6 +359,24 @@ async def get_blueprint_pdf(
             Spacer(1, 6),
         ]
         story.append(KeepTogether(block))
+    visits = result.get("return_visits") or []
+    if visits:
+        story.append(Paragraph("Time between visits, not a queue", h2))
+        story.append(Paragraph(
+            esc(result.get("return_visit_note") or "")
+            + (
+                " These hand-offs are included in the ranking above because the report was made with them switched on."
+                if result.get("include_return_visits")
+                else " These hand-offs are not in the ranking or the totals above."
+            ),
+            body,
+        ))
+        for v in visits:
+            story.append(Paragraph(
+                esc(f'"{v["source_activity"]}" to "{v["activity"]}". {v["why"]}')
+                + (f" <i>{esc(v['reason'])}.</i>" if v.get("reason") else ""),
+                small,
+            ))
     if result["skipped"]:
         story.append(Paragraph("Left out", h2))
         for s in result["skipped"]:

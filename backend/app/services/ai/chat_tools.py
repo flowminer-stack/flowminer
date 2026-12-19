@@ -263,7 +263,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     case, _act, _ts, _res = _cols()
     df, pf, scope = _filtered(ctx, args.get("filters"))
     top_n = max(1, min(int(args.get("top_n") or 5), 10))
-    result = _cached(ctx, "bottlenecks", mining_engine.run_bottleneck_analysis, df, pf)
+    result = _cached(ctx, "bottlenecks_v2", mining_engine.run_bottleneck_analysis, df, pf)
     n_cases = int(df[case].nunique()) if len(df) else 0
     min_events = max(5, int(n_cases * 0.01))
     acts = [b for b in result.get("bottlenecks") or [] if int(b.get("frequency") or 0) >= min_events]
@@ -274,7 +274,8 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
          "avg_wait": human(b.get("avg_duration")), "median_wait": human(b.get("median_duration")),
          "p95_wait": human(b.get("p95_duration")), "events": int(b.get("frequency") or 0),
          "share_of_all_waiting_pct": round(100.0 * (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0)
-                                           / total_wait, 1) if total_wait else None}
+                                           / total_wait, 1) if total_wait else None,
+         **({"time_between_visits": True} if b.get("return_visit") else {})}
         for b in acts[:top_n]
     ]
     most = max(acts, key=lambda b: (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0), default=None)
@@ -282,7 +283,8 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     waits = [w for w in waits if int(w.get("frequency") or 0) >= min_events][:5]
     transitions = [
         {"from": str(w.get("source")), "to": str(w.get("target")), "avg_wait": human(w.get("avg_waiting")),
-         "median_wait": human(w.get("median_waiting")), "times": int(w.get("frequency") or 0)}
+         "median_wait": human(w.get("median_waiting")), "times": int(w.get("frequency") or 0),
+         **({"time_between_visits": True} if w.get("return_visit") else {})}
         for w in waits
     ]
     data = {"steps_by_wait_before": data_rows, "slowest_handovers": transitions}
@@ -297,6 +299,11 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
         "steps_by_wait_before is ranked by average wait. most_total_waiting is the step where cases spend the "
         "most waiting time in total (average x events); when the two differ, mention both.",
     ]
+    if any(r.get("time_between_visits") for r in data_rows + transitions):
+        from app.services.evidence_rules import RETURN_VISIT_NOTE
+
+        notes.append("Rows with time_between_visits: " + RETURN_VISIT_NOTE
+                     + " Never call that gap a bottleneck or a saving.")
     rows = [{"activity": r["activity"], "avg_wait_seconds": r["avg_wait_seconds"]} for r in data_rows]
     links = {r["activity"]: S.href("bottlenecks", ctx.log_id, activity=r["activity"]) for r in data_rows}
     render = R.chart("bar", "Average wait before each step", rows, "activity", "avg_wait_seconds",
@@ -611,6 +618,14 @@ async def _improvements(ctx: ToolContext, args: dict) -> dict:
             "money": "hours only, no cost rate set" if not (result.get("rates") or {}).get("configured") else "priced"}
     notes = ["hours_per_year: case hours (waiting) or staff hours (work) a year, scaled from the log's span, "
              "with Blueprint's default reduction factors."]
+    visits = result.get("return_visits") or []
+    if visits:
+        data["time_between_visits_left_out"] = [
+            {"from": v.get("source_activity"), "to": v.get("activity"), "cases": v.get("cases_affected")}
+            for v in visits[:5]
+        ]
+        notes.append(str(result.get("return_visit_note") or "")
+                     + " Blueprint leaves these out of the ranking. Don't present them as savings.")
     rows = [{"item": f"{i['rank']}. {str(i['title'])[:48]}", "hours": i["hours_per_year"]} for i in items]
     render = R.chart("bar", "What to fix first, hours a year", rows, "item", "hours", unit="count",
                      y_label="Hours a year", horizontal=True)
@@ -902,7 +917,8 @@ async def _metrics(ws: WorkspaceContext) -> dict:
     if ws._metrics is None:
         from app.api.overview import get_overview_metrics
 
-        ws._metrics = await get_overview_metrics(sla_days=7, db=ws.db, current_user=ws.user)
+        # Each log against its own target, like the Overview's default.
+        ws._metrics = await get_overview_metrics(sla_days=None, log_sla=None, db=ws.db, current_user=ws.user)
     return ws._metrics
 
 
@@ -910,7 +926,7 @@ _COMPARE = {
     # metric: (entry key, label, unit, scale, higher is worse, evidence kind)
     "median_case_duration": ("median_cycle_time_s", "Median case duration", "seconds", 1, True, "process"),
     "rework": ("rework_rate", "Cases with rework", "percent", 100, True, "rework"),
-    "sla_breach": ("sla_breach_rate", "Cases over a 7 day SLA", "percent", 100, True, "health"),
+    "sla_breach": ("sla_breach_rate", "Cases over the log's target", "percent", 100, True, "health"),
     "cases": ("cases", "Cases", "count", 1, False, "process"),
     "health": ("health_score", "Health score", "count", 1, False, "health"),
 }
@@ -934,13 +950,16 @@ async def _compare_logs(ws: WorkspaceContext, args: dict) -> dict:
             "event_log_id": e["event_log_id"], "log": e["name"], "project": e.get("project_name"),
             "cases": e.get("cases"), "median_case_duration": human(e.get("median_cycle_time_s")),
             "rework_pct": round(100 * e["rework_rate"], 1) if e.get("rework_rate") is not None else None,
-            "sla_breach_7d_pct": round(100 * e["sla_breach_rate"], 1) if e.get("sla_breach_rate") is not None else None,
-            "health_score": e.get("health_score"),
+            "sla_breach_pct": round(100 * e["sla_breach_rate"], 1) if e.get("sla_breach_rate") is not None else None,
+            "sla_target": e.get("sla_label"),
+            "health_score": e.get("health_score"), "health_band": e.get("health_band"),
         })
     for e in entries[:12]:
         sources.append(S.source(kind, e["event_log_id"], f"{e['name']}"[:40], subject=e["name"]))
     skipped = [f"{s.get('name')}: {s.get('reason')}" for s in (m.get("skipped") or [])][:8]
-    notes = ["Logs are sorted by the metric, highest first. Health score is 0-100, higher is better."]
+    notes = ["Logs are sorted by the metric, highest first. Health score is 0-100, higher is better.",
+             "Each log's SLA target is in sla_target. Unless the user set one, it comes from the log's own "
+             "typical duration, so say so when you quote a breach share."]
     if skipped:
         notes.append("Not measured (object-centric, failed or beyond the 25 newest): " + "; ".join(skipped))
     render = R.chart("bar", f"{label} by log", rows, "log", "value", unit=unit, y_label=label, horizontal=True, links=links)

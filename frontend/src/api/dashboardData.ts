@@ -73,10 +73,16 @@ export const dashboardData = {
 // ─── Overview metrics ────────────────────────────────────────────────────────
 
 export const overviewMetrics = {
-  get: async (slaDays = 7): Promise<OverviewMetricsResponse> => {
-    const response = await api.get<OverviewMetricsResponse>('/overview/metrics', {
-      params: { sla_days: slaDays },
-    });
+  /**
+   * `slaDays` null measures each log against its own target: `logTargets`
+   * (log id to days) where the user set one, else the target the server
+   * derives from the log's typical duration.
+   */
+  get: async (slaDays: number | null = null, logTargets: Record<string, number> = {}): Promise<OverviewMetricsResponse> => {
+    const params = new URLSearchParams();
+    if (slaDays !== null) params.set('sla_days', String(slaDays));
+    else for (const [id, days] of Object.entries(logTargets)) params.append('log_sla', `${id}:${days}`);
+    const response = await api.get<OverviewMetricsResponse>('/overview/metrics', { params });
     return response.data;
   },
 };

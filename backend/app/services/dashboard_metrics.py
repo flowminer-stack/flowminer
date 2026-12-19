@@ -18,8 +18,10 @@ Definitions:
 - Buckets are day, week (starting Monday) or month. ``auto`` picks day for a
   span of up to 45 days, week up to 18 months, month beyond. Bucketing is done
   in UTC, which is how ingestion stores timestamps.
-- A case breaches the SLA when its duration exceeds ``sla_days``. A case has
-  rework when any activity occurs more than once in it.
+- A case breaches the SLA when its duration exceeds ``sla_days``. On the
+  overview the default target comes from the log itself (see "SLA target and
+  health band" below). A case has rework when any activity occurs more than
+  once in it.
 - Cost needs a ``cost:total`` column with numeric data.
 
 The code works on integer codes (``pd.factorize``) and ``np.bincount`` instead
@@ -52,6 +54,88 @@ HEALTH_FORMULA = (
     " the period comparison is not a trend: fewer than 30 cases ended in a"
     " period, or the log ended more than one period ago"
 )
+
+# ─── SLA target and health band ─────────────────────────────────────────────
+#
+# A flat 7-day SLA made every demo log "Poor", including a clean six-case
+# example, because the target said nothing about the log. The default target
+# is now this log's own typical duration: the 80th percentile of case
+# durations, rounded up to a whole day (or hour, or minute for fast logs).
+# The user can set a target per log, and the Overview's 7/14/30-day switch
+# overrides every log at once. Every summary says which one it used.
+#
+# The band follows the score (Good 75+, Fair 50+), but a log is only Poor
+# when the evidence holds: enough cases (the critical bar of
+# app.services.evidence_rules) and a clear miss, meaning at least 25% of
+# cases over the target or rework in half the cases. Otherwise it stays
+# Fair and ``health_note`` says why.
+
+SLA_TARGET_PERCENTILE = 80
+POOR_MIN_BREACH_RATE = 0.25
+POOR_MIN_REWORK_RATE = 0.5
+SLA_SOURCES = ("derived", "custom", "override")
+
+
+def derive_sla_seconds(durations) -> float | None:
+    """The default SLA target for a log: the 80th percentile case duration,
+    rounded up to a whole day when it is 2 days or more, else to an hour,
+    else to a minute. None for an empty log."""
+    d = np.asarray(durations, dtype=float)
+    d = d[np.isfinite(d)]
+    if d.size == 0:
+        return None
+    p = float(np.percentile(d, SLA_TARGET_PERCENTILE))
+    if p >= 2 * 86400:
+        return math.ceil(p / 86400) * 86400.0
+    if p >= 3600:
+        return math.ceil(p / 3600) * 3600.0
+    return max(1, math.ceil(p / 60)) * 60.0
+
+
+def _target_text(seconds: float) -> str:
+    if seconds >= 2 * 86400 or (seconds >= 86400 and seconds % 86400 == 0):
+        n = seconds / 86400
+        return f"{n:g} day{'s' if n != 1 else ''}" if n == int(n) else f"{n:.1f} days"
+    if seconds >= 3600:
+        n = round(seconds / 3600, 1)
+        return f"{n:g} hour{'s' if n != 1 else ''}"
+    n = max(1, round(seconds / 60))
+    return f"{n} minute{'s' if n != 1 else ''}"
+
+
+def sla_label(seconds: float | None, source: str) -> str | None:
+    """"Target: 9 days (set from this log's typical duration)"."""
+    if seconds is None:
+        return None
+    why = {
+        "derived": "set from this log's typical duration",
+        "custom": "set by you for this log",
+        "override": "the Overview setting for every log",
+    }.get(source, source)
+    return f"Target: {_target_text(seconds)} ({why})"
+
+
+def health_band(score: float | None, cases: int, breach_rate: float | None, rework_rate: float | None) -> tuple[str | None, str | None]:
+    """``(band, note)``: band is Good, Fair or Poor (None without a score),
+    note says why a low score is not called Poor."""
+    from app.services.evidence_rules import CRITICAL_MIN_CASES
+
+    if score is None:
+        return None, None
+    if score >= 75:
+        return "Good", None
+    if score >= 50:
+        return "Fair", None
+    if cases < CRITICAL_MIN_CASES:
+        return "Fair", (
+            f"The score is under 50, but {cases:,} case{'s are' if cases != 1 else ' is'} too few to call "
+            f"the process poor (it takes {CRITICAL_MIN_CASES})."
+        )
+    clear_miss = (breach_rate or 0) >= POOR_MIN_BREACH_RATE or (rework_rate or 0) >= POOR_MIN_REWORK_RATE
+    if not clear_miss:
+        return "Fair", "The score is under 50, but cases don't miss the target by a clear margin."
+    return "Poor", None
+
 
 # A period-over-period change needs this many completed cases in each period.
 # Below it, one case more or less swings the change by tens of percent (A-016).
@@ -1048,8 +1132,14 @@ def _compute(log: _Log, kind: str, p: dict, reference_model: dict | None) -> dic
     return _process_map(log, p)
 
 
-def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
+def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_source: str | None = None) -> dict:
     """Per-log health numbers for ``GET /overview/metrics``.
+
+    ``sla_days`` None uses this log's own target (``derive_sla_seconds``);
+    otherwise ``sla_source`` says where the given target came from
+    ("custom" for a per-log target, "override" for the Overview switch).
+    The result carries ``sla_days``, ``sla_source``, ``sla_label``,
+    ``health_band`` and ``health_note``.
 
     Throughput is the number of cases that ended in the current and previous
     period (period rule above, on this log's own timeline), and the current
@@ -1079,12 +1169,22 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         "total_cost": None,
         "cost_per_case": None,
         "health_score": None,
+        "health_band": None,
+        "health_note": None,
+        "sla_days": None,
+        "sla_source": None,
+        "sla_label": None,
         "sparkline": [],
     }
     if n == 0:
         return out
 
-    sla_s = sla_days * 86400
+    if sla_days is None:
+        sla_s = derive_sla_seconds(log.case_duration) or 86400.0
+        source = "derived"
+    else:
+        sla_s = float(sla_days) * 86400
+        source = sla_source if sla_source in SLA_SOURCES else "custom"
     period = log.period(None)
     previous, current = log.metric_groups("total_cases", period["groups"], 2, sla_s)
     note = trend_note(previous, current, log.hi, period["days"])
@@ -1112,8 +1212,12 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float = 7) -> dict:
         sla_breach_rate=sla_rate,
         rework_rate=rework_rate,
         health_score=round(health, 1),
+        sla_days=round(sla_s / 86400, 4),
+        sla_source=source,
+        sla_label=sla_label(sla_s, source),
         sparkline=log.series(starts, log.metric_groups("total_cases", groups, len(starts), sla_s)),
     )
+    out["health_band"], out["health_note"] = health_band(out["health_score"], n, sla_rate, rework_rate)
     if log.has_cost:
         total_cost = float(log.case_cost.sum())
         out["total_cost"] = total_cost

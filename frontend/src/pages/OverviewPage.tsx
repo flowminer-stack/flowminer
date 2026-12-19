@@ -33,9 +33,11 @@ import {
   errorMessage,
   formatRate,
   formatSeconds,
-  healthBand,
+  groupBand,
+  logBand,
   plural,
   readSlaDays,
+  slaSourceText,
   useWorkspaceMetrics,
   writeSlaDays,
 } from '@/components/Project/workspaceMetrics';
@@ -79,7 +81,8 @@ export default function OverviewPage() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [slaDays, setSlaDays] = useState<number>(readSlaDays);
+  // null: each log against its own target. A number overrides every log.
+  const [slaDays, setSlaDays] = useState<number | null>(readSlaDays);
 
   const loadOverview = useCallback(() => {
     setLoading(true);
@@ -100,11 +103,11 @@ export default function OverviewPage() {
 
   // The metrics call loads every log's dataframe, so it only starts once the
   // cheap /overview payload has confirmed there is something to measure.
-  const hasLogs = (data?.totals.event_logs ?? 0) > 0;
+  const hasLogs = (data?.totals.measured_logs ?? data?.totals.event_logs ?? 0) > 0;
   const { metrics, loading: metricsLoading, error: metricsError, reload } = useWorkspaceMetrics(slaDays, hasLogs);
 
   const changeSla = (value: string) => {
-    const days = Number(value);
+    const days = value === 'log' ? null : Number(value);
     setSlaDays(days);
     writeSlaDays(days);
   };
@@ -115,14 +118,19 @@ export default function OverviewPage() {
 
   const { totals, alerts, initiatives, working_capital, recent_event_logs } = data;
 
-  if (totals.event_logs === 0) {
+  if ((totals.measured_logs ?? totals.event_logs) === 0) {
+    const onlyOcel = totals.event_logs > 0;
     return (
       <Page>
         <PageHeader title="Overview" subtitle="Process health across every project you can see." />
         <EmptyState
           icon={FolderKanban}
-          title="No event logs yet"
-          description="Upload an event log and its health, SLA breaches and findings show up here."
+          title={onlyOcel ? 'No logs to measure yet' : 'No event logs yet'}
+          description={
+            onlyOcel
+              ? 'Your logs are object-centric, and this page measures case-based logs. Open them from Projects.'
+              : 'Upload an event log and its health, SLA breaches and findings show up here.'
+          }
           action={
             <Button variant="primary" onClick={() => navigate('/projects')}>
               Go to projects
@@ -143,7 +151,9 @@ export default function OverviewPage() {
         title="Overview"
         subtitle={
           <>
-            {plural(totals.event_logs, 'event log')} in {plural(totals.projects, 'project')} ·{' '}
+            {plural(totals.event_logs, 'event log')}
+            {(totals.ocel_logs ?? 0) > 0 && <> ({totals.ocel_logs?.toLocaleString()} object-centric)</>} in{' '}
+            {plural(totals.projects, 'project')} ·{' '}
             <span className="font-mono text-[13px]">{totals.total_cases.toLocaleString()}</span> cases ·{' '}
             <span className="font-mono text-[13px]">{totals.total_events.toLocaleString()}</span> events
             {metrics && <> · updated {formatDistanceToNow(new Date(metrics.generated_at), { addSuffix: true })}</>}
@@ -154,13 +164,20 @@ export default function OverviewPage() {
             <SegmentedControl
               label="SLA target"
               showLabel
-              value={String(slaDays)}
+              value={slaDays === null ? 'log' : String(slaDays)}
               onChange={changeSla}
-              options={SLA_OPTIONS.map((d) => ({
-                value: String(d),
-                label: `${d}d`,
-                title: `Count a case as breached when it takes longer than ${d} days`,
-              }))}
+              options={[
+                {
+                  value: 'log',
+                  label: 'Per log',
+                  title: "Each log's own target: the one you set on its project page, or else its typical duration",
+                },
+                ...SLA_OPTIONS.map((d) => ({
+                  value: String(d),
+                  label: `${d}d`,
+                  title: `Count a case as breached in every log when it takes longer than ${d} days`,
+                })),
+              ]}
             />
             <Button variant="primary" size="lg" icon={<Sparkles size={15} />} onClick={toggleAiChat}>
               Ask about your processes
@@ -273,7 +290,7 @@ function InfoTip({ label, children }: { label: string; children: ReactNode }) {
 
 function HealthTile({ metrics }: { metrics: OverviewMetricsResponse }) {
   const score = metrics.rollup.health_score;
-  const band = score !== null ? healthBand(score) : null;
+  const band = groupBand(metrics.logs, score);
   return (
     <StatCard
       label={
@@ -287,6 +304,11 @@ function HealthTile({ metrics }: { metrics: OverviewMetricsResponse }) {
               0.5 for a log with fewer than 30 cases per period or whose last event is more than one period old.
               The rollup weights each log by its case count.
             </span>
+            <span className="mt-1.5 block">{slaSourceText(metrics)}</span>
+            <span className="mt-1.5 block">
+              A log is only called Poor with at least 20 cases and a clear miss: a quarter of its cases over the
+              target, or rework in half of them.
+            </span>
           </InfoTip>
         </span>
       }
@@ -294,7 +316,13 @@ function HealthTile({ metrics }: { metrics: OverviewMetricsResponse }) {
       unit={score !== null ? '/ 100' : undefined}
       pill={band ? <Pill tone={band.pill}>{band.label}</Pill> : undefined}
       meter={score !== null ? <StatBar value={score / 100} target={0.75} /> : undefined}
-      footnote={score !== null ? 'SLA breaches, rework and throughput trend. Target 75+.' : 'Not enough data to score yet.'}
+      footnote={
+        score !== null
+          ? `SLA breaches, rework and throughput trend. Aim for 75+. ${
+              metrics.sla_days != null ? `SLA is ${plural(metrics.sla_days, 'day')} for every log.` : "SLA is each log's own target."
+            }`
+          : 'Not enough data to score yet.'
+      }
     />
   );
 }
@@ -334,9 +362,15 @@ function SlaTile({ metrics }: { metrics: OverviewMetricsResponse }) {
     <StatCard
       label="SLA breach rate"
       value={formatRate(rate)}
-      emphasis={rate !== null && rate > 0.1}
+      // Against a target taken from the log itself about 1 in 5 cases go
+      // over by design, so only a quarter or more stands out.
+      emphasis={rate !== null && rate >= 0.25}
       meter={rate !== null ? <StatBar value={rate} /> : undefined}
-      footnote={`Cases that took longer than ${plural(metrics.sla_days, 'day')}.`}
+      footnote={
+        metrics.sla_days != null
+          ? `Cases that took longer than ${plural(metrics.sla_days, 'day')}, the Overview setting for every log.`
+          : "Cases over each log's target. Unless you set one, a log's target is its typical duration, so about 1 in 5 cases go over it."
+      }
     />
   );
 }
@@ -499,7 +533,7 @@ function LogHealthTable({
           </thead>
           <tbody>
             {rows.map((log) => {
-              const band = log.health_score !== null ? healthBand(log.health_score) : null;
+              const band = logBand(log);
               const created = createdAt.get(log.event_log_id);
               const rate = log.sla_breach_rate;
               return (
@@ -521,7 +555,7 @@ function LogHealthTable({
                   </th>
                   <td className={num}>{log.cases.toLocaleString()}</td>
                   <td className={num}>{formatSeconds(log.median_cycle_time_s)}</td>
-                  <td>
+                  <td title={log.sla_label ?? undefined}>
                     <div className="flex items-center gap-2">
                       <span className="min-w-[46px] font-mono tabular-nums">{formatRate(rate)}</span>
                       {rate !== null && (
@@ -533,14 +567,21 @@ function LogHealthTable({
                         </span>
                       )}
                     </div>
+                    {log.sla_label && (
+                      <span className="mt-0.5 block text-[11px] leading-tight text-fg-muted">{shortTarget(log)}</span>
+                    )}
                   </td>
                   <td className={num}>{formatRate(log.rework_rate)}</td>
-                  <td className="relative text-right">
+                  <td className="relative text-right" title={log.health_note ?? undefined}>
                     {band && log.health_score !== null ? (
                       <span className="inline-flex items-center gap-1.5 font-mono font-medium tabular-nums text-fg">
                         <Dot tone={band.dot} />
                         {Math.round(log.health_score)}
-                        <span className="sr-only"> out of 100, {band.label}</span>
+                        <span className="sr-only">
+                          {' '}
+                          out of 100, {band.label}
+                          {log.health_note ? `. ${log.health_note}` : ''}
+                        </span>
                       </span>
                     ) : (
                       <span className="text-fg-muted">—</span>
@@ -566,6 +607,21 @@ function LogHealthTable({
       )}
     </>
   );
+}
+
+/** "Target 9d (typical)" under a log's breach rate. The full label is the cell's title. */
+function shortTarget(log: OverviewLogMetrics): string {
+  const days = log.sla_days;
+  const amount = days == null ? '' : days >= 1 ? `${Math.round(days * 10) / 10}d` : `${Math.round(days * 24 * 10) / 10}h`;
+  const from = log.sla_source === 'custom' ? 'yours' : log.sla_source === 'override' ? 'all logs' : 'typical';
+  return `Target ${amount} (${from})`;
+}
+
+/** "9-day " for a title, or nothing when the target is unknown. */
+function targetWords(log: OverviewLogMetrics, metrics: OverviewMetricsResponse): string {
+  const days = log.sla_days ?? metrics.sla_days;
+  if (days == null) return '';
+  return days >= 1 ? `${Math.round(days * 10) / 10}-day ` : `${Math.round(days * 24 * 10) / 10}-hour `;
 }
 
 /* ── Needs attention ────────────────────────────────────────────────────── */
@@ -633,9 +689,11 @@ function NeedsAttention({
         tone: 'accent',
         title:
           breached >= bySla.cases
-            ? `Every case misses the ${metrics.sla_days}-day SLA`
-            : `${formatRate(bySla.sla_breach_rate)} of cases miss the ${metrics.sla_days}-day SLA`,
-        detail: `${bySla.name} · ${breached.toLocaleString()} of ${bySla.cases.toLocaleString()} cases`,
+            ? `Every case misses its ${targetWords(bySla, metrics)}target`
+            : `${formatRate(bySla.sla_breach_rate)} of cases miss the ${targetWords(bySla, metrics)}target`,
+        detail: `${bySla.name} · ${breached.toLocaleString()} of ${bySla.cases.toLocaleString()} cases · ${
+          bySla.sla_label ?? 'Overview setting'
+        }`,
         to: `/process/${bySla.event_log_id}?tab=cases`,
       });
     }
@@ -750,10 +808,18 @@ function UnlockMore({
         initiatives.total === 0
           ? 'Start an initiative from any finding'
           : initiatives.realized_savings > 0
-            ? `${formatMoney(initiatives.realized_savings)} estimated across ${plural(initiatives.total, 'initiative')}`
+            ? `${formatMoney(initiatives.realized_savings)} estimated across ${plural(initiatives.total, 'initiative')}${
+                (initiatives.projects ?? 0) > 1 ? ` in ${plural(initiatives.projects ?? 0, 'project')}` : ''
+              }`
             : `${plural(initiatives.total, 'initiative')}, ${initiatives.achieved.toLocaleString()} achieved`,
-      action: initiatives.total === 0 ? 'New initiative' : 'View',
-      to: '/initiatives',
+      action: initiatives.total === 0 ? 'New initiative' : (initiatives.projects ?? 0) > 1 ? 'Pick a project' : 'View',
+      // One project: open its initiatives. Several: the project list, so the
+      // page that opens doesn't show one project's share as the total.
+      to: initiatives.project_id
+        ? `/initiatives/${initiatives.project_id}`
+        : (initiatives.projects ?? 0) > 1
+          ? '/initiatives?pick=1'
+          : '/initiatives',
     },
     {
       key: 'alerts',

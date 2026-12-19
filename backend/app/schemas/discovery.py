@@ -616,6 +616,8 @@ class Insight(BaseModel):
     recommendation: str | None = None
     related_activities: list[str] | None = None
     impact_estimate: str | None = None
+    cases: int | None = None          # cases the finding rests on
+    sample_label: str | None = None   # "Based on 1 case of 1,050." when capped by the case rule
 
 
 class InsightsResponse(BaseModel):

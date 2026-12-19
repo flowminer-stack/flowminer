@@ -16,10 +16,11 @@ import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
 import {
   formatRate,
   formatSeconds,
-  healthBand,
+  logBand,
   readSlaDays,
   useWorkspaceMetrics,
 } from '@/components/Project/workspaceMetrics';
+import SlaTargetControl from '@/components/Project/SlaTargetControl';
 import {
   findingPath,
   findingTag,
@@ -332,7 +333,6 @@ export default function ProjectDetailPage() {
                 log={log}
                 metrics={metrics?.logs.find((m) => m.event_log_id === log.id) ?? null}
                 metricsLoading={metricsLoading && !metrics}
-                slaDays={metrics?.sla_days ?? slaDays}
                 variants={variants[log.id] ?? null}
                 insights={insights}
                 onDelete={canWrite ? () => void deleteLog(log) : undefined}
@@ -450,7 +450,6 @@ function LogBlock({
   log,
   metrics,
   metricsLoading,
-  slaDays,
   variants,
   insights,
   onDelete,
@@ -458,7 +457,6 @@ function LogBlock({
   log: EventLog;
   metrics: OverviewLogMetrics | null;
   metricsLoading: boolean;
-  slaDays: number;
   variants: number | null;
   insights: FindingsState;
   onDelete?: () => void;
@@ -470,7 +468,7 @@ function LogBlock({
   const findings = insights[log.id];
   const ranked = Array.isArray(findings) ? rankFindings(findings) : [];
   const perfCount = ranked.filter(isPerformanceFinding).length;
-  const band = metrics?.health_score != null ? healthBand(metrics.health_score) : null;
+  const band = metrics ? logBand(metrics) : null;
 
   const meta = [
     `${log.total_events.toLocaleString()} events`,
@@ -535,7 +533,7 @@ function LogBlock({
               <Metric label="Median cycle" loading={metricsLoading}>
                 {formatSeconds(metrics?.median_cycle_time_s)}
               </Metric>
-              <Metric label={`Over ${slaDays}-day SLA`} loading={metricsLoading}>
+              <Metric label="Over the target" loading={metricsLoading}>
                 {formatRate(metrics?.sla_breach_rate)}
               </Metric>
               <Metric label="Rework" loading={metricsLoading}>
@@ -545,6 +543,7 @@ function LogBlock({
                 {variants !== null ? variants.toLocaleString() : '—'}
               </Metric>
             </dl>
+            <SlaTargetControl logId={log.id} metrics={metrics} />
             <nav
               aria-label={`Jump to a view of ${log.name}`}
               className="flex flex-wrap items-center gap-2 border-t border-line-divider bg-surface-1 px-5 py-3.5"
