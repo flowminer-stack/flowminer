@@ -681,7 +681,7 @@ export default function ProcessViewPage() {
               }}
               aria-label="Map detail"
               aria-valuetext={detailLevels[detailIndex].label}
-              className="w-24 cursor-pointer"
+              className="h-6 w-24 cursor-pointer touch:h-10"
               style={{ accentColor: 'rgb(var(--c-ink))' }}
             />
           </label>
@@ -974,7 +974,7 @@ export default function ProcessViewPage() {
                   type="button"
                   onClick={() => setVersionsOpen((o) => !o)}
                   aria-expanded={versionsOpen}
-                  className="hover:text-accent-strong"
+                  className="inline-flex min-h-6 items-center hover:text-accent-strong touch:min-h-10"
                 >
                   {savedViews == null || savedViews === 0 ? 'None yet' : `${savedViews} saved`}
                 </button>

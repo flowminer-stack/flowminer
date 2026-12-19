@@ -666,7 +666,11 @@ function ItemDetail({
         ) : (
           <p className="m-0 flex flex-wrap items-center gap-x-2 text-[12.5px] leading-[1.5] text-fg-secondary">
             {item.saving_missing}
-            <button type="button" onClick={onSetRate} className="text-accent-strong underline underline-offset-2">
+            <button
+              type="button"
+              onClick={onSetRate}
+              className="inline-flex min-h-6 items-center text-accent-strong underline underline-offset-2 touch:min-h-10"
+            >
               Set a cost rate
             </button>
           </p>

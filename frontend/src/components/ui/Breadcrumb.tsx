@@ -30,7 +30,7 @@ export function Breadcrumb({ items, className }: { items: Crumb[]; className?: s
             )}
             <li className={clsx('min-w-0 truncate', c.mono && 'font-mono')}>
               {c.to ? (
-                <Link to={c.to} className="text-fg-muted transition-colors hover:text-accent-strong">
+                <Link to={c.to} className="py-1 text-fg-muted transition-colors hover:text-accent-strong touch:py-2.5">
                   {c.label}
                 </Link>
               ) : (

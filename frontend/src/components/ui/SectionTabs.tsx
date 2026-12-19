@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ScrollFade, useScrollEdges } from './ScrollFade';
 
 export interface SectionTab {
@@ -68,9 +69,10 @@ function PillTabs({ tabs, active, label, className }: SectionTabsProps) {
 }
 
 /**
- * The log tab bar. On a narrow screen it scrolls sideways: a fade on the
- * cut-off side says there are more tabs, and the current tab is scrolled
- * into view.
+ * The log tab bar. On a narrow screen it scrolls sideways: a fade and a
+ * chevron on the cut-off side say there are more tabs (tap the chevron to
+ * scroll), and the current tab is scrolled into view. Keyboard users reach
+ * every tab with Tab, so the chevrons stay out of the tab order.
  */
 function UnderlineTabs({ tabs, active, label, className }: SectionTabsProps) {
   const scroller = useRef<HTMLElement>(null);
@@ -121,6 +123,31 @@ function UnderlineTabs({ tabs, active, label, className }: SectionTabsProps) {
         })}
       </nav>
       <ScrollFade left={edges.left} right={edges.right} tone="page" className="bottom-px" />
+      {edges.left && <MoreTabsChevron side="left" scroller={scroller} />}
+      {edges.right && <MoreTabsChevron side="right" scroller={scroller} />}
     </div>
+  );
+}
+
+function MoreTabsChevron({ side, scroller }: { side: 'left' | 'right'; scroller: RefObject<HTMLElement> }) {
+  const Icon = side === 'left' ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden
+      onClick={() => {
+        const nav = scroller.current;
+        if (nav) nav.scrollBy({ left: (side === 'left' ? -1 : 1) * nav.clientWidth * 0.7, behavior: 'smooth' });
+      }}
+      className={clsx(
+        'absolute bottom-px top-0 z-[3] flex w-8 items-center text-fg-secondary hover:text-fg',
+        side === 'left' ? 'left-0 justify-start' : 'right-0 justify-end',
+      )}
+    >
+      <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-surface-0 shadow-sm">
+        <Icon size={14} />
+      </span>
+    </button>
   );
 }
