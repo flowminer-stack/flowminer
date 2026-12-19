@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { Target as TargetIcon } from 'lucide-react';
 import { initiatives as initiativesApi, projects as projectsApi } from '@/api/client';
 import { firstProjectWith } from '@/utils/firstProjectWith';
@@ -12,9 +12,14 @@ import { PageLoading } from '@/components/common/PageStates';
  * to the project picker.
  */
 export default function InitiativesLanding() {
-  const [target, setTarget] = useState<string | null | undefined>(undefined);
+  // ?pick=1 (the Overview's savings card when initiatives span projects)
+  // shows the project list instead of jumping to one project.
+  const [params] = useSearchParams();
+  const pick = params.get('pick') === '1';
+  const [target, setTarget] = useState<string | null | undefined>(pick ? null : undefined);
 
   useEffect(() => {
+    if (pick) return;
     let live = true;
     (async () => {
       try {
@@ -29,7 +34,7 @@ export default function InitiativesLanding() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [pick]);
 
   if (target === undefined) return <PageLoading title="Initiatives" icon={TargetIcon} what="initiatives" />;
   if (target) return <Navigate to={`/initiatives/${target}`} replace />;

@@ -86,7 +86,11 @@ export interface TaskSummary {
 export interface OverviewResponse {
   totals: {
     projects: number;
+    /** Logs a user can open, object-centric ones included, hidden flattened views left out. Same count as Projects. */
     event_logs: number;
+    ocel_logs?: number;
+    /** Ready standard logs, the ones the health metrics measure. */
+    measured_logs?: number;
     total_cases: number;
     total_events: number;
     total_activities: number;
@@ -102,6 +106,9 @@ export interface OverviewResponse {
     active: number;
     achieved: number;
     realized_savings: number;
+    /** Projects that have initiatives, and the one project when there is only one. */
+    projects?: number;
+    project_id?: string | null;
   };
   working_capital: {
     logs_with_cost: number;
