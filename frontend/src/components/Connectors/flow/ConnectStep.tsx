@@ -4,9 +4,9 @@ import clsx from 'clsx';
 import { Check, Lock, Minus, X } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector, ConnectorTypeId, SetupCheck, TestConfigResult } from '@/types';
-import { Button, Select } from '@/components/ui';
+import { Button, Select, useLockProps } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { useCanWrite, useUIStore } from '@/store';
+import { useAuthStore, useCanWrite, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
 import {
   DB_DIALECTS,
@@ -26,6 +26,26 @@ import { Callout } from '@/components/patterns';
 // saved source: secrets stay stored unless typed again.
 
 const ALLOWLIST_VAR = 'FLOWMINER_CONNECTOR_ALLOWED_NETWORKS';
+const ALLOWLIST_DOCS = 'https://github.com/flowminer-stack/flowminer/blob/main/docs/api/connectors-v2.md#private-networks';
+
+/**
+ * The address a private-network refusal names ("Host 10.0.0.5 resolves to a
+ * non-public address", "Hostname db resolves to non-public address
+ * 10.0.0.5"), as the one-address network an admin can allow.
+ */
+function allowlistEntry(text: string): { address: string; cidr: string; loopback: boolean } | null {
+  const m =
+    /non-public address ([0-9A-Fa-f:.]+)/.exec(text) ?? /Host ([0-9A-Fa-f:.]+) resolves to a non-public/.exec(text);
+  if (!m) return null;
+  const address = m[1].replace(/[.:]+$/, '');
+  const v6 = address.includes(':');
+  if (!v6 && !/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return null;
+  return {
+    address,
+    cidr: `${address}/${v6 ? 128 : 32}`,
+    loopback: v6 ? address === '::1' : address.startsWith('127.'),
+  };
+}
 const CHECK_NAMES: [string, string][] = [
   ['reach', 'Reach the server'],
   ['sign_in', 'Sign in'],
@@ -149,6 +169,7 @@ export default function ConnectStep() {
   const navigate = useNavigate();
   const canWrite = useCanWrite();
   const writeLock = useWriteLock();
+  const testLock = useLockProps(writeLock);
   const addNotification = useUIStore((s) => s.addNotification);
   const flow = useFlowData(projectId, type, connectorId);
   const { project, entry, connector, steps } = flow;
@@ -171,6 +192,8 @@ export default function ConnectStep() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedLine, setCopiedLine] = useState(false);
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const [configDirty, setConfigDirty] = useState(false);
   const inited = useRef(false);
 
@@ -259,7 +282,10 @@ export default function ConnectStep() {
   const passed = !!result?.success;
   const failed = result && !result.success;
   const failedCheck = result?.checks.find((c) => c.status === 'failed');
-  const allowlist = !!failedCheck && `${failedCheck.hint ?? ''} ${failedCheck.message ?? ''} ${result?.message ?? ''}`.includes(ALLOWLIST_VAR);
+  const failText = failedCheck ? `${failedCheck.hint ?? ''} ${failedCheck.message ?? ''} ${result?.message ?? ''}` : '';
+  const allowlist = !!failedCheck && failText.includes(ALLOWLIST_VAR);
+  const allowEntry = allowlist ? allowlistEntry(failText) : null;
+  const envLine = `${ALLOWLIST_VAR}=${allowEntry?.cidr ?? '<address or network>'}`;
   const checks = result?.checks?.length
     ? result.checks
     : CHECK_NAMES.map(([id, l]) => ({ id, label: l, status: 'pending' as const, message: null, hint: null }));
@@ -303,9 +329,20 @@ export default function ConnectStep() {
     }
   };
 
+  const copyEnvLine = async () => {
+    try {
+      await navigator.clipboard.writeText(envLine);
+      setCopiedLine(true);
+    } catch {
+      setCopiedLine(false);
+    }
+  };
+
   const copyForAdmin = async () => {
     const host = values.host || values.url || values.instance_url || values.base_url || 'the server';
-    const text = `Please allow FlowMiner to reach ${host}. Add its address or network to ${ALLOWLIST_VAR} on the FlowMiner server and restart it.`;
+    const text = allowEntry
+      ? `Please allow FlowMiner to reach ${host}. Add ${allowEntry.cidr} to ${ALLOWLIST_VAR} in the FlowMiner server's .env (after a comma if it already has a value), then restart the backend.`
+      : `Please allow FlowMiner to reach ${host}. Add its address or network to ${ALLOWLIST_VAR} on the FlowMiner server and restart it.`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -442,12 +479,12 @@ export default function ConnectStep() {
           note={!needsTest ? 'Name changes save without a test.' : passed ? 'All checks passed.' : 'Run the test to continue.'}
         >
           {editing && (
-            <Button variant={steps.length > 3 ? 'secondary' : 'primary'} className={FOOT_BTN} disabled={!canSave} title={writeLock ?? undefined} onClick={() => save(false)}>
+            <Button variant={steps.length > 3 ? 'secondary' : 'primary'} className={FOOT_BTN} lockReason={writeLock} disabled={!canSave} onClick={() => save(false)}>
               Save changes
             </Button>
           )}
           {(!editing || steps.length > 3) && (
-            <Button variant="primary" className={FOOT_BTN} disabled={!canSave} title={writeLock ?? undefined} onClick={() => save(true)}>
+            <Button variant="primary" className={FOOT_BTN} lockReason={writeLock} disabled={!canSave} onClick={() => save(true)}>
               {saving ? 'Saving…' : editing ? (next === 'data' ? 'Save and pick data' : next === 'map' ? 'Save and check columns' : 'Save and sync') : nextLabel}
             </Button>
           )}
@@ -539,7 +576,38 @@ export default function ConnectStep() {
               {failed && (
                 <>
                   <div className="flex flex-col gap-2 rounded-[10px] bg-accent-soft p-3 text-accent-strong">
-                    {allowlist ? (
+                    {allowlist && isAdmin ? (
+                      <>
+                        <span className="text-[13px] leading-normal">
+                          <b className="font-semibold">Allow this network first.</b>{' '}
+                          {allowEntry ? `${allowEntry.address} is a private address. ` : 'The server is on a private address. '}
+                          FlowMiner only connects to private addresses listed in {ALLOWLIST_VAR}. Add this line to your{' '}
+                          <code className="font-mono text-[12px]">.env</code>, then restart the backend:
+                        </span>
+                        <code className="block overflow-x-auto whitespace-nowrap rounded-[7px] bg-surface-2 px-2.5 py-1.5 font-mono text-[12px] text-fg">
+                          {envLine}
+                        </code>
+                        <span className="text-[12.5px] leading-normal">
+                          {allowEntry
+                            ? `If the variable already has a value, add ${allowEntry.cidr} to the end, after a comma.`
+                            : 'If the variable already has a value, add the new entry to the end, after a comma.'}
+                          {allowEntry?.loopback &&
+                            ` ${allowEntry.address} is the FlowMiner server itself. If the database runs on the machine that hosts FlowMiner's containers, use host.docker.internal or that machine's network address as the host instead.`}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={copyEnvLine}
+                            className="h-[30px] rounded-[7px] border border-accent/40 bg-surface-2 px-2.5 text-[12.5px] text-accent-strong hover:bg-surface-1"
+                          >
+                            {copiedLine ? 'Copied' : 'Copy the line'}
+                          </button>
+                          <a href={ALLOWLIST_DOCS} target="_blank" rel="noreferrer" className="text-[12.5px] text-accent-strong underline underline-offset-2">
+                            How private networks work
+                          </a>
+                        </span>
+                      </>
+                    ) : allowlist ? (
                       <>
                         <span className="text-[13px] leading-normal">
                           <b className="font-semibold">Your admin needs to allow this network.</b> The server is on a private address FlowMiner
@@ -566,11 +634,12 @@ export default function ConnectStep() {
               <button
                 type="button"
                 onClick={runTest}
-                disabled={testing || !canWrite}
-                title={writeLock ?? undefined}
-                className="h-10 rounded-[9px] border border-fg bg-surface-2 text-[14px] font-medium text-fg hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-2"
+                disabled={testing}
+                {...testLock.props}
+                className="h-10 rounded-[9px] border border-fg bg-surface-2 text-[14px] font-medium text-fg hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-surface-2"
               >
                 {testing ? 'Testing…' : !result ? 'Test connection' : failed ? 'Test again' : 'Run the test again'}
+                {testLock.description}
               </button>
             </aside>
           </div>

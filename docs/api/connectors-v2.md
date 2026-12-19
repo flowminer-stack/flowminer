@@ -78,6 +78,26 @@ reach step says "The address is allowed." and sign-in covers the connection.
 `POST /{id}/test` runs the same checks on a saved connector and returns the
 same body. It also sets the connector `status` to `active` or `error`.
 
+## Private networks
+
+Connectors only reach public addresses unless an admin allows more. A host
+that resolves to a private address (10.x, 172.16-31.x, 192.168.x, 127.x and
+the like) fails the reach check with "resolves to a non-public address" and a
+hint that names `FLOWMINER_CONNECTOR_ALLOWED_NETWORKS`.
+
+To allow it, add the address or its network to that variable in the backend's
+`.env`, comma separated, then restart the backend:
+
+```
+FLOWMINER_CONNECTOR_ALLOWED_NETWORKS=10.20.0.0/16,192.168.5.10/32
+```
+
+The connect screen shows admins the exact entry for the refused address.
+Cloud metadata and link-local addresses stay blocked whatever the setting
+says. In Docker, `localhost` and `127.0.0.1` are the backend container
+itself: a database on the Docker host is reached through
+`host.docker.internal` or the host's network address.
+
 ## Pick: `POST /discover` and `GET /{id}/schema`
 
 `/discover` takes the same body as `/test-config`.
