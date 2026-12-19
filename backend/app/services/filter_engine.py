@@ -174,7 +174,42 @@ def _evaluate_filter(
         # Otherwise a comparison: metric op value
         return eval_comparison()
 
+    def eval_wait_before() -> set[str]:
+        # wait_before "Activity" > 2h: cases where some occurrence of the
+        # activity came that long or longer after the previous event, the
+        # wait the Bottlenecks page averages.
+        act_tok = consume()
+        op_tok = consume()
+        val_tok = consume()
+        if not (act_tok and op_tok and val_tok) or act_tok[0] != "str":
+            warnings.append('wait_before needs a quoted activity, an operator and a duration')
+            return set(all_case_ids)
+        try:
+            limit = _parse_duration(val_tok[1]) if val_tok[0] == "dur" else float(val_tok[1])
+        except (ValueError, KeyError):
+            warnings.append(f"Bad duration value: {val_tok[1]}")
+            return set(all_case_ids)
+        from app.services.bottleneck import gaps_before
+
+        gaps = gaps_before(df, act_tok[1])
+        if gaps.empty:
+            return set()
+        op = op_tok[1]
+        if op in (">", ">="):
+            per_case = gaps.groupby(level=0).max()
+        elif op in ("<", "<="):
+            per_case = gaps.groupby(level=0).min()
+        else:
+            warnings.append(f"Op {op} not supported for wait_before")
+            return set(all_case_ids)
+        mask = {">": per_case > limit, ">=": per_case >= limit, "<": per_case < limit, "<=": per_case <= limit}[op]
+        return set(str(c) for c in per_case[mask].index)
+
     def eval_comparison() -> set[str]:
+        nxt = peek()
+        if nxt and nxt[0] == "ident" and nxt[1].lower() == "wait_before":
+            consume()
+            return eval_wait_before()
         metric_tok = consume()
         op_tok = consume()
         val_tok = consume()

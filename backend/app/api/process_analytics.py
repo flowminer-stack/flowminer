@@ -1178,6 +1178,7 @@ async def app_team_heatmap(
 #   - case.duration (seconds), case.start, case.end
 #   - activity, resource, org:resource
 #   - attr.<column> for any column in the DataFrame
+#   - wait_before "<activity>" (seconds from the previous event to that activity)
 #   - ops: = != > < >= <= contains
 #   - durations: 30s / 5m / 2h / 7d
 #   - dates: "2024-01-15" (ISO)

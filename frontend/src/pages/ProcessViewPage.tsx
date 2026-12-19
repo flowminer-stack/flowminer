@@ -46,6 +46,8 @@ import { useProcessFilters } from '@/hooks/useProcessFilters';
 import { mining as miningApi, ai as aiApi, competitive as competitiveApi, governance } from '@/api/client';
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
 import { formatDuration } from '@/utils/format';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { bottleneckPrefill } from '@/components/Value/prefills';
 import { isWebGLAvailable } from '@/utils/webgl';
 import type { ProcessFilter } from '@/types';
 
@@ -317,6 +319,7 @@ export default function ProcessViewPage() {
     undefined,
     { applyFilters: true },
   );
+  const { track: trackInitiative, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
   const bottleneckByActivity = useMemo(() => {
     const m = new Map<string, NonNullable<BottleneckResponse['bottlenecks']>[number]>();
     for (const b of bottleneckData?.bottlenecks ?? []) m.set(b.activity, b);
@@ -568,34 +571,25 @@ export default function ProcessViewPage() {
   const isMapView = tab === 'map' || tab === 'city' || tab === 'bpmn' || tab === 'happy_path';
   const sigma = renderEngine === 'sigma';
 
+  // Opens the create dialog in place; the baseline is measured from the log.
   const trackFix = (activity: string) => {
     if (!eventLog?.project_id) return;
     const b = bottleneckByActivity.get(activity);
     const node = discovery?.nodes.find((n) => n.label === activity);
     const avg = b?.avg_duration ?? node?.avg_duration ?? null;
-    const median = b?.median_duration ?? node?.median_duration ?? null;
-    navigate(`/initiatives/${eventLog.project_id}`, {
-      state: {
-        prefill: {
-          name: `Reduce the time before "${activity}"`,
-          description:
-            avg != null
-              ? `Cases currently take ${formatDuration(avg)} on average${median != null ? ` (median ${formatDuration(median)})` : ''} to get from the previous step to "${activity}".`
-              : `Cut the wait before "${activity}".`,
-          metric: 'avg_case_duration',
-          unit: 'seconds',
-          baseline_value: avg ?? undefined,
-          target_value: median ?? undefined,
-          event_log_id: eventLogId,
-        },
-      },
-    });
+    trackInitiative(
+      avg != null
+        ? bottleneckPrefill({ activity, avg_duration: avg, median_duration: b?.median_duration ?? node?.median_duration, frequency: b?.frequency }, eventLogId)
+        : { name: `Reduce the wait before "${activity}"`, metric: 'activity_wait', scope: { activity }, event_log_id: eventLogId },
+    );
   };
 
   /* ── Cases and All analyses keep their own layouts ─────────────────── */
   if (tab === 'cases' && eventLogId) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        {/* The chips scope the case list; say so, with a way out (P2-6). */}
+        <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
         <div className="flex-1 overflow-hidden">
           <CaseExplorer
             eventLogId={eventLogId}
@@ -1123,6 +1117,7 @@ export default function ProcessViewPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+      {trackDialog}
       {eventLogId && isMapView && (
         <LogScopeBar
           eventLogId={eventLogId}

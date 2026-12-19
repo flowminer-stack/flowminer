@@ -23,6 +23,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import type { ProcessFilter, TimeMode } from '@/types';
+import { formatDuration } from '@/utils/format';
 
 export type FilterChipType =
   | 'activity'         // include only cases touching this activity
@@ -123,6 +124,35 @@ function durationLabel(seconds: number | null | undefined): string {
   return `${+(seconds / 86400).toFixed(1)}d`;
 }
 
+function quoteExpr(text: string): string {
+  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * A chip for cases that waited longer than ``seconds`` before ``activity``
+ * (the slow tail of a bottleneck). The backend reads the expression; the
+ * label says it in words (P2-6).
+ */
+export function slowWaitChip(activity: string, seconds: number, note?: string): Omit<FilterChip, 'id'> {
+  const limit = Math.max(0, Math.floor(seconds));
+  return {
+    type: 'case',
+    label: `waited over ${formatDuration(limit)} before ${activity}${note ? ` (${note})` : ''}`,
+    payload: { expression: `wait_before ${quoteExpr(activity)} > ${limit}` },
+  };
+}
+
+const WAIT_EXPR = /^wait_before\s+"((?:[^"\\]|\\.)*)"\s*>\s*(\d+(?:\.\d+)?)$/;
+
+function expressionLabel(expression: string): string {
+  const m = WAIT_EXPR.exec(expression.trim());
+  if (m) {
+    const activity = m[1].replace(/\\(.)/g, '$1');
+    return `waited over ${formatDuration(Number(m[2]))} before ${activity}`;
+  }
+  return `expr: ${expression.slice(0, 40)}`;
+}
+
 /** Chips (without ids) for a ProcessFilter: the inverse of toProcessFilter. */
 export function chipsFromProcessFilter(f: ProcessFilter): Omit<FilterChip, 'id'>[] {
   const out: Omit<FilterChip, 'id'>[] = [];
@@ -186,7 +216,7 @@ export function chipsFromProcessFilter(f: ProcessFilter): Omit<FilterChip, 'id'>
     out.push({ type: 'resource', label: `resource: ${name}`, payload: { name } });
   }
   for (const expression of f.expressions ?? []) {
-    out.push({ type: 'case', label: `expr: ${expression.slice(0, 40)}`, payload: { expression } });
+    out.push({ type: 'case', label: expressionLabel(expression), payload: { expression } });
   }
   if (f.case_ids?.length) {
     out.push({ type: 'case', label: `${f.case_ids.length} cases`, payload: { case_ids: f.case_ids } });
