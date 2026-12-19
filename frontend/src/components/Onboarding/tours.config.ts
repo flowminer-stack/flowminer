@@ -17,12 +17,39 @@ export interface Tour {
   id: string;
   routePrefix: string;
   steps: TourStep[];
+  /** Only in the public demo, or only outside it. Unset: both. */
+  mode?: 'demo' | 'full';
 }
 
 export const TOURS: Tour[] = [
   {
+    // The public demo is read-only: this tour only points at what works
+    // there (P1-3). Uploads, alerts and settings are left out.
+    id: 'welcome-demo',
+    routePrefix: '/',
+    mode: 'demo',
+    steps: [
+      {
+        selector: 'aside nav a[href="/projects"]',
+        title: 'Five sample processes',
+        body: 'Each demo project holds a log that is ready to open. Open one to see its process map, its variants and where cases wait.',
+      },
+      {
+        selector: 'aside nav a[href="/overview"]',
+        title: 'Overview',
+        body: 'Health, cycle times and the top findings across all the sample processes on one page.',
+      },
+      {
+        selector: '[data-tour="sidebar-ask-ai"]',
+        title: 'Ask AI',
+        body: `Ask about any log in plain words. Answers come with charts and links to the evidence. Press ${PALETTE_SHORTCUT_LABEL} to jump to any page or analysis.`,
+      },
+    ],
+  },
+  {
     id: 'welcome',
     routePrefix: '/',
+    mode: 'full',
     steps: [
       {
         selector: 'aside nav',

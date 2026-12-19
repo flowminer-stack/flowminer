@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import DemoWelcome, { DEMO_WELCOME_KEY, demoWelcomeDismissed } from '@/components/Onboarding/DemoWelcome';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Download,
@@ -23,7 +24,7 @@ import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client
 import OnboardingWizard from '@/components/Onboarding/OnboardingWizard';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { markOnboardingStep } from '@/utils/onboarding';
-import { Button, ButtonLink, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, num } from '@/components/ui';
+import { Button, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, num } from '@/components/ui';
 import { MenuButton } from '@/components/Project/MenuButton';
 import {
   healthBand,
@@ -102,6 +103,15 @@ export default function ProjectsPage() {
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(demoWelcomeDismissed);
+  const dismissWelcome = () => {
+    setWelcomeDismissed(true);
+    try {
+      localStorage.setItem(DEMO_WELCOME_KEY, '1');
+    } catch {
+      /* private mode: hidden for this visit */
+    }
+  };
   const [tipDismissed, setTipDismissed] = useState(() => {
     try {
       return !!localStorage.getItem(TIP_KEY);
@@ -325,7 +335,25 @@ export default function ProjectsPage() {
   const totalLogs = projects.reduce((s, p) => s + (p.event_log_count ?? 0), 0);
   const totalOcel = projects.reduce((s, p) => s + (p.ocel_log_count ?? 0), 0);
   const starter = projects.find((p) => /running example/i.test(p.name) && (p.event_log_count ?? 0) > 0);
-  const showTip = !!starter && !tipDismissed && !showOnboarding;
+  // Demo visitors get the welcome panel instead of the one-line tip (P1-3).
+  const showWelcome = demoMode && !welcomeDismissed && projects.length > 0;
+  const showTip = !!starter && !tipDismissed && !showOnboarding && !showWelcome;
+
+  // "Open it" goes to the starter's process map, not its project page.
+  const openStarter = async () => {
+    if (!starter) return;
+    try {
+      const logs = await eventLogsApi.list(starter.id);
+      const ready = logs.find((l) => l.status === 'ready' && l.log_type !== 'ocel');
+      if (ready) {
+        navigate(`/process/${ready.id}`);
+        return;
+      }
+    } catch {
+      /* fall back to the project page */
+    }
+    navigate(`/projects/${starter.id}`);
+  };
 
   const dismissTip = () => {
     setTipDismissed(true);
@@ -445,15 +473,17 @@ export default function ProjectsPage() {
         <OnboardingWizard onDismiss={toggleOnboarding} onNavigate={(path) => navigate(path)} />
       )}
 
+      {showWelcome && <DemoWelcome projects={projects} onDismiss={dismissWelcome} />}
+
       {showTip && starter && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 py-3.5 pl-5 pr-4">
           <p className="min-w-0 flex-[1_1_360px] text-[14px] leading-normal text-fg">
             <b className="font-semibold">New to process mining?</b> Start with{' '}
             <b className="font-semibold">Running example</b>: six clean cases you can click through in a few minutes.
           </p>
-          <ButtonLink to={`/projects/${starter.id}`} variant="ghost" size="sm" className="bg-tint font-medium text-fg">
-            Open it
-          </ButtonLink>
+          <Button variant="ghost" size="sm" className="bg-tint font-medium text-fg" onClick={() => void openStarter()}>
+            Open its map
+          </Button>
           <Button variant="ghost" size="sm" iconOnly aria-label="Dismiss" onClick={dismissTip} icon={<X size={16} />} />
         </div>
       )}

@@ -219,6 +219,7 @@ export default function Sidebar() {
               this log" in their header. */}
           <button
             type="button"
+            data-tour="sidebar-ask-ai"
             onClick={() => {
               closeOnPhone();
               toggleAiChat();
