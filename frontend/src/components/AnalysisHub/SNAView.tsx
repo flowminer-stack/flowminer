@@ -7,6 +7,7 @@ import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import { EmptyState, SegmentedControl } from '@/components/ui';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -80,7 +81,7 @@ export default function SNAView({ eventLogId }: Props) {
         <EmptyState title="No network to show" description="This needs a resource column, so the log says who did each step." />
       ) : (
         <AnalysisCard
-          title={`${data.resources.length} resources`}
+          title={`${plural(data.resources.length, 'resource')}`}
           subtitle={`${CELL_MEANING[snaType]} Darker means a stronger link.`}
           padded={false}
         >

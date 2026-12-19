@@ -12,7 +12,7 @@ import CreateDashboardDialog from '@/components/Dashboard/CreateDashboardDialog'
 import { useUIStore, useProjectsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
-import { Page, PageHeader, Button, Pill, EmptyState } from '@/components/ui';
+import { Page, PageHeader, Button, Pill, EmptyState, LockNote } from '@/components/ui';
 
 export default function DashboardsPage() {
   const navigate = useNavigate();
@@ -109,13 +109,13 @@ export default function DashboardsPage() {
             size="lg"
             icon={<Plus size={15} />}
             onClick={() => pick('picker')}
-            disabled={!!lock}
-            title={lock ?? undefined}
+            lockReason={lock}
           >
             New dashboard
           </Button>
         }
       />
+      <LockNote reason={lock} />
 
       {dashboardList.length === 0 ? (
         <>
@@ -189,8 +189,8 @@ export default function DashboardsPage() {
                     iconOnly
                     icon={<Trash2 size={14} />}
                     aria-label={`Delete ${d.name}`}
-                    title={lock ?? 'Delete dashboard'}
-                    disabled={!!lock}
+                    title="Delete dashboard"
+                    lockReason={lock}
                     onClick={() => handleDelete(d.id, d.name)}
                     className="relative z-10 -my-1 h-7 w-7"
                   />

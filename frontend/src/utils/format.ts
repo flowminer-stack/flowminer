@@ -135,3 +135,16 @@ export function parseCronToHuman(cron: string): string {
 
   return cron;
 }
+
+/**
+ * A count with its noun: "1 case", "3 cases". Pass the plural form for
+ * irregular nouns: plural(n, 'activity', 'activities').
+ */
+export function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${n.toLocaleString('en-US')} ${pluralWord(n, singular, pluralForm)}`;
+}
+
+/** Just the noun for a count: pluralWord(1, 'case') is "case". */
+export function pluralWord(n: number, singular: string, pluralForm = `${singular}s`): string {
+  return n === 1 ? singular : pluralForm;
+}

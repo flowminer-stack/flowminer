@@ -16,6 +16,7 @@ import {
   DetailInset,
 } from '@/components/patterns';
 import { RequestError, RequestProgress } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -128,7 +129,7 @@ export default function BatchDetection({ eventLogId }: Props) {
         sel && (
           <>
             <DetailHeader eyebrow="Activity" title={sel.activity}>
-              {sel.cases.toLocaleString()} cases were handled in batches here, across {sel.rows.length} pattern
+              {plural(sel.cases, 'case')} {sel.cases === 1 ? 'was' : 'were'} handled in batches here, across {sel.rows.length} pattern
               {sel.rows.length === 1 ? '' : 's'}.
             </DetailHeader>
             <DetailFacts

@@ -38,6 +38,7 @@ import {
   type PillTone,
 } from '@/components/ui';
 import { RankedListDetail, RankedListCard, DetailHeader, DetailFacts, DetailActions, DetailInset } from '@/components/patterns';
+import { InboxAlertsTabs } from '@/components/Inbox/InboxAlertsTabs';
 
 type Filter = TaskStatus | 'all';
 
@@ -270,8 +271,7 @@ export default function InboxPage() {
       size="lg"
       icon={<Plus size={15} />}
       onClick={openCreate}
-      disabled={!!lock}
-      title={lock ?? undefined}
+      lockReason={lock}
     >
       New task
     </Button>
@@ -293,6 +293,7 @@ export default function InboxPage() {
         }
         actions={newTaskButton}
       />
+      <InboxAlertsTabs active="inbox" />
 
       <WhatsChangedDigest />
 
@@ -439,8 +440,8 @@ export default function InboxPage() {
             <Button
               variant="primary"
               onClick={handleCreate}
-              disabled={!!lock || !createTitle.trim() || !createProjectId}
-              title={lock ?? undefined}
+              lockReason={lock}
+              disabled={!createTitle.trim() || !createProjectId}
             >
               Create task
             </Button>
@@ -574,7 +575,7 @@ function TaskDetail({
   onAssignMe: () => void;
   onDelete: () => void;
 }) {
-  const lockProps = { disabled: !!lock, title: lock ?? undefined };
+  const lockProps = { lockReason: lock };
   const finding = ctxString(task, 'finding');
   const link = ctxString(task, 'link');
   const assigneeEmail = ctxString(task, 'assignee_email');

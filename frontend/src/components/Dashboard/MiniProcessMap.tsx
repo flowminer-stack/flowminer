@@ -9,6 +9,7 @@ import dagre from 'dagre';
 import type { ProcessMapData } from '@/types/dashboardData';
 import { formatDurationShort } from './format';
 import { useElementSize } from './useElementSize';
+import { plural } from '@/utils/format';
 
 const MIN_SCALE = 0.85;
 const MAX_SCALE = 1.35;
@@ -109,7 +110,7 @@ export default function MiniProcessMap({
         height={laid.height * scale}
         className="m-auto block shrink-0"
         role="group"
-        aria-label={`Process map with ${data.nodes.length} activities`}
+        aria-label={`Process map with ${plural(data.nodes.length, 'activity', 'activities')}`}
       >
         <defs>
           <marker
@@ -141,7 +142,7 @@ export default function MiniProcessMap({
                 markerEnd={`url(#${markerId})`}
               >
                 <title>
-                  {`${e.source} → ${e.target}: ${e.count.toLocaleString('en-US')} cases`}
+                  {`${e.source} → ${e.target}: ${plural(e.count, 'case')}`}
                   {e.avg_duration != null ? `, avg ${formatDurationShort(e.avg_duration)} between` : ''}
                 </title>
               </path>
@@ -186,7 +187,7 @@ export default function MiniProcessMap({
               style={{ cursor: clickable ? 'pointer' : 'default', outline: 'none' }}
             >
               <title>
-                {`${n.label}: ${n.count.toLocaleString('en-US')} events`}
+                {`${n.label}: ${plural(n.count, 'event')}`}
                 {n.is_start ? ' (start)' : ''}
                 {n.is_end ? ' (end)' : ''}
                 {clickable ? '\nClick to open the process view filtered to this activity' : ''}

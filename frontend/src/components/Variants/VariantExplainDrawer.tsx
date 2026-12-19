@@ -3,6 +3,7 @@ import { Sparkles, Clock, User as UserIcon, ArrowRight } from 'lucide-react';
 import { Drawer } from '@/components/ui';
 import { ai as aiApi } from '@/api/client';
 import type { VariantExplanation } from '@/api/client';
+import { plural } from '@/utils/format';
 
 interface VariantExplainDrawerProps {
   eventLogId: string;
@@ -230,7 +231,7 @@ export default function VariantExplainDrawer({
                         )}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-muted">
-                        {stats.happy_path.case_count.toLocaleString()} cases · avg{' '}
+                        {plural(stats.happy_path.case_count, 'case')} · avg{' '}
                         {fmtDur(stats.happy_path.avg_duration)}
                       </div>
                     </div>

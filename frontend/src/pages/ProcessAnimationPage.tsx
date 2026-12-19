@@ -11,7 +11,7 @@ import { PageLoading, PageError } from '@/components/common/PageStates';
 import { Button, Page, PageHeader, SegmentedControl } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
 import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
-import { formatNumber } from '@/utils/format';
+import { formatNumber, plural, pluralWord } from '@/utils/format';
 
 /* ── Replay ────────────────────────────────────────────────────────────────
  *
@@ -384,7 +384,7 @@ export default function ProcessAnimationPage() {
   }
 
   const months = Math.max(1, Math.round(model.span / (30 * DAY)));
-  const spanText = model.span >= 60 * DAY ? `${months} months` : model.span >= 2 * DAY ? `${Math.round(model.span / DAY)} days` : `${Math.max(1, Math.round(model.span / 3_600_000))} hours`;
+  const spanText = model.span >= 60 * DAY ? `${months} months` : model.span >= 2 * DAY ? `${plural(Math.round(model.span / DAY), 'day')}` : `${Math.max(1, Math.round(model.span / 3_600_000))} hours`;
   const pos = Math.round(((clock - model.start) / model.span) * 1000);
   const atEnd = clock >= model.end;
   const togglePlay = () => {
@@ -449,7 +449,7 @@ export default function ProcessAnimationPage() {
                   </span>
                   {!s.end && (
                     <span className="font-mono text-[11px] text-fg-secondary">
-                      {formatNumber(s.runs)} runs
+                      {formatNumber(s.runs)} {pluralWord(s.runs, 'run')}
                     </span>
                   )}
                 </li>
@@ -523,7 +523,7 @@ export default function ProcessAnimationPage() {
           )}
           {timeline?.truncated && (
             <p className="text-[12px] text-fg-muted">
-              The replay covers the first {formatNumber(timeline.events.length)} of {formatNumber(timeline.total_events)} events, up
+              The replay covers the first {formatNumber(timeline.events.length)} of {formatNumber(timeline.total_events)} {pluralWord(timeline.total_events, 'event')}, up
               to {format(new Date(model.end), 'd MMM yyyy')}. Open cases count only the cases seen in that window.
             </p>
           )}

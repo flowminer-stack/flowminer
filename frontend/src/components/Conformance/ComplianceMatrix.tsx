@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { Card, Input, Table } from '@/components/ui';
 import { competitive } from '@/api/client';
 import type { ComplianceMatrixResponse } from '@/api/client';
+import { plural } from '@/utils/format';
 
 // Minit / ARIS style compliance matrix: rules × segments heatmap of
 // pass rates. Lets users pick which attribute to segment cases by
@@ -85,7 +86,7 @@ export default function ComplianceMatrix({
             {(data.cases_without_segment ?? 0) > 0
               ? data.cases_without_segment === 1
                 ? '1 case has no value in this column and is not counted.'
-                : `${data.cases_without_segment!.toLocaleString()} cases have no value in this column and are not counted.`
+                : `${plural(data.cases_without_segment!, 'case')} ${data.cases_without_segment === 1 ? 'has' : 'have'} no value in this column and are not counted.`
               : ''}
           </p>
         )}
@@ -110,7 +111,7 @@ export default function ComplianceMatrix({
                       <td
                         key={s}
                         className={clsx('text-center font-mono font-semibold', colorForRate(cell.pass_rate))}
-                        title={`${cell.cases} cases`}
+                        title={`${plural(cell.cases, 'case')}`}
                       >
                         {(cell.pass_rate * 100).toFixed(0)}%
                       </td>

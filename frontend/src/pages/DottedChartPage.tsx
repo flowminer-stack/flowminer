@@ -19,6 +19,7 @@ import CaseTimelineRows, {
 } from '@/components/viz/CaseTimelineRows';
 import { VizCard, VizControl, VizPageHeader, fmtInt, shortDuration } from '@/components/viz/vizKit';
 import { useResolvedColors } from '@/components/viz/echartsViz';
+import { plural, pluralWord } from '@/utils/format';
 
 // Case timelines (Timelines.dc.html). One row per case, one mark per event,
 // lined up by time since arrival or by calendar date. The full dotted chart
@@ -178,7 +179,7 @@ export default function DottedChartPage() {
     const p90 = quantile(model.durations, 0.9);
     const scaleNote =
       (mode === 'relative' ? 'Time axis is logarithmic.' : 'Linear calendar time.') +
-      ` ${fmtInt(shown.length)} of ${fmtInt(total)} cases shown.`;
+      ` ${fmtInt(shown.length)} of ${fmtInt(total)} ${pluralWord(total, 'case')} shown.`;
     body = (
       <>
         {mode === 'relative' && (
@@ -427,7 +428,7 @@ function EveryEventChart({
       </div>
       <div
         role="img"
-        aria-label={`Dotted chart of ${data.events.length} events over time, one row per ${mode}.`}
+        aria-label={`Dotted chart of ${plural(data.events.length, 'event')} over time, one row per ${mode}.`}
         className="px-2"
       >
         <EChart option={option} height={height} />

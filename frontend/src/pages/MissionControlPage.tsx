@@ -13,6 +13,7 @@ import {
   ai as aiApi,
 } from '@/api/client';
 import type { InsightsResponse, CaseListResponse, LlmUnavailable } from '@/types';
+import { plural } from '@/utils/format';
 
 // Mission control ranks the open problems in one log by severity. It has no
 // backend of its own. It merges the insights and the top automation
@@ -136,7 +137,7 @@ export default function MissionControlPage() {
             combined.push({
               severity: top.estimated_hours_saved > 40 ? 'critical' : 'warning',
               title: `Automation opportunity: ${top.activity}`,
-              description: `${top.frequency.toLocaleString()} runs · ${top.estimated_hours_saved.toFixed(1)} hours of hands-on work in this log could be automated (at ${Math.round(autoc.automation_rate_used * 100)}% automatable).`,
+              description: `${plural(top.frequency, 'run')} · ${top.estimated_hours_saved.toFixed(1)} hours of hands-on work in this log could be automated (at ${Math.round(autoc.automation_rate_used * 100)}% automatable).`,
               impact: `Est. ${fmtMoney(top.estimated_cost_saved)} at $${autoc.hourly_cost_used}/h, over the whole log`,
               category: 'automation',
             });
@@ -145,7 +146,7 @@ export default function MissionControlPage() {
             combined.push({
               severity: 'info',
               title: `Automation candidate: ${top.activity}`,
-              description: `${top.frequency.toLocaleString()} runs. This log doesn't record how long each step takes to do, so the saving isn't priced. Enter the minutes per run on the Automation ROI page.`,
+              description: `${plural(top.frequency, 'run')}. This log doesn't record how long each step takes to do, so the saving isn't priced. Enter the minutes per run on the Automation ROI page.`,
               impact: null,
               category: 'automation',
             });
@@ -290,7 +291,7 @@ export default function MissionControlPage() {
             <CardHeader
               id="sla-h"
               title="SLA burn-down"
-              subtitle={`Cases that finished within ${slaDays} days.`}
+              subtitle={`Cases that finished within ${plural(slaDays, 'day')}.`}
               action={
                 <SegmentedControl
                   label="SLA threshold"
@@ -302,7 +303,7 @@ export default function MissionControlPage() {
               }
             />
             <CardBody>
-              <div className="flex h-2.5 overflow-hidden rounded-full bg-tint" role="img" aria-label={`${sla.withinSla} of ${sla.total} cases within SLA`}>
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-tint" role="img" aria-label={`${sla.withinSla} of ${plural(sla.total, 'case')} within SLA`}>
                 <div className="bg-success" style={{ width: `${(sla.withinSla / Math.max(sla.total, 1)) * 100}%` }} />
                 <div className="bg-accent" style={{ width: `${(sla.breached / Math.max(sla.total, 1)) * 100}%` }} />
               </div>

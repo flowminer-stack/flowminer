@@ -13,7 +13,7 @@ import { useProjectsStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import type { ValueCalculator } from '@/types/analytics';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
-import { Button, Card, Input, Page, PageHeader, Pill, Select, StatBar, StatCard, Table, num } from '@/components/ui';
+import { Button, Card, Input, Page, PageHeader, Pill, Select, StatBar, StatCard, Table, LockNote, num } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -249,8 +249,9 @@ function InitiativeDetail({
             <Button
               variant="primary"
               icon={<RefreshCw size={14} className={measuring ? 'animate-spin' : ''} />}
-              disabled={!!lock || measuring}
-              title={lock ?? 'Measure again from the linked log'}
+              lockReason={lock}
+              disabled={measuring}
+              title="Measure again from the linked log"
               onClick={onMeasure}
               className="w-full justify-center"
             >
@@ -263,8 +264,7 @@ function InitiativeDetail({
             key="delete"
             variant="secondary"
             icon={<Trash2 size={14} />}
-            disabled={!!lock}
-            title={lock ?? undefined}
+            lockReason={lock}
             onClick={onDelete}
           >
             Delete
@@ -296,7 +296,7 @@ function InitiativesEmpty({ lock, onCreate }: { lock: string | null; onCreate: (
           as initiative" button that fills in the baseline for you.
         </p>
         <div className="mt-1">
-          <Button variant="primary" size="lg" icon={<Plus size={15} />} disabled={!!lock} title={lock ?? undefined} onClick={onCreate}>
+          <Button variant="primary" size="lg" icon={<Plus size={15} />} lockReason={lock} onClick={onCreate}>
             New initiative
           </Button>
         </div>
@@ -542,12 +542,13 @@ export default function InitiativesPage() {
         subtitle={subtitle}
         actions={
           hasItems && (
-            <Button variant="primary" size="lg" icon={<Plus size={15} />} disabled={!!lock} title={lock ?? undefined} onClick={openCreate}>
+            <Button variant="primary" size="lg" icon={<Plus size={15} />} lockReason={lock} onClick={openCreate}>
               New initiative
             </Button>
           )
         }
       />
+      <LockNote reason={lock} />
 
       {!hasItems ? (
         <InitiativesEmpty lock={lock} onCreate={openCreate} />
@@ -716,7 +717,7 @@ export default function InitiativesPage() {
           />
           <div className="flex justify-end gap-2 pt-2">
             <Button onClick={() => setShowCreate(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={isSubmitting || !!lock} title={lock ?? undefined}>
+            <Button type="submit" variant="primary" lockReason={lock} disabled={isSubmitting}>
               {isSubmitting ? 'Creating…' : 'Create initiative'}
             </Button>
           </div>

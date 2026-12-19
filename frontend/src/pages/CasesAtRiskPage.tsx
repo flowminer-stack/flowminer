@@ -8,7 +8,7 @@ import RiskExplanationCard from '@/components/Predictive/RiskExplanationCard';
 import { predictive } from '@/api/predictive';
 import type { CasesAtRiskResponse, ModelHealthResponse, ModelHealthEntry } from '@/types/predictive';
 import { useEventLogData } from '@/hooks/useProcessMining';
-import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { formatDuration, formatRelativeTime, plural } from '@/utils/format';
 import { Button, EmptyState, Input, Pill, Table, buttonClasses, num } from '@/components/ui';
 import {
   Callout,
@@ -425,7 +425,7 @@ export default function CasesAtRiskPage() {
             subtitle="Highest risk first. Select a case to see why it was flagged."
             footer={
               cases.length > 0
-                ? `Showing ${cases.length.toLocaleString()} cases at ${settings.threshold}% risk or more.`
+                ? `Showing ${plural(cases.length, 'case')} at ${settings.threshold}% risk or more.`
                 : undefined
             }
           >
@@ -494,7 +494,7 @@ export default function CasesAtRiskPage() {
               <DetailHeader eyebrow="Case" title={current.case_id} mono>
                 {Math.round(current.breach_probability * 100)}% likely to breach the SLA
                 {current.predicted_finish_over_sla ? ', and predicted to finish after it.' : '.'} It has had{' '}
-                {current.prefix_length} events so far and is waiting after {current.last_activity}.
+                {plural(current.prefix_length, 'event')} so far and is waiting after {current.last_activity}.
               </DetailHeader>
               <DetailFacts
                 facts={[

@@ -6,6 +6,7 @@ import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { SegmentedControl } from '@/components/ui';
 import { HeatLegend, VizCard, VizControl, VizNotice, VizStat, fmtInt, heatFill, infoTint } from '@/components/viz/vizKit';
+import { plural, pluralWord } from '@/utils/format';
 
 // Calendar (Calendar.dc.html): events by weekday and hour, with the hour and
 // day totals in the margins.
@@ -120,7 +121,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
             note={
               peakDays >= days.length
                 ? 'Every day of the week, weekends included'
-                : `The busiest hour on ${peakDays} of ${days.length} days`
+                : `The busiest hour on ${peakDays} of ${plural(days.length, 'day')}`
             }
           />
           <VizStat
@@ -132,7 +133,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
           {batchy ? (
             <VizNotice tone="warning" title={<span className="text-[12px] font-normal">Worth checking</span>}>
               <span className="text-[14px] font-medium leading-snug">
-                A sharp {hh(busiest)}:00 spike on {peakDays} of {days.length} days, {spike.toFixed(1)}× a typical hour, often
+                A sharp {hh(busiest)}:00 spike on {peakDays} of {plural(days.length, 'day')}, {spike.toFixed(1)}× a typical hour, often
                 means events were entered in a batch, not done at that time.
               </span>
             </VizNotice>
@@ -154,7 +155,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
                 {hourTotals.map((v, h) => (
                   <span
                     key={h}
-                    title={`${hh(h)}:00, ${fmtInt(v)} events`}
+                    title={`${hh(h)}:00, ${fmtInt(v)} ${pluralWord(v, 'event')}`}
                     className="block rounded-t-sm"
                     style={{ height: `${Math.max(4, Math.round((v / hourMax) * 89))}%`, background: infoTint(28) }}
                   />
@@ -171,8 +172,8 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
                         key={h}
                         type="button"
                         aria-pressed={on}
-                        aria-label={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} events`}
-                        title={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} events`}
+                        aria-label={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} ${pluralWord(v, 'event')}`}
+                        title={`${days[di]} ${hh(h)}:00, ${fmtInt(v)} ${pluralWord(v, 'event')}`}
                         onClick={() => setSel([di, h])}
                         className="h-6 rounded-[2px] p-0 hover:outline sm:h-7 sm:rounded hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg focus-visible:outline-2 focus-visible:outline-accent"
                         style={{
@@ -210,7 +211,7 @@ export default function CalendarHeatmap({ eventLogId }: Props) {
             <span className="font-semibold text-fg" aria-live="polite">
               {days[sd]} {hh(sh)}:00–{hh(sh + 1)}:00
             </span>
-            <span className="font-mono text-fg">{fmtInt(grid[sd]?.[sh] ?? 0)} events</span>
+            <span className="font-mono text-fg">{fmtInt(grid[sd]?.[sh] ?? 0)} {pluralWord(grid[sd]?.[sh] ?? 0, 'event')}</span>
             <span className="ml-auto">
               <HeatLegend low="Fewer" high="More" />
             </span>

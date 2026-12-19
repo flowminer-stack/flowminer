@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { UploadCloud, RefreshCw } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -15,6 +15,7 @@ export default function OcelDropZone({
   lock?: string | null;
 }) {
   const off = loading || !!lock;
+  const lockId = useId();
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -39,8 +40,10 @@ export default function OcelDropZone({
         }
       }}
       role="button"
-      tabIndex={off ? -1 : 0}
+      // A locked zone stays focusable so keyboard users reach the reason below.
+      tabIndex={loading ? -1 : 0}
       aria-disabled={off || undefined}
+      aria-describedby={lock ? lockId : undefined}
       title={lock ?? undefined}
       className={clsx(
         'relative flex cursor-pointer flex-col items-center gap-3 rounded-[10px] border border-dashed p-8 text-center transition-colors',
@@ -66,7 +69,7 @@ export default function OcelDropZone({
         <p className="m-0 text-[14px] font-medium text-fg">
           {loading ? 'Uploading the OCEL file…' : 'Drop an OCEL 2.0 file here'}
         </p>
-        <p className="m-0 mt-1 text-[12px] text-fg-muted">
+        <p id={lockId} className="m-0 mt-1 text-[12px] text-fg-muted">
           {lock ?? 'or click to choose one'}
         </p>
       </div>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, GitBranch, X } from 'lucide-react';
 import clsx from 'clsx';
 import { mining } from '@/api/client';
-import { formatDuration, formatNumber } from '@/utils/format';
+import { formatDuration, formatNumber, plural, pluralWord } from '@/utils/format';
 import type { VariantResponse, Variant, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
@@ -202,8 +202,8 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
           }
         >
           The most common variant stops after {top.activities[top.activities.length - 1]}:{' '}
-          {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} cases.
-          A typical case has about {Math.round(avgLen)} steps, so set the path you expect instead.
+          {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} {pluralWord(top.frequency, 'case')}.
+          A typical case has about {plural(Math.round(avgLen), 'step')}, so set the path you expect instead.
         </Callout>
       )}
 
@@ -223,7 +223,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
               <span className="block h-2 bg-ink" style={{ width: `${Math.max(2, Math.min(100, coverage))}%` }} />
             </span>
             <span className="font-mono font-medium text-fg">{coverage.toFixed(1)}%</span>
-            <span className="text-fg-muted">of {formatNumber(totalCases)} cases</span>
+            <span className="text-fg-muted">of {formatNumber(totalCases)} {pluralWord(totalCases, 'case')}</span>
           </div>
         </div>
         <FadeScroller className="px-5 pb-4">
@@ -238,7 +238,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
                 >
                   <span className="flex flex-col gap-0.5">
                     <span className="text-[13px] font-semibold text-fg">Variant {idx + 1}</span>
-                    <span className="text-[12px] text-fg-muted">{formatNumber(v.frequency)} cases</span>
+                    <span className="text-[12px] text-fg-muted">{formatNumber(v.frequency)} {pluralWord(v.frequency, 'case')}</span>
                   </span>
                   {Array.from({ length: steps }, (_, j) => {
                     const a = v.activities[j];

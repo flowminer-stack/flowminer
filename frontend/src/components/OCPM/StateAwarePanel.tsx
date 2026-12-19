@@ -7,6 +7,7 @@ import { MiniStats } from './MiniStats';
 import { ocel } from '@/api/client';
 import { useWriteLock } from '@/store/authStore';
 import type { ObjectAttributesResponse, StateAwareResponse } from '@/types';
+import { plural } from '@/utils/format';
 
 // ─── State-Aware OCPM Panel ───────────────────────────────────────────────────
 
@@ -97,7 +98,7 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
           onChange={(e) => setObjectType(e.target.value)}
           placeholder="All object types"
           options={objectTypes.map((t) => ({ value: t, label: t }))}
-          help={attrs ? `${attrs.object_count.toLocaleString()} objects` : 'Whose states to follow.'}
+          help={attrs ? `${plural(attrs.object_count, 'object')}` : 'Whose states to follow.'}
         />
         <Select
           label="State attribute"
@@ -157,8 +158,8 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
                 variant="secondary"
                 size="sm"
                 onClick={save}
-                disabled={saving || !!lock}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={saving}
                 icon={saving ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
               >
                 {savedId ? 'Save again' : 'Save as a new OCEL log'}

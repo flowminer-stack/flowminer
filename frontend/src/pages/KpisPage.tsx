@@ -9,7 +9,7 @@ import type { CustomKpi, KpiCreate, KpiUpdate, KpiStatus, KpiMetric } from '@/ty
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import Modal from '@/components/common/Modal';
-import { Button, Card, EmptyState, Input, Page, PageHeader, Pill, SegmentedControl, Select, StatCard, Textarea } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Page, PageHeader, Pill, SegmentedControl, Select, StatCard, Textarea, LockNote } from '@/components/ui';
 import { TrendChart, readHistory } from '@/components/Value/TrendChart';
 import { useUIStore, useProjectsStore, useEventLogsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
@@ -258,8 +258,9 @@ function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCar
             size="sm"
             iconOnly
             aria-label={`Measure ${kpi.name} now`}
-            title={lock ?? 'Measure now'}
-            disabled={!!lock || computing}
+            title="Measure now"
+            lockReason={lock}
+            disabled={computing}
             onClick={handleCompute}
             icon={computing ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
           />
@@ -268,8 +269,8 @@ function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCar
             size="sm"
             iconOnly
             aria-label={`Edit ${kpi.name}`}
-            title={lock ?? 'Edit'}
-            disabled={!!lock}
+            title="Edit"
+            lockReason={lock}
             onClick={() => onEdit(kpi)}
             icon={<Pencil size={13} />}
           />
@@ -278,8 +279,8 @@ function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCar
             size="sm"
             iconOnly
             aria-label={`Delete ${kpi.name}`}
-            title={lock ?? 'Delete'}
-            disabled={!!lock}
+            title="Delete"
+            lockReason={lock}
             onClick={() => onDelete(kpi)}
             icon={<Trash2 size={13} />}
           />
@@ -466,7 +467,7 @@ function KpisEmpty({ projectName, lock, onCreate }: { projectName?: string; lock
           <li>Measure it against a log to get its value.</li>
         </ol>
         <div className="mt-1">
-          <Button variant="primary" size="lg" icon={<Plus size={15} />} disabled={!!lock} title={lock ?? undefined} onClick={onCreate}>
+          <Button variant="primary" size="lg" icon={<Plus size={15} />} lockReason={lock} onClick={onCreate}>
             New KPI
           </Button>
         </div>
@@ -732,8 +733,8 @@ export default function KpisPage() {
                 size="lg"
                 icon={<Plus size={15} />}
                 onClick={openCreate}
-                disabled={!activeProjectId || !!lock}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={!activeProjectId}
               >
                 New KPI
               </Button>
@@ -742,6 +743,7 @@ export default function KpisPage() {
         }
       />
 
+      <LockNote reason={lock} />
       {activeProjectId && <ProjectSubnav projectId={activeProjectId} active="kpis" className="" />}
 
       {!projectId && projects.length > 1 && (

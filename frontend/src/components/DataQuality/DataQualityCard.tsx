@@ -8,6 +8,7 @@ import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { Button, Card, Pill, type PillTone } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 interface DataQualityCardProps {
   eventLogId: string;
@@ -106,9 +107,9 @@ export default function DataQualityCard({ eventLogId, className = 'mt-6', onClos
         <div>
           <h2 className="text-[16px] font-semibold text-fg">Data quality report</h2>
           <p className="mt-0.5 text-[13px] text-fg-muted">
-            {data.total_events.toLocaleString()} events checked
+            {plural(data.total_events, 'event')} checked
             {data.rows_read != null && data.rows_read !== data.total_events &&
-              ` (of ${data.rows_read.toLocaleString()} rows in the file)`}
+              ` (of ${plural(data.rows_read, 'row')} in the file)`}
             . {data.issues.length} issue
             {data.issues.length !== 1 ? 's' : ''} found.
           </p>
@@ -156,7 +157,7 @@ export default function DataQualityCard({ eventLogId, className = 'mt-6', onClos
                     <p className="text-[13px] text-fg">{issue.message}</p>
                   </div>
                   <p className="mt-0.5 text-[12px] text-fg-muted">
-                    Affects {issue.affected_count.toLocaleString()} rows (
+                    Affects {plural(issue.affected_count, 'row')} (
                     {issue.affected_percentage.toFixed(1)}%)
                     {issue.pattern && (
                       <span title="Event-log imperfection pattern (Suriadi et al. 2017)">
@@ -203,8 +204,8 @@ export default function DataQualityCard({ eventLogId, className = 'mt-6', onClos
                   variant="primary"
                   size="sm"
                   onClick={handleApplyRepair}
-                  disabled={repairing || !!writeLock}
-                  title={writeLock ?? undefined}
+                  lockReason={writeLock}
+                  disabled={repairing}
                 >
                   {repairing ? 'Repairing…' : 'Apply repair'}
                 </Button>

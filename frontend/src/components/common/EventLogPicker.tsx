@@ -6,7 +6,8 @@ import { useUIStore } from '@/store';
 import type { EventLog } from '@/types';
 import type { DataSourceLog } from '@/types/dashboardData';
 import { useWriteLock } from '@/store/authStore';
-import { Pill } from '@/components/ui';
+import { LockNote, Pill, useLockProps } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -95,6 +96,7 @@ export default function EventLogPicker({
   // Flattening stores a new log, so a locked visitor can only pick a view
   // that was flattened before.
   const writeLock = useWriteLock();
+  const flattenLock = useLockProps(writeLock);
 
   const standardLogs = logs.filter((l) => l.case_id_column);
   const ocelLogs = logs.filter(
@@ -157,7 +159,7 @@ export default function EventLogPicker({
                 key={s.id}
                 selected={value === s.id}
                 label={s.name}
-                meta={`${s.total_cases.toLocaleString('en-US')} cases`}
+                meta={`${plural(s.total_cases, 'case')}`}
                 onClick={() => onChange(s.id, s.name)}
               />
             ))}
@@ -190,7 +192,7 @@ export default function EventLogPicker({
           key={l.id}
           selected={value === l.id}
           label={l.name}
-          meta={l.total_cases ? `${l.total_cases.toLocaleString('en-US')} cases` : undefined}
+          meta={l.total_cases ? `${plural(l.total_cases, 'case')}` : undefined}
           onClick={() => onChange(l.id, l.name)}
         />
       ))}
@@ -202,6 +204,8 @@ export default function EventLogPicker({
             <Boxes size={13} className="text-fg-muted" aria-hidden />
             OCEL logs: pick an object type to use as the case
           </div>
+          <LockNote reason={writeLock} />
+          {flattenLock.description}
           {ocelLogs.map((l) => (
             <div key={l.id} className="rounded-lg border border-line bg-surface-2 p-3">
               <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
@@ -220,7 +224,8 @@ export default function EventLogPicker({
                       type="button"
                       role="radio"
                       aria-checked={isSel}
-                      disabled={busy || (!cached && !!writeLock)}
+                      disabled={busy}
+                      {...(cached ? {} : flattenLock.props)}
                       onClick={() => pickOcelSlice(l, ot)}
                       className={clsx(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',

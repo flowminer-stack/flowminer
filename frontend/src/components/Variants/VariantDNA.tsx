@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react';
 import { Card, CardBody, CardHeader } from '@/components/ui';
 import { seriesColor } from '@/components/viz/echartsViz';
+import { plural } from '@/utils/format';
 
 interface Variant {
   id: number;
@@ -71,7 +72,7 @@ export default function VariantDNA({ variants }: Props) {
     <Card>
       <CardHeader
         title="Variant DNA"
-        subtitle={`Each row is a variant and each block is one activity step. Columns align so common prefixes line up. Hover a block for the activity name. Showing top ${top.length} of ${variants.length} variants.`}
+        subtitle={`Each row is a variant and each block is one activity step. Columns align so common prefixes line up. Hover a block for the activity name. Showing top ${top.length} of ${plural(variants.length, 'variant')}.`}
       />
       <CardBody>
       <div className="overflow-auto">

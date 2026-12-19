@@ -127,8 +127,8 @@ export default function ProfileTab() {
           <Button
             variant="primary"
             onClick={handleSaveProfile}
-            disabled={!!lock || saving || !dirty}
-            title={lock ?? undefined}
+            lockReason={lock}
+            disabled={saving || !dirty}
           >
             {saving ? 'Saving...' : 'Save changes'}
           </Button>

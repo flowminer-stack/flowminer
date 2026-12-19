@@ -229,12 +229,15 @@ export const useCanWrite = () =>
   useAuthStore((s) => !s.demoMode && (s.user?.role === 'admin' || s.user?.role === 'analyst'));
 
 /**
- * Why a write action is off for this user, or null when it's allowed. Use it
- * to show a disabled button with this text as its title instead of hiding the
- * action, so demo visitors can see what the product does:
+ * Why a write action is off for this user, or null when it's allowed. Pass it
+ * to a Button as `lockReason` instead of hiding the action, so demo visitors
+ * can see what the product does. The button stays focusable and gives the
+ * reason to screen readers, on hover and on tap. Add a LockNote where there
+ * is room to show it as text:
  *
  *   const lock = useWriteLock();
- *   <Button disabled={!!lock} title={lock ?? undefined}>New task</Button>
+ *   <Button lockReason={lock}>New task</Button>
+ *   <LockNote reason={lock} />
  */
 export const useWriteLock = (): string | null =>
   useAuthStore((s) => {

@@ -3,7 +3,7 @@ import { MessageSquare, Send, Trash2 } from 'lucide-react';
 import { annotations as annotationsApi } from '@/api/client';
 import type { Annotation } from '@/types';
 import { useWriteLock } from '@/store/authStore';
-import { Button, Input } from '@/components/ui';
+import { Button, Input, useLockProps } from '@/components/ui';
 
 // Signavio-style threaded comments anchored to a specific activity
 // node or DFG edge. Uses the existing /annotations endpoint — we
@@ -30,6 +30,7 @@ export default function CommentThread({
   const [text, setText] = useState('');
   const [posting, setPosting] = useState(false);
   const lock = useWriteLock();
+  const locked = useLockProps(lock);
 
   const reload = () => {
     setLoading(true);
@@ -102,12 +103,13 @@ export default function CommentThread({
                 <button
                   type="button"
                   onClick={() => remove(a.id)}
-                  disabled={!!lock}
-                  className="shrink-0 text-fg-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:text-fg-muted"
-                  title={lock ?? 'Delete comment'}
+                  className="shrink-0 text-fg-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 aria-disabled:cursor-not-allowed aria-disabled:hover:text-fg-muted"
+                  title="Delete comment"
+                  {...locked.props}
                   aria-label="Delete comment"
                 >
                   <Trash2 size={12} />
+                  {locked.description}
                 </button>
               </div>
               <p className="mt-0.5 text-[11px] text-fg-muted">
@@ -139,8 +141,9 @@ export default function CommentThread({
             variant="ghost"
             iconOnly
             onClick={post}
-            disabled={!!lock || !text.trim() || posting}
-            title={lock ?? 'Post comment (Enter)'}
+            lockReason={lock}
+            disabled={!text.trim() || posting}
+            title="Post comment (Enter)"
             aria-label="Post comment"
             icon={<Send size={13} />}
           />

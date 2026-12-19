@@ -10,6 +10,7 @@ import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echa
 import type { ChartTheme } from '@/components/viz/echartsViz';
 import type { BucketUnit, MetricUnit, SeriesPoint } from '@/types/dashboardData';
 import { formatAxis, formatMetric, timeFormatters } from './format';
+import { plural } from '@/utils/format';
 
 /** The one series colour on dashboard charts. The accent is kept for findings. */
 export const SERIES = 'rgb(var(--c-info))';
@@ -350,7 +351,7 @@ export function Histogram({
     <EChart
       option={option}
       height="100%"
-      ariaLabel={`Histogram of case durations, ${total.toLocaleString('en-US')} cases in ${bins.length} bins`}
+      ariaLabel={`Histogram of case durations, ${plural(total, 'case')} in ${bins.length} bins`}
     />
   );
 }

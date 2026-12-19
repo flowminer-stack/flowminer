@@ -15,7 +15,7 @@ import { mining } from '@/api/client';
 import { useUIStore } from '@/store';
 import { Button, Input } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import { formatPct } from './format';
 import type {
   DESObserved,
@@ -345,7 +345,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             <div className="text-center">
               <RefreshCw size={28} className="mx-auto mb-3 animate-spin text-fg-muted" />
               <p className="text-[13px] font-medium text-fg-secondary">Running…</p>
-              <p className="m-0 mt-1 text-[12px] text-fg-muted">{runs} replications × {maxCases.toLocaleString()} cases</p>
+              <p className="m-0 mt-1 text-[12px] text-fg-muted">{plural(runs, 'replication')} × {plural(maxCases, 'case')}</p>
             </div>
           </div>
         )}
@@ -398,7 +398,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                     <p className="mt-0.5 text-[12px] font-medium text-fg-secondary">avg case duration vs baseline</p>
                     {!noChange && range && result.runs > 1 && (
                       <p className="m-0 mt-0.5 text-[12px] text-fg-muted">
-                        {formatPct(range[0])} to {formatPct(range[1])} across the {result.runs} replications
+                        {formatPct(range[0])} to {formatPct(range[1])} across the {plural(result.runs, 'replication')}
                       </p>
                     )}
                   </div>
@@ -406,7 +406,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                     <p className="font-semibold text-fg">
                       {result.summary.throughput_cases_per_day.toFixed(1)} cases/day
                     </p>
-                    <p className="text-fg-muted">{result.runs} replications</p>
+                    <p className="text-fg-muted">{plural(result.runs, 'replication')}</p>
                   </div>
                 </div>
               );

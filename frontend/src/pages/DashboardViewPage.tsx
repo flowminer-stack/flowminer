@@ -44,7 +44,7 @@ import { autoArrange, findSlot, newWidgetId } from '@/components/Dashboard/layou
 import DashboardVersionsPanel from '@/components/Versions/DashboardVersionsPanel';
 import { dashboardData } from '@/api/dashboardData';
 import { useEventLogsStore, useProjectsStore, useUIStore } from '@/store';
-import { useWriteLock } from '@/store/authStore';
+import { useAuthStore, useWriteLock } from '@/store/authStore';
 import { PageHeader, Button, EmptyState } from '@/components/ui';
 import type { ProcessFilter, WidgetConfig } from '@/types';
 import type { DashboardFilterOptions, DataSourceLog } from '@/types/dashboardData';
@@ -149,9 +149,12 @@ export default function DashboardViewPage() {
     return () => window.clearInterval(t);
   }, [refreshInterval]);
 
-  // Collaboration: presence, and a reload when a peer saves a change.
+  // Collaboration: presence, and a reload when a peer saves a change. The
+  // public demo refuses the live connection, so it doesn't try (and doesn't
+  // show a "paused" notice that would never clear).
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { viewers, connected, reconnecting, broadcast, subscribe } =
-    useDashboardCollab(dashboardId);
+    useDashboardCollab(demoMode ? undefined : dashboardId);
   useEffect(
     () =>
       subscribe((msg) => {
@@ -381,7 +384,7 @@ export default function DashboardViewPage() {
               title="Changes from other viewers will appear once the connection is back."
               role="status"
             >
-              Live updates paused
+              Live updates paused, reconnecting
             </span>
           )}
           {connected && viewers.length > 1 && (
@@ -448,8 +451,8 @@ export default function DashboardViewPage() {
             size="sm"
             icon={<Mail size={14} />}
             onClick={() => setShowSchedule(true)}
-            disabled={!!lock || widgets.length === 0}
-            title={lock ?? undefined}
+            lockReason={lock}
+            disabled={widgets.length === 0}
           >
             Schedule email
           </Button>
@@ -471,8 +474,7 @@ export default function DashboardViewPage() {
               icon={editMode ? <Check size={14} /> : <Move size={14} />}
               onClick={() => setEditMode((v) => !v)}
               aria-pressed={editMode}
-              disabled={!!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
             >
               {editMode ? 'Done' : 'Edit layout'}
             </Button>
@@ -482,8 +484,7 @@ export default function DashboardViewPage() {
             variant={editMode ? 'secondary' : 'primary'}
             icon={<Plus size={14} />}
             onClick={() => setShowAdd(true)}
-            disabled={!!lock}
-            title={lock ?? undefined}
+            lockReason={lock}
           >
             Add widget
           </Button>
@@ -561,8 +562,7 @@ export default function DashboardViewPage() {
                   variant="secondary"
                   icon={<Plus size={14} />}
                   onClick={() => setShowAdd(true)}
-                  disabled={!!lock}
-                  title={lock ?? undefined}
+                  lockReason={lock}
                 >
                   Add a widget
                 </Button>

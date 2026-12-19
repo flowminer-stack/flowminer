@@ -11,7 +11,7 @@ import type { ScheduledReport, ReportFrequency, ReportFormat } from '@/types/sch
 import type { Dashboard, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, LockNote } from '@/components/ui';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import { useWriteLock } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
@@ -295,7 +295,6 @@ export default function ScheduledReportsPage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const project = useActiveContextStore((s) => s.project);
   const lock = useWriteLock();
-  const lockTitle = lock ?? undefined;
 
   const [reports, setReports] = useState<ScheduledReport[]>([]);
   const [eventLogs, setEventLogs] = useState<EventLog[]>([]);
@@ -487,8 +486,8 @@ export default function ScheduledReportsPage() {
           size="lg"
           icon={<Plus size={15} />}
           onClick={() => !lock && setShowCreate(true)}
-          disabled={!!lock || !projectId}
-          title={lockTitle}
+          lockReason={lock}
+          disabled={!projectId}
         >
           New report
         </Button>
@@ -509,6 +508,7 @@ export default function ScheduledReportsPage() {
     <Page width="default" gap="lg">
       {header}
       {projectId && <ProjectSubnav projectId={projectId} active="reports" className="" />}
+      {reports.length > 0 && <LockNote reason={lock} />}
 
       {error ? (
         <EmptyState
@@ -620,8 +620,9 @@ export default function ScheduledReportsPage() {
                             variant="secondary"
                             icon={<Send size={13} />}
                             onClick={() => handleSendNow(report)}
-                            disabled={!!lock || sendingId === report.id}
-                            title={lockTitle ?? 'Email this report now'}
+                            lockReason={lock}
+                            disabled={sendingId === report.id}
+                            title="Email this report now"
                           >
                             {sendingId === report.id ? 'Sending…' : 'Send now'}
                           </Button>
@@ -630,30 +631,32 @@ export default function ScheduledReportsPage() {
                             variant="ghost"
                             iconOnly
                             aria-label={report.is_active ? `Pause ${report.name}` : `Switch on ${report.name}`}
-                            title={lockTitle ?? (report.is_active ? 'Pause report' : 'Switch report on')}
+                            title={report.is_active ? 'Pause report' : 'Switch report on'}
                             icon={report.is_active ? <PowerOff size={14} /> : <Power size={14} />}
                             onClick={() => handleToggleActive(report)}
-                            disabled={!!lock || togglingId === report.id}
+                            lockReason={lock}
+                            disabled={togglingId === report.id}
                           />
                           <Button
                             size="sm"
                             variant="ghost"
                             iconOnly
                             aria-label={`Edit ${report.name}`}
-                            title={lockTitle ?? 'Edit report'}
+                            title="Edit report"
                             icon={<Pencil size={14} />}
                             onClick={() => !lock && setEditTarget(report)}
-                            disabled={!!lock}
+                            lockReason={lock}
                           />
                           <Button
                             size="sm"
                             variant="ghost"
                             iconOnly
                             aria-label={`Delete ${report.name}`}
-                            title={lockTitle ?? 'Delete report'}
+                            title="Delete report"
                             icon={<Trash2 size={14} />}
                             onClick={() => handleDelete(report)}
-                            disabled={!!lock || deletingId === report.id}
+                            lockReason={lock}
+                            disabled={deletingId === report.id}
                           />
                         </div>
                       </li>
@@ -732,7 +735,7 @@ function ReportsEmpty({ lock, onCreate }: { lock: string | null; onCreate: () =>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} disabled={!!lock} title={lock ?? undefined}>
+        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} lockReason={lock}>
           New report
         </Button>
         {lock && <span className="text-[12px] text-fg-muted">{lock}</span>}

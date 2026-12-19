@@ -12,9 +12,9 @@ import QueueAnalysis from '@/components/Bottlenecks/QueueAnalysis';
 import CaseGantt from '@/components/CaseExplorer/CaseGantt';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Pill, Table, num } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, LockNote, Pill, Table, num } from '@/components/ui';
 import { mining } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { Bottleneck } from '@/types';
 import { useWriteLock } from '@/store/authStore';
 
@@ -130,7 +130,7 @@ export default function BottlenecksPage() {
     flagged > 0
       ? {
           performance: (
-            <Pill tone="critical" shape="count" aria-label={`${flagged} bottlenecks`}>
+            <Pill tone="critical" shape="count" aria-label={`${plural(flagged, 'bottleneck')}`}>
               {flagged}
             </Pill>
           ),
@@ -299,7 +299,7 @@ export default function BottlenecksPage() {
             {rows.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-muted">
                 <span>
-                  {visibleRows.length < rows.length ? `Top ${visibleRows.length} of ${rows.length} activities.` : `All ${rows.length} activities.`}{' '}
+                  {visibleRows.length < rows.length ? `Top ${visibleRows.length} of ${plural(rows.length, 'activity', 'activities')}.` : `All ${plural(rows.length, 'activity', 'activities')}.`}{' '}
                   "Few runs" rows have too little data to flag with confidence.
                 </span>
                 {rows.length > TOP && (
@@ -328,7 +328,7 @@ export default function BottlenecksPage() {
                 <h2 className="break-words text-[20px] font-semibold tracking-[-0.02em] text-fg">{current.activity}</h2>
                 <span className="text-[13px] leading-[1.5] text-fg-secondary">
                   Waits {formatDuration(current.avg_duration)} on average, {formatDuration(current.median_duration)} at the
-                  median, across {current.frequency.toLocaleString()} runs.
+                  median, across {plural(current.frequency, 'run')}.
                   {dbsm && ` Bottleneck score ${dbsm.dbsm_score} of 100, rank ${dbsm.rank}.`}
                 </span>
               </div>
@@ -362,11 +362,12 @@ export default function BottlenecksPage() {
                   size="lg"
                   className="w-full text-[13px]"
                   onClick={() => trackAsInitiative(current)}
-                  disabled={!eventLog?.project_id || !!writeLock}
-                  title={writeLock ?? undefined}
+                  lockReason={writeLock}
+                  disabled={!eventLog?.project_id}
                 >
                   Track as initiative
                 </Button>
+                <LockNote reason={writeLock} />
                 <div className="flex gap-2">
                   <ButtonLink
                     to={`/process/${eventLogId}?tab=map&activity=${encodeURIComponent(current.activity)}`}
@@ -380,7 +381,7 @@ export default function BottlenecksPage() {
                     className="flex-1 text-[13px]"
                     onClick={() =>
                       askAI(
-                        `Why do cases wait so long before "${current.activity}"? The average is ${formatDuration(current.avg_duration)} and the median ${formatDuration(current.median_duration)} over ${current.frequency} runs. What could cut it?`,
+                        `Why do cases wait so long before "${current.activity}"? The average is ${formatDuration(current.avg_duration)} and the median ${formatDuration(current.median_duration)} over ${plural(current.frequency, 'run')}. What could cut it?`,
                       )
                     }
                   >

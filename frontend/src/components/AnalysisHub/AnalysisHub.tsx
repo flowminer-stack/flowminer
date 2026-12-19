@@ -64,7 +64,7 @@ import Blueprint from './Blueprint';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
-import { Button, ButtonLink, EmptyState } from '@/components/ui';
+import { Button, ButtonLink, EmptyState, LockNote, useLockProps } from '@/components/ui';
 import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
@@ -103,6 +103,12 @@ interface AnalysisItem {
   subtitleInModule?: boolean;
   /** Search aliases: the words users actually type (jargon, synonyms, tool names). */
   keywords?: string[];
+  /**
+   * The technical name for analysts who know it ("DECLARE constraints"),
+   * when the label is a plain-words name. Shown small on the catalogue card
+   * and under the title, and searchable.
+   */
+  term?: string;
   /** Intent group the item is filed under in the hub + palette. */
   group: HubGroup;
   /** A good first analysis to try — flagged with a "Start here" star. */
@@ -139,10 +145,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'spectrum',
-    label: 'Perf spectrum',
+    label: 'Hand-off timeline',
+    term: 'Performance spectrum',
     icon: Activity,
     description: 'Per-case timeline showing where time goes.',
-    keywords: ['gantt', 'timeline', 'spectrum'],
+    keywords: ['gantt', 'timeline', 'spectrum', 'perf spectrum', 'performance spectrum'],
     group: 'Performance',
     appliesFilters: true,
     component: PerformanceSpectrum,
@@ -189,41 +196,45 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'declare',
-    label: 'DECLARE rules',
+    label: 'Rules your cases follow',
+    term: 'DECLARE constraints',
     icon: FileCheck,
     description: 'Discover the rules your cases already follow.',
-    keywords: ['constraints', 'rules', 'declarative'],
+    keywords: ['constraints', 'rules', 'declarative', 'declare', 'declare rules'],
     group: 'Conformance',
     appliesFilters: true,
     component: DeclareRules,
   },
   {
     id: 'log-skeleton',
-    label: 'Log skeleton',
+    label: 'Always or never together',
+    term: 'Log skeleton',
     icon: Bone,
     description: 'Steps that always or never go together.',
-    keywords: ['ordering', 'always', 'never', 'invariants'],
+    keywords: ['ordering', 'always', 'never', 'invariants', 'log skeleton'],
     group: 'Conformance',
     appliesFilters: true,
     component: LogSkeleton,
   },
   {
     id: 'four-eyes',
-    label: 'Four-eyes',
+    label: 'Separation of duties',
+    term: 'Four-eyes principle',
     icon: Eye,
     description: 'Same person doing two steps that need two people.',
-    keywords: ['segregation of duties', 'fraud', 'approval', 'audit'],
+    keywords: ['segregation of duties', 'fraud', 'approval', 'audit', 'four-eyes', 'four eyes', 'sod'],
     group: 'Conformance',
     appliesFilters: true,
     component: FourEyes,
   },
   {
     id: 'efg',
-    label: 'Eventually-follows',
+    label: 'What happens later',
+    term: 'Eventually-follows graph',
     icon: GitFork,
     description: 'Which steps follow which, even far apart.',
     subtitle: 'How often one step happens anywhere after another in the same case, not just straight after.',
-    keywords: ['order', 'precedence', 'follows'],
+    keywords: ['order', 'precedence', 'follows', 'eventually-follows', 'eventually follows', 'efg'],
     group: 'Behavior & Variants',
     appliesFilters: true,
     component: EventuallyFollowsGraph,
@@ -251,20 +262,22 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'sna',
-    label: 'SNA networks',
+    label: 'Collaboration measures',
+    term: 'Social network analysis',
     icon: Network,
     description: 'Network measures for each resource.',
-    keywords: ['handover', 'handoff', 'social network', 'collaboration'],
+    keywords: ['handover', 'handoff', 'social network', 'collaboration', 'sna', 'centrality'],
     group: 'Organization',
     appliesFilters: true,
     component: SNAView,
   },
   {
     id: 'agent-mining',
-    label: 'Agent mining',
+    label: 'People and bots',
+    term: 'Agent mining',
     icon: Bot,
     description: 'How people and systems act on cases.',
-    keywords: ['bots', 'rpa', 'robots', 'automation'],
+    keywords: ['bots', 'rpa', 'robots', 'automation', 'agent mining', 'agents'],
     group: 'Organization',
     component: AgentMining,
   },
@@ -289,10 +302,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'features',
-    label: 'Feature export',
+    label: 'Case table for ML',
+    term: 'Feature export',
     icon: Download,
     description: 'Per-case features as CSV for ML or BI.',
-    keywords: ['csv', 'ml', 'machine learning', 'export', 'download'],
+    keywords: ['csv', 'ml', 'machine learning', 'export', 'download', 'feature export', 'features'],
     group: 'Advanced & Data',
     appliesFilters: true,
     component: FeatureExport,
@@ -333,6 +347,8 @@ export type CatalogueTarget =
 export interface CatalogueEntry {
   key: string;
   name: string;
+  /** Technical name shown small under `name`, see AnalysisItem.term. */
+  term?: string;
   description: string;
   target: CatalogueTarget;
   keywords?: string[];
@@ -350,9 +366,10 @@ function hubEntry(id: string): CatalogueEntry {
   return {
     key: id,
     name: item.label,
+    term: item.term,
     description: item.description,
     target: { kind: 'hub', id },
-    keywords: item.keywords,
+    keywords: item.term ? [...(item.keywords ?? []), item.term] : item.keywords,
   };
 }
 
@@ -374,7 +391,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       hubEntry('performance-dfg'),
       pageEntry('rework', 'Rework', 'Steps that repeat within the same case.', ['loops', 'repeat', 'ping-pong', 'redo']),
       pageEntry('root-cause', 'Root cause', 'Case attributes that predict slow cases.', ['why', 'drivers', 'correlation', 'factors']),
-      pageEntry('causal-map', 'Causal map', 'What actually drives the slowdowns.', ['causality', 'cause', 'why']),
+      pageEntry('causal-map', 'Causal influence map', 'What actually drives the slowdowns.', ['causal map', 'causality', 'cause', 'why']),
       hubEntry('temporal-profile'),
       hubEntry('spectrum'),
       hubEntry('case-overlap'),
@@ -401,7 +418,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       hubEntry('clustering'),
       hubEntry('density-clusters'),
       pageEntry('drift', 'Concept drift', 'When the process changed its behaviour.', ['change', 'shift', 'over time']),
-      pageEntry('comparison', 'Compare periods', 'Diff two time windows of this log.', ['diff', 'before', 'after', 'periods', 'compare']),
+      pageEntry('comparison', 'Compare two groups', 'Split the log by an attribute and see which paths only one group takes.', ['compare periods', 'segments', 'split', 'diff', 'before', 'after', 'periods', 'compare']),
       pageEntry('compare-logs', 'Compare two logs', 'Map, variants and numbers side by side.', ['diff', 'versus', 'benchmark', 'compare']),
       pageEntry('dotted-chart', 'Case timelines', 'One row per case, one mark per event.', ['dotted chart', 'gantt', 'scatter', 'events', 'timeline']),
       hubEntry('efg'),
@@ -412,7 +429,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
     entries: [
       pageEntry('cases-at-risk', 'Cases at risk', 'Open cases likely to breach the SLA.', ['sla', 'breach', 'prediction', 'risk', 'late']),
       hubEntry('predictions'),
-      pageEntry('simulate', 'Simulate', 'Try a change and see the effect.', ['what-if', 'scenario', 'forecast']),
+      pageEntry('simulate', 'Simulation', 'Try a change and see the effect.', ['what-if', 'scenario', 'forecast']),
       hubEntry('monte-carlo'),
       pageEntry('health', 'Process health', 'One composite score for this log.', ['score', 'grade']),
       pageEntry('mission-control', 'Mission control', 'Priorities, risks and ROI in one place.', ['dashboard', 'overview', 'kpi']),
@@ -426,14 +443,14 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       pageEntry('process', 'BPMN model', 'The discovered process as a BPMN diagram.', ['bpmn', 'petri', 'model', 'diagram'], '?tab=bpmn'),
       pageEntry('process-city', 'Process city', 'The process as a 3D city.', ['3d', 'skyline', 'city']),
       pageEntry('animation', 'Replay', 'Watch cases move through the process.', ['animation', 'token', 'movie', 'playback']),
-      pageEntry('pulse', 'Live pulse', 'Watch cases flow through the map.', ['live', 'streaming', 'real-time']),
+      pageEntry('pulse', 'Live process pulse', 'Watch cases flow through the map.', ['live pulse', 'live', 'streaming', 'real-time']),
     ],
   },
   {
     title: 'Who does the work?',
     entries: [
       hubEntry('staff-assignment'),
-      pageEntry('social-network', 'Social network', 'Hand-offs between people.', ['handover', 'handoff', 'people', 'collaboration']),
+      pageEntry('social-network', 'Resource handover network', 'Hand-offs between people.', ['social network', 'handover', 'handoff', 'people', 'collaboration']),
       hubEntry('org-roles'),
       hubEntry('sna'),
       hubEntry('agent-mining'),
@@ -454,7 +471,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
       hubEntry('sql-sandbox'),
       hubEntry('features'),
       hubEntry('export-log'),
-      pageEntry('lineage', 'Data lineage', 'What depends on this log.', ['dependencies', 'provenance']),
+      pageEntry('lineage', 'Lineage and impact', 'What depends on this log.', ['data lineage', 'dependencies', 'provenance']),
       hubEntry('case-tags'),
     ],
   },
@@ -540,6 +557,7 @@ function Catalogue({
   projectId?: string;
 }) {
   const writeLock = useWriteLock();
+  const writeLocked = useLockProps(writeLock);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
@@ -643,8 +661,9 @@ function Catalogue({
               action={
                 projectId ? (
                   writeLock ? (
-                    <button type="button" disabled title={writeLock} className={clsx(calloutButtonClass('info'), 'cursor-not-allowed opacity-50 hover:bg-surface-2')}>
+                    <button type="button" {...writeLocked.props} className={clsx(calloutButtonClass('info'), 'cursor-not-allowed opacity-50 hover:bg-surface-2')}>
                       Map columns
+                      {writeLocked.description}
                     </button>
                   ) : (
                     <Link to={`/upload/${projectId}`} className={calloutButtonClass('info')}>
@@ -678,6 +697,7 @@ function Catalogue({
                   {lock ? (
                     <div
                       aria-disabled="true"
+                      aria-describedby={`lock-${e.key}`}
                       title={lock}
                       className="flex w-full flex-col gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface-0 px-3.5 py-3 text-fg-muted"
                     >
@@ -685,8 +705,12 @@ function Catalogue({
                         {e.name}
                         <Lock size={12} aria-hidden />
                       </span>
+                      {e.term && <span className="text-[11.5px]">{e.term}</span>}
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
                       <span className="text-[12px] font-medium text-fg-muted">{shortLockReason(lock)}</span>
+                      <span id={`lock-${e.key}`} hidden>
+                        {lock}
+                      </span>
                     </div>
                   ) : (
                     <Link
@@ -694,6 +718,7 @@ function Catalogue({
                       className="flex w-full flex-col gap-1 rounded-[10px] border border-line bg-surface-2 px-3.5 py-3 text-fg no-underline transition-colors hover:border-fg-faint hover:text-fg"
                     >
                       <span className="text-[14px] font-medium">{e.name}</span>
+                      {e.term && <span className="text-[11.5px] text-fg-muted">{e.term}</span>}
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
                     </Link>
                   )}
@@ -748,9 +773,12 @@ function AnalysisView({
         action={
           projectId ? (
             writeLock ? (
-              <Button variant="primary" disabled title={writeLock}>
-                Map columns
-              </Button>
+              <div className="flex flex-col items-center gap-2">
+                <Button variant="primary" lockReason={writeLock}>
+                  Map columns
+                </Button>
+                <LockNote reason={writeLock} />
+              </div>
             ) : (
               <ButtonLink to={`/upload/${projectId}`} variant="primary">
                 Map columns
@@ -774,6 +802,7 @@ function AnalysisView({
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
           <h2 className="m-0 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-fg">{item.label}</h2>
+          {item.term && <p className="m-0 text-[12px] text-fg-muted">Also known as {item.term}</p>}
           {subtitle && <p className="m-0 text-[14px] text-fg-secondary">{subtitle}</p>}
         </div>
         <div ref={setSlot} className="flex flex-wrap items-center gap-2.5 empty:hidden" />

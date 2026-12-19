@@ -5,6 +5,7 @@ import type { Insight, InsightsResponse } from '@/types';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useUIStore } from '@/store';
 import { Pill } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 interface InsightsPanelProps {
   eventLogId: string;
@@ -52,7 +53,7 @@ function FindingCard({ insight, onPick }: { insight: Insight; onPick?: (activity
         <button
           type="button"
           onClick={explain}
-          className="inline-flex items-center gap-1 self-start rounded-md text-[12px] text-fg-muted hover:text-fg"
+          className="inline-flex min-h-6 items-center gap-1 self-start rounded-md text-[12px] text-fg-muted hover:text-fg touch:min-h-10"
         >
           <Sparkles size={12} aria-hidden />
           Explain with AI
@@ -115,9 +116,9 @@ export default function InsightsPanel({ eventLogId, onPick }: InsightsPanelProps
               <button
                 type="button"
                 onClick={() => setShowAll((v) => !v)}
-                className="self-start text-[13px] font-medium text-fg-secondary hover:text-accent-strong"
+                className="inline-flex min-h-6 items-center self-start text-[13px] font-medium text-fg-secondary hover:text-accent-strong touch:min-h-10"
               >
-                {showAll ? 'Show fewer' : `Show all ${n} findings`}
+                {showAll ? 'Show fewer' : `Show all ${plural(n, 'finding')}`}
               </button>
             )}
           </>

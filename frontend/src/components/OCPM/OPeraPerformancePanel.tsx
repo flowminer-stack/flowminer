@@ -8,7 +8,7 @@ import { EmptyState, Table, num } from '@/components/ui';
 import OcpmChart from './OcpmChart';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { OPeraActivityMetrics, OPeraPerformanceResponse } from '@/types';
 
 // ─── OPerA Performance Panel ──────────────────────────────────────────────────
@@ -127,7 +127,7 @@ export default function OPeraPerformancePanel({ ocelId }: { ocelId: string }) {
       </p>
 
       <div>
-        <h3 className="m-0 mb-2 text-[13px] font-medium text-fg">Slowest {top.length} activities by flow time</h3>
+        <h3 className="m-0 mb-2 text-[13px] font-medium text-fg">Slowest {plural(top.length, 'activity', 'activities')} by flow time</h3>
         <OcpmChart
           horizontal
           height={Math.max(180, top.length * 30)}

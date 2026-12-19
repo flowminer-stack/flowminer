@@ -259,13 +259,14 @@ export function DetailFacts({ facts }: { facts: { label: string; value: ReactNod
 }
 
 /** The action stack at the bottom of the detail panel: one primary, then up to two secondaries side by side. */
-export function DetailActions({ primary, secondary }: { primary?: ReactNode; secondary?: ReactNode[] }) {
+export function DetailActions({ primary, secondary, note }: { primary?: ReactNode; secondary?: ReactNode[]; note?: ReactNode }) {
   return (
     <div className="mt-auto flex flex-col gap-2 [&_a]:h-[38px] [&_button]:h-[38px]">
       {primary}
       {secondary && secondary.length > 0 && (
         <div className="flex gap-2 [&>*]:flex-1 [&>*]:justify-center">{secondary}</div>
       )}
+      {note}
     </div>
   );
 }

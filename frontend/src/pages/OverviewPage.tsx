@@ -175,7 +175,7 @@ export default function OverviewPage() {
                 ...SLA_OPTIONS.map((d) => ({
                   value: String(d),
                   label: `${d}d`,
-                  title: `Count a case as breached in every log when it takes longer than ${d} days`,
+                  title: `Count a case as breached in every log when it takes longer than ${plural(d, 'day')}`,
                 })),
               ]}
             />
@@ -691,7 +691,7 @@ function NeedsAttention({
           breached >= bySla.cases
             ? `Every case misses its ${targetWords(bySla, metrics)}target`
             : `${formatRate(bySla.sla_breach_rate)} of cases miss the ${targetWords(bySla, metrics)}target`,
-        detail: `${bySla.name} · ${breached.toLocaleString()} of ${bySla.cases.toLocaleString()} cases · ${
+        detail: `${bySla.name} · ${breached.toLocaleString()} of ${plural(bySla.cases, 'case')} · ${
           bySla.sla_label ?? 'Overview setting'
         }`,
         to: `/process/${bySla.event_log_id}?tab=cases`,
@@ -707,7 +707,7 @@ function NeedsAttention({
         tag: 'Rework',
         tone: 'accent',
         title: `Steps repeat in ${formatRate(byRework.rework_rate)} of cases`,
-        detail: `${byRework.name} · ${Math.round(byRework.rework_rate * byRework.cases).toLocaleString()} cases`,
+        detail: `${byRework.name} · ${plural(Math.round(byRework.rework_rate * byRework.cases), 'case')}`,
         to: `/rework/${byRework.event_log_id}`,
       });
     }
@@ -856,7 +856,7 @@ function UnlockMore({
               <span className="text-[12px] leading-[normal] text-fg-muted">{s.detail}</span>
             </span>
             {lock && !s.done ? (
-              <Button variant="secondary" size="sm" disabled title={lock}>
+              <Button variant="secondary" size="sm" lockReason={lock}>
                 {s.action}
               </Button>
             ) : (

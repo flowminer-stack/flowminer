@@ -11,7 +11,7 @@ import { HowItWorks } from '@/components/Benchmark/HowItWorks';
 import { Card, CardHeader, EmptyState, Page, Pill, StatCard } from '@/components/ui';
 import { competitive } from '@/api/client';
 import type { AutomationCandidatesResponse, WorkTimeBasis } from '@/types';
-import { formatDate, formatDuration, formatNumber } from '@/utils/format';
+import { formatDate, formatDuration, formatNumber, plural, pluralWord } from '@/utils/format';
 
 /* ── Automation ROI bubble chart ──────────────────────────────────────────
  *
@@ -249,7 +249,7 @@ export default function AutomationRoiPage() {
 
   const span =
     data && data.log_start && data.log_end
-      ? `${formatNumber(data.total_cases)} cases from ${formatDate(data.log_start)} to ${formatDate(data.log_end)}`
+      ? `${formatNumber(data.total_cases)} ${pluralWord(data.total_cases, 'case')} from ${formatDate(data.log_start)} to ${formatDate(data.log_end)}`
       : null;
   const topReady = [...ranked].sort((a, b) => b.readiness - a.readiness)[0];
 
@@ -408,7 +408,7 @@ export default function AutomationRoiPage() {
                 <EChart
                   option={option}
                   height={420}
-                  ariaLabel={`Bubble chart of ${bubbles.length} activities. Across, ${measuredLog ? 'work time per run' : 'wait until the next step'}. Up, runs. Size, ${priced.length > 0 ? 'money recoverable' : 'runs'}.`}
+                  ariaLabel={`Bubble chart of ${plural(bubbles.length, 'activity', 'activities')}. Across, ${measuredLog ? 'work time per run' : 'wait until the next step'}. Up, runs. Size, ${priced.length > 0 ? 'money recoverable' : 'runs'}.`}
                 />
               </div>
             </Card>

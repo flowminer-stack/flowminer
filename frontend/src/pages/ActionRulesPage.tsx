@@ -20,7 +20,7 @@ import { eventLogs as eventLogsApi } from '@/api/client';
 import type { Connector, ConnectorRegistryEntry, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, Table, Textarea, mono } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, Table, Textarea, LockNote, mono } from '@/components/ui';
 import { useUIStore, useProjectsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
@@ -610,7 +610,6 @@ export default function ActionRulesPage() {
   const addNotification = useUIStore((s) => s.addNotification);
   const { projects, fetchProjects } = useProjectsStore();
   const lock = useWriteLock();
-  const lockTitle = lock ?? undefined;
 
   const [projectId, setProjectId] = useState('');
   const [rules, setRules] = useState<ActionRule[]>([]);
@@ -834,14 +833,15 @@ export default function ActionRulesPage() {
               size="lg"
               icon={<Plus size={15} />}
               onClick={openCreate}
-              disabled={!projectId || !!lock}
-              title={lockTitle}
+              lockReason={lock}
+              disabled={!projectId}
             >
               New rule
             </Button>
           </>
         }
       />
+      {rules.length > 0 && <LockNote reason={lock} />}
 
       {loading ? (
         <LoadingSpinner size="lg" text="Loading automations…" />
@@ -920,8 +920,9 @@ export default function ActionRulesPage() {
                           variant="secondary"
                           icon={<Play size={13} className={runningId === rule.id ? 'animate-pulse' : undefined} />}
                           onClick={() => handleRunNow(rule)}
-                          disabled={!!lock || runningId === rule.id || !rule.event_log_id}
-                          title={lockTitle ?? 'Run now: act on every matching case, ignoring the cooldown'}
+                          lockReason={lock}
+                          disabled={runningId === rule.id || !rule.event_log_id}
+                          title="Run now: act on every matching case, ignoring the cooldown"
                         >
                           Run now
                         </Button>
@@ -930,30 +931,30 @@ export default function ActionRulesPage() {
                           variant="ghost"
                           iconOnly
                           aria-label={rule.enabled ? 'Pause rule' : 'Switch rule on'}
-                          title={lockTitle ?? (rule.enabled ? 'Pause rule' : 'Switch rule on')}
+                          title={rule.enabled ? 'Pause rule' : 'Switch rule on'}
                           icon={rule.enabled ? <PowerOff size={14} /> : <Power size={14} />}
                           onClick={() => handleToggle(rule)}
-                          disabled={!!lock}
+                          lockReason={lock}
                         />
                         <Button
                           size="sm"
                           variant="ghost"
                           iconOnly
                           aria-label="Edit rule"
-                          title={lockTitle ?? 'Edit rule'}
+                          title="Edit rule"
                           icon={<Pencil size={14} />}
                           onClick={() => openEdit(rule)}
-                          disabled={!!lock}
+                          lockReason={lock}
                         />
                         <Button
                           size="sm"
                           variant="ghost"
                           iconOnly
                           aria-label="Delete rule"
-                          title={lockTitle ?? 'Delete rule'}
+                          title="Delete rule"
                           icon={<Trash2 size={14} />}
                           onClick={() => handleDelete(rule)}
-                          disabled={!!lock}
+                          lockReason={lock}
                         />
                       </div>
                     </div>
@@ -1110,7 +1111,7 @@ function AutomationsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (
         </ul>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} disabled={!!lock} title={lock ?? undefined}>
+        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate} lockReason={lock}>
           New rule
         </Button>
         <ButtonLink to="/inbox" variant="secondary">

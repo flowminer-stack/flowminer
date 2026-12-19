@@ -4,6 +4,7 @@ import { Check, Loader2, Plus } from 'lucide-react';
 import { projects as projectsApi } from '@/api/projects';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import type { EventLog } from '@/types';
+import { useLockProps } from '@/components/ui';
 
 /** One log the benchmark can use, with the project it belongs to. */
 export interface PickableLog {
@@ -67,6 +68,7 @@ function Chip({
   selected,
   busy,
   disabled,
+  lockReason,
   title,
   onClick,
   children,
@@ -74,29 +76,34 @@ function Chip({
   selected: boolean;
   busy?: boolean;
   disabled?: boolean;
+  /** Why the chip is off for this user. It stays focusable and explains itself. */
+  lockReason?: string | null;
   title?: string;
   onClick: () => void;
   children: React.ReactNode;
 }) {
+  const locked = useLockProps(lockReason);
   return (
     <button
       type="button"
       aria-pressed={selected}
       disabled={disabled || busy}
       title={title}
+      {...locked.props}
       onClick={onClick}
       className={clsx(
-        'inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors disabled:cursor-not-allowed',
+        'inline-flex h-8 max-w-full items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors disabled:cursor-not-allowed aria-disabled:cursor-not-allowed',
         selected
           ? 'bg-ink font-medium text-ink-fg'
           : 'border border-line-strong bg-surface-2 text-fg-secondary hover:text-fg',
-        disabled && !selected && 'opacity-50',
+        (disabled || lockReason) && !selected && 'opacity-50',
       )}
     >
       <span aria-hidden className="flex shrink-0">
         {busy ? <Loader2 size={13} className="animate-spin" /> : selected ? <Check size={13} /> : <Plus size={13} />}
       </span>
       <span className="truncate font-mono text-[12.5px]">{children}</span>
+      {locked.description}
     </button>
   );
 }
@@ -165,12 +172,8 @@ export function LogChipPicker({
                       key={`${l.id}:${ot}`}
                       selected={isSel}
                       busy={slice?.busy}
-                      disabled={locked}
-                      title={
-                        locked
-                          ? (sliceLock ?? undefined)
-                          : `${l.name} with ${ot} as the case${slice?.flatId ? '' : '. Builds a case view on first use.'}`
-                      }
+                      lockReason={locked ? sliceLock : null}
+                      title={`${l.name} with ${ot} as the case${slice?.flatId ? '' : '. Builds a case view on first use.'}`}
                       onClick={() => onToggleSlice?.(l, ot)}
                     >
                       {ot}

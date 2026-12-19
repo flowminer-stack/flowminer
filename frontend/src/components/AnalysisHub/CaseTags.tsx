@@ -101,7 +101,7 @@ export default function CaseTags({ eventLogId }: Props) {
                 className={field}
               />
             </label>
-            <Button variant="primary" size="md" icon={<Plus size={14} />} onClick={add} disabled={!canWrite || saving || !caseId.trim() || !tag.trim()} title={writeLock ?? undefined}>
+            <Button variant="primary" size="md" icon={<Plus size={14} />} onClick={add} lockReason={writeLock} disabled={!canWrite || saving || !caseId.trim() || !tag.trim()}>
               Add tag
             </Button>
           </div>

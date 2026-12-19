@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ocel, projects as projectsApi, eventLogs as logsApi } from '@/api/client';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardBody, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Select, controlClasses } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Select, controlClasses, useLockProps, LockNote } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import ImprovementReport from '@/components/OCPM/ImprovementReport';
 import OcelDropZone from '@/components/OCPM/OcelDropZone';
@@ -22,6 +22,7 @@ import type {
   EventLog,
   Project,
 } from '@/types';
+import { plural } from '@/utils/format';
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -32,6 +33,7 @@ export default function OCPMPage() {
   // Upload, convert and flatten each create a new log, so the demo and
   // viewers can't use them.
   const lock = useWriteLock();
+  const flattenLock = useLockProps(lock);
 
   // State
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -167,7 +169,7 @@ export default function OCPMPage() {
     setUploadLoading(true);
     try {
       const uploadResult = await ocel.upload(file, uploadProjectId);
-      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${uploadResult.event_count.toLocaleString()} events loaded` });
+      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${plural(uploadResult.event_count, 'event')} loaded` });
       navigate(`/ocpm/${uploadResult.id}`);
     } catch (e) {
       addNotification({
@@ -255,6 +257,7 @@ export default function OCPMPage() {
       />
       <CardBody>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">
+          {flattenLock.description}
           {summary.object_types.map((type) => {
             const count = summary.objects_per_type?.[type] ?? 0;
             return (
@@ -262,9 +265,9 @@ export default function OCPMPage() {
                 key={type}
                 type="button"
                 onClick={() => handleFlatten(type)}
-                disabled={!!lock && !flattened[type]}
-                title={lock && !flattened[type] ? lock : `Open ${type} as its own log`}
-                className="group flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-surface-1"
+                title={`Open ${type} as its own log`}
+                {...(flattened[type] ? {} : flattenLock.props)}
+                className="group flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-1 px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-3 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 aria-disabled:hover:bg-surface-1"
               >
                 <span
                   aria-hidden
@@ -273,13 +276,14 @@ export default function OCPMPage() {
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-fg">{type}</span>
-                  <span className="block font-mono text-[12px] text-fg-muted">{count.toLocaleString()} objects</span>
+                  <span className="block font-mono text-[12px] text-fg-muted">{plural(count, 'object')}</span>
                 </span>
                 <ArrowRight size={14} className="shrink-0 text-fg-muted group-hover:text-fg" aria-hidden />
               </button>
             );
           })}
         </div>
+        <LockNote reason={lock} className="mt-2.5" />
       </CardBody>
     </Card>
   );
@@ -368,7 +372,7 @@ export default function OCPMPage() {
                       <span className="block truncate text-[12px] text-fg-muted">
                         {projectName(log.project_id)}
                         {log.status === 'ready'
-                          ? ` · ${log.total_events.toLocaleString()} events · ${log.total_cases.toLocaleString()} objects`
+                          ? ` · ${plural(log.total_events, 'event')} · ${plural(log.total_cases, 'object')}`
                           : ` · ${log.status}`}
                       </span>
                     </span>
@@ -471,8 +475,8 @@ export default function OCPMPage() {
               <Button
                 variant="primary"
                 onClick={handleConvert}
-                disabled={!!lock || !selectedEventLogId || selectedColumns.length === 0 || convertLoading}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={!selectedEventLogId || selectedColumns.length === 0 || convertLoading}
                 icon={convertLoading ? <RefreshCw size={14} className="animate-spin" /> : undefined}
                 className="w-full justify-center"
               >

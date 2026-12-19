@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { SegmentedControl } from '@/components/ui';
 import { competitive } from '@/api/client';
 import type { VariantEvolutionResponse } from '@/api/client';
+import { plural } from '@/utils/format';
 
 // Minit-style variant evolution chart: bucket cases by their start
 // time (day / week / month / quarter) and show the top variant mix
@@ -79,7 +80,7 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
                   <div
                     className="flex w-full flex-col overflow-hidden rounded-t-sm border border-line"
                     style={{ height }}
-                    title={`${b.period}: ${b.total_cases} cases`}
+                    title={`${b.period}: ${plural(b.total_cases, 'case')}`}
                   >
                     {b.top_variants.map((v, i) => (
                       <div
@@ -88,7 +89,7 @@ export default function VariantEvolution({ eventLogId }: { eventLogId: string })
                           height: `${(v.case_count / Math.max(total, 1)) * 100}%`,
                           backgroundColor: colour(v.signature),
                         }}
-                        title={`${v.signature}\n${v.case_count} cases`}
+                        title={`${v.signature}\n${plural(v.case_count, 'case')}`}
                       />
                     ))}
                   </div>

@@ -7,6 +7,7 @@ import type {
   AutomationCandidatesResponse,
   WhatIfBottleneckResponse,
 } from '@/api/client';
+import { plural } from '@/utils/format';
 
 function fmtDur(s: number): string {
   if (!s && s !== 0) return '—';
@@ -194,7 +195,7 @@ export function WhatIfSlider({
                 </div>
                 {occurrences > 0 && (
                   <p className="m-0 mt-2.5 text-[12px] text-fg-muted">
-                    {occurrences.toLocaleString()} occurrences · {casesAffected.toLocaleString()} of {casesTotal.toLocaleString()} cases
+                    {plural(occurrences, 'occurrence')} · {casesAffected.toLocaleString()} of {plural(casesTotal, 'case')}
                   </p>
                 )}
               </div>

@@ -147,7 +147,7 @@ export function ReferenceModelDropZone({
           </span>
         </>
       ) : (
-        <Button variant="primary" size="lg" className="mt-1.5" disabled title={writeLock ?? undefined}>
+        <Button variant="primary" size="lg" className="mt-1.5" lockReason={writeLock}>
           Choose a file
         </Button>
       )}
@@ -231,10 +231,10 @@ export default function ReferenceModelPanel({
             </>
           ) : (
             <>
-              <Button size="sm" disabled title={writeLock ?? undefined} icon={<FileUp size={14} />}>
+              <Button size="sm" lockReason={writeLock} icon={<FileUp size={14} />}>
                 Replace model
               </Button>
-              <Button size="sm" variant="ghost" disabled title={writeLock ?? undefined} icon={<Trash2 size={14} />}>
+              <Button size="sm" variant="ghost" lockReason={writeLock} icon={<Trash2 size={14} />}>
                 Remove
               </Button>
             </>

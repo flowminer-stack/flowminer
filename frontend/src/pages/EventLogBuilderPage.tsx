@@ -29,6 +29,7 @@ import type {
   LogBuilderJoin,
   LogBuilderUploadResponse,
 } from '@/types';
+import { plural } from '@/utils/format';
 
 type JoinHow = NonNullable<LogBuilderJoin['how']>;
 
@@ -530,11 +531,11 @@ export default function EventLogBuilderPage() {
         if (!ocelId) throw new Error('Build succeeded but no OCEL id was returned');
         addNotification({
           type: 'success',
-          title: `Built OCEL: ${r.event_count ?? 0} events · ${r.object_count ?? 0} objects`,
+          title: `Built OCEL: ${plural(r.event_count ?? 0, 'event')} · ${plural(r.object_count ?? 0, 'object')}`,
         });
         navigate(`/ocpm/${ocelId}`);
       } else {
-        addNotification({ type: 'success', title: `Built event log: ${r.total_events} events` });
+        addNotification({ type: 'success', title: `Built event log: ${plural(r.total_events ?? 0, 'event')}` });
         // Surface what the content pack provisioned, if anything.
         if (r.recipe_applied) {
           const { alerts_created, kpis_created, reference_model_attached } = r.recipe_applied;
@@ -599,8 +600,7 @@ export default function EventLogBuilderPage() {
                   <Button
                     variant="primary"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={!!lock}
-                    title={lock ?? undefined}
+                    lockReason={lock}
                     icon={<Upload size={14} />}
                   >
                     Choose file
@@ -651,8 +651,7 @@ export default function EventLogBuilderPage() {
                     variant="secondary"
                     size="sm"
                     onClick={() => addSourceInputRef.current?.click()}
-                    disabled={!!lock}
-                    title={lock ?? undefined}
+                    lockReason={lock}
                     icon={<Plus size={13} />}
                   >
                     Add a table
@@ -1060,8 +1059,8 @@ export default function EventLogBuilderPage() {
               variant="primary"
               size="lg"
               onClick={handleBuild}
-              disabled={!canBuild || building || !!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
+              disabled={!canBuild || building}
               icon={isOcel ? <Boxes size={15} /> : <Wand2 size={15} />}
             >
               {building ? 'Building…' : isOcel ? 'Build OCEL log' : 'Build event log'}

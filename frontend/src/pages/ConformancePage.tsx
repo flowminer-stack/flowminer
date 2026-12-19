@@ -23,6 +23,7 @@ import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceModelChoice, ConformanceResponse, Deviation, ReferenceModelInfo } from '@/types';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 // ─── What to check against ──────────────────────────────────────────────────
 
@@ -350,7 +351,7 @@ function RuleChecks({ eventLogId, hasResource }: { eventLogId: string; hasResour
     { name: 'Order and must-happen', text: 'A step that must happen, or must come before another, in every case.', id: 'ltl-check' },
     { name: 'Discover rules automatically', text: 'Find the rules your cases already follow (DECLARE).', id: 'declare' },
     { name: 'Always / never ordering', text: 'Spot pairs of steps that always or never happen together (log skeleton).', id: 'log-skeleton' },
-    { name: 'Four-eyes', text: 'The same person must not do both of two steps.', id: 'four-eyes', needsResource: true },
+    { name: 'Separation of duties', text: 'The same person must not do both of two steps (four-eyes).', id: 'four-eyes', needsResource: true },
   ];
   return (
     <section aria-label="Rule checks" className="rounded-xl border border-line bg-surface-2 p-2">
@@ -469,7 +470,7 @@ export default function ConformancePage() {
       state: {
         prefill: {
           name: `Improve conformance of ${eventLog.name ?? 'this process'}`,
-          description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${conformance.total_cases} cases deviate from the model.`,
+          description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${plural(conformance.total_cases, 'case')} deviate from the model.`,
           metric: 'fitness',
           unit: 'ratio',
           baseline_value: conformance.fitness,
@@ -590,7 +591,7 @@ export default function ConformancePage() {
               <div className="flex flex-wrap items-center gap-2">
                 {methodControl}
                 {conformance && eventLog?.project_id && (
-                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} disabled={!!writeLock} title={writeLock ?? 'Create an initiative to track conformance'}>
+                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} lockReason={writeLock} title="Create an initiative to track conformance">
                     Track as initiative
                   </Button>
                 )}
@@ -623,7 +624,7 @@ export default function ConformancePage() {
                   <MeterRow
                     label="This log"
                     share={logActivities / Math.max(logActivities, refInfo.visible_transitions ?? 0, 1)}
-                    value={`${logActivities} activities`}
+                    value={`${plural(logActivities, 'activity', 'activities')}`}
                     tone="muted"
                   />
                   <p className="m-0 text-[13px] leading-normal text-fg-secondary">
@@ -634,7 +635,7 @@ export default function ConformancePage() {
                 </>
               ) : (
                 <>
-                  <MeterRow label="Mined log" share={1} value={`${logActivities} activities`} tone="muted" />
+                  <MeterRow label="Mined log" share={1} value={`${plural(logActivities, 'activity', 'activities')}`} tone="muted" />
                   <p className="m-0 text-[13px] leading-normal text-fg-secondary">
                     The check doesn't report how many activities the discovered model kept, so only the log side is
                     shown. Compare the two maps to see what the miner left out.
@@ -717,8 +718,8 @@ export default function ConformancePage() {
 
           <OnDemand
             id="emd-h"
-            title="Stochastic conformance (EMD)"
-            subtitle="Compares how often each path happens in the log with how likely the model makes it."
+            title="Do paths happen as often as the model expects?"
+            subtitle="Compares how often each path happens in the log with how likely the model makes it. Also known as stochastic conformance (earth mover's distance)."
             label="Run"
           >
             <StochasticConformancePanel key={modelVersion} eventLogId={eventLogId} model={modelChoice} filters={filters} />

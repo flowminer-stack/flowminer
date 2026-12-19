@@ -9,6 +9,7 @@ import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { VizCard, fmtInt, infoTint, logTimeScale, shortDuration, vizColor } from '@/components/viz/vizKit';
+import { pluralWord } from '@/utils/format';
 
 // Timing variability (Temporal.dc.html): the usual time between two steps,
 // and the cases that fall far outside it.
@@ -310,7 +311,7 @@ export default function TemporalProfile({ eventLogId }: Props) {
               Show {Math.min(PAGE_CASES, outs.length - cases)} more cases
             </Button>
             <span className="ml-3 text-[12px] text-fg-muted">
-              {fmtInt(outs.length)} cases in all
+              {fmtInt(outs.length)} {pluralWord(outs.length, 'case')} in all
             </span>
           </div>
         )}

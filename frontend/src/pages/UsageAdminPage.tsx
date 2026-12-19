@@ -6,6 +6,7 @@ import { useAuthStore, useUIStore } from '@/store';
 import type { UsageSummary } from '@/types/usage';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, StatBar, StatCard, Table, num } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 const WINDOW_OPTIONS = [
   { label: '7d', value: '7' },
@@ -132,7 +133,7 @@ export default function UsageAdminPage() {
       ) : (
         <>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
-            <StatCard label="Units used" value={<span className="tabular-nums">{formatQuantity(grandTotal)}</span>} footnote={`Last ${sinceDays} days.`} />
+            <StatCard label="Units used" value={<span className="tabular-nums">{formatQuantity(grandTotal)}</span>} footnote={`Last ${plural(sinceDays, 'day')}.`} />
             <StatCard label="Kinds of usage" value={<span className="tabular-nums">{chartData.length}</span>} />
             <StatCard
               label="Largest"

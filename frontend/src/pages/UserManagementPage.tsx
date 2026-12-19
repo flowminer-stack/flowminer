@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ShieldCheck, UserPlus, Link2, KeyRound, X, UsersRound, Users } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, ButtonLink, Card, EmptyState, Input, Page, PageHeader, Pill, Select, Table } from '@/components/ui';
+import { Button, ButtonLink, Card, EmptyState, Input, Page, PageHeader, Pill, Select, Table, LockNote, useLockProps } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, absoluteAppLink, auth as authApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
@@ -12,6 +12,7 @@ import Modal from '@/components/common/Modal';
 import CopyField from '@/components/common/CopyField';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { apiErrorMessage } from '@/utils/apiError';
+import { plural } from '@/utils/format';
 
 const ROLES = ['admin', 'analyst', 'viewer'] as const;
 type Role = (typeof ROLES)[number];
@@ -48,7 +49,7 @@ function RegistrationCard({ state, onChange }: { state: RegistrationState; onCha
 
   const lock = useWriteLock();
   return (
-    <Card padding="md" className="flex flex-wrap items-center justify-between gap-4" aria-label="Sign-up">
+    <Card id="sign-up" padding="md" className="flex scroll-mt-6 flex-wrap items-center justify-between gap-4" aria-label="Sign-up">
       <div className="max-w-xl">
         <p className="flex items-center gap-2 text-[14px] font-semibold text-fg">
           Sign-up
@@ -82,8 +83,8 @@ function RegistrationCard({ state, onChange }: { state: RegistrationState; onCha
         <Button
           size="sm"
           onClick={() => save({ registration_open: !state.registration_open })}
-          disabled={saving || state.locked_by_env || !!lock}
-          title={lock ?? undefined}
+          lockReason={lock}
+          disabled={saving || state.locked_by_env}
         >
           {state.registration_open ? 'Close sign-up' : 'Open sign-up'}
         </Button>
@@ -168,6 +169,7 @@ export default function UserManagementPage() {
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
   const lock = useWriteLock();
+  const statusLock = useLockProps(lock);
 
   const [users, setUsers] = useState<User[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -176,6 +178,16 @@ export default function UserManagementPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
   const [notice, setNotice] = useState<LinkNotice | null>(null);
+
+  // "Invite a user" in the command palette opens this page with ?invite=1.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('invite') !== '1') return;
+    if (!lock) setInviting(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('invite');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, lock]);
 
   // Guard: redirect non-admins
   useEffect(() => {
@@ -254,7 +266,7 @@ export default function UserManagementPage() {
       const r = await adminApi.resetLink(user.id);
       setNotice({
         title: `Password reset link for ${user.full_name}`,
-        body: `Send this link to ${user.email}. It works once, for ${r.expires_in_hours} hours, and signs them out of their other devices.`,
+        body: `Send this link to ${user.email}. It works once, for ${plural(r.expires_in_hours, 'hour')}, and signs them out of their other devices.`,
         link: absoluteAppLink(r.reset_url),
       });
     }, 'Could not make a reset link');
@@ -305,14 +317,14 @@ export default function UserManagementPage() {
               size="lg"
               icon={<UserPlus size={15} />}
               onClick={() => setInviting(true)}
-              disabled={!!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
             >
               Invite user
             </Button>
           </>
         }
       />
+      <LockNote reason={lock} />
 
       {registration && <RegistrationCard state={registration} onChange={setRegistration} />}
 
@@ -320,6 +332,7 @@ export default function UserManagementPage() {
         <EmptyState icon={Users} title="No users yet" description="Invite someone to give them an account." />
       ) : (
         <Card>
+          {statusLock.description}
           <Table minWidth={820}>
             <thead>
               <tr>
@@ -385,9 +398,10 @@ export default function UserManagementPage() {
                       ) : (
                         <button
                           onClick={() => handleStatusToggle(user)}
-                          disabled={busy || isCurrentUser || !!lock}
-                          title={lock ?? (user.is_active ? 'Deactivate' : 'Activate')}
-                          className="rounded-full disabled:cursor-not-allowed"
+                          disabled={busy || isCurrentUser}
+                          title={user.is_active ? 'Deactivate' : 'Activate'}
+                          {...statusLock.props}
+                          className="rounded-full disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
                         >
                           <Pill tone={user.is_active ? 'success' : 'neutral'} dot className="hover:opacity-80">
                             {user.is_active ? 'Active' : 'Inactive'}
@@ -400,8 +414,8 @@ export default function UserManagementPage() {
                       <div className="flex justify-end gap-1">
                         {pending ? (
                           <>
-                            <Button variant="ghost" size="sm" onClick={() => handleRenew(user)} disabled={busy || !!lock}
-                              title={lock ?? undefined} icon={<Link2 size={13} />}>
+                            <Button variant="ghost" size="sm" onClick={() => handleRenew(user)} lockReason={lock} disabled={busy}
+                               icon={<Link2 size={13} />}>
                               New link
                             </Button>
                             <Button
@@ -410,15 +424,16 @@ export default function UserManagementPage() {
                               iconOnly
                               icon={<X size={14} />}
                               onClick={() => handleCancelInvite(user)}
-                              disabled={busy || !!lock}
+                              lockReason={lock}
+                              disabled={busy}
                               aria-label={`Cancel the invitation for ${user.email}`}
-                              title={lock ?? 'Cancel invitation'}
+                              title="Cancel invitation"
                             />
                           </>
                         ) : (
                           user.is_active && !isCurrentUser && (
-                            <Button variant="ghost" size="sm" onClick={() => handleResetLink(user)} disabled={busy || !!lock}
-                              title={lock ?? undefined} icon={<KeyRound size={13} />}>
+                            <Button variant="ghost" size="sm" onClick={() => handleResetLink(user)} lockReason={lock} disabled={busy}
+                               icon={<KeyRound size={13} />}>
                               Reset link
                             </Button>
                           )

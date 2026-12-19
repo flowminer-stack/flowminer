@@ -4,7 +4,7 @@ import EChart, { safeHtml } from '@/components/common/EChart';
 import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echartsViz';
 import { Button, Dialog, Pill } from '@/components/ui';
 import { mining } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { EdgeStatsResponse, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
@@ -169,7 +169,7 @@ export default function EdgeDetailModal({
               icon={Percent}
               label="Case coverage"
               value={`${data.coverage_pct.toFixed(1)}%`}
-              sub={`${data.case_count_with.toLocaleString()} cases`}
+              sub={`${plural(data.case_count_with, 'case')}`}
             />
             <StatCard
               icon={Clock}

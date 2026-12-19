@@ -125,8 +125,8 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
           iconOnly
           icon={<Trash2 size={13} />}
           onClick={() => handleDelete(node.id)}
-          disabled={!!lock}
-          title={lock ?? 'Delete this version'}
+          lockReason={lock}
+          title="Delete this version"
           aria-label="Delete this version"
         />
       </div>
@@ -144,8 +144,8 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
           className="ml-auto"
           icon={<Plus size={14} />}
           onClick={handleSnapshot}
-          disabled={!!lock}
-          title={lock ?? 'Snapshot current filters as a new version'}
+          lockReason={lock}
+          title="Snapshot current filters as a new version"
         >
           Snapshot
         </Button>

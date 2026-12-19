@@ -21,6 +21,7 @@ import ColumnMapper, {
 import { guessRoles } from '@/components/ColumnMapper/guessRoles';
 import { FlowError } from '@/components/Connectors/flow/FlowError';
 import { markOnboardingStep } from '@/utils/onboarding';
+import { plural } from '@/utils/format';
 
 // Upload a file, then map its columns with the same mapper the connection
 // flow uses (ConnMap). OCEL files describe themselves and skip the mapping.
@@ -81,7 +82,7 @@ export default function UploadPage() {
       addNotification({
         type: 'success',
         title: 'OCEL file uploaded',
-        message: `${log.total_events} events, ${log.object_types?.length ?? 0} object types found.`,
+        message: `${plural(log.total_events, 'event')}, ${log.object_types?.length ?? 0} object types found.`,
       });
       setStep('done');
       return;

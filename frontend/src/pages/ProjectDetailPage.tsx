@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/common/LoadingSpinner';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { PageError } from '@/components/common/PageStates';
 import { describeApiError } from '@/utils/apiError';
-import { Button, ButtonLink, Card, EmptyState, Page, PageHeader, Pill, type PillTone } from '@/components/ui';
+import { Button, ButtonLink, Card, EmptyState, LockNote, Page, PageHeader, Pill, useLockProps, type PillTone } from '@/components/ui';
 import ProjectSubnav, { projectSourcesPath } from '@/components/Project/ProjectSubnav';
 import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
 import {
@@ -31,6 +31,7 @@ import {
 } from '@/components/Project/logFindings';
 import type { OverviewLogMetrics } from '@/types/dashboardData';
 import type { Insight } from '@/types';
+import { plural } from '@/utils/format';
 
 const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
   ready: { label: 'Ready', tone: 'success' },
@@ -259,7 +260,7 @@ export default function ProjectDetailPage() {
     </Button>
   ) : demoMode ? (
     // The public demo refuses uploads. Keep the button so people see where it lives.
-    <Button variant="primary" size="lg" disabled title={writeLock ?? undefined} icon={<Lock size={14} />}>
+    <Button variant="primary" size="lg" lockReason={writeLock} icon={<Lock size={14} />}>
       Upload log
     </Button>
   ) : null;
@@ -295,6 +296,7 @@ export default function ProjectDetailPage() {
       />
 
       <ProjectSubnav projectId={project.id} active="logs" className="" />
+      {!canWrite && demoMode && <LockNote reason={writeLock} />}
 
       <div className="flex flex-wrap items-start gap-5">
         <div className="flex min-w-0 flex-[2_1_560px] flex-col gap-3.5">
@@ -375,6 +377,7 @@ function AddLogDropZone({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const locked = useLockProps(disabled ? lock : null);
 
   const onDragOver = (e: DragEvent) => {
     if (disabled) return;
@@ -393,14 +396,13 @@ function AddLogDropZone({
     <>
       <button
         type="button"
-        disabled={disabled}
-        title={disabled ? (lock ?? undefined) : undefined}
+        {...locked.props}
         onClick={() => (input.current ? input.current.click() : onBrowse())}
         onDragOver={onDragOver}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
-        className={`flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed p-[22px] text-center text-[13px] text-fg-secondary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60 ${
-          over ? 'border-accent bg-accent-soft' : 'border-line-strong enabled:hover:bg-surface-2'
+        className={`flex flex-col items-center gap-1 rounded-xl border-[1.5px] border-dashed p-[22px] text-center text-[13px] text-fg-secondary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${
+          over ? 'border-accent bg-accent-soft' : 'border-line-strong [&:not([aria-disabled])]:hover:bg-surface-2'
         }`}
       >
         <span className="text-[14px] font-medium text-fg">Add another log to this project</span>
@@ -409,6 +411,7 @@ function AddLogDropZone({
             ? 'Upload is off in the demo'
             : 'Drop a CSV, XES or OCEL file, or join tables with the Log builder'}
         </span>
+        {locked.description}
       </button>
       {!disabled && (
         <input
@@ -471,9 +474,9 @@ function LogBlock({
   const band = metrics ? logBand(metrics) : null;
 
   const meta = [
-    `${log.total_events.toLocaleString()} events`,
+    `${plural(log.total_events, 'event')}`,
     `${log.total_cases.toLocaleString()} ${isOcel ? 'objects' : 'cases'}`,
-    `${log.total_activities.toLocaleString()} activities`,
+    `${plural(log.total_activities, 'activity', 'activities')}`,
     `ingested ${format(new Date(log.created_at), 'MMM d, yyyy')}`,
   ].join(' · ');
 
@@ -555,7 +558,7 @@ function LogBlock({
                 to={`/bottlenecks/${log.id}`}
                 badge={
                   perfCount > 0 ? (
-                    <Pill tone="critical" shape="count" aria-label={`${perfCount} findings`}>
+                    <Pill tone="critical" shape="count" aria-label={`${plural(perfCount, 'finding')}`}>
                       {perfCount}
                     </Pill>
                   ) : undefined

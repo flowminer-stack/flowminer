@@ -15,6 +15,7 @@ import { FlowError } from './FlowError';
 import { Callout } from '@/components/patterns';
 import { ReplaceLogNotice, type SourceChange } from './ReplaceLogNotice';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 // Step 3, ConnPick (databases, warehouses and REST): pick a table or write a
 // read-only query, and see its first 20 rows.
@@ -23,7 +24,7 @@ type Mode = 'table' | 'sql';
 
 function tableMeta(cols: number, rows: number | null) {
   const c = `${cols} ${cols === 1 ? 'column' : 'columns'}`;
-  return rows == null ? c : `${c} · about ${rows.toLocaleString()} rows`;
+  return rows == null ? c : `${c} · about ${plural(rows, 'row')}`;
 }
 
 export function PreviewTable({ preview }: { preview: PreviewResult }) {
@@ -196,12 +197,12 @@ export default function PickStep() {
   const sub =
     mode === 'sql'
       ? preview && previewFor === 'query'
-        ? `${preview.columns.length} columns`
+        ? `${plural(preview.columns.length, 'column')}`
         : ''
       : current
         ? tableMeta(current.columns.length || preview?.columns.length || 0, current.row_count)
         : preview
-          ? `${preview.columns.length} columns`
+          ? `${plural(preview.columns.length, 'column')}`
           : '';
 
   return (
@@ -221,7 +222,7 @@ export default function PickStep() {
           }
           note="Next: tell us which columns are the case, activity and time."
         >
-          <Button variant="primary" className={FOOT_BTN} disabled={!canUse} title={writeLock ?? undefined} onClick={useData}>
+          <Button variant="primary" className={FOOT_BTN} lockReason={writeLock} disabled={!canUse} onClick={useData}>
             {saving ? 'Saving…' : 'Use this data'}
           </Button>
         </WizardFooter>

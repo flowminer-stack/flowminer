@@ -6,6 +6,7 @@ import { mining as miningApi } from '@/api/client';
 import type { DataQualityResponse } from '@/types';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import DataQualityCard from './DataQualityCard';
+import { plural } from '@/utils/format';
 
 const dismissKey = (eventLogId: string) => `flowminer-quality-dismissed::${eventLogId}`;
 
@@ -103,7 +104,7 @@ export default function DataQualityBanner({ eventLogId }: { eventLogId: string }
             onClick={() => setOpen((o) => !o)}
             className="mt-2 text-[12px] font-medium text-accent hover:underline"
           >
-            {open ? 'Hide the report' : `Show the full report (${data.issues.length} issues)`}
+            {open ? 'Hide the report' : `Show the full report (${plural(data.issues.length, 'issue')})`}
           </button>
         </div>
         <button

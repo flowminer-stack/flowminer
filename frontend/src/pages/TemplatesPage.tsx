@@ -4,7 +4,7 @@ import { templates as templatesApi } from '@/api/client';
 import type { ProcessTemplate } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, EmptyState, Input, Page, PageHeader, Pill, Select, Textarea } from '@/components/ui';
+import { Button, EmptyState, Input, LockNote, Page, PageHeader, Pill, Select, Textarea } from '@/components/ui';
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 
@@ -133,8 +133,8 @@ export default function TemplatesPage() {
             size="lg"
             icon={<Download size={15} />}
             onClick={handleSeedTemplates}
-            disabled={!!lock}
-            title={lock ?? 'Add the built-in templates to this workspace'}
+            lockReason={lock}
+            title="Add the built-in templates to this workspace"
           >
             Load built-in templates
           </Button>
@@ -143,8 +143,7 @@ export default function TemplatesPage() {
             size="lg"
             icon={<Plus size={15} />}
             onClick={() => setShowCreateModal(true)}
-            disabled={!!lock}
-            title={lock ?? undefined}
+            lockReason={lock}
           >
             New template
           </Button>
@@ -173,6 +172,7 @@ export default function TemplatesPage() {
   return (
     <Page>
       {header}
+      <LockNote reason={lock} />
 
       {templateList.length === 0 ? (
         <EmptyState
@@ -184,8 +184,7 @@ export default function TemplatesPage() {
               variant="primary"
               icon={<Download size={14} />}
               onClick={handleSeedTemplates}
-              disabled={!!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
             >
               Load built-in templates
             </Button>

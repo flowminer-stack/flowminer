@@ -1,6 +1,7 @@
 // Redesign building blocks. See docs/design/redesign-foundation.md.
 export { Button, ButtonLink, buttonClasses } from './Button';
 export type { ButtonProps, ButtonLinkProps, ButtonVariant, ButtonSize } from './Button';
+export { LockNote, useLockProps } from './LockNote';
 export { Card, CardHeader, CardBody } from './Card';
 export type { CardProps, CardHeaderProps } from './Card';
 export { StatCard, StatBar, StatRange } from './StatCard';

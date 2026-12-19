@@ -7,6 +7,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { eventLogs as eventLogsApi } from '@/api/client';
 import { getCached } from '@/store/analysisCache';
 import type { EventLog } from '@/types';
+import { plural } from '@/utils/format';
 
 // A log with this many cases takes long enough to need an explanation.
 const LARGE_LOG_CASES = 50_000;
@@ -94,7 +95,7 @@ export function LoadingPanel({ what }: { what: string }) {
           <p className="text-[13px] font-medium text-fg">Working out {what}</p>
           {log && (
             <p className="mt-1 text-[12px] text-fg-muted">
-              {log.name}: {log.total_cases.toLocaleString()} cases, {log.total_events.toLocaleString()} events
+              {log.name}: {plural(log.total_cases, 'case')}, {plural(log.total_events, 'event')}
             </p>
           )}
           {large && (

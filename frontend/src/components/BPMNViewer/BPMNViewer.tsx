@@ -7,7 +7,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useProcessMap } from '@/hooks/useProcessMining';
 import { describeApiError } from '@/utils/apiError';
-import { Button } from '@/components/ui';
+import { Button, LockNote } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
 import { TOKEN } from '@/components/MapViz/vizColor';
 import { InSlot, useViewHeader, type ViewSlots } from '@/components/MapViz/ViewSlots';
@@ -22,6 +22,7 @@ import 'bpmn-js/dist/assets/bpmn-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css';
 import type { ProcessFilter } from '@/types';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 /**
  * Transform a BPMN XML layout from vertical (top-down) to horizontal (left-right)
@@ -232,8 +233,9 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
       actions: (
         <Button
           onClick={useAsReference}
-          disabled={!!busy || !!writeLock}
-          title={writeLock ?? 'Check every case against the model on screen'}
+          lockReason={writeLock}
+          disabled={!!busy}
+          title="Check every case against the model on screen"
         >
           {busy === 'store the model as the reference' ? 'Saving…' : 'Use as reference model'}
         </Button>
@@ -281,6 +283,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
       >
         Strict
       </Button>
+      <LockNote reason={writeLock} />
     </InSlot>
   );
 
@@ -315,7 +318,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
         <p className="mt-1.5 border-t border-line-divider pt-3 text-[13px] leading-normal text-fg-secondary">
           Raise the noise filter to drop rare behaviour and get a simpler model. Exported files open in any BPMN editor.
           {tree?.sampled_cases
-            ? ` This log is large, so the model is mined from a random sample of ${tree.sampled_cases.toLocaleString()} of ${tree.total_cases.toLocaleString()} cases.`
+            ? ` This log is large, so the model is mined from a random sample of ${tree.sampled_cases.toLocaleString()} of ${plural(tree.total_cases, 'case')}.`
             : ''}
         </p>
       </aside>
@@ -358,7 +361,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
         </div>
         <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-line-divider px-3.5 py-2.5 text-[12px] text-fg-secondary">
           <span>
-            {labels.length} activities
+            {plural(labels.length, 'activity', 'activities')}
             {diagram.skippable ? '. Some cases do none of these steps.' : '.'}
           </span>
           <span className="ml-auto text-fg-muted">Scroll to see the whole model →</span>
@@ -594,7 +597,7 @@ function StageView({
             onClick={() => setOpen(Object.fromEntries(stages.map((s) => [s.id, true])))}
             className={levelBtn(openCount === stages.length)}
           >
-            All {labels.length} steps
+            All {plural(labels.length, 'step')}
           </button>
         </div>
       </div>
@@ -704,7 +707,7 @@ function StageBox({
   onToggle: () => void;
 }) {
   const count = stage.tasks.length;
-  const stepsLabel = hits ? `${hits} of ${count} match` : `${count} steps`;
+  const stepsLabel = hits ? `${hits} of ${count} match` : `${plural(count, 'step')}`;
   const dot = <span aria-hidden className="h-[9px] w-[9px] shrink-0 rounded-sm" style={{ background: colour }} />;
   // The stage's own flow: the model with every other activity made silent.
   const diagram = useMemo(
@@ -717,7 +720,7 @@ function StageBox({
       <button
         type="button"
         aria-expanded={false}
-        aria-label={`Open stage ${stage.name}, ${count} steps`}
+        aria-label={`Open stage ${stage.name}, ${plural(count, 'step')}`}
         onClick={onToggle}
         className={clsx(
           'relative flex h-24 w-[180px] shrink-0 flex-col justify-start gap-1.5 rounded-xl border-[1.5px] bg-surface-2 px-3.5 pb-6 pt-3 text-left transition-colors hover:border-fg',

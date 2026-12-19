@@ -105,8 +105,8 @@ function CRRow({
           {canSubmit && (
             <Button
               size="sm"
-              disabled={isBusy || !!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
+              disabled={isBusy}
               onClick={() => onSubmit(cr.id)}
               icon={<SendHorizontal size={13} />}
             >
@@ -117,8 +117,8 @@ function CRRow({
             <>
               <Button
                 size="sm"
-                disabled={isBusy || !!lock}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={isBusy}
                 onClick={() => onApprove(cr.id)}
                 icon={<CheckCircle size={13} />}
               >
@@ -126,8 +126,8 @@ function CRRow({
               </Button>
               <Button
                 size="sm"
-                disabled={isBusy || !!lock}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={isBusy}
                 onClick={() => onReject(cr.id)}
                 icon={<XCircle size={13} />}
               >
@@ -345,8 +345,7 @@ export default function ChangeRequestsPanel({ projectId }: ChangeRequestsPanelPr
             <Button
               size="sm"
               onClick={() => setShowCreate(true)}
-              disabled={!!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
               icon={<Plus size={13} />}
             >
               New request

@@ -8,6 +8,7 @@ import { mining } from '@/api/client';
 import { toNodeId } from '@/utils/nodeId';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import type { TimelineEvent, ProcessFilter } from '@/types';
+import { plural } from '@/utils/format';
 
 interface AnimationControllerProps {
   eventLogId: string;
@@ -334,7 +335,7 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
             {totalEvents !== null && (
               <span
                 className="text-fg-faint"
-                title={`Replay covers the first ${events.length.toLocaleString()} of ${totalEvents.toLocaleString()} events, in time order.`}
+                title={`Replay covers the first ${events.length.toLocaleString()} of ${plural(totalEvents, 'event')}, in time order.`}
               >
                 (first {events.length.toLocaleString()} of {totalEvents.toLocaleString()})
               </span>

@@ -220,8 +220,8 @@ export default function LogScopeBar({
           <Button
             size="sm"
             onClick={saveView}
-            disabled={saving || !!writeLock}
-            title={writeLock ?? undefined}
+            lockReason={writeLock}
+            disabled={saving}
             className="h-[30px] rounded-[7px] px-2.5"
           >
             {saving ? 'Saving…' : 'Save view'}

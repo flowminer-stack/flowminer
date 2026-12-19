@@ -155,8 +155,8 @@ export default function ProcessGovernancePage() {
             size="lg"
             icon={<Plus size={15} />}
             onClick={handleAdd}
-            disabled={!projectId || !!lock}
-            title={lock ?? undefined}
+            lockReason={lock}
+            disabled={!projectId}
           >
             New process entry
           </Button>
@@ -230,8 +230,7 @@ export default function ProcessGovernancePage() {
                   variant="primary"
                   icon={<Plus size={14} />}
                   onClick={handleAdd}
-                  disabled={!!lock}
-                  title={lock ?? undefined}
+                  lockReason={lock}
                 >
                   New process entry
                 </Button>
@@ -304,8 +303,7 @@ export default function ProcessGovernancePage() {
                           <Button
                             size="sm"
                             onClick={() => promote(e.id)}
-                            disabled={!!lock}
-                            title={lock ?? undefined}
+                            lockReason={lock}
                           >
                             Move to {STATUS_LABEL[next].toLowerCase()}
                           </Button>

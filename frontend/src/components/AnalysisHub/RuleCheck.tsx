@@ -20,6 +20,7 @@ import advancedAnalyses, { type LtlCheckResponse } from '@/api/advancedAnalyses'
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import { RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -180,7 +181,7 @@ export default function RuleCheck({ eventLogId }: Props) {
                 <span className="font-mono text-[13px] text-fg">{data.formula}</span>
                 <br />
                 {breaking > 0
-                  ? `${breaking.toLocaleString()} cases break it.`
+                  ? `${plural(breaking, 'case')} ${breaking === 1 ? 'breaks' : 'break'} it.`
                   : 'No case breaks it.'}
               </SummaryStrip>
             }
@@ -240,7 +241,7 @@ export default function RuleCheck({ eventLogId }: Props) {
               sel && (
                 <>
                   <DetailHeader eyebrow="Case" title={sel.case_id} mono>
-                    {sel.activities.length} steps. This case breaks the rule.
+                    {plural(sel.activities.length, 'step')}. This case breaks the rule.
                   </DetailHeader>
                   <DetailInset title="Steps in order">
                     <ol className="m-0 flex max-h-[330px] list-none flex-col overflow-y-auto p-0 pr-1">

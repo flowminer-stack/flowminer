@@ -109,6 +109,5 @@ export function shortDate(iso: string | null | undefined): string {
   return fmtDate(d, 'd MMM yyyy');
 }
 
-export function pluralize(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-}
+/** "1 case", "3 cases". The shared helper from utils/format under its older name here. */
+export { plural as pluralize } from '@/utils/format';

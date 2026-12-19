@@ -7,6 +7,8 @@ import { changeTone, formatChange } from './format';
 interface KPICardProps {
   /** Formatted headline value. */
   value: string;
+  /** What the value counts and over what time, when the number alone doesn't say ("cases completed in the latest 30 days"). */
+  caption?: string;
   /** Raw value, used to place the benchmark marker. */
   numericValue: number | null;
   changePct: number | null;
@@ -29,6 +31,7 @@ interface KPICardProps {
  */
 export default function KPICard({
   value,
+  caption,
   numericValue,
   changePct,
   lowerIsBetter,
@@ -49,6 +52,7 @@ export default function KPICard({
       <div className="text-[28px] font-semibold leading-tight tracking-tight text-fg tabular-nums">
         {value}
       </div>
+      {caption && <div className="text-[12px] leading-snug text-fg-muted">{caption}</div>}
 
       <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]" title={changeTitle}>
         {changePct != null ? (

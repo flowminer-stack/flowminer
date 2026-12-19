@@ -16,7 +16,7 @@ import LogExportShare from '@/components/Filters/LogExportShare';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import { Button, EmptyState, SegmentedControl } from '@/components/ui';
 import { useFilterStore, useActiveProcessFilter } from '@/store/filterStore';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { Variant } from '@/types';
 
 type VariantTab = 'list' | 'flow' | 'sequence';
@@ -114,7 +114,7 @@ export default function VariantsPage() {
     setFilterLog(eventLogId);
     addChip({
       type: 'variant',
-      label: `variant #${rankOf.get(v.id) ?? v.id}: ${v.activities[0] ?? '?'} → … (${v.frequency.toLocaleString()} cases)`,
+      label: `variant #${rankOf.get(v.id) ?? v.id}: ${v.activities[0] ?? '?'} → … (${plural(v.frequency, 'case')})`,
       payload: { activities: v.activities },
     });
     if (thenMap) navigate(`/process/${eventLogId}?tab=map`);
@@ -178,7 +178,7 @@ export default function VariantsPage() {
             {summary && (
               <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-2">
                 <div className="flex justify-between gap-3 text-[12px] text-fg-secondary">
-                  <span>Top {summary.top.length} variants</span>
+                  <span>Top {plural(summary.top.length, 'variant')}</span>
                   <span>Everything else · {pct(Math.max(0, 100 - summary.topShare))}</span>
                 </div>
                 <div aria-hidden className="flex h-3.5 gap-0.5 overflow-hidden rounded bg-surface-4">
@@ -192,7 +192,7 @@ export default function VariantsPage() {
                   ))}
                 </div>
                 <p className="sr-only">
-                  The top {summary.top.length} variants cover {pct(summary.topShare)} of cases.
+                  The top {plural(summary.top.length, 'variant')} {summary.top.length === 1 ? 'covers' : 'cover'} {pct(summary.topShare)} of cases.
                 </p>
               </div>
             )}
@@ -399,7 +399,7 @@ export default function VariantsPage() {
                     data-tour="variant-focus"
                     onClick={() => scopeVariant(selected, false)}
                   >
-                    Scope to these {selected.frequency.toLocaleString()} cases
+                    Scope to {selected.frequency === 1 ? 'this case' : `these ${plural(selected.frequency, 'case')}`}
                   </Button>
                   <div className="flex gap-2">
                     <Button size="lg" className="flex-1 text-[13px]" onClick={() => scopeVariant(selected, true)}>

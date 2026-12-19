@@ -1,8 +1,9 @@
 import clsx from 'clsx';
 import { AlertCircle, Plus } from 'lucide-react';
 import type { DashboardTemplate } from '@/types/dashboardData';
-import { Pill } from '@/components/ui';
+import { Pill, useLockProps } from '@/components/ui';
 import { getWidgetDef } from './registry';
+import { plural } from '@/utils/format';
 
 type ThumbWidget = { type: string; position: { x: number; y: number; w: number; h: number } };
 
@@ -61,16 +62,18 @@ export default function TemplateGallery({
   onPick: (template: DashboardTemplate | null) => void;
   selectedId?: string | null;
   compact?: boolean;
-  /** When set, the cards are shown but can't be picked, and this is their tooltip. */
+  /** When set, the cards are shown but can't be picked, and this is their explanation. */
   disabledReason?: string | null;
 }) {
   const off = !!disabledReason;
+  const locked = useLockProps(disabledReason);
   const cardBase = clsx(
     'group flex flex-col rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
     off && 'cursor-not-allowed',
   );
   return (
     <div className={clsx('grid gap-3', compact ? 'grid-cols-1 sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4')}>
+      {locked.description}
       {!off && (
       <button
         type="button"
@@ -111,8 +114,7 @@ export default function TemplateGallery({
             key={t.id}
             type="button"
             onClick={() => !off && onPick(t)}
-            aria-disabled={off || undefined}
-            title={disabledReason ?? undefined}
+            {...locked.props}
             className={clsx(
               cardBase,
               selectedId === t.id
@@ -126,7 +128,7 @@ export default function TemplateGallery({
               {t.category && <Pill shape="tag">{t.category}</Pill>}
             </span>
             <span className="mt-1 line-clamp-2 text-[12px] leading-snug text-fg-secondary">{t.description}</span>
-            <span className="mt-2 font-mono text-[12px] text-fg-muted">{t.widgets.length} widgets</span>
+            <span className="mt-2 font-mono text-[12px] text-fg-muted">{plural(t.widgets.length, 'widget')}</span>
           </button>
         ))}
     </div>

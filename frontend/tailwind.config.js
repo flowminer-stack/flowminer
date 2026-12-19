@@ -1,3 +1,5 @@
+import plugin from 'tailwindcss/plugin';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -108,5 +110,9 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // `touch:` styles apply on touch screens (coarse pointer), for bigger tap
+    // targets that would crowd a desktop layout.
+    plugin(({ addVariant }) => addVariant('touch', '@media (pointer: coarse)')),
+  ],
 };

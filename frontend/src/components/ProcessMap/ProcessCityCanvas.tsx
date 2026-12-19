@@ -6,7 +6,7 @@ import type { BottleneckResponse, ProcessFilter } from '@/types';
 import { mining } from '@/api/client';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { simplifyGraph } from '@/utils/simplifyGraph';
-import { formatDuration, formatNumber } from '@/utils/format';
+import { formatDuration, formatNumber, pluralWord } from '@/utils/format';
 import { Button, ButtonLink, Pill, SegmentedControl } from '@/components/ui';
 import { TOKEN, mix } from '@/components/MapViz/vizColor';
 import { InSlot, type ViewSlots } from '@/components/MapViz/ViewSlots';
@@ -442,7 +442,7 @@ export default function ProcessCityCanvas({
   if (sel) labelled.add(sel);
 
   const metricText = (n: ProcessNode) => {
-    if (!dur) return `${formatNumber(n.frequency)} runs`;
+    if (!dur) return `${formatNumber(n.frequency)} ${pluralWord(n.frequency, 'run')}`;
     const w = info.get(n.id)?.wait;
     return w == null ? 'No wait measured' : formatDuration(w);
   };
@@ -454,7 +454,7 @@ export default function ProcessCityCanvas({
         { colour: TOKEN.lineStrong, label: 'Not flagged' },
       ]
     : [
-        { colour: TOKEN.info, label: `Over ${formatNumber(freqHi)} runs` },
+        { colour: TOKEN.info, label: `Over ${formatNumber(freqHi)} ${pluralWord(freqHi, 'run')}` },
         { colour: mix(TOKEN.info, 60, TOKEN.surface2), label: `${formatNumber(freqLo)} to ${formatNumber(freqHi)}` },
         { colour: mix(TOKEN.info, 30, TOKEN.surface2), label: `Under ${formatNumber(freqLo)}` },
       ];
@@ -548,7 +548,7 @@ export default function ProcessCityCanvas({
                   role="button"
                   tabIndex={0}
                   aria-pressed={on}
-                  aria-label={`${n.label}, ${dur ? `average wait ${metricText(n)}` : `${formatNumber(n.frequency)} runs`}`}
+                  aria-label={`${n.label}, ${dur ? `average wait ${metricText(n)}` : `${formatNumber(n.frequency)} ${pluralWord(n.frequency, 'run')}`}`}
                   onClick={() => setSelId(n.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -600,7 +600,7 @@ export default function ProcessCityCanvas({
           ))}
           <span className="ml-auto text-fg-muted">
             {dur ? 'Height uses a log scale, so minutes and months both fit.' : 'Height is proportional to runs.'}
-            {trimmed > 0 && ` Showing the ${MAX_BUILDINGS} busiest of ${formatNumber(allNodes.length)} activities.`}
+            {trimmed > 0 && ` Showing the ${MAX_BUILDINGS} busiest of ${formatNumber(allNodes.length)} ${pluralWord(allNodes.length, 'activity', 'activities')}.`}
           </span>
         </div>
       </section>
@@ -669,7 +669,7 @@ function NeighbourList({ title, nodes, onPick }: { title: string; nodes: Process
             key={n.id}
             type="button"
             onClick={() => onPick(n.id)}
-            title={`${n.label}, ${formatNumber(n.frequency)} runs`}
+            title={`${n.label}, ${formatNumber(n.frequency)} ${pluralWord(n.frequency, 'run')}`}
             className="max-w-full truncate rounded-md border border-line-strong bg-surface-2 px-2 py-1 text-[12px] text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
           >
             {n.label}

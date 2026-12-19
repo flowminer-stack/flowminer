@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { OTHER_COLOR, CATEGORY_COLORS, shortDuration } from './vizKit';
+import { plural } from '@/utils/format';
 
 // One row per case, one mark per event (Timelines.dc.html). Used by the case
 // timelines page and by the Gantt on the performance tab.
@@ -168,7 +169,7 @@ export default function CaseTimelineRows({
                 {c.id}
               </span>
               <span className="sr-only">
-                {c.events.length} events over {shortDuration(total / 1000)}
+                {plural(c.events.length, 'event')} over {shortDuration(total / 1000)}
               </span>
               <div className="relative h-[38px]">
                 {grid}

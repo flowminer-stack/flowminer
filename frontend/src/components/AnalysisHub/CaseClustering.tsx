@@ -12,6 +12,7 @@ import { useAnalysisSubtitle } from './analysisHeader';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { CATEGORY_COLORS, VizCard, fmtInt, shortDuration } from '@/components/viz/vizKit';
+import { pluralWord } from '@/utils/format';
 
 // Case clusters (Clusters.dc.html): set up, run, then one row per family.
 
@@ -57,7 +58,7 @@ export default function CaseClustering({ eventLogId }: Props) {
       ? null
       : nv <= 6
         ? `${fmtInt(nv)} ${nv === 1 ? 'variant' : 'variants'}, few enough to read one by one. Clustering still shows how the cases split.`
-        : `${fmtInt(nv)} variants is too many to read. Clustering folds near-identical cases into a few process families.`,
+        : `${fmtInt(nv)} ${pluralWord(nv, 'variant')} is too many to read. Clustering folds near-identical cases into a few process families.`,
   );
 
   const key = asked ? `cluster::${asked}::${fKey}` : 'cluster::none';
@@ -157,7 +158,7 @@ export default function CaseClustering({ eventLogId }: Props) {
                   Find families
                 </Button>
                 <span className="text-[13px] text-fg-secondary">
-                  {log ? `Runs on all ${fmtInt(log.total_cases)} cases${fKey ? ' the filters leave' : ''}.` : 'Runs on all cases.'}
+                  {log ? `Runs on all ${fmtInt(log.total_cases)} ${pluralWord(log.total_cases, 'case')}${fKey ? ' the filters leave' : ''}.` : 'Runs on all cases.'}
                   {log && log.total_cases > 20000 ? ' Large logs are grouped on a sample.' : ''}
                 </span>
               </>
@@ -198,7 +199,7 @@ export default function CaseClustering({ eventLogId }: Props) {
               {clusters.length} process families
             </h2>
             <span className="text-[12px] text-fg-muted">
-              {data.sampled && data.sample_note ? data.sample_note : `${fmtInt(total)} cases grouped.`}
+              {data.sampled && data.sample_note ? data.sample_note : `${fmtInt(total)} ${pluralWord(total, 'case')} grouped.`}
             </span>
           </div>
           <ul className="m-0 list-none p-0">
@@ -230,7 +231,7 @@ export default function CaseClustering({ eventLogId }: Props) {
                     </span>
                   </span>
                   <span className="whitespace-nowrap text-right font-mono text-[12px] text-fg">
-                    {fmtInt(c.case_count)} cases · {shortDuration(c.avg_duration)}
+                    {fmtInt(c.case_count)} {pluralWord(c.case_count, 'case')} · {shortDuration(c.avg_duration)}
                   </span>
                 </div>
                 {c.top_variant.length > 0 && (

@@ -11,6 +11,7 @@ import { getTypeColor, formatNumber, useGraphColors, useTypeColorResolver } from
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
+import { plural } from '@/utils/format';
 
 // ─── OC-DFG Cytoscape graph ───────────────────────────────────────────────────
 
@@ -295,7 +296,7 @@ export default function OCDFGGraph({
           />
           {visibleEdges.length < data.edges.length && (
             <span className="whitespace-nowrap text-[11px] text-fg-muted">
-              {visibleEdges.length} of {data.edges.length} paths
+              {visibleEdges.length} of {plural(data.edges.length, 'path')}
             </span>
           )}
         </div>

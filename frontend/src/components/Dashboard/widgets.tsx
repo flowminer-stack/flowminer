@@ -24,7 +24,7 @@ import type {
   TrendData,
   VariantsData,
 } from '@/types/dashboardData';
-import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { formatDuration, formatRelativeTime, plural, pluralWord } from '@/utils/format';
 import KPICard from './KPICard';
 import MiniProcessMap from './MiniProcessMap';
 import SafeMarkdown from './SafeMarkdown';
@@ -114,15 +114,20 @@ function KpiWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Resol
         }
         const fmt = (v: number | null) => formatMetric(v, d.unit);
         const changeTitle = d.period
-          ? `Current ${d.period.days} days (${shortDate(d.period.current_start)} to ${shortDate(
+          ? `Current ${plural(d.period.days, 'day')} (${shortDate(d.period.current_start)} to ${shortDate(
               d.period.current_end,
-            )}): ${fmt(d.current_value)}\nPrevious ${d.period.days} days (${shortDate(
+            )}): ${fmt(d.current_value)}\nPrevious ${plural(d.period.days, 'day')} (${shortDate(
               d.period.previous_start,
             )} to ${shortDate(d.period.previous_end)}): ${fmt(d.previous_value)}`
           : undefined;
         return (
           <KPICard
             value={fmt(d.value)}
+            caption={
+              d.metric === 'throughput'
+                ? `${pluralWord(d.value ?? 0, 'case')} completed${d.period ? ` in the latest ${pluralize(d.period.days, 'day')}` : ''}`
+                : undefined
+            }
             numericValue={d.value}
             changePct={d.change_pct}
             lowerIsBetter={d.lower_is_better}
@@ -374,9 +379,7 @@ function ResourceWorkloadWidget({ widget, resolved }: { widget: WidgetConfig; re
           label: it.label,
           value: it.events,
           valueText: `${it.events.toLocaleString('en-US')} · ${(it.share * 100).toFixed(0)}%`,
-          title: `${it.label}: ${it.events.toLocaleString('en-US')} events in ${it.cases.toLocaleString(
-            'en-US',
-          )} cases, ${(it.share * 100).toFixed(1)}% of all events`,
+          title: `${it.label}: ${pluralize(it.events, 'event')} in ${pluralize(it.cases, 'case')}, ${(it.share * 100).toFixed(1)}% of all events`,
         }));
         return (
           <div className="flex h-full flex-col">
@@ -467,10 +470,8 @@ function ReworkWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Re
                   key: it.activity,
                   label: it.activity,
                   value: it.cases,
-                  valueText: `${it.cases.toLocaleString('en-US')} cases`,
-                  title: `${it.activity}: repeated in ${it.cases.toLocaleString('en-US')} cases, ${it.repeats.toLocaleString(
-                    'en-US',
-                  )} extra runs in total`,
+                  valueText: pluralize(it.cases, 'case'),
+                  title: `${it.activity}: repeated in ${pluralize(it.cases, 'case')}, ${pluralize(it.repeats, 'extra run')} in total`,
                 }))}
                 onSelect={
                   drill
@@ -601,7 +602,7 @@ function VariantsWidget({ widget, resolved }: { widget: WidgetConfig; resolved: 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-fg-faint">#{v.index + 1}</span>
                     <span className="text-[11px] tabular-nums text-fg-muted">
-                      {v.count.toLocaleString('en-US')} cases · {(v.share * 100).toFixed(1)}%
+                      {pluralize(v.count, 'case')} · {(v.share * 100).toFixed(1)}%
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-left text-[12px] text-fg-secondary">
@@ -612,7 +613,7 @@ function VariantsWidget({ widget, resolved }: { widget: WidgetConfig; resolved: 
                   </div>
                 </>
               );
-              const title = `${v.activities.join(' → ')}\n${v.activities.length} steps${go ? `\n${DRILL_HINT} variant` : ''}`;
+              const title = `${v.activities.join(' → ')}\n${plural(v.activities.length, 'step')}${go ? `\n${DRILL_HINT} variant` : ''}`;
               return go ? (
                 <button
                   key={v.index}

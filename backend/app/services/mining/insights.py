@@ -205,7 +205,8 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'recommendation': f'This idle time is waiting, not processing. Check whether it comes from a queue building up, handoffs by email, or too little capacity at "{top_wait["target"]}".',
                         'related_activities': [top_wait['source'], top_wait['target']],
                         'impact_estimate': (
-                            f'Cutting this wait in half would shorten each of those {cases_word} by about '
+                            f'Cutting this wait in half would shorten '
+                            f'{"that case" if n_affected == 1 else "each of those cases"} by about '
                             f'{_fmt_dur(total_wait / 2 / n_affected)}, and the average case by about '
                             f'{_fmt_dur(total_wait / 2 / max(total_cases, 1))}.'
                         ),
