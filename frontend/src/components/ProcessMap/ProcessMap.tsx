@@ -484,8 +484,20 @@ function focusOnNode(cy: Core, node: NodeSingular) {
 // labels are unreadable, so below FLOOR the zoom stops there and the graph is
 // centred (pan to see the rest). Above it, every node is on screen.
 const FIT_FLOOR = 0.62;
+// A small map (a handful of steps) would fit at the global maxZoom and fill
+// the canvas with giant boxes. Above this it stays at this zoom, centred.
+const FIT_CEILING = 1.25;
 function frameGraph(cy: Core) {
+  // A container that is collapsing or still opening (a side panel sliding
+  // in) has no useful size: fitting into it gives a nonsense zoom. The
+  // resize watcher calls again once it has settled.
+  if (cy.width() < 120 || cy.height() < 120) return;
   cy.fit(undefined, 40);
+  if (cy.zoom() > FIT_CEILING) {
+    cy.zoom(FIT_CEILING);
+    cy.center();
+    return;
+  }
   if (cy.zoom() < FIT_FLOOR) {
     // Too big to fit at a readable size: keep the floor, centre it across,
     // and show the top of the map, where the process starts.
