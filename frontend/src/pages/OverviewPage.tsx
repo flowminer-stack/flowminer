@@ -362,7 +362,9 @@ function SlaTile({ metrics }: { metrics: OverviewMetricsResponse }) {
     <StatCard
       label="SLA breach rate"
       value={formatRate(rate)}
-      emphasis={rate !== null && rate > 0.1}
+      // Against a target taken from the log itself about 1 in 5 cases go
+      // over by design, so only a quarter or more stands out.
+      emphasis={rate !== null && rate >= 0.25}
       meter={rate !== null ? <StatBar value={rate} /> : undefined}
       footnote={
         metrics.sla_days != null
@@ -566,7 +568,7 @@ function LogHealthTable({
                       )}
                     </div>
                     {log.sla_label && (
-                      <span className="mt-0.5 block truncate text-[11px] text-fg-muted">{shortTarget(log)}</span>
+                      <span className="mt-0.5 block text-[11px] leading-tight text-fg-muted">{shortTarget(log)}</span>
                     )}
                   </td>
                   <td className={num}>{formatRate(log.rework_rate)}</td>
@@ -607,13 +609,12 @@ function LogHealthTable({
   );
 }
 
-/** "9d, from its typical duration" under a log's breach rate. */
+/** "Target 9d (typical)" under a log's breach rate. The full label is the cell's title. */
 function shortTarget(log: OverviewLogMetrics): string {
   const days = log.sla_days;
   const amount = days == null ? '' : days >= 1 ? `${Math.round(days * 10) / 10}d` : `${Math.round(days * 24 * 10) / 10}h`;
-  const from =
-    log.sla_source === 'custom' ? 'set by you' : log.sla_source === 'override' ? 'Overview setting' : 'from typical duration';
-  return `Target ${amount}, ${from}`;
+  const from = log.sla_source === 'custom' ? 'yours' : log.sla_source === 'override' ? 'all logs' : 'typical';
+  return `Target ${amount} (${from})`;
 }
 
 /** "9-day " for a title, or nothing when the target is unknown. */
