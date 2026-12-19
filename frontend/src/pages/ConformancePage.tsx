@@ -23,6 +23,7 @@ import { useMiningStore, useUIStore } from '@/store';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import type { ConformanceModelChoice, ConformanceResponse, Deviation, ReferenceModelInfo } from '@/types';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 // ─── What to check against ──────────────────────────────────────────────────
 
@@ -469,7 +470,7 @@ export default function ConformancePage() {
       state: {
         prefill: {
           name: `Improve conformance of ${eventLog.name ?? 'this process'}`,
-          description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${conformance.total_cases} cases deviate from the model.`,
+          description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${plural(conformance.total_cases, 'case')} deviate from the model.`,
           metric: 'fitness',
           unit: 'ratio',
           baseline_value: conformance.fitness,
@@ -623,7 +624,7 @@ export default function ConformancePage() {
                   <MeterRow
                     label="This log"
                     share={logActivities / Math.max(logActivities, refInfo.visible_transitions ?? 0, 1)}
-                    value={`${logActivities} activities`}
+                    value={`${plural(logActivities, 'activity', 'activities')}`}
                     tone="muted"
                   />
                   <p className="m-0 text-[13px] leading-normal text-fg-secondary">
@@ -634,7 +635,7 @@ export default function ConformancePage() {
                 </>
               ) : (
                 <>
-                  <MeterRow label="Mined log" share={1} value={`${logActivities} activities`} tone="muted" />
+                  <MeterRow label="Mined log" share={1} value={`${plural(logActivities, 'activity', 'activities')}`} tone="muted" />
                   <p className="m-0 text-[13px] leading-normal text-fg-secondary">
                     The check doesn't report how many activities the discovered model kept, so only the log side is
                     shown. Compare the two maps to see what the miner left out.

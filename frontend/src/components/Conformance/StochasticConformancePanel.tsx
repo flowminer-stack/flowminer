@@ -25,6 +25,7 @@ import { Card, CardBody, CardHeader, Pill, Table, num, type PillTone } from '@/c
 import { getStochasticConformance } from '@/api/stochasticConformance';
 import type { ConformanceModelChoice, ProcessFilter } from '@/types';
 import type { StochasticConformanceResult, DeviatingVariant } from '@/types/stochastic';
+import { plural } from '@/utils/format';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ function variantLabel(variant: string[], maxLen = 40): string {
   const joined = variant.join(' → ');
   if (joined.length <= maxLen) return joined;
   if (variant.length <= 2) return joined.slice(0, maxLen - 1) + '…';
-  return `${variant[0]} → … (${variant.length} steps) → ${variant[variant.length - 1]}`;
+  return `${variant[0]} → … (${plural(variant.length, 'step')}) → ${variant[variant.length - 1]}`;
 }
 
 function getSeverity(contribution: number): 'minor' | 'moderate' | 'severe' {
@@ -227,7 +228,7 @@ function DeviatingVariantRow({ v, rank }: { v: DeviatingVariant; rank: number })
         <span title={v.variant.join(' → ')}>
           {variantLabel(v.variant, 50)}
         </span>
-        <span className="ml-1 text-fg-muted">({v.variant.length} steps)</span>
+        <span className="ml-1 text-fg-muted">({plural(v.variant.length, 'step')})</span>
       </th>
       <td className={num}>{pct(v.log_frequency)}</td>
       <td className={num}>{pct(v.model_probability)}</td>

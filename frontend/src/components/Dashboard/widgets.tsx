@@ -24,14 +24,13 @@ import type {
   TrendData,
   VariantsData,
 } from '@/types/dashboardData';
-import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { formatDuration, formatRelativeTime, plural, pluralWord } from '@/utils/format';
 import KPICard from './KPICard';
 import MiniProcessMap from './MiniProcessMap';
 import SafeMarkdown from './SafeMarkdown';
 import { BarList, Histogram, TimeSeriesChart } from './charts';
 import type { BarRow } from './charts';
 import { formatDurationShort, formatMetric, pluralize, shortDate, timeFormatters } from './format';
-import { pluralWord } from '@/utils/format';
 import { readExtras, resolveWidget } from './registry';
 import type { ResolvedWidget } from './registry';
 import { useDashboardRuntime, useWidgetData } from './runtime';
@@ -115,9 +114,9 @@ function KpiWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Resol
         }
         const fmt = (v: number | null) => formatMetric(v, d.unit);
         const changeTitle = d.period
-          ? `Current ${d.period.days} days (${shortDate(d.period.current_start)} to ${shortDate(
+          ? `Current ${plural(d.period.days, 'day')} (${shortDate(d.period.current_start)} to ${shortDate(
               d.period.current_end,
-            )}): ${fmt(d.current_value)}\nPrevious ${d.period.days} days (${shortDate(
+            )}): ${fmt(d.current_value)}\nPrevious ${plural(d.period.days, 'day')} (${shortDate(
               d.period.previous_start,
             )} to ${shortDate(d.period.previous_end)}): ${fmt(d.previous_value)}`
           : undefined;
@@ -614,7 +613,7 @@ function VariantsWidget({ widget, resolved }: { widget: WidgetConfig; resolved: 
                   </div>
                 </>
               );
-              const title = `${v.activities.join(' → ')}\n${v.activities.length} steps${go ? `\n${DRILL_HINT} variant` : ''}`;
+              const title = `${v.activities.join(' → ')}\n${plural(v.activities.length, 'step')}${go ? `\n${DRILL_HINT} variant` : ''}`;
               return go ? (
                 <button
                   key={v.index}

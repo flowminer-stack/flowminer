@@ -159,7 +159,7 @@ export default function OverviewPage() {
               options={SLA_OPTIONS.map((d) => ({
                 value: String(d),
                 label: `${d}d`,
-                title: `Count a case as breached when it takes longer than ${d} days`,
+                title: `Count a case as breached when it takes longer than ${plural(d, 'day')}`,
               }))}
             />
             <Button variant="primary" size="lg" icon={<Sparkles size={15} />} onClick={toggleAiChat}>
@@ -635,7 +635,7 @@ function NeedsAttention({
           breached >= bySla.cases
             ? `Every case misses the ${metrics.sla_days}-day SLA`
             : `${formatRate(bySla.sla_breach_rate)} of cases miss the ${metrics.sla_days}-day SLA`,
-        detail: `${bySla.name} · ${breached.toLocaleString()} of ${bySla.cases.toLocaleString()} cases`,
+        detail: `${bySla.name} · ${breached.toLocaleString()} of ${plural(bySla.cases, 'case')}`,
         to: `/process/${bySla.event_log_id}?tab=cases`,
       });
     }
@@ -649,7 +649,7 @@ function NeedsAttention({
         tag: 'Rework',
         tone: 'accent',
         title: `Steps repeat in ${formatRate(byRework.rework_rate)} of cases`,
-        detail: `${byRework.name} · ${Math.round(byRework.rework_rate * byRework.cases).toLocaleString()} cases`,
+        detail: `${byRework.name} · ${plural(Math.round(byRework.rework_rate * byRework.cases), 'case')}`,
         to: `/rework/${byRework.event_log_id}`,
       });
     }

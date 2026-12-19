@@ -10,7 +10,7 @@ import {
   MessageSquare,
   Map as MapIcon,
 } from 'lucide-react';
-import { formatNumber, formatDuration } from '../../utils/format';
+import { formatNumber, formatDuration, pluralWord } from '../../utils/format';
 import { simplifyGraph } from '../../utils/simplifyGraph';
 import type { ProcessNode, ProcessEdge, Annotation } from '../../types';
 import { useUIStore } from '../../store';
@@ -374,7 +374,7 @@ function getFilteredElements(
         labelMode === 'relative'
           ? `${((node.frequency / totalFreq) * 100).toFixed(1)}%`
           : formatNumber(node.frequency);
-      metricLabel = `${runs} runs`;
+      metricLabel = `${runs} ${pluralWord(node.frequency, 'run')}`;
       barW = Math.max(2, Math.round((node.frequency / maxFreq) * NODE_WIDTH));
     } else {
       classes.push(`sev-${severities?.[node.label] ?? 'low'}`);

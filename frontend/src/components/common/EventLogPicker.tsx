@@ -7,6 +7,7 @@ import type { EventLog } from '@/types';
 import type { DataSourceLog } from '@/types/dashboardData';
 import { useWriteLock } from '@/store/authStore';
 import { LockNote, Pill, useLockProps } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -158,7 +159,7 @@ export default function EventLogPicker({
                 key={s.id}
                 selected={value === s.id}
                 label={s.name}
-                meta={`${s.total_cases.toLocaleString('en-US')} cases`}
+                meta={`${plural(s.total_cases, 'case')}`}
                 onClick={() => onChange(s.id, s.name)}
               />
             ))}
@@ -191,7 +192,7 @@ export default function EventLogPicker({
           key={l.id}
           selected={value === l.id}
           label={l.name}
-          meta={l.total_cases ? `${l.total_cases.toLocaleString('en-US')} cases` : undefined}
+          meta={l.total_cases ? `${plural(l.total_cases, 'case')}` : undefined}
           onClick={() => onChange(l.id, l.name)}
         />
       ))}

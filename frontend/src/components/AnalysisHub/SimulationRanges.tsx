@@ -8,6 +8,7 @@ import type { SimulationModification } from '@/types';
 import { Button, Table, num } from '@/components/ui';
 import { SetupAsideCard, SetupBullets, SetupFirst, SetupPreview } from '@/components/patterns';
 import { AnalysisCard, Note, RequestError, RequestProgress, duration, useRequest } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -132,7 +133,7 @@ export default function SimulationRanges({ eventLogId }: Props) {
                 </div>
                 {caseCount > 0 && numTraces >= caseCount && (
                   <Note>
-                    The log has {caseCount.toLocaleString()} cases, so every run replays all of them. Duration and
+                    The log has {plural(caseCount, 'case')}, so every run replays all of them. Duration and
                     frequency changes still vary between runs. Removing an activity gives the same answer every time.
                   </Note>
                 )}
@@ -177,7 +178,7 @@ export default function SimulationRanges({ eventLogId }: Props) {
       {data && !req.loading && (
         <AnalysisCard
           title="Range across runs"
-          subtitle={`${data.iterations_succeeded} of ${data.iterations_attempted} runs finished. Middle 90% of runs, with the median in between.`}
+          subtitle={`${data.iterations_succeeded} of ${plural(data.iterations_attempted, 'run')} finished. Middle 90% of runs, with the median in between.`}
           padded={false}
         >
           <Table minWidth={560}>

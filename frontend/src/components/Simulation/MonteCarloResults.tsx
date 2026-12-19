@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import DataTable from '@/components/common/DataTable';
 import { Card, CardHeader, Pill, Table, num } from '@/components/ui';
 import ActivityCostTable from '@/components/Simulation/ActivityCostTable';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import { formatPct } from './format';
 import type { SimulationResponse } from '@/types';
 
@@ -171,9 +171,9 @@ export default function MonteCarloResults({ result, eventLogId }: MonteCarloResu
             Compared with the same <span className="font-mono">{replayed.toLocaleString('en-US')}</span> cases without
             changes
             {result.sampled && result.log_cases
-              ? `, a random sample of the log's ${result.log_cases.toLocaleString('en-US')} cases.`
+              ? `, a random sample of the log's ${plural(result.log_cases, 'case')}.`
               : ', every case in the log.'}
-            {caseChange !== 0 && ` ${caseChange > 0 ? '+' : ''}${caseChange.toLocaleString('en-US')} cases.`}
+            {caseChange !== 0 && ` ${caseChange > 0 ? '+' : ''}${plural(caseChange, 'case')}.`}
             {result.improvement.activities_removed.length > 0 &&
               ` ${result.improvement.activities_removed.length} step${result.improvement.activities_removed.length > 1 ? 's' : ''} removed.`}
           </p>

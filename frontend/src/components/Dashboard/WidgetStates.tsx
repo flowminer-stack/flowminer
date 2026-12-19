@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertCircle, FilterX, Link2Off } from 'lucide-react';
 import type { WidgetDataEnvelope } from '@/types/dashboardData';
 import type { WidgetDataState } from './runtime';
+import { plural } from '@/utils/format';
 
 export function WidgetMessage({
   icon,
@@ -108,7 +109,7 @@ export function DataGate<T>({
         icon={<FilterX className="h-4 w-4 text-fg-faint" />}
         title="No cases match the filters"
       >
-        The dashboard filters leave 0 of {env.total_cases.toLocaleString('en-US')} cases in{' '}
+        The dashboard filters leave 0 of {plural(env.total_cases, 'case')} in{' '}
         {env.event_log_name}.
       </WidgetMessage>
     );

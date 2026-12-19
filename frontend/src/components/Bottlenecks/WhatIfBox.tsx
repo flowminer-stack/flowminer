@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Link } from 'react-router-dom';
 import { competitive } from '@/api/client';
 import type { WhatIfBottleneckResponse } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 
 const fmt = (s: number | null | undefined) => (s == null || Number.isNaN(s) ? '–' : s < 1 ? '0' : formatDuration(s));
 
@@ -90,7 +90,7 @@ export default function WhatIfBox({
                   data.total_saving_seconds >= 86_400
                     ? `${Math.round(data.total_saving_seconds / 86_400).toLocaleString()} case-days`
                     : fmt(data.total_saving_seconds)
-                } saved across the whole log, over ${data.cases_affected.toLocaleString()} of ${data.cases_total.toLocaleString()} cases.`
+                } saved across the whole log, over ${data.cases_affected.toLocaleString()} of ${plural(data.cases_total, 'case')}.`
               : 'Working it out…'}
             {simulateHref && (
               <>

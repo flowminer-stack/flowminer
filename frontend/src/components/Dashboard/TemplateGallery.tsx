@@ -3,6 +3,7 @@ import { AlertCircle, Plus } from 'lucide-react';
 import type { DashboardTemplate } from '@/types/dashboardData';
 import { Pill, useLockProps } from '@/components/ui';
 import { getWidgetDef } from './registry';
+import { plural } from '@/utils/format';
 
 type ThumbWidget = { type: string; position: { x: number; y: number; w: number; h: number } };
 
@@ -127,7 +128,7 @@ export default function TemplateGallery({
               {t.category && <Pill shape="tag">{t.category}</Pill>}
             </span>
             <span className="mt-1 line-clamp-2 text-[12px] leading-snug text-fg-secondary">{t.description}</span>
-            <span className="mt-2 font-mono text-[12px] text-fg-muted">{t.widgets.length} widgets</span>
+            <span className="mt-2 font-mono text-[12px] text-fg-muted">{plural(t.widgets.length, 'widget')}</span>
           </button>
         ))}
     </div>

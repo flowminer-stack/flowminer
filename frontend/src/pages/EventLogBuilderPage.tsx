@@ -29,6 +29,7 @@ import type {
   LogBuilderJoin,
   LogBuilderUploadResponse,
 } from '@/types';
+import { plural } from '@/utils/format';
 
 type JoinHow = NonNullable<LogBuilderJoin['how']>;
 
@@ -530,11 +531,11 @@ export default function EventLogBuilderPage() {
         if (!ocelId) throw new Error('Build succeeded but no OCEL id was returned');
         addNotification({
           type: 'success',
-          title: `Built OCEL: ${r.event_count ?? 0} events · ${r.object_count ?? 0} objects`,
+          title: `Built OCEL: ${plural(r.event_count ?? 0, 'event')} · ${plural(r.object_count ?? 0, 'object')}`,
         });
         navigate(`/ocpm/${ocelId}`);
       } else {
-        addNotification({ type: 'success', title: `Built event log: ${r.total_events} events` });
+        addNotification({ type: 'success', title: `Built event log: ${plural(r.total_events ?? 0, 'event')}` });
         // Surface what the content pack provisioned, if anything.
         if (r.recipe_applied) {
           const { alerts_created, kpis_created, reference_model_attached } = r.recipe_applied;

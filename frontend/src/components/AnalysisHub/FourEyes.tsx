@@ -19,6 +19,7 @@ import {
   SummaryStrip,
 } from '@/components/patterns';
 import { RequestError } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -168,7 +169,7 @@ export default function FourEyes({ eventLogId }: Props) {
                 subtitle="Select a row to see the case."
                 footer={
                   result.violations.length < result.violating_cases
-                    ? `Showing ${result.violations.length.toLocaleString()} of ${result.violating_cases.toLocaleString()} cases.`
+                    ? `Showing ${result.violations.length.toLocaleString()} of ${plural(result.violating_cases, 'case')}.`
                     : undefined
                 }
               >

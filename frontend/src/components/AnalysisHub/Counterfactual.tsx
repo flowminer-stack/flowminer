@@ -8,6 +8,7 @@ import type { CaseInfo } from '@/types';
 import { Button, Input, SegmentedControl } from '@/components/ui';
 import { SetupAsideCard, SetupBullets, SetupFirst, SetupPreview } from '@/components/patterns';
 import { AnalysisCard, Fact, FactRow, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -125,7 +126,7 @@ export default function Counterfactual({ eventLogId }: Props) {
                   controlClassName="font-mono"
                 />
                 <datalist id="r006-cf-cases">
-                  {cases.map((c) => <option key={c.case_id} value={c.case_id}>{`${c.event_count} events, ${c.start_activity} to ${c.end_activity}`}</option>)}
+                  {cases.map((c) => <option key={c.case_id} value={c.case_id}>{`${plural(c.event_count, 'event')}, ${c.start_activity} to ${c.end_activity}`}</option>)}
                 </datalist>
               </>
             ),

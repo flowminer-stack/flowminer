@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Filter, FilterX, Target, Info, Grid3x3 } from 'lucide-react';
 import type { ProcessNode } from '@/types';
+import { plural } from '@/utils/format';
 
 // Right-click context menu (Signavio / UiPath). Rendered as a floating
 // overlay positioned at the click pixel coordinates. The parent hands
@@ -80,7 +81,7 @@ export default function NodeContextMenu({
           {node.label}
         </p>
         <p className="text-[12px] text-fg-muted">
-          {node.frequency.toLocaleString()} events
+          {plural(node.frequency, 'event')}
         </p>
       </div>
       <div className="py-1">

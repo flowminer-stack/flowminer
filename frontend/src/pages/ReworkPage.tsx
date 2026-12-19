@@ -24,6 +24,7 @@ import {
   rankedRowClass,
 } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 /** rework_rate arrives as a percentage (65.9), not a share. */
 function pct(v: number): string {
@@ -172,7 +173,7 @@ export default function ReworkPage() {
         state: {
           prefill: {
             name: `Reduce rework on "${row.activity}"`,
-            description: `Activity "${row.activity}" is reworked in ${row.cases_with_rework.toLocaleString()} cases (${row.rework_rate.toFixed(1)}% rate).`,
+            description: `Activity "${row.activity}" is reworked in ${plural(row.cases_with_rework, 'case')} (${row.rework_rate.toFixed(1)}% rate).`,
             metric: 'rework_rate',
             unit: '%',
             baseline_value: row.rework_rate,
@@ -209,8 +210,8 @@ export default function ReworkPage() {
         });
         setScopeNote(
           partial
-            ? `Scoped to ${ids.length.toLocaleString()} cases. Only the first ${res.cases.length.toLocaleString()} of ${res.total_cases.toLocaleString()} cases were checked.`
-            : `Scoped to ${ids.length.toLocaleString()} cases. The filter applies across this log's pages.`,
+            ? `Scoped to ${plural(ids.length, 'case')}. Only the first ${res.cases.length.toLocaleString()} of ${plural(res.total_cases, 'case')} ${res.total_cases === 1 ? 'was' : 'were'} checked.`
+            : `Scoped to ${plural(ids.length, 'case')}. The filter applies across this log's pages.`,
         );
       } catch {
         setScopeNote('The case list could not be loaded, so nothing was scoped.');
@@ -333,7 +334,7 @@ export default function ReworkPage() {
             current && (
               <>
                 <DetailHeader eyebrow="Activity" title={current.activity}>
-                  Repeats in {current.cases_with_rework.toLocaleString()} cases ({pct(current.rework_rate)}),{' '}
+                  Repeats in {plural(current.cases_with_rework, 'case')} ({pct(current.rework_rate)}),{' '}
                   {current.avg_repetitions.toFixed(2)} times on average.{' '}
                   {loops[current.activity]
                     ? `It runs twice in a row ${loops[current.activity].toLocaleString()} times.`

@@ -12,6 +12,7 @@ import Modal from '@/components/common/Modal';
 import CopyField from '@/components/common/CopyField';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { apiErrorMessage } from '@/utils/apiError';
+import { plural } from '@/utils/format';
 
 const ROLES = ['admin', 'analyst', 'viewer'] as const;
 type Role = (typeof ROLES)[number];
@@ -265,7 +266,7 @@ export default function UserManagementPage() {
       const r = await adminApi.resetLink(user.id);
       setNotice({
         title: `Password reset link for ${user.full_name}`,
-        body: `Send this link to ${user.email}. It works once, for ${r.expires_in_hours} hours, and signs them out of their other devices.`,
+        body: `Send this link to ${user.email}. It works once, for ${plural(r.expires_in_hours, 'hour')}, and signs them out of their other devices.`,
         link: absoluteAppLink(r.reset_url),
       });
     }, 'Could not make a reset link');

@@ -22,6 +22,7 @@ import type {
   EventLog,
   Project,
 } from '@/types';
+import { plural } from '@/utils/format';
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -168,7 +169,7 @@ export default function OCPMPage() {
     setUploadLoading(true);
     try {
       const uploadResult = await ocel.upload(file, uploadProjectId);
-      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${uploadResult.event_count.toLocaleString()} events loaded` });
+      addNotification({ type: 'success', title: 'OCEL uploaded', message: `${plural(uploadResult.event_count, 'event')} loaded` });
       navigate(`/ocpm/${uploadResult.id}`);
     } catch (e) {
       addNotification({
@@ -275,7 +276,7 @@ export default function OCPMPage() {
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-fg">{type}</span>
-                  <span className="block font-mono text-[12px] text-fg-muted">{count.toLocaleString()} objects</span>
+                  <span className="block font-mono text-[12px] text-fg-muted">{plural(count, 'object')}</span>
                 </span>
                 <ArrowRight size={14} className="shrink-0 text-fg-muted group-hover:text-fg" aria-hidden />
               </button>
@@ -371,7 +372,7 @@ export default function OCPMPage() {
                       <span className="block truncate text-[12px] text-fg-muted">
                         {projectName(log.project_id)}
                         {log.status === 'ready'
-                          ? ` · ${log.total_events.toLocaleString()} events · ${log.total_cases.toLocaleString()} objects`
+                          ? ` · ${plural(log.total_events, 'event')} · ${plural(log.total_cases, 'object')}`
                           : ` · ${log.status}`}
                       </span>
                     </span>

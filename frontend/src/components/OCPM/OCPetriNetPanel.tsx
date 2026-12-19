@@ -10,6 +10,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import type { OCPetriNetResponse } from '@/types';
 import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
+import { plural } from '@/utils/format';
 
 // ─── OCEL-Native: activity coverage ──────────────────────────────────────────
 //
@@ -121,7 +122,7 @@ export default function OCPetriNetPanel({ ocelId, objectTypes }: { ocelId: strin
       elements.push({
         data: {
           id: `ot_${t.object_type}`,
-          label: `${t.object_type}\n${t.activity_count} activities`,
+          label: `${t.object_type}\n${plural(t.activity_count, 'activity', 'activities')}`,
           type: t.object_type,
           color: typeColorRef.current(t.object_type),
         },
@@ -220,7 +221,7 @@ export default function OCPetriNetPanel({ ocelId, objectTypes }: { ocelId: strin
                 {ot.object_type}
               </span>
               <span className="block font-mono text-[11px] text-fg-muted">
-                {ot.activity_count} activities · {ot.place_count} places · {ot.arc_count} arcs
+                {plural(ot.activity_count, 'activity', 'activities')} · {plural(ot.place_count, 'place')} · {plural(ot.arc_count, 'arc')}
               </span>
             </button>
           );

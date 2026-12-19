@@ -18,6 +18,7 @@ import ErrorState from '@/components/common/ErrorState';
 import { describeApiError } from '@/utils/apiError';
 import InterAppGraph from '@/components/TaskMining/InterAppGraph';
 import AppTeamHeatmap from '@/components/TaskMining/AppTeamHeatmap';
+import { plural } from '@/utils/format';
 
 type Recording = {
   id: string;
@@ -109,7 +110,7 @@ export default function TaskMiningPage() {
         addNotification({
           type: 'success',
           title: 'Task mining complete',
-          message: `Discovered ${r.patterns} patterns, kept the top ${r.stored ?? r.patterns}.`,
+          message: `Discovered ${plural(r.patterns, 'pattern')}, kept the top ${r.stored ?? r.patterns}.`,
         });
         await loadPatterns();
       }
@@ -133,7 +134,7 @@ export default function TaskMiningPage() {
       addNotification({
         type: 'success',
         title: 'Matched to the process',
-        message: `${r.cross_links.length} patterns matched against ${r.activities_considered} activities.`,
+        message: `${plural(r.cross_links.length, 'pattern')} matched against ${plural(r.activities_considered, 'activity', 'activities')}.`,
       });
     } catch (err) {
       addNotification({

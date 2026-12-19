@@ -14,6 +14,7 @@ import {
 } from '@/components/patterns';
 import { RequestError, RequestProgress } from './analysisKit';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -109,7 +110,7 @@ export default function DeclareRules({ eventLogId }: Props) {
           emphasis={false}
           value={sorted.length.toLocaleString()}
           label={sorted.length === 1 ? 'rule your cases follow' : 'rules your cases follow'}
-          sub={data.total_cases != null ? `from ${data.total_cases.toLocaleString()} cases` : undefined}
+          sub={data.total_cases != null ? `from ${plural(data.total_cases, 'case')}` : undefined}
         >
           Support is the share of all cases where a rule applies and holds. Confidence is the share of cases
           where it applies in which it holds.{threshold}
@@ -131,7 +132,7 @@ export default function DeclareRules({ eventLogId }: Props) {
               controlClassName="w-48"
             />
           }
-          footer={filtered.length !== sorted.length ? `${filtered.length.toLocaleString()} of ${sorted.length.toLocaleString()} rules match.` : undefined}
+          footer={filtered.length !== sorted.length ? `${filtered.length.toLocaleString()} of ${plural(sorted.length, 'rule')} match.` : undefined}
         >
           <Table minWidth={620}>
             <thead>

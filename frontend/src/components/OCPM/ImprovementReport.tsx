@@ -25,7 +25,7 @@ import type {
 } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { downloadHtmlReport } from '@/utils/htmlReport';
-import { formatRelativeTime } from '@/utils/format';
+import { formatRelativeTime, plural } from '@/utils/format';
 
 const REPORT_POLL_MS = 3000;
 
@@ -306,7 +306,7 @@ function ObjectTypeSection({
             {section.object_type}
           </span>
           <span className="font-mono text-[12px] text-fg-muted max-sm:hidden">
-            {section.total_cases.toLocaleString()} cases · {section.total_events.toLocaleString()} events · {section.total_activities} activities
+            {plural(section.total_cases, 'case')} · {plural(section.total_events, 'event')} · {plural(section.total_activities, 'activity', 'activities')}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

@@ -7,7 +7,7 @@ import { useEventLogData } from '@/hooks/useProcessMining';
 import ErrorState from '@/components/common/ErrorState';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import { Button, Card, CardHeader, EmptyState, LockNote, Pill, Table, buttonClasses, num } from '@/components/ui';
 import {
   DetailActions,
@@ -98,7 +98,7 @@ export default function RootCausePage() {
       state: {
         prefill: {
           name: `Speed up cases where ${f.attribute} is "${f.value}"`,
-          description: `Cases where ${f.attribute} is "${f.value}" average ${formatDuration(f.avg_duration_affected)}, against ${formatDuration(f.avg_duration_normal)} for the rest (${f.case_count.toLocaleString()} cases).`,
+          description: `Cases where ${f.attribute} is "${f.value}" average ${formatDuration(f.avg_duration_affected)}, against ${formatDuration(f.avg_duration_normal)} for the rest (${plural(f.case_count, 'case')}).`,
           metric: 'avg_duration',
           unit: 's',
           baseline_value: f.avg_duration_affected,
@@ -131,7 +131,7 @@ export default function RootCausePage() {
               value={gapLabel(topGap)}
               emphasis={topGap > 0}
               label={`${topGap >= 0 ? 'longer' : 'shorter'} when ${top.attribute} is ${top.value}`}
-              sub={`${top.case_count.toLocaleString()} cases`}
+              sub={`${plural(top.case_count, 'case')}`}
             >
               <p className="m-0">
                 FlowMiner compared case duration across every attribute value and resource. {factors.length} factors
@@ -211,7 +211,7 @@ export default function RootCausePage() {
                   Cases where {current.attribute} is {current.value} take {formatDuration(current.avg_duration_affected)} on
                   average, against {formatDuration(current.avg_duration_normal)} for the rest. That is{' '}
                   {Math.abs(Math.round(gapPct(current)))}% {gapPct(current) >= 0 ? 'longer' : 'shorter'}, across{' '}
-                  {current.case_count.toLocaleString()} cases.
+                  {plural(current.case_count, 'case')}.
                 </DetailHeader>
                 <DetailFacts
                   facts={[

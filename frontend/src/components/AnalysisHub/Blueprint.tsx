@@ -35,6 +35,7 @@ import {
 import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { useWriteLock } from '@/store/authStore';
+import { plural, pluralWord } from '@/utils/format';
 
 // Blueprint: what to fix or automate first, ranked by what it could save in
 // a year. The rates and factors are kept per project in this browser, since
@@ -190,7 +191,7 @@ function downloadCsv(data: BlueprintResponse, logName: string) {
   );
   const meta = [
     `# Blueprint for ${logName}`,
-    `# Log span ${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} days. ${data.span.note}`,
+    `# Log span ${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} ${pluralWord(data.span.days, 'day')}. ${data.span.note}`,
     `# Factors: ${data.factors.map((f) => `${f.label} ${Math.round(f.value * 100)}% (${f.source})`).join('; ')}`,
   ].map((l) => csvCell(l));
   triggerDownload([...meta, header.join(','), ...rows].join('\n'), `blueprint_${fileStem(logName)}.csv`, 'text/csv;charset=utf-8');
@@ -431,7 +432,7 @@ export default function Blueprint({ eventLogId }: Props) {
   if (!data) return null;
 
   const s = data.summary;
-  const spanLine = `${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} days, ${data.total_cases.toLocaleString('en-GB')} cases`;
+  const spanLine = `${dateText(data.span.start)} to ${dateText(data.span.end)}, ${int(data.span.days)} ${pluralWord(data.span.days, 'day')}, ${data.total_cases.toLocaleString('en-GB')} ${pluralWord(data.total_cases, 'case')}`;
 
   return (
     <div className="flex flex-col gap-3.5" aria-busy={loading}>
@@ -493,12 +494,12 @@ export default function Blueprint({ eventLogId }: Props) {
                 </span>
               }
               label={s.total_saving_per_year != null ? 'a year to win back' : 'a year to win back, in hours'}
-              sub={`${s.items} items, top 3 are ${s.top3_share != null ? Math.round(s.top3_share * 100) : 0}%`}
+              sub={`${plural(s.items, 'item')}, top 3 are ${s.top3_share != null ? Math.round(s.top3_share * 100) : 0}%`}
             >
               <p className="m-0">
                 {s.total_saving_per_year != null && (
                   <>
-                    {s.priced_items} of {s.items} items have a price.{' '}
+                    {s.priced_items} of {plural(s.items, 'item')} {s.items === 1 ? 'has' : 'have'} a price.{' '}
                   </>
                 )}
                 {s.staff_hours_per_year > 0 && s.case_hours_per_year > 0

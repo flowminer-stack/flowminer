@@ -30,6 +30,7 @@ import {
 } from '@/components/Project/logFindings';
 import type { OverviewLogMetrics } from '@/types/dashboardData';
 import type { Insight } from '@/types';
+import { plural } from '@/utils/format';
 
 const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
   ready: { label: 'Ready', tone: 'success' },
@@ -475,9 +476,9 @@ function LogBlock({
   const band = metrics?.health_score != null ? healthBand(metrics.health_score) : null;
 
   const meta = [
-    `${log.total_events.toLocaleString()} events`,
+    `${plural(log.total_events, 'event')}`,
     `${log.total_cases.toLocaleString()} ${isOcel ? 'objects' : 'cases'}`,
-    `${log.total_activities.toLocaleString()} activities`,
+    `${plural(log.total_activities, 'activity', 'activities')}`,
     `ingested ${format(new Date(log.created_at), 'MMM d, yyyy')}`,
   ].join(' · ');
 
@@ -558,7 +559,7 @@ function LogBlock({
                 to={`/bottlenecks/${log.id}`}
                 badge={
                   perfCount > 0 ? (
-                    <Pill tone="critical" shape="count" aria-label={`${perfCount} findings`}>
+                    <Pill tone="critical" shape="count" aria-label={`${plural(perfCount, 'finding')}`}>
                       {perfCount}
                     </Pill>
                   ) : undefined

@@ -15,6 +15,7 @@ import type {
   SimulationModification,
   SimulationResponse,
 } from '@/types';
+import { plural } from '@/utils/format';
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -161,7 +162,7 @@ export default function SimulationPage() {
                 <p className="m-0 mt-2 text-[12px] leading-relaxed text-fg-muted">
                   Each case runs twice, once as it happened and once with your changes.
                   {caseCount > 0 && numTraces < caseCount
-                    ? ` A random sample of ${numTraces.toLocaleString('en-US')} of the ${caseCount.toLocaleString('en-US')} cases is replayed.`
+                    ? ` A random sample of ${numTraces.toLocaleString('en-US')} of the ${plural(caseCount, 'case')} is replayed.`
                     : ' Up to 10,000 cases.'}
                 </p>
               </div>
@@ -211,7 +212,7 @@ export default function SimulationPage() {
           </div>
 
           <div className="flex min-w-0 flex-[2_1_560px] flex-col gap-3">
-            {running && <LoadingSpinner size="md" text={`Replaying up to ${numTraces.toLocaleString('en-US')} cases…`} />}
+            {running && <LoadingSpinner size="md" text={`Replaying up to ${plural(numTraces, 'case')}…`} />}
             {!running && !result && (
               <EmptyState
                 icon={FlaskConical}

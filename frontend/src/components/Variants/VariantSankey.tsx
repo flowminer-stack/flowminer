@@ -3,6 +3,7 @@ import EChart, { escapeHtml, safeHtml } from '@/components/common/EChart';
 import { baseChartOption, useChartTheme } from '@/components/viz/echartsViz';
 import { Card, CardBody, CardHeader } from '@/components/ui';
 import type { EChartsOption } from 'echarts';
+import { plural } from '@/utils/format';
 
 interface Variant {
   id: number;
@@ -156,13 +157,13 @@ export default function VariantSankey({ variants }: Props) {
     <Card>
       <CardHeader
         title="Activity flow (Sankey)"
-        subtitle={`Link width is proportional to case volume. Hover a link or node to highlight adjacent paths. Showing top ${links.length} transitions across ${nodes.length} activities.`}
+        subtitle={`Link width is proportional to case volume. Hover a link or node to highlight adjacent paths. Showing top ${plural(links.length, 'transition')} across ${plural(nodes.length, 'activity', 'activities')}.`}
       />
       <CardBody>
         <EChart
           option={option}
           height={480}
-          ariaLabel={`Sankey diagram of the top ${links.length} transitions between ${nodes.length} activities`}
+          ariaLabel={`Sankey diagram of the top ${plural(links.length, 'transition')} between ${plural(nodes.length, 'activity', 'activities')}`}
         />
       </CardBody>
     </Card>

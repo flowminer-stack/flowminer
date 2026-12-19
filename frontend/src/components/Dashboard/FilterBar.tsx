@@ -11,6 +11,7 @@ import type { AttributeFilter, ProcessFilter } from '@/types';
 import type { DashboardFilterOptions } from '@/types/dashboardData';
 import { Segmented } from './WidgetConfigFields';
 import { normalizeFilters } from './runtime';
+import { plural } from '@/utils/format';
 
 const RESOURCE_COL = 'org:resource';
 
@@ -358,8 +359,8 @@ export default function FilterBar({
 
   const countText = counts
     ? chips.length > 0
-      ? `Filtered to ${counts.filtered.toLocaleString('en-US')} of ${counts.total.toLocaleString('en-US')} cases`
-      : `${counts.total.toLocaleString('en-US')} cases`
+      ? `Filtered to ${counts.filtered.toLocaleString('en-US')} of ${plural(counts.total, 'case')}`
+      : `${plural(counts.total, 'case')}`
     : null;
   const countTitle = counts && counts.logs > 1 ? `Summed over ${counts.logs} event logs` : undefined;
 

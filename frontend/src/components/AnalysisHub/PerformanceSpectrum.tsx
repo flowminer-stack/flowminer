@@ -3,6 +3,7 @@ import type { PerformanceSpectrumResponse } from '@/types';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { EmptyState } from '@/components/ui';
 import { AnalysisCard, Note, RequestError, RequestProgress } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -64,7 +65,7 @@ export default function PerformanceSpectrum({ eventLogId }: Props) {
         Each row is a case and each mark an event, placed by its timestamp. Gaps show where time goes, and marks that
         line up across rows show steps done at the same moment.
         {displayCases.length < totalCases &&
-          ` Showing ${displayCases.length.toLocaleString()} of ${totalCases.toLocaleString()} cases, spread evenly over the log's start times.`}
+          ` Showing ${displayCases.length.toLocaleString()} of ${plural(totalCases, 'case')}, spread evenly over the log's start times.`}
       </Note>
       <AnalysisCard
         title="Case timelines"

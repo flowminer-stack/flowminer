@@ -17,6 +17,7 @@ import {
   rankedRowClass,
 } from '@/components/patterns';
 import { RequestError, RequestProgress } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -136,7 +137,7 @@ export default function OrgRoles({ eventLogId }: Props) {
         <>
           <DetailHeader eyebrow="Role" title={`Role ${sel.n}`}>
             {sel.role.resources.length} {sel.role.resources.length === 1 ? 'person does' : 'people do'} these{' '}
-            {sel.role.activities.length} activities.
+            {plural(sel.role.activities.length, 'activity', 'activities')}.
           </DetailHeader>
           <DetailInset title="Activities">
             <div className="flex flex-wrap gap-1.5">

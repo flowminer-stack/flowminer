@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { competitive } from '@/api/client';
 import type { ActivityTreemapResponse } from '@/api/client';
 import { Drawer, Input } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 // ABBYY Timeline-style mid-map treemap drill-down. When a user asks
 // "break this activity down by X", we fetch the attribute split and
@@ -160,7 +161,7 @@ export default function ActivityTreemapDrawer({ eventLogId, activity, onClose }:
                     }}
                   >
                     <title>
-                      {r.label}: {r.value} events
+                      {r.label}: {plural(r.value, 'event')}
                       {r.avg ? `, avg ${fmtDur(r.avg)} until the next step` : ''}
                     </title>
                   </rect>

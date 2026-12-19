@@ -45,7 +45,7 @@ import { Button, EmptyState, Input, Pill, SegmentedControl } from '@/components/
 import { useProcessFilters } from '@/hooks/useProcessFilters';
 import { mining as miningApi, ai as aiApi, competitive as competitiveApi, governance } from '@/api/client';
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import { isWebGLAvailable } from '@/utils/webgl';
 import type { ProcessFilter } from '@/types';
 
@@ -366,7 +366,7 @@ export default function ProcessViewPage() {
     flaggedCount > 0
       ? {
           performance: (
-            <Pill tone="critical" shape="count" aria-label={`${flaggedCount} bottlenecks`}>
+            <Pill tone="critical" shape="count" aria-label={`${plural(flaggedCount, 'bottleneck')}`}>
               {flaggedCount}
             </Pill>
           ),
@@ -1023,7 +1023,7 @@ export default function ProcessViewPage() {
         <EmptyState
           variant="inline"
           title="No cases match these filters"
-          description={`The log has ${eventLog.total_cases.toLocaleString()} cases, but none passes every active filter. Remove a filter in the scope bar, or clear them all.`}
+          description={`The log has ${plural(eventLog.total_cases, 'case')}, but none passes every active filter. Remove a filter in the scope bar, or clear them all.`}
           action={<Button onClick={() => useFilterStore.getState().clearChips()}>Clear filters</Button>}
         />
       ) : (

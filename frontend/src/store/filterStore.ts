@@ -23,6 +23,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import type { ProcessFilter, TimeMode } from '@/types';
+import { plural } from '@/utils/format';
 
 export type FilterChipType =
   | 'activity'         // include only cases touching this activity
@@ -178,7 +179,7 @@ export function chipsFromProcessFilter(f: ProcessFilter): Omit<FilterChip, 'id'>
   for (const path of f.variant_paths ?? []) {
     out.push({
       type: 'variant',
-      label: `variant: ${path[0] ?? '?'} → … (${path.length} steps)`,
+      label: `variant: ${path[0] ?? '?'} → … (${plural(path.length, 'step')})`,
       payload: { activities: path },
     });
   }
@@ -189,7 +190,7 @@ export function chipsFromProcessFilter(f: ProcessFilter): Omit<FilterChip, 'id'>
     out.push({ type: 'case', label: `expr: ${expression.slice(0, 40)}`, payload: { expression } });
   }
   if (f.case_ids?.length) {
-    out.push({ type: 'case', label: `${f.case_ids.length} cases`, payload: { case_ids: f.case_ids } });
+    out.push({ type: 'case', label: `${plural(f.case_ids.length, 'case')}`, payload: { case_ids: f.case_ids } });
   }
   return out;
 }

@@ -13,6 +13,7 @@ import {
   rankedRowClass,
 } from '@/components/patterns';
 import { AnalysisCard, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
+import { plural } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -135,7 +136,7 @@ export default function StaffAssignment({ eventLogId }: Props) {
             sel && (
               <>
                 <DetailHeader eyebrow="Activity" title={sel[0]}>
-                  {sel[1][0].activity_total.toLocaleString()} events, done by {sel[1].length} {sel[1].length === 1 ? 'person' : 'people'} with three or more.
+                  {plural(sel[1][0].activity_total, 'event')}, done by {sel[1].length} {sel[1].length === 1 ? 'person' : 'people'} with three or more.
                 </DetailHeader>
                 <DetailInset title="Who does it">
                   <ul className="m-0 flex max-h-[420px] list-none flex-col gap-2.5 overflow-y-auto p-0 pr-1">

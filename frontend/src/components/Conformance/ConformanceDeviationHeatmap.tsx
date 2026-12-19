@@ -4,6 +4,7 @@ import EChart, { safeHtml } from '@/components/common/EChart';
 import { baseChartOption, useChartTheme } from '@/components/viz/echartsViz';
 import { Card, CardBody, CardHeader } from '@/components/ui';
 import type { ConformanceResponse } from '@/types';
+import { plural } from '@/utils/format';
 
 interface Props {
   conformance: ConformanceResponse;
@@ -158,7 +159,7 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
     <Card>
       <CardHeader
         title="Where deviations concentrate"
-        subtitle={`Deviations per activity and type, top ${activities.length} activities by total deviations.`}
+        subtitle={`Deviations per activity and type, top ${plural(activities.length, 'activity', 'activities')} by total deviations.`}
       />
       <CardBody>
         <EChart

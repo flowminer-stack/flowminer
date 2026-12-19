@@ -4,6 +4,7 @@ import { competitive } from '@/api/client';
 import type { AttributeHistogramResponse } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
 import { Button } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 // Apromore-style attribute filter popover. Fetches a histogram for
 // the given attribute and lets the user drag-select a numeric range
@@ -109,7 +110,7 @@ export default function AttributeHistogramPopover({
                     height: `${(b.count / maxCount) * 100}%`,
                     backgroundColor: inRange ? 'rgb(var(--c-info))' : 'rgb(var(--c-lines))',
                   }}
-                  title={`${b.label}: ${b.count} events`}
+                  title={`${b.label}: ${plural(b.count, 'event')}`}
                 />
               );
             })}

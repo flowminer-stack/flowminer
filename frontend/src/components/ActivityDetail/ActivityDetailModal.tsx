@@ -13,7 +13,7 @@ import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echa
 import { Dialog, Pill } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { mining } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { ActivityDetailResponse, ProcessFilter } from '@/types';
 
 interface ActivityDetailModalProps {
@@ -148,7 +148,7 @@ export default function ActivityDetailModal({
     <Dialog open={isOpen} onClose={onClose} size="xl" title={activityName}>
       {data && (
         <div className="mb-5 flex flex-wrap items-center gap-2">
-          <Pill tone="neutral">{data.frequency.toLocaleString()} events</Pill>
+          <Pill tone="neutral">{plural(data.frequency, 'event')}</Pill>
           {data.is_start && (
             <Pill tone="success">
               <Play size={10} aria-hidden /> Start

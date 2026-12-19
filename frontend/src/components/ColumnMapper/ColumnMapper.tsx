@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import clsx from 'clsx';
 import { Card, Select, Table, mono } from '@/components/ui';
 import type { ColumnMappingKeys, RoleGuess, RoleKey } from '@/types';
+import { plural } from '@/utils/format';
 
 // The column mapper from the ConnMap artboard. The connection flow and the
 // file upload both use it: the left card picks a column for each role, the
@@ -130,7 +131,7 @@ export default function ColumnMapper({
     if (problem) return null;
     const cases = new Set(rows.map((r) => String(r[value.case] ?? ''))).size;
     const acts = new Set(rows.map((r) => String(r[value.activity] ?? ''))).size;
-    return `${cases.toLocaleString()} ${cases === 1 ? 'case' : 'cases'} · ${rows.length.toLocaleString()} events · ${acts.toLocaleString()} ${acts === 1 ? 'activity' : 'activities'} in the preview`;
+    return `${cases.toLocaleString()} ${cases === 1 ? 'case' : 'cases'} · ${plural(rows.length, 'event')} · ${acts.toLocaleString()} ${acts === 1 ? 'activity' : 'activities'} in the preview`;
   }, [problem, rows, value.case, value.activity]);
 
   const formatFound = useMemo(() => {

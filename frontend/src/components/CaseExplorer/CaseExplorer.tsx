@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
 import type { ProcessFilter, CaseInfo, CaseDetailResponse } from '@/types';
 import { mining, isFilteredToZero } from '@/api/client';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import { useFilterStore } from '@/store/filterStore';
 import { Button, ButtonLink, Drawer, Pill, Table } from '@/components/ui';
 import {
@@ -70,7 +70,7 @@ function PathTicks({ path, colors }: { path: string[]; colors: PathColors }) {
   return (
     <span
       role="img"
-      aria-label={`${path.length} events: ${path.join(', ')}`}
+      aria-label={`${plural(path.length, 'event')}: ${path.join(', ')}`}
       className="flex max-w-[320px] flex-wrap items-center gap-0.5"
     >
       {shown.map((a, i) => (
@@ -136,7 +136,7 @@ function CaseDetail({
   const findSimilar = () => {
     addChip({
       type: 'variant',
-      label: `variant: ${row.path[0] ?? '?'} → … (${row.path.length} steps)`,
+      label: `variant: ${row.path[0] ?? '?'} → … (${plural(row.path.length, 'step')})`,
       payload: { activities: row.path },
     });
   };

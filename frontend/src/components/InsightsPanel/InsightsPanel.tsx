@@ -5,6 +5,7 @@ import type { Insight, InsightsResponse } from '@/types';
 import { useAnalysisData } from '@/hooks/useAnalysisData';
 import { useUIStore } from '@/store';
 import { Pill } from '@/components/ui';
+import { plural } from '@/utils/format';
 
 interface InsightsPanelProps {
   eventLogId: string;
@@ -117,7 +118,7 @@ export default function InsightsPanel({ eventLogId, onPick }: InsightsPanelProps
                 onClick={() => setShowAll((v) => !v)}
                 className="inline-flex min-h-6 items-center self-start text-[13px] font-medium text-fg-secondary hover:text-accent-strong touch:min-h-10"
               >
-                {showAll ? 'Show fewer' : `Show all ${n} findings`}
+                {showAll ? 'Show fewer' : `Show all ${plural(n, 'finding')}`}
               </button>
             )}
           </>

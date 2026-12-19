@@ -24,6 +24,7 @@ import {
   rankedRowClass,
 } from '@/components/patterns';
 import { AnalysisCard, Fact, FactRow, Note, RequestError, RequestProgress, duration, pct, useRequest } from './analysisKit';
+import { plural, pluralWord } from '@/utils/format';
 
 interface Props { eventLogId: string; }
 
@@ -54,9 +55,9 @@ function trainingText(info: PredictionModelInfo): string | null {
   if (info.training_cases == null) return null;
   const used = info.training_cases.toLocaleString();
   if (info.training_sampled && info.log_cases != null) {
-    return `Trained on a random sample of ${used} of the log's ${info.log_cases.toLocaleString()} cases.`;
+    return `Trained on a random sample of ${used} of the log's ${plural(info.log_cases, 'case')}.`;
   }
-  return `Trained on all ${used} cases in the log.`;
+  return `Trained on all ${used} ${pluralWord(info.training_cases, 'case')} in the log.`;
 }
 
 function ModelUnavailable({ info }: { info: PredictionModelInfo }) {
@@ -157,7 +158,7 @@ function NextActivity({ data, eventLogId }: { data: NextActivityResponse; eventL
           sel && (
             <>
               <DetailHeader eyebrow="Case" title={sel.case_id} mono>
-                {sel.prefix_length} events so far. The latest is {sel.current_activity}.
+                {plural(sel.prefix_length, 'event')} so far. The latest is {sel.current_activity}.
               </DetailHeader>
               <DetailInset title="What comes next">
                 <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
@@ -212,7 +213,7 @@ function RestOfCase({ data }: { data: SuffixResponse }) {
           Every listed case is expected to end at its latest event.
         </p>
       ) : (
-        <AnalysisCard title="Predicted routes" subtitle={`${continuing.length.toLocaleString()} cases expected to continue.`} padded={false}>
+        <AnalysisCard title="Predicted routes" subtitle={`${plural(continuing.length, 'case')} expected to continue.`} padded={false}>
           <ul className="m-0 list-none p-0">
             {continuing.map((p) => (
               <li key={p.case_id} className="flex flex-col gap-2 border-b border-line-divider px-[18px] py-3 last:border-b-0">
