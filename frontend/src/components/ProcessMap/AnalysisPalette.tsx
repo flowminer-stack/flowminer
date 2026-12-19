@@ -162,10 +162,10 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       page('variants', 'Variants', 'Unique process paths', GitBranch, ['paths', 'flows', 'sequences', 'traces']),
       page('drift', 'Concept drift', 'Detect process behavioural shifts', TrendingUp, ['change', 'shift', 'over time']),
       page('dotted-chart', 'Case timelines', 'One row per case, one mark per event', ScatterChart, ['scatter', 'events', 'timeline']),
-      page('comparison', 'Compare', 'Diff two time periods', GitCompareArrows, ['diff', 'before', 'after', 'periods']),
+      page('comparison', 'Compare two groups', 'Split the log by an attribute and compare paths', GitCompareArrows, ['compare', 'diff', 'segments', 'split', 'before', 'after', 'periods']),
       page('compare-logs', 'Compare two logs', 'Two logs side by side: map, variants, numbers', GitCompareArrows, ['diff', 'versus', 'benchmark', 'two logs', 'other log']),
       page('animation', 'Replay', 'Watch cases move through the process', Film, ['replay', 'token', 'movie', 'playback']),
-      page('pulse', 'Live pulse', 'Watch cases flow through the map', Radio, ['live', 'streaming', 'real-time']),
+      page('pulse', 'Live process pulse', 'Watch cases flow through the map', Radio, ['live pulse', 'live', 'streaming', 'real-time']),
       hub('efg'),
       hub('clustering'),
       hub('density-clusters'),
@@ -174,7 +174,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Organization',
     items: [
-      page('social-network', 'Social network', 'Resource handover graph', Network, ['handover', 'handoff', 'people', 'collaboration']),
+      page('social-network', 'Resource handover network', 'Who hands work to whom', Network, ['social network', 'handover', 'handoff', 'people', 'collaboration']),
       hub('org-roles'),
       hub('sna'),
       hub('agent-mining'),
@@ -188,8 +188,8 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
       page('health', 'Process health', 'One composite health score', HeartPulse, ['score', 'grade']),
       page('cases-at-risk', 'Cases at risk', 'Predicted SLA breaches, live', ShieldAlert, ['sla', 'breach', 'prediction', 'risk', 'late']),
       page('automation-roi', 'Automation ROI', 'Where automation pays off, in $', Bot, ['savings', 'cost', 'money', 'rpa']),
-      page('causal-map', 'Causal map', 'What actually causes slowdowns', Workflow, ['causality', 'cause', 'why']),
-      page('simulate', 'Simulate', 'What-if modifications', FlaskConical, ['what-if', 'scenario', 'forecast']),
+      page('causal-map', 'Causal influence map', 'What actually causes slowdowns', Workflow, ['causal map', 'causality', 'cause', 'why']),
+      page('simulate', 'Simulation', 'What-if modifications', FlaskConical, ['what-if', 'scenario', 'forecast']),
       hub('predictions'),
       hub('counterfactual'),
       hub('monte-carlo'),
@@ -199,7 +199,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
   {
     label: 'Advanced and data',
     items: [
-      page('lineage', 'Data lineage', 'What depends on this log', Share2, ['dependencies', 'provenance']),
+      page('lineage', 'Lineage and impact', 'What depends on this log', Share2, ['data lineage', 'dependencies', 'provenance']),
       hub('features'),
       hub('sql-sandbox'),
       hub('ask'),
@@ -212,9 +212,9 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     items: [
       projectTool('task-mining', 'Task mining', 'Discover repeated desktop tasks from recordings', Cpu, ['desktop', 'recordings', 'rpa', 'user actions']),
       projectTool('journeys', 'Journey maps', 'Customer and employee journeys across logs', Route, ['customer journey', 'touchpoints', 'experience']),
-      projectTool('builder', 'Log builder', 'Join tables and build an event log', Wand2, ['etl', 'transform', 'join', 'build', 'tables', 'ocel']),
+      projectTool('builder', 'Event log builder', 'Join tables and build an event log', Wand2, ['etl', 'transform', 'join', 'build', 'tables', 'ocel']),
       projectTool('scheduled-reports', 'Scheduled reports', 'Recurring report emails', CalendarRange, ['email', 'schedule', 'recurring']),
-      projectTool('upload', 'Upload data', 'Add an event log to a project', Upload, ['import', 'csv', 'xes', 'file', 'add log']),
+      projectTool('upload', 'Upload a file', 'Add an event log to a project', Upload, ['upload data', 'import', 'csv', 'xes', 'file', 'add log']),
     ],
   },
 ];
