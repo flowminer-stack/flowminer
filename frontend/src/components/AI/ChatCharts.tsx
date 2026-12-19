@@ -107,9 +107,16 @@ export function ChartRender({ render }: { render: ChatRenderChart }) {
       type: 'category' as const,
       data: cats,
       inverse: horizontal,
-      axisLabel: horizontal
-        ? { color: c.textMuted, fontSize: 10, lineHeight: 12, interval: 0, formatter: wrapLabel }
-        : { color: c.textMuted, fontSize: 10, width: 80, overflow: 'truncate' as const, interval: 'auto' as const },
+      axisLabel: {
+        color: c.textMuted,
+        fontSize: 10,
+        lineHeight: 12,
+        // Horizontal bars wrap; vertical ones have no room and are cut.
+        width: horizontal ? undefined : 80,
+        overflow: horizontal ? undefined : ('truncate' as const),
+        interval: horizontal ? 0 : ('auto' as const),
+        formatter: (v: string) => (horizontal ? wrapLabel(v) : v),
+      },
       axisLine: { lineStyle: { color: c.axis } },
       axisTick: { show: false },
     };
