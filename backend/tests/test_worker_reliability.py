@@ -151,7 +151,10 @@ def test_nightly_drift_check_updates_its_open_task_instead_of_adding_one(sync_db
 
     def fake_detect(df):
         value = next(jsd)
-        return {"drifts": [{"jsd": value, "timestamp": "2024-06-01"}],
+        # Five windows of 50 cases, one clear change between windows 2 and 3.
+        return {"windows": [{"case_count": 50}] * 5,
+                "jsd_series": [0.05, 0.04, value, 0.06],
+                "drifts": [{"window_index": 3, "jsd": value, "timestamp": "2024-06-01"}],
                 "summary": {"total_drifts": 1, "max_jsd": value}}
 
     monkeypatch.setattr(mining_engine, "load_event_log", lambda **kw: object())
@@ -163,7 +166,8 @@ def test_nightly_drift_check_updates_its_open_task_instead_of_adding_one(sync_db
     with sync_db() as s:
         drift_tasks = s.execute(select(Task).where(Task.event_log_id == log.id)).scalars().all()
     assert len(drift_tasks) == 1
-    assert "max JSD 0.420" in drift_tasks[0].description
+    assert "change score is 0.42" in drift_tasks[0].description
+    assert drift_tasks[0].priority == "high"
     assert drift_tasks[0].context["summary"]["max_jsd"] == 0.42
 
     # Once the task is resolved, a new drift opens a new task.

@@ -1462,21 +1462,40 @@ def backup_database():
 _OPEN_TASK_STATUSES = ("open", "in_progress", "snoozed")
 
 
+DRIFT_TASK_SOURCE = "conformance_drift"
+
+
+def _is_job_drift_task(task) -> bool:
+    """A drift task the nightly job made. The job marks its tasks with
+    context.source; a person (created_by) or an action rule (source_rule_id)
+    never made one of these, so the job may refresh or close it."""
+    return (
+        (task.context or {}).get("source") == DRIFT_TASK_SOURCE
+        and task.created_by is None
+        and task.source_rule_id is None
+    )
+
+
 @celery_app.task(name="app.workers.tasks.check_conformance_drift")
 def check_conformance_drift():
     """Nightly job: for every ready event log with mapping, run the JSD-based
-    DriftDetector over the log and, when a behavioral drift is detected, drop a
-    high-priority Task into the project inbox describing the change.
+    DriftDetector over the log and, when a drift passes
+    ``drift_task_decision`` (enough windows, enough cases per window, a
+    change that stands out from the log's usual noise), put a task in the
+    project inbox describing the change.
 
-    Drift DETECTION is delegated to ``DriftDetector.detect_drifts`` (the
-    transition-frequency / Jensen-Shannon signal) rather than a raw
-    fitness-delta heuristic. Delivery is an inbox Task (the same surface the
-    action engine writes to) — simpler and correct here, since the sync Celery
-    session can insert a Task directly, and an Alert would need a non-null
-    event_log_id + a valid AlertCondition anyway.
+    Medium priority by default, High only for a large change (see
+    ``DRIFT_TASK_HIGH_PRIORITY_JSD``). When a log no longer passes, the job
+    closes the open or snoozed drift tasks it made for that log earlier.
+    Tasks a person or an action rule created are never touched.
+
+    Delivery is an inbox Task (the same surface the action engine writes
+    to). The sync Celery session can insert a Task directly, and an Alert
+    would need a non-null event_log_id and a valid AlertCondition anyway.
     """
     from app.models import EventLog, EventLogStatus
     from app.models.task import Task
+    from app.services.drift import drift_task_decision, drift_task_description
     from app.services.mining_engine import mining_engine
 
     session = _get_sync_session()
@@ -1491,6 +1510,7 @@ def check_conformance_drift():
 
         checked = 0
         drifts = 0
+        closed = 0
         for event_log in logs:
             if not event_log.file_path or not os.path.exists(event_log.file_path):
                 continue
@@ -1509,59 +1529,71 @@ def check_conformance_drift():
                 continue
 
             checked += 1
-            detected = drift_result.get("drifts", []) if isinstance(drift_result, dict) else []
-            if not detected:
+            # One open drift task per log. The job runs every night, and it
+            # used to add another copy of the same task each time (S-014).
+            job_tasks = [
+                t
+                for t in session.execute(
+                    select(Task)
+                    .where(
+                        Task.event_log_id == event_log.id,
+                        Task.status.in_(_OPEN_TASK_STATUSES),
+                    )
+                    .order_by(Task.created_at.desc())
+                ).scalars()
+                if _is_job_drift_task(t)
+            ]
+
+            decision = drift_task_decision(drift_result)
+            if decision is None:
+                # Too little data or no real change. Close what an earlier,
+                # looser run raised. Leave in-progress ones to the person
+                # working on them.
+                for t in job_tasks:
+                    if t.status in ("open", "snoozed"):
+                        t.status = "closed"
+                        t.resolved_at = datetime.now(timezone.utc)
+                        t.context = {
+                            **(t.context or {}),
+                            "closed_by_job": "The latest drift check found no change big enough to report.",
+                        }
+                        closed += 1
                 continue
 
             drifts += 1
-            # Most significant drift first (detect_drifts sorts by JSD desc).
-            top = detected[0]
             summary = drift_result.get("summary", {}) if isinstance(drift_result, dict) else {}
-            description = (
-                f"Behavioral drift detected on '{event_log.name}': "
-                f"{summary.get('total_drifts', len(detected))} drift point(s), "
-                f"max JSD {summary.get('max_jsd', top.get('jsd', 0)):.3f}. "
-                f"First/strongest shift around {top.get('timestamp', 'unknown')}."
-            )
+            description = drift_task_description(decision)
             context = {
-                "source": "conformance_drift",
+                "source": DRIFT_TASK_SOURCE,
                 "summary": summary,
-                "top_drift": top,
+                "top_drift": decision["drift"],
+                "auto_priority": decision["priority"],
             }
-            # One open drift task per log. The job runs every night, and it
-            # used to add another copy of the same task each time (S-014).
-            # If someone is already on it (open, in progress or snoozed),
-            # refresh that task with tonight's numbers instead.
-            existing = next(
-                (
-                    t
-                    for t in session.execute(
-                        select(Task).where(
-                            Task.event_log_id == event_log.id,
-                            Task.status.in_(_OPEN_TASK_STATUSES),
-                        )
-                    ).scalars()
-                    if (t.context or {}).get("source") == "conformance_drift"
-                ),
-                None,
-            )
+            existing = job_tasks[0] if job_tasks else None
             if existing is not None:
+                # Refresh with tonight's numbers. Only move the priority if
+                # nobody changed it since the job set it (tasks from before
+                # auto_priority existed were always "high").
+                last_auto = (existing.context or {}).get("auto_priority", "high")
+                if existing.priority == last_auto:
+                    existing.priority = decision["priority"]
                 existing.description = description
                 existing.context = {**(existing.context or {}), **context}
                 continue
-            task = Task(
-                project_id=event_log.project_id,
-                event_log_id=event_log.id,
-                title=f"Conformance drift detected on {event_log.name}",
-                description=description,
-                priority="high",
-                status="open",
-                context=context,
+            session.add(
+                Task(
+                    project_id=event_log.project_id,
+                    event_log_id=event_log.id,
+                    title=f"Conformance drift detected on {event_log.name}",
+                    description=description,
+                    priority=decision["priority"],
+                    status="open",
+                    context=context,
+                )
             )
-            session.add(task)
 
         session.commit()
-        return {"status": "success", "checked": checked, "drifts": drifts}
+        return {"status": "success", "checked": checked, "drifts": drifts, "closed": closed}
     except Exception as e:
         logger.error(f"check_conformance_drift failed: {e}", exc_info=True)
         session.rollback()

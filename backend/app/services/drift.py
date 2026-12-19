@@ -456,3 +456,134 @@ class DriftDetector:
         magnitude_changes = magnitude_changes[:5]
 
         return {"added": added, "removed": removed, "magnitude": magnitude_changes}
+
+
+# ------------------------------------------------------------------ #
+# When a drift is worth an Inbox task                                  #
+# ------------------------------------------------------------------ #
+#
+# The nightly job used to open a High priority task for any JSD above the
+# detection sensitivity. A six-case log split into a few windows of one or
+# two cases swings wildly from window to window, so every demo log got one.
+# A task now needs enough data and a change that stands out.
+
+# At least this many windows, each with enough cases, so there is a
+# before, an after and some history to judge noise against.
+DRIFT_TASK_MIN_WINDOWS = 4
+# Fewer cases than this in a window and its mix of paths is mostly chance.
+DRIFT_TASK_MIN_CASES_PER_WINDOW = 30
+# The change score (JSD, 0 to 1) a drift needs before anyone is told.
+DRIFT_TASK_MIN_JSD = 0.2
+# The change must also be this many times the usual window-to-window
+# change of the same log (the median of the other comparisons), so a log
+# that is noisy all the time does not raise one.
+DRIFT_TASK_NOISE_FACTOR = 2.0
+# A change score at or above this opens the task as High priority instead
+# of Medium. 0.4 means well over a third of the path mix moved, which on a
+# window of 30+ cases is a different process, not a busy week.
+DRIFT_TASK_HIGH_PRIORITY_JSD = 0.4
+
+JSD_PLAIN = "how much the mix of paths changed, on a scale of 0 to 1"
+
+
+def drift_task_decision(result: dict) -> dict | None:
+    """Decide whether a ``detect_drifts`` result is worth an Inbox task.
+
+    Returns None when it is not. Otherwise returns ``{"priority", "jsd",
+    "timestamp", "cases_before", "cases_after", "count", "drift"}`` for the
+    strongest drift that passes the rule:
+
+    - at least ``DRIFT_TASK_MIN_WINDOWS`` windows with at least
+      ``DRIFT_TASK_MIN_CASES_PER_WINDOW`` cases each,
+    - the drift compares two such windows,
+    - its JSD is at least ``DRIFT_TASK_MIN_JSD`` and at least
+      ``DRIFT_TASK_NOISE_FACTOR`` times the median of the log's other
+      comparisons between such windows.
+    """
+    if not isinstance(result, dict):
+        return None
+    windows = result.get("windows") or []
+    series = result.get("jsd_series") or []
+    drifts = result.get("drifts") or []
+
+    def cases(i: int) -> int:
+        try:
+            return int((windows[i] or {}).get("case_count") or 0)
+        except (IndexError, TypeError, ValueError, AttributeError):
+            return 0
+
+    big = [i for i in range(len(windows)) if cases(i) >= DRIFT_TASK_MIN_CASES_PER_WINDOW]
+    if len(big) < DRIFT_TASK_MIN_WINDOWS:
+        return None
+
+    # Comparisons between two consecutive windows that both have enough
+    # cases. jsd_series[i - 1] compares window i - 1 with window i.
+    usable = {
+        i: float(series[i - 1])
+        for i in range(1, len(windows))
+        if i - 1 < len(series)
+        and cases(i - 1) >= DRIFT_TASK_MIN_CASES_PER_WINDOW
+        and cases(i) >= DRIFT_TASK_MIN_CASES_PER_WINDOW
+    }
+
+    passing = []
+    for d in drifts:
+        i = d.get("window_index")
+        if i not in usable:
+            continue
+        jsd = float(d.get("jsd") or 0.0)
+        if jsd < DRIFT_TASK_MIN_JSD:
+            continue
+        others = [v for j, v in usable.items() if j != i]
+        usual = float(np.median(others)) if others else 0.0
+        if jsd < DRIFT_TASK_NOISE_FACTOR * usual:
+            continue
+        passing.append(d)
+    if not passing:
+        return None
+
+    top = max(passing, key=lambda d: float(d.get("jsd") or 0.0))
+    i = top["window_index"]
+    jsd = float(top.get("jsd") or 0.0)
+    return {
+        "priority": "high" if jsd >= DRIFT_TASK_HIGH_PRIORITY_JSD else "medium",
+        "jsd": round(jsd, 3),
+        "timestamp": top.get("timestamp"),
+        "cases_before": cases(i - 1),
+        "cases_after": cases(i),
+        "count": len(passing),
+        "drift": top,
+    }
+
+
+def _plain_date(value) -> str | None:
+    if not value:
+        return None
+    try:
+        ts = pd.Timestamp(value)
+    except (ValueError, TypeError):
+        return None
+    if pd.isna(ts):
+        return None
+    return f"{ts.day} {ts.strftime('%B %Y')}"
+
+
+def drift_task_description(decision: dict) -> str:
+    """Plain words for a drift task, from ``drift_task_decision``."""
+    when = _plain_date(decision.get("timestamp"))
+    parts = [
+        f"The mix of paths through the process changed around {when}."
+        if when
+        else "The mix of paths through the process changed."
+    ]
+    parts.append(
+        f"The change score is {decision['jsd']:.2f}, which is {JSD_PLAIN} (0 means no change)."
+    )
+    parts.append(
+        f"It compares {decision['cases_before']:,} cases that started in one period "
+        f"with {decision['cases_after']:,} that started in the next."
+    )
+    count = int(decision.get("count") or 1)
+    if count > 1:
+        parts.append(f"FlowMiner found {count} changes like this. This is the largest.")
+    return " ".join(parts)
