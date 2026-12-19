@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Plus, Trash2, RefreshCw, Calculator, ArrowRight } from 'lucide-react';
+import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Plus, Trash2, RefreshCw, ArrowRight } from 'lucide-react';
 import clsx from 'clsx';
 import { formatDistanceToNow } from 'date-fns';
-import { initiatives as initiativesApi, eventLogs as eventLogsApi } from '@/api/client';
+import { initiatives as initiativesApi } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import Modal from '@/components/common/Modal';
 import { useProjectsStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
-import type { ValueCalculator } from '@/types/analytics';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
-import { Button, Card, Input, Page, PageHeader, Pill, Select, StatBar, StatCard, Table, num } from '@/components/ui';
+import { Button, Card, Page, PageHeader, Pill, StatBar, StatCard, Table, num } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -25,24 +20,9 @@ import {
   DetailActions,
 } from '@/components/patterns';
 import { TrendChart, readHistory } from '@/components/Value/TrendChart';
-import { formatDuration } from '@/utils/format';
-
-// Validation runs on submit and on blur. Number fields stay plain numbers
-// (not coerce) so the output type matches the default values.
-const initiativeSchema = z.object({
-  name: z.string().min(1, 'Give it a name').max(120),
-  description: z.string().max(500).optional(),
-  metric: z.string().min(1),
-  unit: z.string().optional(),
-  baseline_value: z.number(),
-  target_value: z.number(),
-  value_per_unit_improvement: z.number().optional(),
-  event_log_id: z.string().optional(),
-  // Stored in the scope JSON with the calculator inputs.
-  calculator_id: z.string().optional(),
-});
-
-type InitiativeFormValues = z.infer<typeof initiativeSchema>;
+import { InitiativeDialog, type InitiativePrefill } from '@/components/Value/InitiativeDialog';
+import { formatMetricValue, metricName } from '@/components/Value/initiativeMetrics';
+import { apiErrorMessage } from '@/utils/apiError';
 
 interface Initiative {
   id: string;
@@ -73,31 +53,7 @@ interface Summary {
   total_realized_savings: number;
 }
 
-const METRIC_OPTIONS = [
-  { value: 'avg_case_duration', label: 'Average case duration (seconds)' },
-  { value: 'rework_rate', label: 'Rework rate (%)' },
-  { value: 'throughput', label: 'Throughput (cases)' },
-  { value: 'fitness', label: 'Conformance fitness' },
-  { value: 'cost_per_case', label: 'Cost per case' },
-];
-
-const METRIC_NAMES: Record<string, string> = {
-  avg_case_duration: 'Average case duration',
-  rework_rate: 'Rework rate',
-  throughput: 'Throughput',
-  fitness: 'Conformance fitness',
-  cost_per_case: 'Cost per case',
-};
-
-export interface InitiativePrefill {
-  name?: string;
-  description?: string;
-  metric?: string;
-  baseline_value?: number;
-  target_value?: number;
-  event_log_id?: string;
-  unit?: string;
-}
+export type { InitiativePrefill };
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
 
@@ -108,15 +64,9 @@ function parseServerDate(iso: string): Date {
 const money = (v: number) =>
   `$${Math.round(v).toLocaleString('en-US')}`;
 
-/** A metric value with its unit: "3d 4h", "12.5%", "0.82". */
+/** A metric value with its unit: "3d 4h", "12.5%", "82%". */
 function formatMetric(init: Pick<Initiative, 'metric' | 'unit'>, v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return 'not measured';
-  const unit = (init.unit ?? '').trim();
-  if (init.metric === 'avg_case_duration' || ['s', 'sec', 'seconds'].includes(unit)) return formatDuration(v);
-  if (init.metric === 'fitness' && Math.abs(v) <= 1 && !unit) return `${(v * 100).toFixed(0)}%`;
-  const n = v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 10 ? 2 : 1 });
-  if (!unit) return n;
-  return unit === '%' ? `${n}%` : unit === '$' ? `$${n}` : `${n} ${unit}`;
+  return formatMetricValue(init.metric, init.unit, v);
 }
 
 function statusPill(status: string) {
@@ -143,7 +93,7 @@ function InitiativeDetail({
   const history = useMemo(() => readHistory(init.scope ?? null), [init.scope]);
   const fmt = useCallback((v: number) => formatMetric(init, v), [init]);
   const pct = Math.round((init.progress || 0) * 100);
-  const metricName = METRIC_NAMES[init.metric] ?? init.metric;
+  const metricLabel = metricName(init.metric, init.scope);
   const measuredAgo = init.last_measured_at
     ? formatDistanceToNow(parseServerDate(init.last_measured_at), { addSuffix: true })
     : null;
@@ -158,7 +108,7 @@ function InitiativeDetail({
 
   return (
     <>
-      <DetailHeader eyebrow={<span className="flex items-center gap-2">{statusPill(init.status)} {metricName}</span>} title={init.name}>
+      <DetailHeader eyebrow={<span className="flex items-center gap-2">{statusPill(init.status)} {metricLabel}</span>} title={init.name}>
         {init.description}
       </DetailHeader>
 
@@ -178,7 +128,7 @@ function InitiativeDetail({
               format={fmt}
               height={150}
               tone={init.status === 'achieved' ? 'success' : 'ink'}
-              label={`${metricName} for ${init.name}, ${history.length} measurements from ${fmt(history[0].value)} to ${fmt(history[history.length - 1].value)}, target ${fmt(init.target_value)}`}
+              label={`${metricLabel} for ${init.name}, ${history.length} measurements from ${fmt(history[0].value)} to ${fmt(history[history.length - 1].value)}, target ${fmt(init.target_value)}`}
             />
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-fg-muted">
               <span className="flex items-center gap-1.5">
@@ -337,34 +287,11 @@ export default function InitiativesPage() {
   const [items, setItems] = useState<Initiative[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('initiative'));
   const [measuringId, setMeasuringId] = useState<string | null>(null);
-  const [eventLogOptions, setEventLogOptions] = useState<{ id: string; name: string }[]>([]);
   const [showCreate, setShowCreate] = useState(false);
-  const [calculators, setCalculators] = useState<ValueCalculator[]>([]);
-  const [selectedCalc, setSelectedCalc] = useState<ValueCalculator | null>(null);
-  const [calcInputs, setCalcInputs] = useState<Record<string, number>>({});
-
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<InitiativeFormValues>({
-    resolver: zodResolver(initiativeSchema),
-    defaultValues: {
-      name: '',
-      description: '',
-      metric: 'avg_case_duration',
-      unit: 'seconds',
-      baseline_value: 0,
-      target_value: 0,
-      value_per_unit_improvement: 0,
-      event_log_id: '',
-      calculator_id: '',
-    },
-  });
+  const [prefill, setPrefill] = useState<InitiativePrefill | null>(null);
 
   useEffect(() => {
     if (projects.length === 0) fetchProjects();
@@ -386,18 +313,15 @@ export default function InitiativesPage() {
 
   useEffect(() => {
     load();
-    if (projectId) {
-      eventLogsApi
-        .list(projectId)
-        .then((logs: Array<{ id: string; name: string }>) => setEventLogOptions(logs.map((l) => ({ id: l.id, name: l.name }))))
-        .catch(() => {});
-    }
-    initiativesApi
-      .listValueCalculators()
-      .then((res) => setCalculators(res.calculators))
-      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  // ?initiative=<id> (the link after saving one from an analysis page)
+  // selects it.
+  useEffect(() => {
+    const id = searchParams.get('initiative');
+    if (id) setSelectedId(id);
+  }, [searchParams]);
 
   // Active ones first, then by savings.
   const sorted = useMemo(
@@ -410,73 +334,16 @@ export default function InitiativesPage() {
   );
   const selected = sorted.find((i) => i.id === selectedId) ?? sorted[0] ?? null;
 
-  const handleCalcChange = (calcId: string) => {
-    const calc = calculators.find((c) => c.id === calcId) ?? null;
-    setSelectedCalc(calc);
-    setValue('calculator_id', calcId);
-    if (calc) {
-      const defaults: Record<string, number> = {};
-      calc.inputs.forEach((inp) => {
-        defaults[inp.key] = inp.default;
-      });
-      setCalcInputs(defaults);
-      // The first input's default is a starting value per unit; people can change it.
-      if (calc.inputs.length > 0) setValue('value_per_unit_improvement', calc.inputs[0].default);
-    } else {
-      setCalcInputs({});
-    }
-  };
-
-  // "Track as initiative" on Bottlenecks, Conformance and Blueprint navigates
-  // here with a prefill. Open the form with it, unless writes are off.
+  // Older links navigate here with a prefill in the route state. Analysis
+  // pages now open the dialog in place (useTrackInitiative).
   useEffect(() => {
-    const prefill = (location.state as { prefill?: InitiativePrefill } | null)?.prefill;
-    if (!prefill) return;
-    reset({
-      name: prefill.name ?? '',
-      description: prefill.description ?? '',
-      metric: prefill.metric ?? 'avg_case_duration',
-      unit: prefill.unit ?? 'seconds',
-      baseline_value: prefill.baseline_value ?? 0,
-      target_value: prefill.target_value ?? 0,
-      value_per_unit_improvement: 0,
-      event_log_id: prefill.event_log_id ?? '',
-    });
+    const p = (location.state as { prefill?: InitiativePrefill } | null)?.prefill;
+    if (!p) return;
+    setPrefill(p);
     if (!lock) setShowCreate(true);
-    navigate(location.pathname, { replace: true, state: null });
+    navigate(location.pathname + location.search, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
-
-  const onSubmit = handleSubmit(async (values) => {
-    if (!projectId || lock) return;
-    try {
-      const scope: Record<string, unknown> = {};
-      if (values.calculator_id) {
-        scope.calculator_id = values.calculator_id;
-        scope.calculator_inputs = calcInputs;
-      }
-      await initiativesApi.create({
-        project_id: projectId,
-        event_log_id: values.event_log_id || null,
-        name: values.name,
-        description: values.description,
-        metric: values.metric,
-        unit: values.unit,
-        baseline_value: values.baseline_value,
-        target_value: values.target_value,
-        value_per_unit_improvement: values.value_per_unit_improvement || null,
-        scope: Object.keys(scope).length > 0 ? scope : null,
-      });
-      addNotification({ type: 'success', title: 'Initiative created' });
-      setShowCreate(false);
-      reset();
-      setSelectedCalc(null);
-      setCalcInputs({});
-      await load();
-    } catch {
-      addNotification({ type: 'error', title: "Couldn't create the initiative" });
-    }
-  });
 
   const handleMeasure = async (id: string) => {
     if (lock) return;
@@ -485,8 +352,8 @@ export default function InitiativesPage() {
       await initiativesApi.measure(id);
       addNotification({ type: 'success', title: 'Measured again' });
       await load();
-    } catch {
-      addNotification({ type: 'error', title: "Couldn't measure the initiative" });
+    } catch (e) {
+      addNotification({ type: 'error', title: "Couldn't measure the initiative", message: apiErrorMessage(e, 'Try again in a moment.') });
     } finally {
       setMeasuringId(null);
     }
@@ -503,7 +370,10 @@ export default function InitiativesPage() {
     if (!ok) return;
     try {
       await initiativesApi.delete(id);
-      if (selectedId === id) setSelectedId(null);
+      if (selectedId === id) {
+        setSelectedId(null);
+        if (searchParams.get('initiative')) setSearchParams({}, { replace: true });
+      }
       await load();
     } catch {
       addNotification({ type: 'error', title: "Couldn't delete the initiative" });
@@ -512,6 +382,7 @@ export default function InitiativesPage() {
 
   const openCreate = () => {
     if (lock) return;
+    setPrefill(null);
     setShowCreate(true);
   };
 
@@ -593,7 +464,7 @@ export default function InitiativesPage() {
                             <RowSelectButton selected={isSel} onSelect={() => setSelectedId(i.id)}>
                               <span className="block truncate">{i.name}</span>
                               <span className="block truncate text-[12px] font-normal text-fg-muted">
-                                {METRIC_NAMES[i.metric] ?? i.metric}
+                                {metricName(i.metric, i.scope)}
                               </span>
                             </RowSelectButton>
                           </th>
@@ -634,92 +505,19 @@ export default function InitiativesPage() {
         </>
       )}
 
-      <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title="New initiative">
-        <form className="space-y-3.5" onSubmit={onSubmit} noValidate>
-          <Input label="Name" error={errors.name?.message} placeholder="Cut approval wait time" {...register('name')} />
-          <Input label="Description" error={errors.description?.message} placeholder="What are you changing?" {...register('description')} />
-          <Select
-            label="Metric"
-            error={errors.metric?.message}
-            options={METRIC_OPTIONS.map((m) => ({ value: m.value, label: m.label }))}
-            {...register('metric')}
-          />
-          <Select
-            label="Linked event log"
-            help="FlowMiner measures the metric again from this log."
-            placeholder="None, I'll update it by hand"
-            options={eventLogOptions.map((el) => ({ value: el.id, label: el.name }))}
-            {...register('event_log_id')}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Baseline"
-              type="number"
-              step="any"
-              controlClassName="font-mono"
-              error={errors.baseline_value?.message}
-              {...register('baseline_value', { valueAsNumber: true })}
-            />
-            <Input
-              label="Target"
-              type="number"
-              step="any"
-              controlClassName="font-mono"
-              error={errors.target_value?.message}
-              {...register('target_value', { valueAsNumber: true })}
-            />
-          </div>
-
-          <div className="rounded-[10px] bg-surface-1 p-3.5">
-            <div className="mb-2 flex items-center gap-1.5">
-              <Calculator size={13} className="text-fg-muted" aria-hidden />
-              <span className="text-[12px] font-semibold text-fg">Value calculator</span>
-              <span className="text-[12px] text-fg-muted">(optional)</span>
-            </div>
-            <Select
-              label="Start from a savings formula"
-              value={selectedCalc?.id ?? ''}
-              onChange={(e) => handleCalcChange(e.target.value)}
-              placeholder="None, I'll enter the value below"
-              options={calculators.map((c) => ({ value: c.id, label: `${c.category}: ${c.name}` }))}
-            />
-            {selectedCalc && (
-              <div className="mt-2.5 space-y-2">
-                <p className="text-[12px] text-fg-muted">{selectedCalc.description}</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {selectedCalc.inputs.map((inp) => (
-                    <Input
-                      key={inp.key}
-                      label={`${inp.label} (${inp.unit})`}
-                      type="number"
-                      step="any"
-                      controlClassName="font-mono"
-                      value={calcInputs[inp.key] ?? inp.default}
-                      onChange={(e) => setCalcInputs((prev) => ({ ...prev, [inp.key]: Number(e.target.value) }))}
-                    />
-                  ))}
-                </div>
-                <p className="rounded-md bg-tint px-2 py-1 font-mono text-[11.5px] text-fg-secondary">{selectedCalc.formula}</p>
-              </div>
-            )}
-          </div>
-
-          <Input
-            label="Value of one unit of improvement, in $"
-            help="Savings are the improvement times this value."
-            type="number"
-            step="any"
-            controlClassName="font-mono"
-            {...register('value_per_unit_improvement', { valueAsNumber: true })}
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button onClick={() => setShowCreate(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={isSubmitting || !!lock} title={lock ?? undefined}>
-              {isSubmitting ? 'Creating…' : 'Create initiative'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {projectId && (
+        <InitiativeDialog
+          open={showCreate}
+          onClose={() => setShowCreate(false)}
+          projectId={projectId}
+          prefill={prefill}
+          stayInPlace={false}
+          onCreated={(init) => {
+            setSelectedId(init.id);
+            void load();
+          }}
+        />
+      )}
     </Page>
   );
 }

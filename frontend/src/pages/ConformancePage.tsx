@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { useParams } from 'react-router-dom';
 import { AlertTriangle, Download, Target } from 'lucide-react';
 import clsx from 'clsx';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -384,9 +385,9 @@ function RuleChecks({ eventLogId, hasResource }: { eventLogId: string; hasResour
 export default function ConformancePage() {
   const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const navigate = useNavigate();
   const addNotification = useUIStore((s) => s.addNotification);
   const { eventLog } = useEventLogData(eventLogId);
+  const { track, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
   const filters = useActiveProcessFilter(eventLogId);
 
   const [refInfo, setRefInfo] = useState<ReferenceModelInfo | null>(null);
@@ -465,17 +466,18 @@ export default function ConformancePage() {
 
   const trackAsInitiative = () => {
     if (!eventLog?.project_id || !conformance) return;
-    navigate(`/initiatives/${eventLog.project_id}`, {
-      state: {
-        prefill: {
-          name: `Improve conformance of ${eventLog.name ?? 'this process'}`,
-          description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${conformance.total_cases} cases deviate from the model.`,
-          metric: 'fitness',
-          unit: 'ratio',
-          baseline_value: conformance.fitness,
-          target_value: Math.min(1, conformance.fitness + (1 - conformance.fitness) / 2),
-          event_log_id: eventLogId,
-        },
+    // Measure again checks against the same model with the same method.
+    const method = conformance.method === 'alignment' || conformance.method === 'footprints' ? conformance.method : 'token_replay';
+    track({
+      name: `Improve conformance of ${eventLog.name ?? 'this process'}`,
+      description: `Current fitness is ${(conformance.fitness * 100).toFixed(1)}%. ${conformance.total_cases - conformance.conformant_cases} of ${conformance.total_cases} cases deviate from the model.`,
+      metric: 'fitness',
+      baseline_value: conformance.fitness,
+      target_value: Math.min(1, conformance.fitness + (1 - conformance.fitness) / 2),
+      event_log_id: eventLogId,
+      scope: {
+        conformance_model: conformance.model_source === 'reference_model' ? 'reference' : 'discovered',
+        conformance_method: method,
       },
     });
   };
@@ -541,6 +543,7 @@ export default function ConformancePage() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {trackDialog}
       <OptionCards value={option} onChange={setPicked} stored={stored} />
 
       {refLoading && (

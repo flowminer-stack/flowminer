@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import { useParams, Link } from 'react-router-dom';
 import { Download, Repeat } from 'lucide-react';
 import { useActiveProcessFilter, filterKey, useFilterStore } from '@/store/filterStore';
 import { useEventLogData } from '@/hooks/useProcessMining';
@@ -81,7 +82,6 @@ function downloadCsv(name: string, rows: ActivityRework[], expected: Record<stri
 export default function ReworkPage() {
   const writeLock = useWriteLock();
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const navigate = useNavigate();
   const { eventLog } = useEventLogData(eventLogId);
   const addChip = useFilterStore((s) => s.addChip);
 
@@ -165,24 +165,22 @@ export default function ReworkPage() {
     [eventLogId, data, rows, expected, eventLog?.name],
   );
 
+  const { track, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
   const trackFix = useCallback(
     (row: ActivityRework) => {
       if (!eventLog?.project_id) return;
-      navigate(`/initiatives/${eventLog.project_id}`, {
-        state: {
-          prefill: {
-            name: `Reduce rework on "${row.activity}"`,
-            description: `Activity "${row.activity}" is reworked in ${row.cases_with_rework.toLocaleString()} cases (${row.rework_rate.toFixed(1)}% rate).`,
-            metric: 'rework_rate',
-            unit: '%',
-            baseline_value: row.rework_rate,
-            target_value: Math.max(0, row.rework_rate / 2),
-            event_log_id: eventLogId,
-          },
-        },
+      // The step's own rework rate, which "Measure again" reads the same way.
+      track({
+        name: `Reduce rework on "${row.activity}"`,
+        description: `"${row.activity}" is repeated in ${row.cases_with_rework.toLocaleString()} cases (${row.rework_rate.toFixed(1)}% of cases).`,
+        metric: 'activity_rework_rate',
+        baseline_value: row.rework_rate,
+        target_value: Math.max(0, row.rework_rate / 2),
+        event_log_id: eventLogId,
+        scope: { activity: row.activity },
       });
     },
-    [eventLog?.project_id, eventLogId, navigate],
+    [eventLog?.project_id, eventLogId, track],
   );
 
   // The filter language has no "runs twice" test, so the scope is built from
@@ -237,6 +235,7 @@ export default function ReworkPage() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {trackDialog}
       <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
       {rows.length === 0 ? (
         <EmptyState
