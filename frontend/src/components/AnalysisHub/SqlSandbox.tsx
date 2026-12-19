@@ -48,7 +48,7 @@ export default function SqlSandbox({ eventLogId }: Props) {
       <AnalysisCard
         title="Query"
         action={
-          <Button variant="primary" size="sm" icon={<Play size={14} />} onClick={run} disabled={loading || !!lock} title={lock ?? undefined}>
+          <Button variant="primary" size="sm" icon={<Play size={14} />} onClick={run} lockReason={lock} disabled={loading}>
             {loading ? 'Running…' : 'Run query'}
           </Button>
         }

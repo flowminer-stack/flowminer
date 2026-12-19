@@ -12,7 +12,7 @@ import QueueAnalysis from '@/components/Bottlenecks/QueueAnalysis';
 import CaseGantt from '@/components/CaseExplorer/CaseGantt';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Pill, Table, num } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, LockNote, Pill, Table, num } from '@/components/ui';
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
 import type { Bottleneck } from '@/types';
@@ -362,11 +362,12 @@ export default function BottlenecksPage() {
                   size="lg"
                   className="w-full text-[13px]"
                   onClick={() => trackAsInitiative(current)}
-                  disabled={!eventLog?.project_id || !!writeLock}
-                  title={writeLock ?? undefined}
+                  lockReason={writeLock}
+                  disabled={!eventLog?.project_id}
                 >
                   Track as initiative
                 </Button>
+                <LockNote reason={writeLock} />
                 <div className="flex gap-2">
                   <ButtonLink
                     to={`/process/${eventLogId}?tab=map&activity=${encodeURIComponent(current.activity)}`}

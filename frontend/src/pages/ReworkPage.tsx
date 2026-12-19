@@ -9,7 +9,7 @@ import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import type { ReworkResponse, ActivityRework } from '@/types';
 import { getCached, setCached } from '@/store/analysisCache';
-import { Button, EmptyState, Pill, SegmentedControl, Table, buttonClasses, num } from '@/components/ui';
+import { Button, EmptyState, LockNote, Pill, SegmentedControl, Table, buttonClasses, num } from '@/components/ui';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import {
@@ -375,12 +375,14 @@ export default function ReworkPage() {
                       key="track"
                       variant="secondary"
                       onClick={() => trackFix(current)}
-                      disabled={!eventLog?.project_id || !!writeLock}
-                      title={writeLock ?? 'Start an initiative to bring this rework down'}
+                      lockReason={writeLock}
+                      disabled={!eventLog?.project_id}
+                      title="Start an initiative to bring this rework down"
                     >
                       Track fix
                     </Button>,
                   ]}
+                  note={<LockNote reason={writeLock} />}
                 />
               </>
             )

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Pencil, Plus, Trash2, UserMinus, UsersRound } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, LockNote } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import { admin as adminApi, teams as teamsApi } from '@/api/client';
 import { useAuthStore, useUIStore } from '@/store';
@@ -237,10 +237,15 @@ export default function TeamsPage() {
               disabled={!!lock}
               controlClassName="flex-1"
             />
-            <Button type="submit" size="sm" disabled={busy || !newName.trim() || !!lock} title={lockTitle} icon={<Plus size={14} />}>
+            <Button type="submit" size="sm" lockReason={lock} disabled={busy || !newName.trim()} icon={<Plus size={14} />}>
               Create
             </Button>
           </form>
+          {lock && (
+            <div className="bg-surface-1 px-5 pb-3.5">
+              <LockNote reason={lock} />
+            </div>
+          )}
         </Card>
 
         {selected ? (
@@ -271,10 +276,10 @@ export default function TeamsPage() {
                 }
                 action={
                   <>
-                    <Button variant="ghost" size="sm" onClick={() => setRenaming(selected.name)} disabled={!!lock} title={lockTitle} icon={<Pencil size={13} />}>
+                    <Button variant="ghost" size="sm" onClick={() => setRenaming(selected.name)} lockReason={lock} icon={<Pencil size={13} />}>
                       Rename
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={deleteTeam} disabled={!!lock} title={lockTitle} icon={<Trash2 size={13} />} className="text-danger hover:text-danger">
+                    <Button variant="ghost" size="sm" onClick={deleteTeam} lockReason={lock} icon={<Trash2 size={13} />} className="text-danger hover:text-danger">
                       Delete
                     </Button>
                   </>
@@ -318,9 +323,9 @@ export default function TeamsPage() {
                         iconOnly
                         icon={<UserMinus size={14} />}
                         onClick={() => removeMember(m)}
-                        disabled={!!lock}
+                        lockReason={lock}
                         aria-label={`Remove ${m.full_name} from the team`}
-                        title={lock ?? 'Remove from team'}
+                        title="Remove from team"
                       />
                     </div>
                   </li>
@@ -345,7 +350,7 @@ export default function TeamsPage() {
                   </option>
                 ))}
               </Select>
-              <Button type="submit" variant="primary" disabled={busy || !chosen || !!lock} title={lockTitle} icon={<Plus size={14} />} className="mb-[26px] h-[38px]">
+              <Button type="submit" variant="primary" lockReason={lock} disabled={busy || !chosen} icon={<Plus size={14} />} className="mb-[26px] h-[38px]">
                 Add to team
               </Button>
             </form>

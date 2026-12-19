@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { MoreHorizontal } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector, ConnectorRegistryEntry, SyncRun } from '@/types';
-import { Pill } from '@/components/ui';
+import { Pill, useLockProps } from '@/components/ui';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { useCanWrite, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -27,7 +27,7 @@ const STAGE_LABEL: Record<string, string> = {
 };
 
 const ACTION =
-  'inline-flex h-[34px] items-center rounded-lg border border-line bg-surface-2 px-2.5 text-[13px] text-fg no-underline hover:bg-tint disabled:opacity-50';
+  'inline-flex h-[34px] items-center rounded-lg border border-line bg-surface-2 px-2.5 text-[13px] text-fg no-underline hover:bg-tint disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed';
 
 function shortDate(iso: string) {
   const d = serverTime(iso);
@@ -60,6 +60,10 @@ export function SourceCard({
 }) {
   const canWrite = useCanWrite();
   const writeLock = useWriteLock();
+  const syncLock = useLockProps(writeLock);
+  const testLock = useLockProps(writeLock);
+  const deleteLock = useLockProps(writeLock);
+  const retryLock = useLockProps(writeLock);
   const addNotification = useUIStore((s) => s.addNotification);
   const [run, setRun] = useState<SyncRun | null>(connector.current_run ?? null);
   const [schedOpen, setSchedOpen] = useState(false);
@@ -232,8 +236,9 @@ export function SourceCard({
           </dd>
         </dl>
         <div className="flex gap-1">
-          <button type="button" className={ACTION} onClick={syncNow} disabled={!canWrite || syncing || busy} title={writeLock ?? undefined}>
+          <button type="button" className={ACTION} onClick={syncNow} disabled={syncing || busy} {...syncLock.props}>
             {syncing || busy ? 'Syncing…' : 'Sync now'}
+            {syncLock.description}
           </button>
           {canWrite && (
             <Link className={ACTION} to={editTo}>
@@ -259,12 +264,12 @@ export function SourceCard({
                 <button
                   role="menuitem"
                   type="button"
-                  className="rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-tint disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                  className="rounded-md px-2.5 py-2 text-left text-[13px] hover:bg-tint aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
                   onClick={testNow}
-                  disabled={!!writeLock}
-                  title={writeLock ?? undefined}
+                  {...testLock.props}
                 >
                   Test connection
+                  {testLock.description}
                 </button>
                 {canWrite && steps.includes('data') && (
                   <Link role="menuitem" to={stepPath(c.project_id, c.connector_type, c.id, 'data')} className="rounded-md px-2.5 py-2 text-[13px] text-fg no-underline hover:bg-tint">
@@ -280,12 +285,12 @@ export function SourceCard({
                   <button
                     role="menuitem"
                     type="button"
-                    className="rounded-md px-2.5 py-2 text-left text-[13px] text-accent-strong hover:bg-tint disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                    className="rounded-md px-2.5 py-2 text-left text-[13px] text-accent-strong hover:bg-tint aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
                     onClick={remove}
-                    disabled={!canWrite}
-                    title={writeLock ?? undefined}
+                    {...deleteLock.props}
                   >
                     Delete source
+                    {deleteLock.description}
                   </button>
                 )}
               </div>
@@ -320,11 +325,12 @@ export function SourceCard({
           <button
             type="button"
             onClick={syncNow}
-            disabled={!canWrite || busy}
-            title={writeLock ?? undefined}
-            className="h-8 rounded-lg border border-accent/40 bg-surface-2 px-3 text-[13px] text-accent-strong hover:bg-surface-1 disabled:opacity-50"
+            disabled={busy}
+            {...retryLock.props}
+            className="h-8 rounded-lg border border-accent/40 bg-surface-2 px-3 text-[13px] text-accent-strong hover:bg-surface-1 disabled:opacity-50 aria-disabled:opacity-50"
           >
             Retry
+            {retryLock.description}
           </button>
         </div>
       )}

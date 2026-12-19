@@ -270,8 +270,7 @@ export default function InboxPage() {
       size="lg"
       icon={<Plus size={15} />}
       onClick={openCreate}
-      disabled={!!lock}
-      title={lock ?? undefined}
+      lockReason={lock}
     >
       New task
     </Button>
@@ -439,8 +438,8 @@ export default function InboxPage() {
             <Button
               variant="primary"
               onClick={handleCreate}
-              disabled={!!lock || !createTitle.trim() || !createProjectId}
-              title={lock ?? undefined}
+              lockReason={lock}
+              disabled={!createTitle.trim() || !createProjectId}
             >
               Create task
             </Button>
@@ -574,7 +573,7 @@ function TaskDetail({
   onAssignMe: () => void;
   onDelete: () => void;
 }) {
-  const lockProps = { disabled: !!lock, title: lock ?? undefined };
+  const lockProps = { lockReason: lock };
   const finding = ctxString(task, 'finding');
   const link = ctxString(task, 'link');
   const assigneeEmail = ctxString(task, 'assignee_email');

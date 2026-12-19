@@ -116,8 +116,8 @@ export default function SecurityTab() {
           <Button
             variant="primary"
             onClick={handleChangePassword}
-            disabled={!!lock || saving || !currentPassword || !newPassword || !confirmPassword}
-            title={lock ?? undefined}
+            lockReason={lock}
+            disabled={saving || !currentPassword || !newPassword || !confirmPassword}
           >
             {saving ? 'Changing...' : 'Change password'}
           </Button>

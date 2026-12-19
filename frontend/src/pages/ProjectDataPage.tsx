@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
 import type { Connector, Project } from '@/types';
-import { Button, ButtonLink, Page, PageHeader } from '@/components/ui';
+import { Button, ButtonLink, LockNote, Page, PageHeader, useLockProps } from '@/components/ui';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageError } from '@/components/common/PageStates';
@@ -21,19 +21,21 @@ const CHIPS = ['Jira', 'GitHub', 'Zendesk', 'SAP', 'PostgreSQL'];
 
 function GetDataIn({ project, total }: { project: Project; total: number }) {
   const navigate = useNavigate();
-  const canWrite = useCanWrite();
   const writeLock = useWriteLock();
+  const dropLock = useLockProps(writeLock);
+  const sampleLock = useLockProps(writeLock);
   const addNotification = useUIStore((s) => s.addNotification);
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
 
   const sendFile = (file: File | undefined) => {
-    if (!file) return;
+    if (!file || writeLock) return;
     navigate(`/upload/${project.id}`, { state: { file } });
   };
 
   const loadSample = async () => {
+    if (writeLock) return;
     setLoadingSample(true);
     try {
       const p = await projectsApi.seedSample();
@@ -95,8 +97,7 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
             />
             <button
               type="button"
-              disabled={!canWrite}
-              title={writeLock ?? undefined}
+              {...dropLock.props}
               onClick={() => fileRef.current?.click()}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -109,12 +110,13 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
                 sendFile(e.dataTransfer.files?.[0]);
               }}
               className={
-                'mt-auto flex flex-col items-center gap-1 rounded-[10px] border-[1.5px] border-dashed px-3 py-[22px] text-fg-secondary transition-colors disabled:opacity-50 ' +
+                'mt-auto flex flex-col items-center gap-1 rounded-[10px] border-[1.5px] border-dashed px-3 py-[22px] text-fg-secondary transition-colors aria-disabled:opacity-50 ' +
                 (dragging ? 'border-fg bg-surface-3' : 'border-fg-faint bg-surface-1 hover:border-fg-muted')
               }
             >
               <span className="text-[14px] font-medium text-fg">Drop a file here</span>
               <span className="text-[12.5px]">or click to browse</span>
+              {dropLock.description}
             </button>
           </div>
 
@@ -126,13 +128,14 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
             <div className="mt-auto flex flex-col gap-2">
               <button
                 type="button"
-                disabled={!canWrite || loadingSample}
-                title={writeLock ?? undefined}
+                disabled={loadingSample}
+                {...sampleLock.props}
                 onClick={loadSample}
-                className="flex h-10 items-center justify-between rounded-[9px] border border-line-strong bg-surface-2 px-3 text-[13.5px] text-fg hover:bg-surface-3 disabled:opacity-50"
+                className="flex h-10 items-center justify-between rounded-[9px] border border-line-strong bg-surface-2 px-3 text-[13.5px] text-fg hover:bg-surface-3 disabled:opacity-50 aria-disabled:opacity-50"
               >
                 <span>Order handling (running example)</span>
                 <span className="text-fg-muted">{loadingSample ? 'Loading…' : 'Load'}</span>
+                {sampleLock.description}
               </button>
             </div>
           </div>
@@ -242,7 +245,7 @@ export default function ProjectDataPage() {
           !empty && (
             <>
               {writeLock ? (
-                <Button variant="secondary" size="lg" disabled title={writeLock}>
+                <Button variant="secondary" size="lg" lockReason={writeLock}>
                   Upload a file
                 </Button>
               ) : (
@@ -260,6 +263,7 @@ export default function ProjectDataPage() {
         }
       />
       <ProjectSubnav projectId={projectId} active="data" />
+      {!empty && <LockNote reason={writeLock} />}
 
       {empty ? (
         <GetDataIn project={project} total={registry?.length ?? 20} />

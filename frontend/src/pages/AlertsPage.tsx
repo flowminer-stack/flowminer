@@ -6,7 +6,7 @@ import type { Alert } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
 import AlertConfig, { type AlertConfigSave } from '@/components/Alerts/AlertConfig';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, num, useLockProps } from '@/components/ui';
 import { useProjectsStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
@@ -75,7 +75,6 @@ export default function AlertsPage() {
   const projects = useProjectsStore((s) => s.projects);
   const fetchProjects = useProjectsStore((s) => s.fetchProjects);
   const lock = useWriteLock();
-  const lockTitle = lock ?? undefined;
 
   const [alertList, setAlertList] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,8 +207,7 @@ export default function AlertsPage() {
             size="lg"
             icon={<Plus size={15} />}
             onClick={() => openCreate()}
-            disabled={!!lock}
-            title={lockTitle}
+            lockReason={lock}
           >
             New alert
           </Button>
@@ -306,30 +304,32 @@ export default function AlertsPage() {
                               variant="ghost"
                               iconOnly
                               aria-label={`Send a test message for ${alert.name}`}
-                              title={lockTitle ?? 'Send a test message'}
+                              title="Send a test message"
                               icon={<Play size={14} />}
                               onClick={() => handleTest(alert)}
-                              disabled={!!lock || busyId === alert.id}
+                              lockReason={lock}
+                              disabled={busyId === alert.id}
                             />
                             <Button
                               size="sm"
                               variant="ghost"
                               iconOnly
                               aria-label={alert.is_active ? `Pause ${alert.name}` : `Switch on ${alert.name}`}
-                              title={lockTitle ?? (alert.is_active ? 'Pause alert' : 'Switch alert on')}
+                              title={alert.is_active ? 'Pause alert' : 'Switch alert on'}
                               icon={alert.is_active ? <PowerOff size={14} /> : <Power size={14} />}
                               onClick={() => handleToggle(alert)}
-                              disabled={!!lock || busyId === alert.id}
+                              lockReason={lock}
+                              disabled={busyId === alert.id}
                             />
                             <Button
                               size="sm"
                               variant="ghost"
                               iconOnly
                               aria-label={`Delete ${alert.name}`}
-                              title={lockTitle ?? 'Delete alert'}
+                              title="Delete alert"
                               icon={<Trash2 size={14} />}
                               onClick={() => handleDelete(alert)}
-                              disabled={!!lock}
+                              lockReason={lock}
                             />
                           </div>
                         </td>
@@ -407,6 +407,7 @@ export default function AlertsPage() {
 
 /** No alerts yet: what an alert is, an example, and where messages can go. */
 function AlertsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (channel?: string) => void }) {
+  const channelLock = useLockProps(lock);
   return (
     <section
       aria-labelledby="alerts-empty-h"
@@ -427,6 +428,7 @@ function AlertsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (chann
       </div>
       <div className="flex flex-col gap-2">
         <span className="text-[12px] font-medium text-fg-muted">Where an alert can send its message</span>
+        {channelLock.description}
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2 p-0">
           {Object.entries(CHANNELS).map(([id, c]) => {
             const Icon = c.icon;
@@ -435,9 +437,9 @@ function AlertsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (chann
                 <button
                   type="button"
                   onClick={() => onCreate(id)}
-                  disabled={!!lock}
-                  title={lock ?? `New alert that sends to ${c.label}`}
-                  className="flex w-full items-start gap-2.5 rounded-lg border border-line bg-surface-1 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 disabled:cursor-default disabled:hover:border-line disabled:hover:bg-surface-1"
+                  title={`New alert that sends to ${c.label}`}
+                  {...channelLock.props}
+                  className="flex w-full items-start gap-2.5 rounded-lg border border-line bg-surface-1 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 aria-disabled:cursor-default aria-disabled:hover:border-line aria-disabled:hover:bg-surface-1"
                 >
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-tint text-fg-secondary">
                     <Icon size={14} aria-hidden />
@@ -453,7 +455,7 @@ function AlertsEmpty({ lock, onCreate }: { lock: string | null; onCreate: (chann
         </ul>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" icon={<Plus size={15} />} onClick={() => onCreate()} disabled={!!lock} title={lock ?? undefined}>
+        <Button variant="primary" icon={<Plus size={15} />} onClick={() => onCreate()} lockReason={lock}>
           New alert
         </Button>
         {lock && <span className="text-[12px] text-fg-muted">{lock}</span>}

@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { Button, ButtonLink, Pill } from '@/components/ui';
+import { Button, ButtonLink, LockNote, Pill } from '@/components/ui';
 import { formatDuration } from '@/utils/format';
 import type { Bottleneck, ProcessEdge, ProcessNode } from '@/types';
 import { useWriteLock } from '@/store/authStore';
@@ -154,12 +154,14 @@ export function StepInspector({
             size="lg"
             className="flex-1 text-[13px]"
             onClick={onTrackFix}
-            disabled={!onTrackFix || !!writeLock}
-            title={writeLock ?? 'Start an initiative to cut the wait before this step'}
+            lockReason={writeLock}
+            disabled={!onTrackFix}
+            title="Start an initiative to cut the wait before this step"
           >
             Track fix
           </Button>
         </div>
+        <LockNote reason={writeLock} />
         <Button variant="ghost" size="sm" onClick={onDetails} className="self-center">
           More about this step
         </Button>

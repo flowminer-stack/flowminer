@@ -64,7 +64,7 @@ import Blueprint from './Blueprint';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { getAnalysisHints } from '@/utils/analysisHints';
-import { Button, ButtonLink, EmptyState } from '@/components/ui';
+import { Button, ButtonLink, EmptyState, LockNote, useLockProps } from '@/components/ui';
 import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
@@ -540,6 +540,7 @@ function Catalogue({
   projectId?: string;
 }) {
   const writeLock = useWriteLock();
+  const writeLocked = useLockProps(writeLock);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
@@ -643,8 +644,9 @@ function Catalogue({
               action={
                 projectId ? (
                   writeLock ? (
-                    <button type="button" disabled title={writeLock} className={clsx(calloutButtonClass('info'), 'cursor-not-allowed opacity-50 hover:bg-surface-2')}>
+                    <button type="button" {...writeLocked.props} className={clsx(calloutButtonClass('info'), 'cursor-not-allowed opacity-50 hover:bg-surface-2')}>
                       Map columns
+                      {writeLocked.description}
                     </button>
                   ) : (
                     <Link to={`/upload/${projectId}`} className={calloutButtonClass('info')}>
@@ -678,6 +680,7 @@ function Catalogue({
                   {lock ? (
                     <div
                       aria-disabled="true"
+                      aria-describedby={`lock-${e.key}`}
                       title={lock}
                       className="flex w-full flex-col gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface-0 px-3.5 py-3 text-fg-muted"
                     >
@@ -687,6 +690,9 @@ function Catalogue({
                       </span>
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
                       <span className="text-[12px] font-medium text-fg-muted">{shortLockReason(lock)}</span>
+                      <span id={`lock-${e.key}`} hidden>
+                        {lock}
+                      </span>
                     </div>
                   ) : (
                     <Link
@@ -748,9 +754,12 @@ function AnalysisView({
         action={
           projectId ? (
             writeLock ? (
-              <Button variant="primary" disabled title={writeLock}>
-                Map columns
-              </Button>
+              <div className="flex flex-col items-center gap-2">
+                <Button variant="primary" lockReason={writeLock}>
+                  Map columns
+                </Button>
+                <LockNote reason={writeLock} />
+              </div>
             ) : (
               <ButtonLink to={`/upload/${projectId}`} variant="primary">
                 Map columns

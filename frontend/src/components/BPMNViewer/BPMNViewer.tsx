@@ -7,7 +7,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import { useProcessMap } from '@/hooks/useProcessMining';
 import { describeApiError } from '@/utils/apiError';
-import { Button } from '@/components/ui';
+import { Button, LockNote } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
 import { TOKEN } from '@/components/MapViz/vizColor';
 import { InSlot, useViewHeader, type ViewSlots } from '@/components/MapViz/ViewSlots';
@@ -232,8 +232,9 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
       actions: (
         <Button
           onClick={useAsReference}
-          disabled={!!busy || !!writeLock}
-          title={writeLock ?? 'Check every case against the model on screen'}
+          lockReason={writeLock}
+          disabled={!!busy}
+          title="Check every case against the model on screen"
         >
           {busy === 'store the model as the reference' ? 'Saving…' : 'Use as reference model'}
         </Button>
@@ -281,6 +282,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
       >
         Strict
       </Button>
+      <LockNote reason={writeLock} />
     </InSlot>
   );
 

@@ -166,8 +166,9 @@ export default function TaskMiningPage() {
             variant="primary"
             size="lg"
             onClick={runMining}
-            disabled={mining || !!lock}
-            title={lock ?? 'Look for repeated task patterns in the recordings'}
+            lockReason={lock}
+            disabled={mining}
+            title="Look for repeated task patterns in the recordings"
             icon={<Play size={15} />}
           >
             {mining ? 'Mining…' : 'Find patterns'}

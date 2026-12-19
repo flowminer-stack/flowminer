@@ -12,7 +12,7 @@ export default function SharePopover({
 }: {
   dashboard: Dashboard;
   onToggle: (shared: boolean) => Promise<void>;
-  /** Shown as the tooltip of a disabled Share button (demo, viewers). */
+  /** Why sharing is off (demo, viewers). The Share button explains it on hover, tap and to screen readers. */
   disabledReason?: string | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -66,8 +66,7 @@ export default function SharePopover({
         size="sm"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        disabled={!!disabledReason}
-        title={disabledReason ?? undefined}
+        lockReason={disabledReason}
         icon={<Share2 size={14} />}
       >
         Share

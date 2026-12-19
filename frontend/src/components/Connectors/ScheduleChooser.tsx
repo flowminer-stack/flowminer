@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector } from '@/types';
-import { useCanWrite } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
 import { SCHEDULE_NOTE, scheduleChoice, type ScheduleChoice } from './catalog';
 import { useWriteLock } from '@/store/authStore';
+import { LockNote, useLockProps } from '@/components/ui';
 
 // Off / Daily / Hourly / Custom. Used on the sync summary (ConnSync) and in a
 // source's schedule panel (ConnSources). Each pick is saved at once.
@@ -26,8 +26,9 @@ export function ScheduleChooser({
   onSaved: (c: Connector) => void;
   variant: 'fieldset' | 'inline';
 }) {
-  const canWrite = useCanWrite();
   const writeLock = useWriteLock();
+  const pillLock = useLockProps(writeLock);
+  const saveLock = useLockProps(writeLock);
   const [choice, setChoice] = useState<ScheduleChoice>(scheduleChoice(connector.schedule));
   const [custom, setCustom] = useState(choice === 'custom' ? connector.schedule ?? '' : '');
   const [saving, setSaving] = useState(false);
@@ -66,11 +67,11 @@ export function ScheduleChooser({
             type="button"
             role="radio"
             aria-checked={on}
-            disabled={!canWrite || saving}
-            title={writeLock ?? undefined}
+            disabled={saving}
+            {...pillLock.props}
             onClick={() => pick(c.id)}
             className={clsx(
-              'rounded-full border transition-colors disabled:opacity-60',
+              'rounded-full border transition-colors disabled:opacity-60 aria-disabled:opacity-60',
               variant === 'fieldset' ? 'h-9 px-4 text-[13.5px]' : 'h-[30px] px-3 text-[12.5px]',
               on ? 'border-ink bg-ink font-medium text-ink-fg' : 'border-line-strong bg-surface-2 text-fg hover:bg-surface-3',
             )}
@@ -79,6 +80,7 @@ export function ScheduleChooser({
           </button>
         );
       })}
+      {pillLock.description}
     </div>
   );
 
@@ -103,19 +105,23 @@ export function ScheduleChooser({
       />
       <button
         type="submit"
-        disabled={!custom.trim() || saving || !canWrite}
-        title={writeLock ?? undefined}
-        className="h-[30px] rounded-lg border border-line-strong bg-surface-2 px-3 text-[12.5px] font-medium text-fg hover:bg-surface-3 disabled:opacity-50"
+        disabled={!custom.trim() || saving}
+        {...saveLock.props}
+        className="h-[30px] rounded-lg border border-line-strong bg-surface-2 px-3 text-[12.5px] font-medium text-fg hover:bg-surface-3 disabled:opacity-50 aria-disabled:opacity-50"
       >
         Save
+        {saveLock.description}
       </button>
     </form>
   );
 
   const note = (
-    <span className="text-[12.5px] text-fg-muted">
-      {saving ? 'Saving…' : choice === 'off' && variant === 'inline' ? 'Sync by hand only.' : SCHEDULE_NOTE[choice]}
-    </span>
+    <>
+      <span className="text-[12.5px] text-fg-muted">
+        {saving ? 'Saving…' : choice === 'off' && variant === 'inline' ? 'Sync by hand only.' : SCHEDULE_NOTE[choice]}
+      </span>
+      <LockNote reason={writeLock} className="text-[12.5px]" />
+    </>
   );
 
   if (variant === 'fieldset') {

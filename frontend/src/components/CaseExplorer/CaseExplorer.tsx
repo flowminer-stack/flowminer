@@ -204,7 +204,7 @@ function CaseDetail({
             Replay on map
           </Button>,
           writeLock ? (
-            <Button key="tag" size="lg" disabled title={writeLock}>
+            <Button key="tag" size="lg" lockReason={writeLock}>
               Tag case
             </Button>
           ) : (

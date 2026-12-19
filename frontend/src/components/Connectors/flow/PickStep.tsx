@@ -221,7 +221,7 @@ export default function PickStep() {
           }
           note="Next: tell us which columns are the case, activity and time."
         >
-          <Button variant="primary" className={FOOT_BTN} disabled={!canUse} title={writeLock ?? undefined} onClick={useData}>
+          <Button variant="primary" className={FOOT_BTN} lockReason={writeLock} disabled={!canUse} onClick={useData}>
             {saving ? 'Saving…' : 'Use this data'}
           </Button>
         </WizardFooter>

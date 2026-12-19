@@ -790,7 +790,7 @@ function UnlockMore({
               <span className="text-[12px] leading-[normal] text-fg-muted">{s.detail}</span>
             </span>
             {lock && !s.done ? (
-              <Button variant="secondary" size="sm" disabled title={lock}>
+              <Button variant="secondary" size="sm" lockReason={lock}>
                 {s.action}
               </Button>
             ) : (

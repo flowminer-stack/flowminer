@@ -8,7 +8,7 @@ import ErrorState from '@/components/common/ErrorState';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { formatDuration } from '@/utils/format';
-import { Button, Card, CardHeader, EmptyState, Pill, Table, buttonClasses, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, LockNote, Pill, Table, buttonClasses, num } from '@/components/ui';
 import {
   DetailActions,
   DetailFacts,
@@ -238,10 +238,11 @@ export default function RootCausePage() {
                     <Link key="map" to={`/process/${eventLogId}?tab=map`} className={buttonClasses({ variant: 'secondary' })}>
                       Show on map
                     </Link>,
-                    <Button key="track" variant="secondary" disabled={!eventLog?.project_id || !!writeLock} title={writeLock ?? undefined} onClick={() => trackFix(current)}>
+                    <Button key="track" variant="secondary" lockReason={writeLock} disabled={!eventLog?.project_id} onClick={() => trackFix(current)}>
                       Track fix
                     </Button>,
                   ]}
+                  note={<LockNote reason={writeLock} />}
                 />
               </>
             )

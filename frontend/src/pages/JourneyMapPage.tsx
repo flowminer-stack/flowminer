@@ -65,8 +65,8 @@ function StageCard({ stage, index, total, lock, onEdit, onDelete }: StageCardPro
               size="sm"
               iconOnly
               aria-label={`Edit ${stage.label}`}
-              title={lock ?? 'Edit stage'}
-              disabled={!!lock}
+              title="Edit stage"
+              lockReason={lock}
               onClick={() => onEdit(stage)}
               icon={<Pencil size={13} />}
               className="h-7 w-7"
@@ -76,8 +76,8 @@ function StageCard({ stage, index, total, lock, onEdit, onDelete }: StageCardPro
               size="sm"
               iconOnly
               aria-label={`Remove ${stage.label}`}
-              title={lock ?? 'Remove stage'}
-              disabled={!!lock}
+              title="Remove stage"
+              lockReason={lock}
               onClick={() => onDelete(stage.id)}
               icon={<X size={13} />}
               className="h-7 w-7"
@@ -349,7 +349,7 @@ function StageMap({ journey, lock, onStagesChange }: StageMapProps) {
           title="No stages yet"
           description="Add the first stage, such as Awareness or Sign-up, then give it a sentiment score and touchpoints."
           action={
-            <Button variant="secondary" onClick={handleAddStage} disabled={saving || !!lock} title={lock ?? undefined} icon={<Plus size={14} />}>
+            <Button variant="secondary" onClick={handleAddStage} lockReason={lock} disabled={saving} icon={<Plus size={14} />}>
               Add stage
             </Button>
           }
@@ -370,7 +370,7 @@ function StageMap({ journey, lock, onStagesChange }: StageMapProps) {
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={handleAddStage} disabled={saving || !!lock} title={lock ?? undefined} icon={<Plus size={13} />}>
+            <Button variant="secondary" size="sm" onClick={handleAddStage} lockReason={lock} disabled={saving} icon={<Plus size={13} />}>
               Add stage
             </Button>
             {saving && <LoadingSpinner size="sm" text="Saving…" />}
@@ -428,8 +428,8 @@ function JourneyList({ journeys: list, selected, lock, onSelect, onEdit, onDelet
                 size="sm"
                 iconOnly
                 aria-label={`Rename ${j.name}`}
-                title={lock ?? 'Rename'}
-                disabled={!!lock}
+                title="Rename"
+                lockReason={lock}
                 onClick={() => onEdit(j)}
                 icon={<Pencil size={13} />}
                 className="h-7 w-7"
@@ -439,8 +439,8 @@ function JourneyList({ journeys: list, selected, lock, onSelect, onEdit, onDelet
                 size="sm"
                 iconOnly
                 aria-label={`Delete ${j.name}`}
-                title={lock ?? 'Delete'}
-                disabled={!!lock}
+                title="Delete"
+                lockReason={lock}
                 onClick={() => onDelete(j.id)}
                 icon={<Trash2 size={13} />}
                 className="h-7 w-7"
@@ -544,8 +544,7 @@ export default function JourneyMapPage() {
       variant="primary"
       size="lg"
       onClick={handleNewJourney}
-      disabled={!!lock}
-      title={lock ?? undefined}
+      lockReason={lock}
       icon={<Plus size={15} />}
     >
       New journey
@@ -606,8 +605,7 @@ export default function JourneyMapPage() {
                     variant="secondary"
                     size="sm"
                     onClick={() => handleEditJourney(selected)}
-                    disabled={!!lock}
-                    title={lock ?? undefined}
+                    lockReason={lock}
                     icon={<Pencil size={13} />}
                   >
                     Edit

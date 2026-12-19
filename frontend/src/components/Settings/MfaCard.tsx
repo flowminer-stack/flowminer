@@ -99,8 +99,8 @@ export default function MfaCard() {
             {!enabled && !enrollment && (
               <Button
                 onClick={start}
-                disabled={!!lock || busy}
-                title={lock ?? undefined}
+                lockReason={lock}
+                disabled={busy}
                 icon={<ShieldCheck size={14} />}
               >
                 Set up
@@ -112,8 +112,7 @@ export default function MfaCard() {
                   setDisabling(true);
                   setError(null);
                 }}
-                disabled={!!lock}
-                title={lock ?? undefined}
+                lockReason={lock}
                 icon={<ShieldOff size={14} />}
               >
                 Turn off

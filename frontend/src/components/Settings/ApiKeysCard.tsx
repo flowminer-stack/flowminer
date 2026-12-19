@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { KeyRound, Trash2 } from 'lucide-react';
-import { Button, Card, CardHeader, EmptyState, Input, Pill, Select } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, LockNote, Pill, Select } from '@/components/ui';
 import { useSelfServiceLock } from './fields';
 import { apiKeys as apiKeysApi } from '@/api/client';
 import type { ApiKeyRecord, ApiKeyScope, NewApiKey } from '@/types';
@@ -135,9 +135,9 @@ export default function ApiKeysCard() {
                 iconOnly
                 icon={<Trash2 size={14} />}
                 onClick={() => revoke(k)}
-                disabled={!!lock}
+                lockReason={lock}
                 aria-label={`Revoke ${k.name}`}
-                title={lock ?? 'Revoke key'}
+                title="Revoke key"
               />
             </li>
           ))}
@@ -187,9 +187,10 @@ export default function ApiKeysCard() {
             </option>
           ))}
         </Select>
-        <Button type="submit" variant="secondary" disabled={!!lock || creating || !name.trim()} title={lock ?? undefined}>
+        <Button type="submit" variant="secondary" lockReason={lock} disabled={creating || !name.trim()}>
           {creating ? 'Creating...' : 'Create key'}
         </Button>
+        <LockNote reason={lock} className="sm:col-span-full" />
       </form>
     </Card>
   );

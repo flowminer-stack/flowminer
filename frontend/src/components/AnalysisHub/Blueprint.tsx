@@ -16,7 +16,7 @@ import ErrorState from '@/components/common/ErrorState';
 import { describeApiError } from '@/utils/apiError';
 import { csvCell } from '@/utils/csv';
 import { triggerDownload } from '@/utils/processMapExport';
-import { Button, ButtonLink, EmptyState, Input, Pill, Table, num } from '@/components/ui';
+import { Button, ButtonLink, EmptyState, Input, LockNote, Pill, Table, num } from '@/components/ui';
 import type { PillTone } from '@/components/ui';
 import {
   Callout,
@@ -692,13 +692,14 @@ function ItemDetail({
           </ButtonLink>
         }
         secondary={[
-          <Button key="track" variant="secondary" disabled={!projectId || !!writeLock} title={writeLock ?? undefined} onClick={() => onTrack(item)}>
+          <Button key="track" variant="secondary" lockReason={writeLock} disabled={!projectId} onClick={() => onTrack(item)}>
             Track as initiative
           </Button>,
-          <Button key="task" variant="secondary" disabled={!projectId || taskBusy || !!writeLock} title={writeLock ?? undefined} onClick={() => onTask(item)}>
+          <Button key="task" variant="secondary" lockReason={writeLock} disabled={!projectId || taskBusy} onClick={() => onTask(item)}>
             {taskBusy ? 'Creating…' : 'Create a task'}
           </Button>,
         ]}
+        note={<LockNote reason={writeLock} />}
       />
     </>
   );

@@ -23,7 +23,7 @@ import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client
 import OnboardingWizard from '@/components/Onboarding/OnboardingWizard';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { markOnboardingStep } from '@/utils/onboarding';
-import { Button, ButtonLink, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, num } from '@/components/ui';
+import { Button, ButtonLink, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, LockNote, num } from '@/components/ui';
 import { MenuButton } from '@/components/Project/MenuButton';
 import {
   healthBand,
@@ -346,8 +346,6 @@ export default function ProjectsPage() {
     }
   };
 
-  const lockedTitle = writeLock ?? undefined;
-
   const headerActions = (
     <>
       {canWrite ? (
@@ -365,7 +363,7 @@ export default function ProjectsPage() {
           ]}
         />
       ) : writeLock ? (
-        <Button size="lg" disabled title={lockedTitle} icon={<Lock size={14} />}>
+        <Button size="lg" lockReason={writeLock} icon={<Lock size={14} />}>
           Upload a log
         </Button>
       ) : null}
@@ -374,7 +372,7 @@ export default function ProjectsPage() {
           New project
         </Button>
       ) : writeLock ? (
-        <Button variant="primary" size="lg" disabled title={lockedTitle}>
+        <Button variant="primary" size="lg" lockReason={writeLock}>
           New project
         </Button>
       ) : null}
@@ -427,6 +425,7 @@ export default function ProjectsPage() {
         }
         actions={headerActions}
       />
+      {!canWrite && <LockNote reason={writeLock} />}
 
       <input
         ref={importInputRef}

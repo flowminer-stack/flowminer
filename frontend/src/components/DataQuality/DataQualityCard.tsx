@@ -203,8 +203,8 @@ export default function DataQualityCard({ eventLogId, className = 'mt-6', onClos
                   variant="primary"
                   size="sm"
                   onClick={handleApplyRepair}
-                  disabled={repairing || !!writeLock}
-                  title={writeLock ?? undefined}
+                  lockReason={writeLock}
+                  disabled={repairing}
                 >
                   {repairing ? 'Repairing…' : 'Apply repair'}
                 </Button>

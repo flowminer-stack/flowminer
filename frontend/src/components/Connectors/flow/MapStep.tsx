@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { connectors as connectorsApi } from '@/api/client';
 import type { ConnectorTypeId, PreviewResult } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, LockNote } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useCanWrite } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -125,7 +125,7 @@ export default function MapStep() {
           }
           note={problem ? MAPPING_NOTE_BAD : MAPPING_NOTE_OK}
         >
-          <Button variant="primary" className={FOOT_BTN} disabled={!canWrite || !ready || !!problem || saving} title={writeLock ?? undefined} onClick={save}>
+          <Button variant="primary" className={FOOT_BTN} lockReason={writeLock} disabled={!canWrite || !ready || !!problem || saving} onClick={save}>
             {saving ? 'Saving…' : change ? 'Replace the log and sync' : resync ? 'Save and sync again' : 'Start first sync'}
           </Button>
         </WizardFooter>
@@ -138,6 +138,7 @@ export default function MapStep() {
             We've guessed from the data. Check anything marked <ReviewWord />; the preview updates as you change it.
           </span>
         </div>
+        <LockNote reason={writeLock} />
         {connector && change && <ReplaceLogNotice connector={connector} change={change} />}
         {(flow.error || error) && <FlowError message={(flow.error || error)!} />}
         {!ready && !error ? (

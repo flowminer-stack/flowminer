@@ -590,7 +590,7 @@ export default function ConformancePage() {
               <div className="flex flex-wrap items-center gap-2">
                 {methodControl}
                 {conformance && eventLog?.project_id && (
-                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} disabled={!!writeLock} title={writeLock ?? 'Create an initiative to track conformance'}>
+                  <Button size="sm" icon={<Target size={14} />} onClick={trackAsInitiative} lockReason={writeLock} title="Create an initiative to track conformance">
                     Track as initiative
                   </Button>
                 )}

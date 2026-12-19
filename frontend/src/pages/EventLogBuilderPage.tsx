@@ -599,8 +599,7 @@ export default function EventLogBuilderPage() {
                   <Button
                     variant="primary"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={!!lock}
-                    title={lock ?? undefined}
+                    lockReason={lock}
                     icon={<Upload size={14} />}
                   >
                     Choose file
@@ -651,8 +650,7 @@ export default function EventLogBuilderPage() {
                     variant="secondary"
                     size="sm"
                     onClick={() => addSourceInputRef.current?.click()}
-                    disabled={!!lock}
-                    title={lock ?? undefined}
+                    lockReason={lock}
                     icon={<Plus size={13} />}
                   >
                     Add a table
@@ -1060,8 +1058,8 @@ export default function EventLogBuilderPage() {
               variant="primary"
               size="lg"
               onClick={handleBuild}
-              disabled={!canBuild || building || !!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
+              disabled={!canBuild || building}
               icon={isOcel ? <Boxes size={15} /> : <Wand2 size={15} />}
             >
               {building ? 'Building…' : isOcel ? 'Build OCEL log' : 'Build event log'}

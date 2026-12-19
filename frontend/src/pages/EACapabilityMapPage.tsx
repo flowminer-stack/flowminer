@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2, ChevronDown, ChevronRight, Search, FileText, Link2, Network, X } from 'lucide-react';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Select } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Select, useLockProps } from '@/components/ui';
 import { HowItWorks } from '@/components/Benchmark/HowItWorks';
 import { useWriteLock } from '@/store/authStore';
 import {
@@ -59,6 +59,7 @@ export default function EACapabilityMapPage() {
   const [nameProjectId, setNameProjectId] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
   const lock = useWriteLock();
+  const unlinkLock = useLockProps(lock);
 
   // Capabilities (the tree) are the ONLY thing this page should block on.
   // Event logs power KPI badges, linked-log names and the link picker — they
@@ -227,10 +228,10 @@ export default function EACapabilityMapPage() {
                     <button
                       type="button"
                       onClick={() => handleUnlinkLog(node, l.id)}
-                      disabled={!!lock}
-                      title={lock ?? `Unlink ${l.name}`}
+                      title={`Unlink ${l.name}`}
+                      {...unlinkLock.props}
                       aria-label={`Unlink ${l.name}`}
-                      className="flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-tint hover:text-fg disabled:opacity-40"
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-tint hover:text-fg aria-disabled:opacity-40"
                     >
                       <X size={11} />
                     </button>
@@ -251,8 +252,8 @@ export default function EACapabilityMapPage() {
               variant="ghost"
               icon={<Plus size={13} />}
               onClick={() => handleAddChild(node.id)}
-              disabled={!!lock}
-              title={lock ?? 'Add a capability under this one'}
+              lockReason={lock}
+              title="Add a capability under this one"
             >
               Sub
             </Button>
@@ -261,8 +262,8 @@ export default function EACapabilityMapPage() {
               variant="ghost"
               icon={<Link2 size={13} />}
               onClick={() => handleLinkLog(node)}
-              disabled={!!lock}
-              title={lock ?? 'Link an event log'}
+              lockReason={lock}
+              title="Link an event log"
             >
               Log
             </Button>
@@ -272,8 +273,8 @@ export default function EACapabilityMapPage() {
               iconOnly
               icon={<Trash2 size={13} />}
               onClick={() => handleDelete(node.id)}
-              disabled={!!lock}
-              title={lock ?? 'Delete capability'}
+              lockReason={lock}
+              title="Delete capability"
               aria-label="Delete capability"
             />
           </div>
@@ -289,8 +290,7 @@ export default function EACapabilityMapPage() {
       size="lg"
       icon={<Plus size={15} />}
       onClick={handleAddRoot}
-      disabled={!!lock}
-      title={lock ?? undefined}
+      lockReason={lock}
     >
       New capability
     </Button>
@@ -303,6 +303,7 @@ export default function EACapabilityMapPage() {
         subtitle="What your business does, as a tree of capabilities, with the event logs that carry each one out."
         actions={newButton}
       />
+      {unlinkLock.description}
       <HowItWorks
         steps={[
           'Add a top-level capability, such as Procurement, then the capabilities under it, such as Purchase orders.',
@@ -322,8 +323,7 @@ export default function EACapabilityMapPage() {
               variant="primary"
               icon={<Plus size={14} />}
               onClick={handleAddRoot}
-              disabled={!!lock}
-              title={lock ?? undefined}
+              lockReason={lock}
             >
               New capability
             </Button>
