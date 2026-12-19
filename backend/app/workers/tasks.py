@@ -453,6 +453,47 @@ def fail_stuck_event_logs(max_minutes: int | None = None):
         session.close()
 
 
+@celery_app.task(name="app.workers.tasks.delete_unbuilt_uploads")
+def delete_unbuilt_uploads(max_age_days: int | None = None):
+    """Delete uploads left at the column mapping step (P2-2).
+
+    An upload saves the file and a row before the user maps the columns.
+    When they leave instead of pressing "Build the event log", the row and
+    the file stay. The project page lists them as "Not built yet" with
+    Resume and Delete; after ``UNBUILT_UPLOAD_MAX_AGE_DAYS`` this job removes
+    both.
+    """
+    from app.models import EventLog
+    from app.models.event_log import UNBUILT_UPLOAD_MAX_AGE_DAYS, unbuilt_clause
+
+    days = max_age_days if max_age_days is not None else UNBUILT_UPLOAD_MAX_AGE_DAYS
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    session = _get_sync_session()
+    try:
+        old = session.execute(
+            select(EventLog).where(unbuilt_clause(), EventLog.created_at < cutoff)
+        ).scalars().all()
+        for event_log in old:
+            if event_log.file_path:
+                try:
+                    os.remove(event_log.file_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    logger.warning("Could not remove unbuilt upload %s: %s", event_log.file_path, e)
+            session.delete(event_log)
+        session.commit()
+        if old:
+            logger.info("Deleted %d uploads never built since %s", len(old), cutoff)
+        return {"status": "success", "deleted": len(old)}
+    except Exception as e:
+        logger.error(f"delete_unbuilt_uploads failed: {e}", exc_info=True)
+        session.rollback()
+        return {"status": "error", "message": str(e)}
+    finally:
+        session.close()
+
+
 @celery_app.task(name="app.workers.tasks.evaluate_alerts")
 def evaluate_alerts(project_id: str):
     """

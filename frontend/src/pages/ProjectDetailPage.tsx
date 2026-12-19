@@ -167,6 +167,9 @@ export default function ProjectDetailPage() {
 
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  // Uploads left at the column mapping step (P2-2). Lists and pickers leave
+  // them out; here they get Resume and Delete.
+  const [unbuilt, setUnbuilt] = useState<EventLog[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -187,6 +190,10 @@ export default function ProjectDetailPage() {
     };
     loadProject();
     fetchEventLogs(projectId);
+    eventLogsApi
+      .listUnbuilt(projectId)
+      .then(setUnbuilt)
+      .catch(() => setUnbuilt([]));
   }, [projectId, fetchEventLogs, setCurrentProject]);
 
   // While any log is processing, poll so the status updates on its own and
@@ -252,6 +259,23 @@ export default function ProjectDetailPage() {
     }
   };
 
+  const discardUnbuilt = async (log: EventLog) => {
+    const ok = await confirmDialog({
+      title: `Delete the upload "${log.name}"?`,
+      message: 'Its columns were never mapped, so it has no cases yet. The uploaded file is deleted.',
+      confirmLabel: 'Delete upload',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await eventLogsApi.delete(log.id);
+      setUnbuilt((list) => list.filter((l) => l.id !== log.id));
+      addNotification({ type: 'success', title: 'Upload deleted' });
+    } catch {
+      addNotification({ type: 'error', title: "Couldn't delete the upload" });
+    }
+  };
+
   const uploadButton = canWrite ? (
     <Button variant="primary" size="lg" icon={<Upload size={15} />} onClick={() => navigate(`/upload/${project.id}`)}>
       Upload log
@@ -297,6 +321,14 @@ export default function ProjectDetailPage() {
 
       <div className="flex flex-wrap items-start gap-5">
         <div className="flex min-w-0 flex-[2_1_560px] flex-col gap-3.5">
+          {unbuilt.map((log) => (
+            <UnbuiltUpload
+              key={log.id}
+              log={log}
+              onResume={canWrite ? () => navigate(`/upload/${log.project_id}?resume=${encodeURIComponent(log.id)}`) : undefined}
+              onDelete={canWrite ? () => void discardUnbuilt(log) : undefined}
+            />
+          ))}
           {logsLoading && logs.length === 0 ? (
             <>
               <Skeleton className="h-[230px] w-full rounded-xl" />
@@ -353,6 +385,41 @@ export default function ProjectDetailPage() {
         <ProjectTools projectId={project.id} />
       </div>
     </Page>
+  );
+}
+
+/* ── Upload left at the mapping step ───────────────────────────────────── */
+
+function UnbuiltUpload({ log, onResume, onDelete }: { log: EventLog; onResume?: () => void; onDelete?: () => void }) {
+  const uploaded = format(new Date(log.created_at.includes('T') ? log.created_at : log.created_at.replace(' ', 'T')), 'MMM d');
+  return (
+    <Card className="flex flex-wrap items-center gap-x-4 gap-y-2 border-dashed px-4 py-3">
+      <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="truncate font-mono text-[14px] font-medium text-fg">{log.name}</span>
+          <Pill tone="warning" shape="tag">
+            Not built yet
+          </Pill>
+        </span>
+        <span className="text-[13px] leading-normal text-fg-secondary">
+          Uploaded {uploaded}. The columns were never mapped, so it has no cases. Unbuilt uploads are deleted after 7 days.
+        </span>
+      </div>
+      {(onResume || onDelete) && (
+        <div className="flex shrink-0 gap-2">
+          {onDelete && (
+            <Button variant="ghost" icon={<Trash2 size={14} />} onClick={onDelete}>
+              Delete
+            </Button>
+          )}
+          {onResume && (
+            <Button variant="primary" onClick={onResume}>
+              Resume
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 

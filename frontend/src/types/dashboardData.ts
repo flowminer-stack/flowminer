@@ -185,6 +185,7 @@ export interface DataSourceLog {
   project_name: string;
   total_cases: number;
   log_type: string;
+  created_at?: string | null;
 }
 
 export interface DashboardFilterOptions {

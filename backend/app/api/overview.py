@@ -105,6 +105,7 @@ async def get_overview(
         if l.status == EventLogStatus.ready
         and not l.hidden
         and (l.log_type or "standard") == "standard"
+        and l.is_built
     ]
 
     total_cases = sum(int(l.total_cases or 0) for l in ready_logs)
@@ -292,6 +293,7 @@ async def get_overview_metrics(
             if l.status == EventLogStatus.ready
             and not l.hidden
             and (l.log_type or "standard") == "standard"
+            and l.is_built
         ]
     logs.sort(
         key=lambda l: l.created_at or datetime.min.replace(tzinfo=timezone.utc),

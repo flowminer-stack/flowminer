@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { logOptionLabel } from '@/utils/logLabel';
 import { useParams } from 'react-router-dom';
 import { Plus, Target, RefreshCw, Trash2, Pencil, Play, ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import clsx from 'clsx';
@@ -826,7 +827,7 @@ export default function KpisPage() {
                 disabled={!!lock}
                 title={lock ?? undefined}
                 placeholder="Pick a log…"
-                options={eventLogs.map((el) => ({ value: el.id, label: el.name }))}
+                options={eventLogs.map((el) => ({ value: el.id, label: logOptionLabel(el, eventLogs) }))}
               />
             </div>
           </div>

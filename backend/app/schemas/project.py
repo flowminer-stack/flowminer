@@ -27,6 +27,8 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     updated_at: datetime | None = None
     event_log_count: int = 0
+    # Uploads left at the column mapping step (not counted above).
+    unbuilt_log_count: int = 0
     # Count of ready standard event logs that have a cost column mapped.
     # Used by the frontend ProjectsPage filters to hide / surface
     # projects by whether they have cost data available.

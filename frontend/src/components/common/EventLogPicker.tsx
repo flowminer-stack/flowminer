@@ -83,6 +83,16 @@ function LogRow({
  * (hidden) standard EventLog. Backend + client-side caching mean repeat
  * picks of the same slice are free.
  */
+// Case count, plus the upload date when another log has the same name, so
+// two uploads of one file can be told apart (P2-2).
+function logMeta(log: { name: string; total_cases: number; created_at?: string | null }, all: { name: string }[]): string {
+  const cases = `${log.total_cases.toLocaleString('en-US')} cases`;
+  if (!log.created_at || all.filter((x) => x.name === log.name).length < 2) return cases;
+  const d = new Date(log.created_at.includes('T') ? log.created_at : log.created_at.replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return cases;
+  return `${cases} · uploaded ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+}
+
 export default function EventLogPicker({
   logs,
   value,
@@ -157,7 +167,7 @@ export default function EventLogPicker({
                 key={s.id}
                 selected={value === s.id}
                 label={s.name}
-                meta={`${s.total_cases.toLocaleString('en-US')} cases`}
+                meta={logMeta(s, usable)}
                 onClick={() => onChange(s.id, s.name)}
               />
             ))}
@@ -190,7 +200,7 @@ export default function EventLogPicker({
           key={l.id}
           selected={value === l.id}
           label={l.name}
-          meta={l.total_cases ? `${l.total_cases.toLocaleString('en-US')} cases` : undefined}
+          meta={l.total_cases ? logMeta(l, standardLogs) : undefined}
           onClick={() => onChange(l.id, l.name)}
         />
       ))}

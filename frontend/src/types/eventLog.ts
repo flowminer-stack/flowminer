@@ -20,6 +20,8 @@ export interface EventLog {
   status: 'processing' | 'ready' | 'error';
   error_message: string | null;
   created_at: string;
+  /** False for an upload whose columns were never mapped (left at "Build the event log"). */
+  is_built?: boolean;
 }
 
 export interface ColumnMapping {

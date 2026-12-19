@@ -28,6 +28,12 @@ export const eventLogs = {
     return response.data;
   },
 
+  /** Uploads of the project whose columns were never mapped, for Resume and Delete. */
+  listUnbuilt: async (projectId: string): Promise<EventLog[]> => {
+    const response = await api.get<EventLog[]>('/event-logs', { params: { project_id: projectId, unbuilt: true } });
+    return response.data;
+  },
+
   list: async (projectId: string): Promise<EventLog[]> => {
     const response = await api.get<EventLog[]>(
       `/event-logs?project_id=${projectId}`,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { logOptionLabel } from '@/utils/logLabel';
 import {
   Plus,
   Zap,
@@ -304,7 +305,7 @@ function RuleForm({
             onChange={(e) => set('eventLogId', e.target.value)}
             placeholder="Pick an event log"
             error={errors.eventLogId}
-            options={eventLogs.map((log) => ({ value: log.id, label: log.name }))}
+            options={eventLogs.map((log) => ({ value: log.id, label: logOptionLabel(log, eventLogs) }))}
           />
         </div>
 

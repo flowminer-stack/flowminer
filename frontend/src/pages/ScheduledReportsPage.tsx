@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { logOptionLabel } from '@/utils/logLabel';
 import EmailNotSetUpNotice from '@/components/common/EmailNotSetUpNotice';
 import { useEmailConfigured } from '@/hooks/useEmailConfigured';
 import { Link, useParams } from 'react-router-dom';
@@ -200,7 +201,7 @@ function ReportForm({
           onChange={(e) => set('event_log_id', e.target.value)}
           placeholder="Select event log…"
           error={errors.event_log_id}
-          options={eventLogs.map((log) => ({ value: log.id, label: log.name }))}
+          options={eventLogs.map((log) => ({ value: log.id, label: logOptionLabel(log, eventLogs) }))}
         />
       )}
 

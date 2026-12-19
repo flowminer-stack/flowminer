@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Upload } from 'lucide-react';
 import { eventLogs as eventLogsApi, projects as projectsApi } from '@/api/client';
 import type { Project, EventLogPreview, ColumnMapping } from '@/types';
@@ -58,6 +58,8 @@ export default function UploadPage() {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const handedOver = useRef(false);
+  const [searchParams] = useSearchParams();
+  const resumeId = searchParams.get('resume');
 
   useEffect(() => {
     if (!projectId) return;
@@ -67,6 +69,22 @@ export default function UploadPage() {
       .catch((e) => setProjectError(describeApiError(e, 'Could not load this project.').message));
   }, [projectId]);
 
+  // Open the mapping step for an uploaded file: right after the upload, or
+  // when the user resumes an upload left unbuilt (?resume=<id>).
+  const openMapping = async (logId: string) => {
+    setStep('mapping');
+    setPreviewLoading(true);
+    try {
+      const p = await eventLogsApi.preview(logId);
+      setPreview(p);
+      setValue(valueFromGuesses(guessRoles(p.columns, p.sample_rows ?? []), p.columns));
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not read the first rows of the file.'));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
   const handleUpload = async (file: File) => {
     if (!projectId) return;
     setError(null);
@@ -74,7 +92,8 @@ export default function UploadPage() {
     const log = await eventLogsApi.upload(projectId, file);
     setEventLogId(log.id);
     setUploadedLogType(log.log_type ?? 'standard');
-    addEventLog(log);
+    // Not added to the log list yet: it has no cases until it is built.
+    if (log.log_type === 'ocel') addEventLog(log);
     markOnboardingStep('upload');
 
     if (log.log_type === 'ocel') {
@@ -87,17 +106,49 @@ export default function UploadPage() {
       return;
     }
 
-    setStep('mapping');
-    setPreviewLoading(true);
-    try {
-      const p = await eventLogsApi.preview(log.id);
-      setPreview(p);
-      setValue(valueFromGuesses(guessRoles(p.columns, p.sample_rows ?? []), p.columns));
-    } catch (e) {
-      setError(apiErrorMessage(e, 'Could not read the first rows of the file.'));
-    } finally {
-      setPreviewLoading(false);
+    await openMapping(log.id);
+  };
+
+  // Resume an upload left at the mapping step.
+  useEffect(() => {
+    if (!resumeId || demoMode || !canWrite) return;
+    let cancelled = false;
+    eventLogsApi
+      .get(resumeId)
+      .then((log) => {
+        if (cancelled) return;
+        if (log.is_built !== false) {
+          navigate(`/process/${log.id}`, { replace: true });
+          return;
+        }
+        setEventLogId(log.id);
+        setFileName(log.name);
+        setUploadedLogType('standard');
+        void openMapping(log.id);
+      })
+      .catch((e) => !cancelled && setError(apiErrorMessage(e, 'Could not open that upload.')));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeId]);
+
+  // "Choose another file" throws the unbuilt upload away, so leaving the
+  // mapping step this way doesn't leave a 0-case log behind (P2-2).
+  const chooseAnotherFile = async () => {
+    const id = eventLogId;
+    setStep('upload');
+    setPreview(null);
+    setEventLogId(null);
+    setError(null);
+    if (id) {
+      try {
+        await eventLogsApi.delete(id);
+      } catch {
+        // It stays as "Not built yet" on the project page and is cleaned up later.
+      }
     }
+    if (resumeId) navigate(location.pathname, { replace: true });
   };
 
   // A file dropped on the project's data page arrives in the route state.
@@ -129,8 +180,10 @@ export default function UploadPage() {
     setSaving(true);
     try {
       await eventLogsApi.setColumnMapping(eventLogId, mapping);
-      addNotification({ type: 'success', title: 'Event log ready', message: 'Opening the overview of your process.' });
-      navigate(`/mission-control/${eventLogId}`, { state: { justUploaded: true } });
+      addNotification({ type: 'success', title: 'Event log built', message: 'Opening its process map.' });
+      // The map, inside the log's tabs. Mission control stays one click away
+      // under All analyses (P2-3).
+      navigate(`/process/${eventLogId}`, { state: { justUploaded: true } });
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not save the mapping.'));
       setSaving(false);
@@ -226,11 +279,13 @@ export default function UploadPage() {
             />
           ) : null}
           <div className="sticky bottom-0 z-10 -mx-[clamp(16px,3vw,36px)] flex flex-wrap items-center gap-3 border-t border-line bg-surface-2 px-[clamp(16px,3vw,36px)] py-3.5">
-            <Button variant="secondary" className="h-10 rounded-[9px] px-4 text-[14px]" onClick={() => setStep('upload')}>
-              Back
+            <Button variant="secondary" className="h-10 rounded-[9px] px-4 text-[14px]" onClick={() => void chooseAnotherFile()}>
+              Choose another file
             </Button>
             <span className="ml-auto text-[13px] text-fg-muted max-sm:order-first max-sm:ml-0 max-sm:w-full">
-              {problem ? MAPPING_NOTE_BAD : 'The mapping is saved with this log.'}
+              {problem
+                ? MAPPING_NOTE_BAD
+                : 'Not built yet. If you leave now, the project page keeps the upload for 7 days so you can resume it.'}
             </span>
             <Button
               variant="primary"

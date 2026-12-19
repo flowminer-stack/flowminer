@@ -237,10 +237,14 @@ async def get_shared_widget_data(
 
 
 def _visible_logs_query(user: User):
+    from app.models.event_log import unbuilt_clause
+
     query = (
         select(EventLog, Project)
         .join(Project, EventLog.project_id == Project.id)
         .where(EventLog.status == EventLogStatus.ready, EventLog.hidden.is_(False))
+        # Uploads left at the mapping step have no cases to chart (P2-2).
+        .where(~unbuilt_clause())
     )
     if user.role != UserRole.admin:
         visible = Project.created_by == user.id
@@ -265,6 +269,7 @@ async def list_sources(
             "project_name": project.name,
             "total_cases": int(log.total_cases or 0),
             "log_type": log.log_type or "standard",
+            "created_at": log.created_at.isoformat() if log.created_at else None,
         }
         for log, project in rows
     ]

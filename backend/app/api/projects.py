@@ -75,14 +75,23 @@ async def _project_response(db: AsyncSession, project: Project) -> dict:
     """Build a ProjectResponse dict with computed log counts.
 
     Returns:
-        - event_log_count: every event log on the project
+        - event_log_count: every event log on the project except unbuilt uploads
+        - unbuilt_log_count: uploads whose columns were never mapped
         - cost_log_count:  ready standard logs with cost_column populated
         - ocel_log_count:  ready OCEL logs
     """
+    from app.models.event_log import unbuilt_clause
+
+    # Uploads left at the mapping step have no cases yet; they are counted
+    # apart so "N logs" means logs you can open (P2-2).
     count_result = await db.execute(
-        select(func.count(EventLog.id)).where(EventLog.project_id == project.id)
+        select(func.count(EventLog.id)).where(EventLog.project_id == project.id, ~unbuilt_clause())
     )
     event_log_count = count_result.scalar() or 0
+    unbuilt_result = await db.execute(
+        select(func.count(EventLog.id)).where(EventLog.project_id == project.id, unbuilt_clause())
+    )
+    unbuilt_log_count = unbuilt_result.scalar() or 0
 
     cost_result = await db.execute(
         select(func.count(EventLog.id)).where(
@@ -112,6 +121,7 @@ async def _project_response(db: AsyncSession, project: Project) -> dict:
         created_at=project.created_at,
         updated_at=project.updated_at,
         event_log_count=event_log_count,
+        unbuilt_log_count=unbuilt_log_count,
         cost_log_count=cost_log_count,
         ocel_log_count=ocel_log_count,
     )

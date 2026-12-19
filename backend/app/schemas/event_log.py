@@ -24,6 +24,8 @@ class EventLogResponse(BaseModel):
     status: str
     error_message: str | None = None
     created_at: datetime
+    # False until the columns are mapped ("Build the event log").
+    is_built: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 
