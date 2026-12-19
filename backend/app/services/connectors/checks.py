@@ -13,6 +13,7 @@ import logging
 import re
 
 from app.services.connectors.database_connector import AUTH_FAILED_HINT, AUTH_FAILED_MESSAGE
+from app.services.connectors.errors import AUTH_MESSAGE, plain_connection_error
 from app.services.connectors.net_policy import ALLOWED_NETWORKS_ENV
 from app.services.infra.url_guard import UnsafeUrlError
 
@@ -107,19 +108,24 @@ async def run_checks(service, config: dict, *, project_id=None, secrets: list[st
         )
     except UnsafeUrlError as e:
         hint = PRIVATE_HINT if _is_private_refusal(e) else "Check the server address."
-        return fail("reach", str(e), hint)
+        return fail("reach", plain_connection_error(e), hint)
     except ValueError as e:
         return fail("reach", str(e), "Fix the settings above and test again.")
     try:
         reach_msg = await service.probe_reach(config)
     except UnsafeUrlError as e:
         hint = PRIVATE_HINT if _is_private_refusal(e) else "Check the server address."
-        return fail("reach", str(e), hint)
+        return fail("reach", plain_connection_error(e), hint)
     except (ConnectionError, ValueError) as e:
-        return fail("reach", str(e), "Check the address and port, and that the server accepts connections from FlowMiner.")
+        return fail("reach", plain_connection_error(e),
+                    "Check the address and port, and that the server accepts connections from FlowMiner.")
     except Exception as e:
         logger.info("reach check failed: %s", e)
-        return fail("reach", f"Couldn't reach the server ({type(e).__name__}).", "Check the address and port.")
+        # The raw text can quote the server, so it is shown only when it
+        # maps to one of the plain messages.
+        plain = plain_connection_error(e)
+        shown = plain if plain != str(e) else f"Couldn't reach the server ({type(e).__name__})."
+        return fail("reach", shown, "Check the address and port.")
     checks["reach"].update(status="passed", message=reach_msg or "The address is allowed.")
 
     # 2. Sign in.
@@ -130,21 +136,25 @@ async def run_checks(service, config: dict, *, project_id=None, secrets: list[st
     except Exception as e:
         logger.info("sign-in check failed: %s", e)
         result = {"success": False, "message": f"Sign-in failed ({type(e).__name__})."}
-    message = str(result.get("message") or "")
+    raw_message = str(result.get("message") or "")
+    # Socket and TLS errors become plain sentences. The hint still reads
+    # the raw text, which carries the HTTP status.
+    message = plain_connection_error(raw_message)
     if not result.get("success"):
         if "non-public" in message.lower() or "blocked" in message.lower():
             return fail("reach", message, PRIVATE_HINT)
-        if reach_msg is None and _UNREACHABLE.search(message):
+        mapped_network_error = message != raw_message and message != AUTH_MESSAGE
+        if reach_msg is None and (_UNREACHABLE.search(raw_message) or mapped_network_error):
             return fail("reach", message, "Check the address, and that the server accepts connections from FlowMiner.")
-        return fail("sign_in", message or "Sign-in failed.", _sign_in_hint(message))
-    checks["sign_in"].update(status="passed", message=message or "Signed in.")
+        return fail("sign_in", message or "Sign-in failed.", _sign_in_hint(raw_message))
+    checks["sign_in"].update(status="passed", message=raw_message or "Signed in.")
 
     # 3. Read permission: list what the credentials can see.
     try:
         tables = await service.discover(config)
     except Exception as e:
         logger.info("read check failed: %s", e)
-        shown = str(e) if isinstance(e, (ValueError, ConnectionError)) else type(e).__name__
+        shown = plain_connection_error(e) if isinstance(e, (ValueError, ConnectionError)) else type(e).__name__
         return fail("read", f"Signed in, but couldn't list the data ({shown}).",
                     "Give this account read access to the tables or objects you want to analyse.")
     n = len(tables)

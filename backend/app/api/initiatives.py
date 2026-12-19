@@ -13,6 +13,7 @@ from app.api.deps import assert_event_log_in_project, assert_project_access, get
 from app.database import get_db
 from app.models import User
 from app.models.initiative import Initiative
+from app.services.humanize import metric_label
 from app.services.ingestion import CASE_COL, TIMESTAMP_COL
 from app.services.mining_engine import mining_engine
 from app.services.value_calculators import get_calculators, get_calculator
@@ -97,6 +98,7 @@ def _to_response(init: Initiative) -> dict:
         "name": init.name,
         "description": init.description,
         "metric": init.metric,
+        "metric_label": metric_label(init.metric),
         "unit": init.unit,
         "baseline_value": init.baseline_value,
         "baseline_at": str(init.baseline_at) if init.baseline_at else None,

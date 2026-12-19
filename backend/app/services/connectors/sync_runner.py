@@ -494,8 +494,11 @@ async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> C
         if isinstance(e, SyncRefused):
             shown = f"Sync refused: {e}"
         elif isinstance(e, (ValueError, ConnectionError)):
-            # The connector's own message (bad config, no rows, blocked host).
-            shown = f"Sync failed: {e}"
+            # The connector's own message (bad config, no rows, blocked
+            # host), with socket errors in plain words.
+            from app.services.connectors.errors import plain_connection_error
+
+            shown = f"Sync failed: {plain_connection_error(e)}"
         else:
             # Anything else may quote a remote server; the log keeps detail.
             shown = f"Sync failed: {type(e).__name__}"

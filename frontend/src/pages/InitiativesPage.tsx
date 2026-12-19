@@ -49,6 +49,8 @@ interface Initiative {
   name: string;
   description: string | null;
   metric: string;
+  /** Readable metric name from the API. */
+  metric_label?: string;
   unit: string | null;
   baseline_value: number;
   baseline_at?: string | null;
@@ -143,7 +145,7 @@ function InitiativeDetail({
   const history = useMemo(() => readHistory(init.scope ?? null), [init.scope]);
   const fmt = useCallback((v: number) => formatMetric(init, v), [init]);
   const pct = Math.round((init.progress || 0) * 100);
-  const metricName = METRIC_NAMES[init.metric] ?? init.metric;
+  const metricName = init.metric_label || METRIC_NAMES[init.metric] || init.metric;
   const measuredAgo = init.last_measured_at
     ? formatDistanceToNow(parseServerDate(init.last_measured_at), { addSuffix: true })
     : null;
@@ -593,7 +595,7 @@ export default function InitiativesPage() {
                             <RowSelectButton selected={isSel} onSelect={() => setSelectedId(i.id)}>
                               <span className="block truncate">{i.name}</span>
                               <span className="block truncate text-[12px] font-normal text-fg-muted">
-                                {METRIC_NAMES[i.metric] ?? i.metric}
+                                {i.metric_label || METRIC_NAMES[i.metric] || i.metric}
                               </span>
                             </RowSelectButton>
                           </th>

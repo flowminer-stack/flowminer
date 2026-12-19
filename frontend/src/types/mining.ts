@@ -70,6 +70,8 @@ export interface Task {
   updated_at: string;
   snoozed_until: string | null;
   resolved_at: string | null;
+  /** Case facts with plain labels and formatted values, built by the API. */
+  evidence?: { label: string; value: string }[];
 }
 
 export interface TaskSummary {

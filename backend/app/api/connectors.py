@@ -28,6 +28,7 @@ from app.models import (
 from app.services.connectors import get_connector_class
 from app.services.connectors import sync_runner
 from app.services.connectors.base import BaseConnector
+from app.services.connectors.errors import plain_connection_error
 from app.services.connectors.mapping import MAPPING_KEYS, clean_mapping, split_legacy_mapping
 from app.services.connectors.schedule import InvalidSchedule, next_run_at, normalize_schedule
 from app.services.infra.secret_box import (
@@ -551,7 +552,7 @@ async def discover_tables(
         config = await _checked_config(service, config, body.project_id, at_create=False)
         tables = await service.discover(config)
     except (ValueError, ConnectionError) as e:
-        error = str(e)
+        error = plain_connection_error(e)
     except Exception as e:
         # The exception text can quote the source, so only its type is shown.
         logger.warning("Connector discovery failed: %s", e)
@@ -634,7 +635,7 @@ async def preview_data(
         df = await service.preview(config, table=body.table, query=body.query, limit=body.limit)
     except Exception as e:
         if isinstance(e, (ValueError, ConnectionError)):
-            error = str(e)
+            error = plain_connection_error(e)
         else:
             logger.warning("Connector preview failed: %s", e)
             error = f"Couldn't read the preview ({type(e).__name__})"
@@ -818,7 +819,7 @@ async def get_connector_schema(
         tables = await service.discover(config)
     except ValueError as e:
         logger.warning(f"Connector schema introspection refused: {e}")
-        error_message = str(e)
+        error_message = plain_connection_error(e)
     except Exception as e:
         # The exception text can quote what the source sent, so it stays in
         # the log.
