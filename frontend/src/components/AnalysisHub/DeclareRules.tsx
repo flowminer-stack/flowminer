@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { mining as miningApi } from '@/api/client';
 import type { DeclareResponse, DeclareRule } from '@/types';
-import { Button, EmptyState, Pill, Table, num } from '@/components/ui';
+import { Button, EmptyState, Input, Pill, Table, num } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -121,13 +121,14 @@ export default function DeclareRules({ eventLogId }: Props) {
           title="Rules, most common first"
           subtitle="Select a rule to read it in plain words."
           toolbar={
-            <input
+            <Input
               type="search"
+              size="sm"
               aria-label="Search rules"
               placeholder="Search rules…"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setSelected(0); setShown(PAGE); }}
-              className="input h-[34px] w-48 py-0 text-[13px]"
+              controlClassName="w-48"
             />
           }
           footer={filtered.length !== sorted.length ? `${filtered.length.toLocaleString()} of ${sorted.length.toLocaleString()} rules match.` : undefined}

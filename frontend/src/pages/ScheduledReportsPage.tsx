@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import EmailNotSetUpNotice from '@/components/common/EmailNotSetUpNotice';
 import { useEmailConfigured } from '@/hooks/useEmailConfigured';
 import { Link, useParams } from 'react-router-dom';
-import { Calendar, Plus, Trash2, Send, Pencil, Power, PowerOff, Mail, X, ChevronDown } from 'lucide-react';
+import { Calendar, Plus, Trash2, Send, Pencil, Power, PowerOff, Mail, X } from 'lucide-react';
 import clsx from 'clsx';
 import { scheduledReports as reportsApi } from '@/api/scheduledReports';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
@@ -11,7 +11,7 @@ import type { ScheduledReport, ReportFrequency, ReportFormat } from '@/types/sch
 import type { Dashboard, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard } from '@/components/ui';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import { useWriteLock } from '@/store/authStore';
 import { formatRelativeTime } from '@/utils/format';
@@ -183,103 +183,48 @@ function ReportForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       {/* Name */}
-      <div>
-        <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-          Report name <span className="text-danger">*</span>
-        </label>
-        <input
-          className="input w-full"
-          placeholder="e.g. Weekly process health"
-          value={form.name}
-          onChange={(e) => set('name', e.target.value)}
-          autoFocus
-        />
-        {errors.name && <p className="mt-1 text-[11px] text-danger">{errors.name}</p>}
-      </div>
+      <Input
+        label={<>Report name <span className="text-danger">*</span></>}
+        placeholder="e.g. Weekly process health"
+        value={form.name}
+        onChange={(e) => set('name', e.target.value)}
+        error={errors.name}
+        autoFocus
+      />
 
       {/* Event log */}
       {!dashboardReport && (
-      <div>
-        <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-          Event log <span className="text-danger">*</span>
-        </label>
-        <div className="relative">
-          <select
-            className="input w-full appearance-none pr-8"
-            value={form.event_log_id}
-            onChange={(e) => set('event_log_id', e.target.value)}
-          >
-            <option value="">Select event log…</option>
-            {eventLogs.map((log) => (
-              <option key={log.id} value={log.id}>
-                {log.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            size={14}
-            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-faint"
-          />
-        </div>
-        {errors.event_log_id && (
-          <p className="mt-1 text-[11px] text-danger">{errors.event_log_id}</p>
-        )}
-      </div>
+        <Select
+          label={<>Event log <span className="text-danger">*</span></>}
+          value={form.event_log_id}
+          onChange={(e) => set('event_log_id', e.target.value)}
+          placeholder="Select event log…"
+          error={errors.event_log_id}
+          options={eventLogs.map((log) => ({ value: log.id, label: log.name }))}
+        />
       )}
 
       {/* Frequency + Format */}
       <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Frequency
-          </label>
-          <div className="relative">
-            <select
-              className="input w-full appearance-none pr-8"
-              value={form.frequency}
-              onChange={(e) => set('frequency', e.target.value as ReportFrequency)}
-            >
-              {(Object.keys(FREQUENCY_LABELS) as ReportFrequency[]).map((f) => (
-                <option key={f} value={f}>
-                  {FREQUENCY_LABELS[f]}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-faint"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Format
-          </label>
-          <div className="relative">
-            <select
-              className="input w-full appearance-none pr-8"
-              value={form.report_format}
-              onChange={(e) => set('report_format', e.target.value as ReportFormat)}
-            >
-              {(Object.keys(FORMAT_LABELS) as ReportFormat[]).map((f) => (
-                <option key={f} value={f}>
-                  {FORMAT_LABELS[f]}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-faint"
-            />
-          </div>
-        </div>
+        <Select
+          label="Frequency"
+          value={form.frequency}
+          onChange={(e) => set('frequency', e.target.value as ReportFrequency)}
+          options={(Object.keys(FREQUENCY_LABELS) as ReportFrequency[]).map((f) => ({ value: f, label: FREQUENCY_LABELS[f] }))}
+        />
+        <Select
+          label="Format"
+          value={form.report_format}
+          onChange={(e) => set('report_format', e.target.value as ReportFormat)}
+          options={(Object.keys(FORMAT_LABELS) as ReportFormat[]).map((f) => ({ value: f, label: FORMAT_LABELS[f] }))}
+        />
       </div>
 
       {/* Recipients */}
       <div>
-        <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
+        <p className="m-0 mb-1.5 text-[13px] font-medium text-fg-secondary">
           Recipients <span className="text-danger">*</span>
-        </label>
+        </p>
         <EmailTagInput
           value={form.email_recipients}
           onChange={(v) => set('email_recipients', v)}
@@ -292,9 +237,9 @@ function ReportForm({
       {/* Sections */}
       {!dashboardReport && (
       <div>
-        <label className="block text-[12px] font-medium text-fg-muted mb-2">
+        <p className="m-0 mb-2 text-[13px] font-medium text-fg-secondary">
           Report sections <span className="text-danger">*</span>
-        </label>
+        </p>
         <div className="grid grid-cols-2 gap-2">
           {SECTION_OPTIONS.map((s) => {
             const checked = form.include_sections.includes(s.value);

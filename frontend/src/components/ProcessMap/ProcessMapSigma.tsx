@@ -6,6 +6,8 @@ import { FlaskConical, Download, Image, FileSpreadsheet, ChevronDown, Map as Map
 import clsx from 'clsx';
 import type { ProcessNode, ProcessEdge } from '@/types';
 import { useUIStore } from '@/store';
+import { useResolvedColors } from '@/components/viz/echartsViz';
+import { mapPalette } from './mapTheme';
 import { formatNumber } from '@/utils/format';
 import { buildNodesCsv, buildEdgesCsv, triggerDownload } from '@/utils/processMapExport';
 
@@ -33,7 +35,7 @@ export interface ProcessMapSigmaProps {
   /**
    * Optional imperative handle the parent populates so AnimationController can
    * flash nodes/edges during replay. `flash(nodeId, edgeKey)` highlights a node
-   * (and optionally an edge) cyan for ~500ms; `reset()` clears all flashes.
+   * (and optionally an edge) accent for ~500ms; `reset()` clears all flashes.
    */
   animationRef?: React.MutableRefObject<{
     flash: (nodeId: string, edgeKey: string | null) => void;
@@ -43,37 +45,51 @@ export interface ProcessMapSigmaProps {
 
 /* ── Theme palette ────────────────────────────────────────────────────── */
 
-function getPalette(isDark: boolean) {
+// Sigma draws in WebGL and needs resolved colour strings, so the palette comes
+// from mapTheme (the same values the Cytoscape map uses) rather than CSS tokens.
+function getPalette(isDark: boolean, flash: string) {
+  const p = mapPalette(isDark);
   return {
-    // Neutral accent for ordinary activities.
-    node: isDark ? '#6ea8d8' : '#4f63b2',
-    nodeStart: isDark ? '#34d399' : '#059669',
-    nodeEnd: isDark ? '#f87171' : '#dc2626',
-    edge: isDark ? '#3a3a40' : '#cdd1d8',
-    label: isDark ? '#e0e0e4' : '#1a1d24',
-    select: isDark ? '#06b6d4' : '#4f63b2',
-    // Replay flash — same cyan the cytoscape anim-flash uses, both themes.
-    flash: '#06b6d4',
-    // Dim alpha applied to nodes/edges outside the highlighted neighbourhood.
-    dimNode: isDark ? '#2f2f35' : '#e6e8ec',
-    dimEdge: isDark ? '#26262b' : '#eef0f3',
-    dimLabel: isDark ? '#52525b' : '#b4b8c0',
+    // Ordinary activities, then start and end steps one step apart in weight.
+    node: p.edgeStrong,
+    nodeStart: p.nodeText,
+    nodeEnd: p.edgeMid,
+    edge: p.edgeLow,
+    label: p.nodeText,
+    select: p.select,
+    // Replay flash. Blue (the info token) so it reads apart from slow edges.
+    flash,
+    // Applied to nodes/edges outside the highlighted neighbourhood.
+    dimNode: p.nodeBorderMuted,
+    dimEdge: p.edgeQuiet,
+    dimLabel: p.edgeLow,
+    // Minimap dots and the export background.
+    minimapDot: p.edgeMid,
+    stage: p.nodeBg,
+    // Backend edge speed colours, by tier.
+    fast: p.edgeLow,
+    medium: p.edgeSlow,
+    slow: p.edgeSlowest,
   };
 }
 
-/* ── Backend performance-color softening (mirrors ProcessMap) ─────────── */
+/* ── Backend performance colours folded into the map palette ──────────── */
 
-function softenEdgeColor(hex: string | null, isDark: boolean, fallback: string): string {
-  if (!hex) return fallback;
-  const map: Record<string, [string, string]> = {
-    '#22c55e': ['#4ade80', '#34d399'],
-    '#eab308': ['#d4a017', '#fbbf24'],
-    '#ef4444': ['#e57373', '#f87171'],
-  };
-  const pair = map[hex.toLowerCase()];
-  if (pair) return isDark ? pair[1] : pair[0];
-  if (hex === '#3f3f46' || hex === '#94a3b8') return fallback;
-  return hex;
+type Palette = ReturnType<typeof getPalette>;
+
+// The backend tags each edge fast, medium or slow with a fixed hex string.
+// These are lookup keys for that data, not colours drawn here.
+const BACKEND_FAST = '#22c55e'; // legacy-ui-allow backend performance_color key
+const BACKEND_MEDIUM = '#eab308'; // legacy-ui-allow backend performance_color key
+const BACKEND_SLOW = '#ef4444'; // legacy-ui-allow backend performance_color key
+
+function softenEdgeColor(hex: string | null, pal: Palette): string {
+  if (!hex) return pal.edge;
+  const key = hex.toLowerCase();
+  if (key === BACKEND_FAST) return pal.fast;
+  if (key === BACKEND_MEDIUM) return pal.medium;
+  if (key === BACKEND_SLOW) return pal.slow;
+  return pal.edge;
 }
 
 function scale(value: number, min: number, max: number, outMin: number, outMax: number): number {
@@ -98,6 +114,8 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
 
   const theme = useUIStore((s) => s.theme);
   const isDark = theme === 'dark';
+  const [flashColor] = useResolvedColors(['rgb(var(--c-info))']);
+  const pal = useMemo(() => getPalette(isDark, flashColor), [isDark, flashColor]);
 
   // Replay-flash state — sets of currently-flashing node ids / edge keys, plus
   // their per-id removal timers. Read by the reducers; mutated by animationRef.
@@ -131,7 +149,6 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
   // theme change. Theme is included because node/edge colours are baked into
   // the graph attributes at build time.
   const builtGraph = useMemo(() => {
-    const pal = getPalette(isDark);
     const g = new Graph({ type: 'directed', multi: false, allowSelfLoops: true });
 
     const hidden = hiddenActivities;
@@ -179,7 +196,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
       for (const edge of visibleEdges) {
         const key = `${edge.source}->${edge.target}`;
         if (g.hasEdge(key)) continue;
-        const color = softenEdgeColor(edge.performance_color, isDark, pal.edge);
+        const color = softenEdgeColor(edge.performance_color, pal);
         g.addEdgeWithKey(key, edge.source, edge.target, {
           size: scale(edge.frequency, minE, maxE, 1, 4),
           color,
@@ -219,7 +236,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
 
     return g;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, edges, hiddenActivities, labelMode, isDark]);
+  }, [nodes, edges, hiddenActivities, labelMode, pal]);
 
   graphRef.current = builtGraph;
 
@@ -235,7 +252,6 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
   // previous instance and graph.
   useEffect(() => {
     if (!containerRef.current) return;
-    const pal = getPalette(isDark);
     const graph = builtGraph;
 
     const renderer = new Sigma(graph, containerRef.current, {
@@ -284,7 +300,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
       },
       edgeReducer: (key, data) => {
         const res = { ...data };
-        // Replay flash takes precedence: cyan + thicker.
+        // Replay flash takes precedence: accent + thicker.
         if (flashEdgesRef.current.has(key)) {
           res.color = pal.flash;
           res.size = ((data.size as number) ?? 1) * 2.5;
@@ -337,7 +353,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
     // graph/theme change to avoid tearing down the renderer on every parent
     // re-render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [builtGraph, isDark]);
+  }, [builtGraph, pal]);
 
   // Selection / hover changed → ask sigma to re-run the reducers without a
   // full rebuild.
@@ -427,7 +443,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
     // Re-bind when the renderer is recreated (graph/theme change) so the handle
     // always refreshes the live instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [animationRef, builtGraph, isDark]);
+  }, [animationRef, builtGraph, pal]);
 
   /* ── Minimap ──────────────────────────────────────────────────────────
    * A sigma-native bird's-eye view (cytoscape-navigator is cytoscape-only).
@@ -480,19 +496,16 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
       const gx = (x: number) => offX + (x - minX) * sc;
       const gy = (y: number) => offY + (y - minY) * sc;
 
-      const pal = getPalette(isDark);
-      // Nodes as dots (edges skipped for perf).
-      ctx.fillStyle = isDark ? '#7c8190' : '#9aa0ac';
+        // Nodes as dots (edges skipped for perf).
+      ctx.fillStyle = pal.minimapDot;
       graph.forEachNode((id, attr) => {
         const x = attr.x as number;
         const y = attr.y as number;
         if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-        // Flashing nodes pop cyan even in the minimap.
+        // Flashing nodes pop accent even in the minimap.
         ctx.fillStyle = flashNodesRef.current.has(id)
           ? pal.flash
-          : isDark
-            ? '#7c8190'
-            : '#9aa0ac';
+          : pal.minimapDot;
         ctx.beginPath();
         ctx.arc(gx(x), gy(y), 1.6, 0, Math.PI * 2);
         ctx.fill();
@@ -516,7 +529,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
     } catch {
       /* minimap is purely decorative — never throw */
     }
-  }, [isDark]);
+  }, [pal]);
 
   // Redraw the minimap on render (pan/zoom/initial frame) and on rebuild/open.
   useEffect(() => {
@@ -536,7 +549,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
         /* ignore */
       }
     };
-  }, [drawMinimap, minimapOpen, builtGraph, isDark]);
+  }, [drawMinimap, minimapOpen, builtGraph, pal]);
 
   // Click-to-recenter: convert the click point inside the minimap back to graph
   // space, then to the sigma viewport, then to the camera's framed-graph space
@@ -622,7 +635,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
       if (!ctx) return;
 
       // Theme background — sigma's layers are transparent.
-      ctx.fillStyle = isDark ? '#1e1e22' : '#ffffff';
+      ctx.fillStyle = pal.stage;
       ctx.fillRect(0, 0, outW, outH);
 
       layers.forEach((layer) => {
@@ -642,7 +655,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
       /* export failure must not crash the renderer */
     }
     setExportOpen(false);
-  }, [isDark]);
+  }, [pal]);
 
   const handleExportCSV = useCallback(() => {
     try {
@@ -698,15 +711,15 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
           </button>
 
           {exportOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1 min-w-[200px] overflow-hidden rounded-lg border border-line bg-surface-1 shadow-lg">
+            <div className="absolute right-0 top-full z-50 mt-1 min-w-[200px] overflow-hidden rounded-xl border border-line bg-surface-2 shadow-lg">
               <button
                 onClick={handleExportPNG}
                 className="flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-tint"
               >
                 <Image size={14} className="mt-0.5 shrink-0 text-fg-muted" />
                 <div>
-                  <p className="text-[12px] font-medium text-fg-secondary">Export as PNG</p>
-                  <p className="text-[10px] text-fg-faint">High-res raster image</p>
+                  <p className="text-[13px] font-medium text-fg">Export as PNG</p>
+                  <p className="text-[12px] text-fg-muted">High-res raster image</p>
                 </div>
               </button>
               <button
@@ -715,8 +728,8 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
               >
                 <FileSpreadsheet size={14} className="mt-0.5 shrink-0 text-fg-muted" />
                 <div>
-                  <p className="text-[12px] font-medium text-fg-secondary">Export data as CSV</p>
-                  <p className="text-[10px] text-fg-faint">Nodes and edges table</p>
+                  <p className="text-[13px] font-medium text-fg">Export data as CSV</p>
+                  <p className="text-[12px] text-fg-muted">Nodes and edges table</p>
                 </div>
               </button>
             </div>
@@ -729,7 +742,7 @@ const ProcessMapSigma: React.FC<ProcessMapSigmaProps> = ({
         minimapOpen ? (
           <div className="absolute bottom-3 right-3 z-10 overflow-hidden rounded-md border border-line bg-surface-2/95 backdrop-blur-md">
             <div className="flex items-center justify-between border-b border-line px-2 py-1">
-              <span className="flex items-center gap-1 text-[9px] font-medium uppercase tracking-wide text-fg-faint">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-fg-muted">
                 <MapIcon size={9} />
                 Overview
               </span>

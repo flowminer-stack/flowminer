@@ -3,6 +3,7 @@ import { BarChart3, Check } from 'lucide-react';
 import { competitive } from '@/api/client';
 import type { AttributeHistogramResponse } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
+import { Button } from '@/components/ui';
 
 // Apromore-style attribute filter popover. Fetches a histogram for
 // the given attribute and lets the user drag-select a numeric range
@@ -71,19 +72,19 @@ export default function AttributeHistogramPopover({
   };
 
   return (
-    <div className="w-[320px] rounded-lg border border-line bg-surface-0 p-3 shadow-xl">
+    <div className="w-[320px] rounded-xl border border-line bg-surface-2 p-3 shadow-lg">
       <div className="mb-2 flex items-center gap-2">
-        <BarChart3 size={12} className="text-accent" />
-        <span className="truncate text-[12px] font-semibold text-fg">
+        <BarChart3 size={13} className="text-fg-muted" aria-hidden />
+        <span className="truncate text-[13px] font-medium text-fg">
           {attribute}
         </span>
       </div>
       {loading ? (
-        <p className="text-[11px] text-fg-muted">Loading histogram…</p>
+        <p className="text-[12px] text-fg-muted">Loading histogram…</p>
       ) : error ? (
-        <p className="text-[11px] text-danger">{error}</p>
+        <p className="text-[12px] text-danger">{error}</p>
       ) : !data || data.buckets.length === 0 ? (
-        <p className="text-[11px] text-fg-muted">No data.</p>
+        <p className="text-[12px] text-fg-muted">No data.</p>
       ) : data.is_numeric ? (
         <>
           {/* Clickable bar chart for numeric ranges. Click the first
@@ -106,26 +107,21 @@ export default function AttributeHistogramPopover({
                   className="flex-1 transition-colors"
                   style={{
                     height: `${(b.count / maxCount) * 100}%`,
-                    backgroundColor: inRange ? '#06b6d4' : '#3a3a40',
+                    backgroundColor: inRange ? 'rgb(var(--c-info))' : 'rgb(var(--c-lines))',
                   }}
                   title={`${b.label}: ${b.count} events`}
                 />
               );
             })}
           </div>
-          <div className="mt-1 flex justify-between text-[9px] text-fg-faint">
+          <div className="mt-1 flex justify-between text-[12px] text-fg-muted">
             <span>{data.min?.toFixed(1)}</span>
             <span>{data.max?.toFixed(1)}</span>
           </div>
           <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={!numRange}
-              onClick={applyNumeric}
-              className="btn-primary text-[11px] disabled:opacity-40"
-            >
-              <Check size={10} /> Apply range
-            </button>
+            <Button variant="primary" size="sm" disabled={!numRange} onClick={applyNumeric} icon={<Check size={14} />}>
+              Apply range
+            </Button>
           </div>
         </>
       ) : (
@@ -138,19 +134,20 @@ export default function AttributeHistogramPopover({
                 <button
                   key={b.label}
                   type="button"
+                  aria-pressed={sel}
                   onClick={() => {
                     const next = new Set(catSelected);
                     if (sel) next.delete(b.label);
                     else next.add(b.label);
                     setCatSelected(next);
                   }}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] transition-colors hover:bg-tint"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-fg transition-colors hover:bg-tint"
                 >
-                  <span className="flex h-3 w-3 shrink-0 items-center justify-center rounded border border-line">
-                    {sel && <Check size={8} className="text-accent" />}
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-line-strong">
+                    {sel && <Check size={11} className="text-fg" aria-hidden />}
                   </span>
                   <span className="flex-1 truncate">{b.label}</span>
-                  <span className="tabular-nums text-[10px] text-fg-faint">
+                  <span className="tabular-nums text-[12px] text-fg-muted">
                     {b.count}
                   </span>
                 </button>
@@ -158,14 +155,15 @@ export default function AttributeHistogramPopover({
             })}
           </div>
           <div className="mt-3 flex justify-end">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               disabled={catSelected.size === 0}
               onClick={applyCategorical}
-              className="btn-primary text-[11px] disabled:opacity-40"
+              icon={<Check size={14} />}
             >
-              <Check size={10} /> Apply ({catSelected.size})
-            </button>
+              Apply ({catSelected.size})
+            </Button>
           </div>
         </>
       )}

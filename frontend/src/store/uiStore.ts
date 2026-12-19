@@ -66,7 +66,7 @@ interface UISlice {
   togglePalette: () => void;
   setLastEventLogId: (id: string | null) => void;
   setLastProjectId: (id: string | null) => void;
-  // How many page headers (ui/PageHeader, LogPageHeader, common/PageHeader)
+  // How many page headers (ui/PageHeader, LogPageHeader)
   // are mounted. The shell shows its own route breadcrumb only when the page
   // draws no header of its own.
   pageHeaders: number;

@@ -1,6 +1,7 @@
 import React, { Component, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AlertCircle, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui';
 import { isChunkLoadError, reloadOnceForStaleChunk } from '@/utils/chunkReload';
 
 interface Props {
@@ -68,17 +69,18 @@ class ErrorBoundaryInner extends Component<Props, State> {
                 ? 'This page is from an older version and can no longer load part of the app. Reload to get the new version.'
                 : this.state.error?.message || 'An unexpected error occurred'}
             </p>
-            <button
+            <Button
+              size="sm"
+              className="mt-4"
+              icon={<RefreshCw size={13} />}
               onClick={() =>
                 stale
                   ? window.location.reload()
                   : this.setState({ hasError: false, error: null })
               }
-              className="btn-secondary mt-4 text-[12px]"
             >
-              <RefreshCw size={13} />
-              {stale ? 'Reload page' : 'Try Again'}
-            </button>
+              {stale ? 'Reload page' : 'Try again'}
+            </Button>
           </div>
         </div>
       );

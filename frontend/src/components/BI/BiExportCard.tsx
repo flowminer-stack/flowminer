@@ -15,6 +15,7 @@ import api from '@/api/http';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useUIStore } from '@/store';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
+import { Button, Card, Input, buttonClasses } from '@/components/ui';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ function ApiKeysPanel() {
             <AlertCircle size={16} className="mt-0.5 shrink-0 text-warning" />
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-semibold text-fg">
-                Save this key now — it will never be shown again
+                Save this key now. It will never be shown again
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate rounded bg-surface-1 px-3 py-1.5 font-mono text-[12px] text-fg-secondary">
@@ -222,13 +223,16 @@ function ApiKeysPanel() {
                 ) : (
                   <span className="text-[11px] text-fg-faint">Never used</span>
                 )}
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   onClick={() => handleRevoke(k.id, k.name)}
-                  className="btn-ghost p-1.5 text-danger hover:bg-danger/10 hover:text-danger"
+                  className="text-danger hover:bg-danger/10 hover:text-danger"
                   title="Revoke key"
-                >
-                  <Trash2 size={13} />
-                </button>
+                  aria-label={`Revoke key ${k.name}`}
+                  icon={<Trash2 size={13} />}
+                />
               </div>
             </div>
           ))}
@@ -243,26 +247,30 @@ function ApiKeysPanel() {
 
       {/* Create form */}
       <div className="flex items-center gap-2">
-        <input
+        <Input
+          aria-label="Key name"
+          size="sm"
           type="text"
           value={newKeyName}
           onChange={(e) => setNewKeyName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
           placeholder="Key name, e.g. Power BI Desktop"
-          className="input flex-1 text-[12px]"
+          controlClassName="flex-1"
         />
-        <button
+        <Button
+          size="sm"
           onClick={handleCreate}
           disabled={creating || !newKeyName.trim()}
-          className="btn-secondary flex items-center gap-1.5 whitespace-nowrap"
+          icon={
+            creating ? (
+              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fg-faint border-t-fg-secondary" />
+            ) : (
+              <Plus size={14} />
+            )
+          }
         >
-          {creating ? (
-            <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fg-faint border-t-fg-secondary" />
-          ) : (
-            <Plus size={14} />
-          )}
-          New Key
-        </button>
+          New key
+        </Button>
       </div>
     </div>
   );
@@ -290,7 +298,7 @@ export default function BiExportCard() {
       : 'https://your-flowminer.example.com';
 
   return (
-    <div className="card overflow-hidden">
+    <Card className="overflow-hidden">
       {/* Header */}
       <div className="flex items-start gap-4 px-6 py-5">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10">
@@ -298,20 +306,20 @@ export default function BiExportCard() {
         </div>
         <div className="flex-1">
           <h2 className="text-[14px] font-semibold text-fg">
-            BI Connector
+            BI connector
           </h2>
           <p className="mt-0.5 text-[12px] text-fg-muted">
             Connect Power BI or Tableau directly to FlowMiner's live data.
-            Six flat tables, stable columns, no row caps — refreshes pull
-            from the mining cache so they're fast.
+            Six flat tables, stable columns, no row caps. Refreshes pull
+            from the mining cache, so they're fast.
           </p>
         </div>
       </div>
 
       {/* Base URL pill */}
       <div className="border-t border-line px-6 py-4">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-fg-faint">
-          BI Base URL
+        <p className="text-[12px] font-medium text-fg-secondary">
+          BI base URL
         </p>
         <div className="mt-2 flex items-center gap-2">
           <code className="flex-1 rounded-lg border border-line bg-surface-1 px-3 py-2 font-mono text-[12px] text-fg-secondary">
@@ -378,7 +386,7 @@ export default function BiExportCard() {
             <code className="rounded bg-tint px-1 text-fg-secondary">
               fmk_…
             </code>
-            ) as the bearer token. Keys are scoped to your account — the BI
+            ) as the bearer token. Keys are scoped to your account, so the BI
             tool can only see event logs you already have access to.
           </p>
         </div>
@@ -386,7 +394,7 @@ export default function BiExportCard() {
       </CollapsibleSection>
 
       {/* Power BI instructions */}
-      <CollapsibleSection title="Power BI — Power Query connector">
+      <CollapsibleSection title="Power BI Power Query connector">
         <ol className="space-y-3 text-[12px] text-fg-muted">
           <li className="flex gap-2">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/10 text-[10px] font-bold text-accent">
@@ -421,7 +429,7 @@ export default function BiExportCard() {
         </ol>
         <CodeBlock>{`= FlowMiner.Contents("${hostOrigin}", "fmk_YOUR_API_KEY")`}</CodeBlock>
         <p className="mt-3 text-[12px] text-fg-muted">
-          Expand the returned record — you'll see an{' '}
+          Expand the returned record. You'll see an{' '}
           <code className="rounded bg-surface-1 px-1 text-fg-secondary">
             EventLogs
           </code>{' '}
@@ -433,7 +441,7 @@ export default function BiExportCard() {
           <a
             href="/deploy/bi/flowminer.pq"
             download="flowminer.pq"
-            className="btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+            className={`${buttonClasses({ size: 'sm' })} gap-1.5`}
           >
             <ExternalLink size={13} />
             Download flowminer.pq
@@ -442,7 +450,7 @@ export default function BiExportCard() {
       </CollapsibleSection>
 
       {/* Tableau instructions */}
-      <CollapsibleSection title="Tableau Desktop — Web Data Connector">
+      <CollapsibleSection title="Tableau Desktop Web Data Connector">
         <ol className="space-y-3 text-[12px] text-fg-muted">
           <li className="flex gap-2">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/10 text-[10px] font-bold text-accent">
@@ -453,8 +461,8 @@ export default function BiExportCard() {
               <code className="rounded bg-surface-1 px-1 text-fg-secondary">
                 flowminer-wdc.html
               </code>{' '}
-              (download below) on any HTTPS endpoint Tableau can reach — S3,
-              GitHub Pages, or your own server.
+              (download below) on any HTTPS endpoint Tableau can reach, such as S3,
+              GitHub Pages or your own server.
             </span>
           </li>
           <li className="flex gap-2">
@@ -492,7 +500,7 @@ export default function BiExportCard() {
           <a
             href="/deploy/bi/flowminer-wdc.html"
             download="flowminer-wdc.html"
-            className="btn-secondary inline-flex items-center gap-1.5 text-[12px]"
+            className={`${buttonClasses({ size: 'sm' })} gap-1.5`}
           >
             <ExternalLink size={13} />
             Download flowminer-wdc.html
@@ -503,13 +511,13 @@ export default function BiExportCard() {
       {/* Direct REST / curl */}
       <CollapsibleSection title="Direct REST (curl / any HTTP client)">
         <p className="text-[12px] text-fg-muted">
-          Every BI endpoint is a plain GET — no special client needed. Pass
+          Every BI endpoint is a plain GET, so no special client is needed. Pass
           the API key as a bearer token:
         </p>
         <CodeBlock>{`curl -H "Authorization: Bearer fmk_YOUR_API_KEY" \\
   "${biBaseUrl}/statistics?event_log_id=<uuid>"`}</CodeBlock>
         <p className="mt-3 text-[12px] text-fg-muted">
-          Responses are JSON arrays — pipe directly into your script or
+          Responses are JSON arrays. Pipe them directly into your script or
           notebook. Use the Python SDK (
           <code className="rounded bg-surface-1 px-1 text-fg-secondary">
             pip install flowminer
@@ -531,12 +539,12 @@ async with Client("${hostOrigin}", token="fmk_YOUR_KEY") as c:
           <code className="rounded bg-surface-1 px-1 text-fg-secondary">
             Authorization: Bearer fmk_…
           </code>{' '}
-          headers — always use HTTPS in production. Keys carry your
+          headers. Always use HTTPS in production. Keys carry your
           account's access level; rotate them immediately at{' '}
           <strong>API Keys</strong> above if one leaks. The BI endpoints
           enforce the same row-level authorization as the web UI.
         </p>
       </div>
-    </div>
+    </Card>
   );
 }

@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store';
 import Layout from '@/components/Layout/Layout';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorBoundary from '@/components/common/ErrorBoundary';
+import { Button } from '@/components/ui';
 import { installChunkErrorReload } from '@/utils/chunkReload';
 import { returnPathFrom } from '@/utils/returnPath';
 
@@ -217,9 +218,9 @@ export default function App() {
             FlowMiner can't reach the server. It may be restarting. You stay signed in and this
             page retries on its own.
           </p>
-          <button className="btn-ghost text-[12px]" onClick={() => logout()}>
+          <Button variant="ghost" size="sm" onClick={() => logout()}>
             Sign out instead
-          </button>
+          </Button>
         </div>
       );
     }
@@ -370,9 +371,9 @@ export default function App() {
               <div className="flex min-h-screen flex-col items-center justify-center bg-surface-0">
                 <h1 className="text-5xl font-bold text-fg-ghost">404</h1>
                 <p className="mt-2 text-[14px] text-fg-muted">Page not found</p>
-                <button onClick={() => navigate('/projects')} className="btn-primary mt-5">
+                <Button variant="primary" className="mt-5" onClick={() => navigate('/projects')}>
                   Go to Projects
-                </button>
+                </Button>
               </div>
             }
           />

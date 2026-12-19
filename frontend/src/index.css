@@ -168,77 +168,12 @@
 
 @layer components {
 
-  /* ─── Card ─────────────────────────────────────────────────────────── */
-  /* Flat: white, 1px border, 12px radius, no shadow. */
-  .card {
-    @apply rounded-xl border border-line bg-surface-2;
-  }
-
-  .card-interactive {
-    @apply card cursor-pointer transition-colors duration-150;
-  }
-  .card-interactive:hover {
-    @apply border-line-strong bg-row-hover;
-  }
-
-  /* ─── Badges ───────────────────────────────────────────────────────── */
-  /* Small status labels. Text sits on a tint of its own colour, which every
-     status token is dark (or, in dark mode, light) enough to pass AA on. */
-  .badge {
-    @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold;
-  }
-  .badge-accent,
-  .badge-indigo {
-    @apply bg-accent-soft text-accent-strong;
-  }
-  .badge-emerald {
-    @apply bg-success/10 text-success;
-  }
-  .badge-amber {
-    @apply bg-warning/10 text-warning;
-  }
-  .badge-rose {
-    @apply bg-danger/10 text-danger;
-  }
-  .badge-slate {
-    @apply bg-tint text-fg-secondary;
-  }
-  .dark .badge-emerald { @apply bg-success/15; }
-  .dark .badge-amber { @apply bg-warning/15; }
-  .dark .badge-rose { @apply bg-danger/15; }
-
-  /* ─── Buttons ──────────────────────────────────────────────────────── */
-  /* The same look as components/ui/Button. Primary is near-black ink, not
-     the accent: the accent marks findings, not actions. Disabled buttons keep
-     pointer events so their title (why they are off) shows on hover. */
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors duration-100 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 select-none;
-  }
-  .btn-primary {
-    @apply btn bg-ink text-ink-fg hover:bg-ink/85 disabled:hover:bg-ink;
-  }
-  .btn-secondary {
-    @apply btn border border-line-strong bg-surface-2 text-fg hover:bg-surface-3 disabled:hover:bg-surface-2;
-  }
-  .btn-danger {
-    @apply btn bg-danger/10 text-danger hover:bg-danger/15 disabled:hover:bg-danger/10;
-  }
-  .btn-ghost {
-    @apply btn text-fg-secondary hover:bg-tint hover:text-fg disabled:hover:bg-transparent disabled:hover:text-fg-secondary;
-  }
-
   /* ─── Inputs ───────────────────────────────────────────────────────── */
+  /* Only the OCPM and AI files still use this; everything else uses the ui
+     Input, Select and Textarea. Delete it once those files move over. */
   .input {
     @apply block w-full rounded-lg border border-line-strong bg-surface-2 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-fg-muted focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
   }
-  .select {
-    @apply input cursor-pointer appearance-none pr-9;
-    background-image: url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22%236c7283%22%3E%3Cpath%20fill-rule%3D%22evenodd%22%20d%3D%22M5.23%207.21a.75.75%200%20011.06.02L10%2011.168l3.71-3.938a.75.75%200%20111.08%201.04l-4.25%204.5a.75.75%200%2001-1.08%200l-4.25-4.5a.75.75%200%2001.02-1.06z%22%20clip-rule%3D%22evenodd%22%2F%3E%3C%2Fsvg%3E');
-    background-size: 1.25rem;
-    background-position: right 0.5rem center;
-    background-repeat: no-repeat;
-  }
-
   /* ─── Skeleton ─────────────────────────────────────────────────────── */
   .skeleton {
     @apply animate-pulse-subtle rounded-lg bg-tint;
@@ -280,20 +215,6 @@
   }
   .process-edge-label {
     @apply rounded-md bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-fg-muted;
-  }
-
-  /* ─── Stat card ────────────────────────────────────────────────────── */
-  .stat-card {
-    @apply card flex items-center gap-3.5 p-4;
-  }
-  .stat-icon {
-    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl;
-  }
-  .stat-value {
-    @apply font-mono text-[24px] font-semibold leading-none tracking-tight text-fg tabular-nums;
-  }
-  .stat-label {
-    @apply mt-1 text-[12px] text-fg-muted;
   }
 
   /* ─── Page header ──────────────────────────────────────────────────── */

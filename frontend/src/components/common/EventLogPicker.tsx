@@ -6,6 +6,7 @@ import { useUIStore } from '@/store';
 import type { EventLog } from '@/types';
 import type { DataSourceLog } from '@/types/dashboardData';
 import { useWriteLock } from '@/store/authStore';
+import { Pill } from '@/components/ui';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -33,10 +34,10 @@ function RadioDot({ on }: { on: boolean }) {
       aria-hidden="true"
       className={clsx(
         'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-2 transition-colors',
-        on ? 'border-accent' : 'border-line-strong bg-surface-1',
+        on ? 'border-ink' : 'border-line-strong bg-surface-1',
       )}
     >
-      {on && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
+      {on && <span className="h-1.5 w-1.5 rounded-full bg-ink" />}
     </span>
   );
 }
@@ -62,7 +63,7 @@ function LogRow({
         'flex w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-[13px] transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
         selected
-          ? 'border-accent bg-accent/10 font-medium text-fg'
+          ? 'border-ink bg-tint font-medium text-fg'
           : 'border-line bg-surface-2 text-fg-secondary hover:border-line-strong hover:bg-surface-3',
       )}
     >
@@ -150,7 +151,7 @@ export default function EventLogPicker({
       <div role="radiogroup" className={clsx('space-y-3', className)}>
         {Array.from(groups.entries()).map(([project, items]) => (
           <div key={project} className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-faint">{project}</p>
+            <p className="m-0 text-[12px] font-medium text-fg-secondary">{project}</p>
             {items.map((s) => (
               <LogRow
                 key={s.id}
@@ -198,14 +199,14 @@ export default function EventLogPicker({
       {ocelLogs.length > 0 && (
         <>
           <div className="flex items-center gap-1.5 pt-1.5 text-[12px] font-semibold text-fg-muted">
-            <Boxes size={13} className="text-accent" />
+            <Boxes size={13} className="text-fg-muted" aria-hidden />
             OCEL logs: pick an object type to use as the case
           </div>
           {ocelLogs.map((l) => (
             <div key={l.id} className="rounded-lg border border-line bg-surface-2 p-3">
               <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
                 <span className="truncate">{l.name}</span>
-                <span className="badge badge-accent">OCEL</span>
+                <Pill tone="accent" shape="tag">OCEL</Pill>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {l.object_types.map((ot: string) => {
@@ -224,7 +225,7 @@ export default function EventLogPicker({
                       className={clsx(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',
                         isSel
-                          ? 'border-accent bg-accent/10 font-medium text-fg'
+                          ? 'border-ink bg-tint font-medium text-fg'
                           : 'border-line bg-surface-1 text-fg-muted hover:bg-tint/40',
                         busy && 'cursor-wait opacity-70',
                         !cached && writeLock && 'cursor-not-allowed opacity-50 hover:bg-surface-1',

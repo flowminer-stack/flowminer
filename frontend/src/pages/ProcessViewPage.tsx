@@ -41,7 +41,7 @@ import { stepSeverity, type MapMetric, type StepSeverity } from '@/components/Pr
 import { algorithmOptions, detailLevels, DEFAULT_DETAIL, type Algorithm } from '@/components/ProcessMap/mapControlsConfig';
 import { graphAtDetail } from '@/components/ProcessMap/mapDetail';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
-import { Button, Card, EmptyState, Pill, SegmentedControl } from '@/components/ui';
+import { Button, EmptyState, Input, Pill, SegmentedControl } from '@/components/ui';
 import { useProcessFilters } from '@/hooks/useProcessFilters';
 import { mining as miningApi, ai as aiApi, competitive as competitiveApi, governance } from '@/api/client';
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
@@ -721,6 +721,7 @@ export default function ProcessViewPage() {
               iconOnly
               aria-label="Map options"
               aria-expanded={optionsOpen}
+              aria-haspopup="dialog"
               title="Map options: algorithm, layout, labels, hidden steps and more"
               icon={<SlidersHorizontal size={15} />}
               onClick={() => setOptionsOpen((o) => !o)}
@@ -814,16 +815,19 @@ export default function ProcessViewPage() {
                   )}
                   <OptionRow label="Find paths">
                     <div className="flex items-center gap-1.5">
-                      <input
+                      <Input
+                        size="sm"
+                        label="Find paths, for example A -> B"
+                        hideLabel
                         value={pathQuery}
                         onChange={(e) => setPathQuery(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') runPathSearch();
                         }}
                         placeholder="A -> B"
-                        aria-label="Find paths, for example A -> B"
                         title="A -> B (A directly followed by B), A -> ? (anything after A), A -> <end> (cases that end with A)"
-                        className="input h-8 min-w-0 flex-1 py-0 font-mono text-[12px]"
+                        className="min-w-0 flex-1"
+                        controlClassName="font-mono text-[12px]"
                       />
                       <Button size="sm" onClick={runPathSearch} disabled={pathLoading || !pathQuery.trim()}>
                         {pathLoading ? 'Finding…' : 'Find'}
@@ -1132,15 +1136,11 @@ export default function ProcessViewPage() {
       )}
 
       {qualityOpen && eventLogId && (
-        <Card padding="md" aria-label="Data quality">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold text-fg">Data quality</h2>
-            <Button variant="ghost" size="sm" iconOnly aria-label="Close data quality" icon={<X size={15} />} onClick={() => setQualityOpen(false)} />
-          </div>
+        <div>
           {/* Quality checks run on the cases the chips keep. */}
-          <FilterScopeNotice eventLogId={eventLogId} applied className="mb-2 mt-2" />
-          <DataQualityCard eventLogId={eventLogId} />
-        </Card>
+          <FilterScopeNotice eventLogId={eventLogId} applied className="mb-2" />
+          <DataQualityCard eventLogId={eventLogId} className="mt-0" onClose={() => setQualityOpen(false)} />
+        </div>
       )}
 
       <div
@@ -1165,28 +1165,33 @@ export default function ProcessViewPage() {
                 activities nothing matches go to <span className="font-mono">other</span>.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <input
+                <Input
+                  size="sm"
+                  label="Activity name pattern (regex)"
+                  hideLabel
                   value={groupPattern}
                   onChange={(e) => setGroupPattern(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') addGroupRule();
                   }}
                   placeholder="^(Create|Submit)"
-                  aria-label="Activity name pattern (regex)"
-                  className="input h-8 w-48 py-0 font-mono text-[12px]"
+                  className="w-48"
+                  controlClassName="font-mono text-[12px]"
                 />
                 <span className="text-[12px] text-fg-muted" aria-hidden>
                   →
                 </span>
-                <input
+                <Input
+                  size="sm"
+                  label="Group name"
+                  hideLabel
                   value={groupLabel}
                   onChange={(e) => setGroupLabel(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') addGroupRule();
                   }}
                   placeholder="Group name"
-                  aria-label="Group name"
-                  className="input h-8 w-36 py-0 text-[12px]"
+                  className="w-36"
                 />
                 <Button size="sm" onClick={addGroupRule} disabled={!groupPattern.trim() || !groupLabel.trim()}>
                   Add rule

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Eye, EyeOff } from 'lucide-react';
-import { Button, Card, CardBody, CardHeader, Pill } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, Input, Pill, Select, controlClasses } from '@/components/ui';
 import { CardActions, Field } from './fields';
 import { systemSettings } from '@/api/client';
 import type { LLMConfigResponse } from '@/api/client';
@@ -150,45 +150,38 @@ export default function AISettingsTab() {
       {llmConfig && (
         <>
           <CardBody className="grid gap-4 sm:grid-cols-2">
-            <Field
+            <Select
               id="ai-provider"
               label="Provider"
-              help={
-sourceNote(llmConfig.provider_source)
-              }
+              help={sourceNote(llmConfig.provider_source)}
+              value={llmProvider}
+              onChange={(e) => setLLMProvider(e.target.value)}
             >
-              <select value={llmProvider} onChange={(e) => setLLMProvider(e.target.value)} className="select">
-                <option value="null">None (canned answers, no model)</option>
-                <option value="openrouter">OpenRouter (many models, one key)</option>
-                <option value="anthropic">Anthropic (Claude)</option>
-                <option value="openai">OpenAI (GPT)</option>
-                <option value="ollama">Ollama (local, no key needed)</option>
-              </select>
-            </Field>
+              <option value="null">None (canned answers, no model)</option>
+              <option value="openrouter">OpenRouter (many models, one key)</option>
+              <option value="anthropic">Anthropic (Claude)</option>
+              <option value="openai">OpenAI (GPT)</option>
+              <option value="ollama">Ollama (local, no key needed)</option>
+            </Select>
 
-            <Field
+            <Input
               id="ai-model"
               label="Model"
-              help={
-sourceNote(llmConfig.model_source)
+              help={sourceNote(llmConfig.model_source)}
+              type="text"
+              value={llmModel}
+              onChange={(e) => setLLMModel(e.target.value)}
+              placeholder={
+                llmProvider === 'openrouter'
+                  ? 'anthropic/claude-haiku-4-5'
+                  : llmProvider === 'anthropic'
+                    ? 'claude-sonnet-4-6'
+                    : llmProvider === 'openai'
+                      ? 'gpt-4o-mini'
+                      : 'llama3.1'
               }
-            >
-              <input
-                type="text"
-                value={llmModel}
-                onChange={(e) => setLLMModel(e.target.value)}
-                placeholder={
-                  llmProvider === 'openrouter'
-                    ? 'anthropic/claude-haiku-4-5'
-                    : llmProvider === 'anthropic'
-                      ? 'claude-sonnet-4-6'
-                      : llmProvider === 'openai'
-                        ? 'gpt-4o-mini'
-                        : 'llama3.1'
-                }
-                className="input font-mono"
-              />
-            </Field>
+              controlClassName="font-mono"
+            />
 
             {llmProvider !== 'null' && llmProvider !== 'ollama' && (
               <div className="sm:col-span-2">
@@ -209,7 +202,7 @@ sourceNote(llmConfig.model_source)
                           ? `Leave blank to keep the current key (${llmConfig.api_key_preview ?? '...'})`
                           : 'Paste your API key'
                       }
-                      className="input pr-10 font-mono"
+                      className={controlClasses({ className: 'pr-10 font-mono' })}
                       autoComplete="off"
                     />
                     <button

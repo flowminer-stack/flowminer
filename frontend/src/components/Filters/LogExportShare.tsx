@@ -105,7 +105,7 @@ export default function LogExportShare({
             <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
             <div
               role="menu"
-              className="absolute right-0 top-full z-30 mt-1 w-48 overflow-hidden rounded-lg border border-line bg-surface-2 py-1 shadow-lg"
+              className="absolute right-0 top-full z-30 mt-1 w-48 overflow-hidden rounded-xl border border-line bg-surface-2 py-1 shadow-lg"
             >
               {menu.map((item) => (
                 <button

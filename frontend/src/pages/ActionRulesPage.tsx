@@ -20,7 +20,7 @@ import { eventLogs as eventLogsApi } from '@/api/client';
 import type { Connector, ConnectorRegistryEntry, EventLog } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard, Table, mono } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, Table, Textarea, mono } from '@/components/ui';
 import { useUIStore, useProjectsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
@@ -290,125 +290,76 @@ function RuleForm({
       <div className="p-6 space-y-6">
         {/* Name + description */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Rule name
-            </label>
-            <input
-              type="text"
-              value={f.name}
-              onChange={(e) => set('name', e.target.value)}
-              placeholder="e.g. Escalate stuck approvals"
-              className={clsx('input w-full', errors.name && 'border-danger/50')}
-            />
-            {errors.name && <p className="mt-1 text-[12px] text-danger">{errors.name}</p>}
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Event log
-            </label>
-            <select
-              value={f.eventLogId}
-              onChange={(e) => set('eventLogId', e.target.value)}
-              className={clsx('select w-full', errors.eventLogId && 'border-danger/50')}
-            >
-              <option value="">Pick an event log</option>
-              {eventLogs.map((log) => (
-                <option key={log.id} value={log.id}>
-                  {log.name}
-                </option>
-              ))}
-            </select>
-            {errors.eventLogId && (
-              <p className="mt-1 text-[12px] text-danger">{errors.eventLogId}</p>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-            Description <span className="font-normal text-fg-faint">(optional)</span>
-          </label>
-          <input
+          <Input
+            label="Rule name"
             type="text"
-            value={f.description}
-            onChange={(e) => set('description', e.target.value)}
-            placeholder="What does this rule do?"
-            className="input w-full"
+            value={f.name}
+            onChange={(e) => set('name', e.target.value)}
+            placeholder="e.g. Escalate stuck approvals"
+            error={errors.name}
+          />
+          <Select
+            label="Event log"
+            value={f.eventLogId}
+            onChange={(e) => set('eventLogId', e.target.value)}
+            placeholder="Pick an event log"
+            error={errors.eventLogId}
+            options={eventLogs.map((log) => ({ value: log.id, label: log.name }))}
           />
         </div>
 
+        <Input
+          label="Description (optional)"
+          type="text"
+          value={f.description}
+          onChange={(e) => set('description', e.target.value)}
+          placeholder="What does this rule do?"
+        />
+
         {/* Condition */}
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Condition
-          </label>
+          <p className="m-0 mb-3 text-[13px] font-medium text-fg-secondary">Condition</p>
           <div className="flex flex-wrap items-start gap-3 p-4 bg-surface-1 rounded-xl border border-line">
-            <div className="min-w-[200px] flex-1">
-              <label className="block text-[11px] text-fg-faint mb-1">When</label>
-              <select
-                value={f.metric}
-                onChange={(e) => set('metric', e.target.value)}
-                className="select w-full"
-              >
-                {METRICS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="w-28">
-              <label className="block text-[11px] text-fg-faint mb-1">Is</label>
-              <select
-                value={f.operator}
-                onChange={(e) => set('operator', e.target.value)}
-                className="select w-full"
-              >
-                {OPERATORS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="w-44">
-              <label className="block text-[11px] text-fg-faint mb-1">
-                Value {selectedMetric?.unit ? `(${selectedMetric.unit})` : ''}
-              </label>
-              <input
-                type={isActivityMetric ? 'text' : 'number'}
-                value={f.value}
-                onChange={(e) => set('value', e.target.value)}
-                placeholder={isActivityMetric ? 'Activity name' : '0'}
-                className={clsx('input w-full', errors.value && 'border-danger/50')}
-              />
-              {errors.value && <p className="mt-1 text-[12px] text-danger">{errors.value}</p>}
-            </div>
+            <Select
+              className="min-w-[200px] flex-1"
+              label="When"
+              value={f.metric}
+              onChange={(e) => set('metric', e.target.value)}
+              options={METRICS.map((m) => ({ value: m.value, label: m.label }))}
+            />
+            <Select
+              className="w-28"
+              label="Is"
+              value={f.operator}
+              onChange={(e) => set('operator', e.target.value)}
+              options={OPERATORS.map((o) => ({ value: o.value, label: o.label }))}
+            />
+            <Input
+              className="w-44"
+              label={`Value${selectedMetric?.unit ? ` (${selectedMetric.unit})` : ''}`}
+              type={isActivityMetric ? 'text' : 'number'}
+              value={f.value}
+              onChange={(e) => set('value', e.target.value)}
+              placeholder={isActivityMetric ? 'Activity name' : '0'}
+              error={errors.value}
+            />
           </div>
 
           {!isActivityMetric && (
-            <div className="mt-3">
-              <label className="block text-[11px] text-fg-faint mb-1">
-                Only when current activity is{' '}
-                <span className="font-normal">(optional)</span>
-              </label>
-              <input
-                type="text"
-                value={f.currentActivity}
-                onChange={(e) => set('currentActivity', e.target.value)}
-                placeholder="e.g. Approval"
-                className="input w-full max-w-sm"
-              />
-            </div>
+            <Input
+              className="mt-3 max-w-sm"
+              label="Only when current activity is (optional)"
+              type="text"
+              value={f.currentActivity}
+              onChange={(e) => set('currentActivity', e.target.value)}
+              placeholder="e.g. Approval"
+            />
           )}
         </div>
 
         {/* Action */}
         <div>
-          <label className="block text-[12px] font-medium text-fg-muted mb-3">
-            Then do
-          </label>
+          <p className="m-0 mb-3 text-[13px] font-medium text-fg-secondary">Then do</p>
           <div className="flex flex-wrap gap-2 mb-4">
             {ACTION_TYPES.map((a) => (
               <button
@@ -430,193 +381,121 @@ function RuleForm({
           <div className="p-4 bg-surface-1 rounded-xl border border-line space-y-4">
             {(f.actionType === 'create_task' || f.actionType === 'notify_in_app') && (
               <>
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                    Title <span className="font-normal">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={f.taskTitle}
-                    onChange={(e) => set('taskTitle', e.target.value)}
-                    placeholder="Defaults to “Review case …”"
-                    className="input w-full"
-                  />
-                </div>
+                <Input
+                  label="Title (optional)"
+                  type="text"
+                  value={f.taskTitle}
+                  onChange={(e) => set('taskTitle', e.target.value)}
+                  placeholder="Defaults to 'Review case ...'"
+                />
                 <div className="grid gap-4 sm:grid-cols-2">
                   {f.actionType === 'create_task' && (
-                    <div>
-                      <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                        Assignee <span className="font-normal">(user id or email)</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={f.assignee}
-                        onChange={(e) => set('assignee', e.target.value)}
-                        placeholder="owner@company.com"
-                        className="input w-full"
-                      />
-                    </div>
+                    <Input
+                      label="Assignee (user id or email)"
+                      type="text"
+                      value={f.assignee}
+                      onChange={(e) => set('assignee', e.target.value)}
+                      placeholder="owner@company.com"
+                    />
                   )}
-                  <div>
-                    <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                      Priority
-                    </label>
-                    <select
-                      value={f.priority}
-                      onChange={(e) => set('priority', e.target.value)}
-                      className="select w-full capitalize"
-                    >
-                      {PRIORITIES.map((p) => (
-                        <option key={p} value={p} className="capitalize">
-                          {p}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <Select
+                    label="Priority"
+                    controlClassName="capitalize"
+                    value={f.priority}
+                    onChange={(e) => set('priority', e.target.value)}
+                    options={PRIORITIES.map((p) => ({ value: p, label: p }))}
+                  />
                 </div>
               </>
             )}
 
             {f.actionType === 'notify_webhook' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Webhook URL
-                </label>
-                <input
-                  type="url"
-                  value={f.webhookUrl}
-                  onChange={(e) => set('webhookUrl', e.target.value)}
-                  placeholder="https://your-service.com/webhook"
-                  className={clsx('input w-full', errors.webhookUrl && 'border-danger/50')}
-                />
-                {errors.webhookUrl && (
-                  <p className="mt-1 text-[12px] text-danger">{errors.webhookUrl}</p>
-                )}
-                <p className="mt-1.5 text-[11px] text-fg-faint">
-                  A POST with the rule + matched-case context is sent per matching case.
-                </p>
-              </div>
+              <Input
+                label="Webhook URL"
+                type="url"
+                value={f.webhookUrl}
+                onChange={(e) => set('webhookUrl', e.target.value)}
+                placeholder="https://your-service.com/webhook"
+                error={errors.webhookUrl}
+                help="FlowMiner sends a POST with the rule and the matched case for each matching case."
+              />
             )}
 
             {f.actionType === 'escalate' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Escalation level
-                </label>
-                <input
-                  type="text"
-                  value={f.escalateLevel}
-                  onChange={(e) => set('escalateLevel', e.target.value)}
-                  placeholder="e.g. manager"
-                  className="input w-full max-w-sm"
-                />
-                <p className="mt-1.5 text-[11px] text-fg-faint">
-                  Creates an urgent task in the inbox for the matched case.
-                </p>
-              </div>
+              <Input
+                className="max-w-sm"
+                label="Escalation level"
+                type="text"
+                value={f.escalateLevel}
+                onChange={(e) => set('escalateLevel', e.target.value)}
+                placeholder="e.g. manager"
+                help="Creates an urgent task in the inbox for the matched case."
+              />
             )}
 
             {f.actionType === 'tag_case' && (
-              <div>
-                <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                  Tag
-                </label>
-                <input
-                  type="text"
-                  value={f.tag}
-                  onChange={(e) => set('tag', e.target.value)}
-                  placeholder="e.g. flagged"
-                  className="input w-full max-w-sm"
-                />
-              </div>
+              <Input
+                className="max-w-sm"
+                label="Tag"
+                type="text"
+                value={f.tag}
+                onChange={(e) => set('tag', e.target.value)}
+                placeholder="e.g. flagged"
+              />
             )}
 
             {f.actionType === 'create_external_record' && (
               <>
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                    Connector
-                  </label>
-                  {writeBackConnectors.length === 0 ? (
-                    <p className="text-[12px] text-fg-muted">
+                {writeBackConnectors.length === 0 ? (
+                  <div>
+                    <p className="m-0 mb-1.5 text-[13px] font-medium text-fg-secondary">Connector</p>
+                    <p className="m-0 text-[12px] text-fg-muted">
                       No write-back-capable connectors yet. Create a Jira,
                       ServiceNow, GitHub, Zendesk, or Salesforce connector first,
                       then come back to point this rule at it.
                     </p>
-                  ) : (
-                    <>
-                      <select
-                        value={f.connectorId}
-                        onChange={(e) => set('connectorId', e.target.value)}
-                        className={clsx(
-                          'select w-full',
-                          errors.connectorId && 'border-danger/50',
-                        )}
-                      >
-                        <option value="">Select connector...</option>
-                        {writeBackConnectors.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.connector_type})
-                          </option>
-                        ))}
-                      </select>
-                      {errors.connectorId && (
-                        <p className="mt-1 text-[12px] text-danger">
-                          {errors.connectorId}
-                        </p>
-                      )}
-                      {selectedWriteBackLabel && (
-                        <p className="mt-1.5 text-[11px] text-fg-faint">
-                          Creates a {selectedWriteBackLabel} in the connected
-                          system for each matching case.
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                    Title <span className="font-normal">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={f.extTitle}
-                    onChange={(e) => set('extTitle', e.target.value)}
-                    placeholder="e.g. Stuck case {case_id} at {current_activity}"
-                    className="input w-full"
+                  </div>
+                ) : (
+                  <Select
+                    label="Connector"
+                    value={f.connectorId}
+                    onChange={(e) => set('connectorId', e.target.value)}
+                    placeholder="Select connector..."
+                    error={errors.connectorId}
+                    help={
+                      selectedWriteBackLabel
+                        ? `Creates a ${selectedWriteBackLabel} in the connected system for each matching case.`
+                        : undefined
+                    }
+                    options={writeBackConnectors.map((c) => ({
+                      value: c.id,
+                      label: `${c.name} (${c.connector_type})`,
+                    }))}
                   />
-                  <p className="mt-1.5 text-[11px] text-fg-faint">
-                    Use {'{case_id}'} and {'{current_activity}'} placeholders.
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                    Description <span className="font-normal">(optional)</span>
-                  </label>
-                  <textarea
-                    value={f.extDescription}
-                    onChange={(e) => set('extDescription', e.target.value)}
-                    placeholder="What needs attention? Supports {case_id} / {current_activity}."
-                    rows={3}
-                    className="input w-full"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-fg-faint mb-2">
-                    Priority
-                  </label>
-                  <select
-                    value={f.extPriority}
-                    onChange={(e) => set('extPriority', e.target.value)}
-                    className="select w-full max-w-xs capitalize"
-                  >
-                    {PRIORITIES.map((p) => (
-                      <option key={p} value={p} className="capitalize">
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                )}
+                <Input
+                  label="Title (optional)"
+                  type="text"
+                  value={f.extTitle}
+                  onChange={(e) => set('extTitle', e.target.value)}
+                  placeholder="e.g. Stuck case {case_id} at {current_activity}"
+                  help="Use {case_id} and {current_activity} as placeholders."
+                />
+                <Textarea
+                  label="Description (optional)"
+                  value={f.extDescription}
+                  onChange={(e) => set('extDescription', e.target.value)}
+                  placeholder="What needs attention? Supports {case_id} / {current_activity}."
+                  rows={3}
+                />
+                <Select
+                  className="max-w-xs"
+                  label="Priority"
+                  controlClassName="capitalize"
+                  value={f.extPriority}
+                  onChange={(e) => set('extPriority', e.target.value)}
+                  options={PRIORITIES.map((p) => ({ value: p, label: p }))}
+                />
               </>
             )}
           </div>
@@ -624,21 +503,15 @@ function RuleForm({
 
         {/* Cooldown + enabled */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Cooldown (seconds)
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={f.cooldownSeconds}
-              onChange={(e) => set('cooldownSeconds', Number(e.target.value))}
-              className="input w-full max-w-xs"
-            />
-            <p className="mt-1.5 text-[11px] text-fg-faint">
-              Minimum gap between automatic firings.
-            </p>
-          </div>
+          <Input
+            className="max-w-xs"
+            label="Cooldown (seconds)"
+            type="number"
+            min={0}
+            value={f.cooldownSeconds}
+            onChange={(e) => set('cooldownSeconds', Number(e.target.value))}
+            help="Minimum gap between automatic firings."
+          />
           <div className="flex items-center gap-3 pt-6">
             <button
               type="button"
@@ -930,24 +803,22 @@ export default function ActionRulesPage() {
     .slice(-1)[0];
 
   const projectPicker = (
-    <label className="flex min-w-0 items-center gap-2">
-      <span className="sr-only">Project</span>
-      <select
-        value={projectId}
-        onChange={(e) => {
-          setProjectId(e.target.value);
-          setExpandedId(null);
-        }}
-        className="select h-[38px] max-w-[280px] text-[13px]"
-      >
-        {!projectId && <option value="">Pick a project</option>}
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Select
+      aria-label="Project"
+      className="max-w-[280px]"
+      value={projectId}
+      onChange={(e) => {
+        setProjectId(e.target.value);
+        setExpandedId(null);
+      }}
+    >
+      {!projectId && <option value="">Pick a project</option>}
+      {projects.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </Select>
   );
 
   return (

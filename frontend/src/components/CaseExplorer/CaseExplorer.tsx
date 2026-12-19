@@ -4,11 +4,10 @@ import { X, Search, Inbox, Loader2, AlertCircle } from 'lucide-react';
 import clsx from 'clsx';
 import { format, parseISO } from 'date-fns';
 import type { ProcessFilter, CaseInfo, CaseDetailResponse } from '@/types';
-import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { mining, isFilteredToZero } from '@/api/client';
 import { formatDuration } from '@/utils/format';
 import { useFilterStore } from '@/store/filterStore';
-import { Button, ButtonLink, Pill, Table } from '@/components/ui';
+import { Button, ButtonLink, Drawer, Pill, Table } from '@/components/ui';
 import {
   RankedListDetail,
   RowSelectButton,
@@ -254,8 +253,6 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'duration', desc: true });
   const [limit, setLimit] = useState(PAGE);
   const [reload, setReload] = useState(0);
-
-  useEscapeKey(onClose, isOpen && !embedded);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -524,23 +521,19 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
     return <div className="h-full overflow-y-auto pb-6">{content}</div>;
   }
 
-  // Slide-over mode.
+  // Slide-over mode. The Drawer closes on Escape and the backdrop and keeps focus inside.
   return (
-    <div className="fixed inset-0 z-40 flex items-stretch justify-end">
-      <div className="absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cases"
-        className="relative z-50 flex h-full w-full max-w-6xl flex-col bg-surface-0 shadow-2xl"
-      >
-        <div className="flex shrink-0 items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="text-[16px] font-semibold text-fg">Cases</h2>
-          <Button variant="ghost" size="sm" iconOnly aria-label="Close cases" icon={<X size={16} />} onClick={onClose} />
-        </div>
-        <div className="flex-1 overflow-y-auto p-4">{content}</div>
-      </div>
-    </div>
+    <Drawer
+      open={isOpen}
+      onClose={onClose}
+      title="Cases"
+      aria-label="Cases"
+      width="lg"
+      className="sm:!w-[1152px]"
+      bodyClassName="bg-surface-0 !p-4"
+    >
+      {content}
+    </Drawer>
   );
 };
 

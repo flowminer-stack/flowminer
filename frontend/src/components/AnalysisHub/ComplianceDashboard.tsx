@@ -12,7 +12,7 @@ import type {
 import { getCached, setCached } from '@/store/analysisCache';
 import { Gauge, Plus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Button, Table } from '@/components/ui';
+import { Button, Input, Select, Table } from '@/components/ui';
 import {
   DetailFacts,
   DetailHeader,
@@ -165,9 +165,6 @@ export default function ComplianceDashboard({ eventLogId }: Props) {
       .finally(() => setChecking(false));
   };
 
-  const field = 'input h-9 py-0 text-[13px]';
-  const fieldLabel = 'flex flex-col gap-1 text-[12px] text-fg-muted';
-
   const editor = loadingLog ? (
     <div className="skeleton h-10 w-full rounded-lg" aria-label="Loading activities" />
   ) : activities.length === 0 ? (
@@ -179,56 +176,58 @@ export default function ComplianceDashboard({ eventLogId }: Props) {
         const binary = CONSTRAINT_META[row.type].binary;
         return (
           <div key={row.id} className="flex flex-wrap items-end gap-2.5 rounded-[10px] bg-surface-0 p-3">
-            <label className={fieldLabel}>
-              Type
-              <select
-                value={row.type}
-                onChange={(e) => updateRow(row.id, { type: e.target.value as TimedConstraintType })}
-                title={CONSTRAINT_META[row.type].hint}
-                className={field + ' w-36'}
-              >
-                {(Object.keys(CONSTRAINT_META) as TimedConstraintType[]).map((t) => (
-                  <option key={t} value={t}>{CONSTRAINT_META[t].label}</option>
-                ))}
-              </select>
-            </label>
-            <label className={fieldLabel}>
-              {binary ? 'Activity A' : 'Activity'}
-              <select value={row.activity_a} onChange={(e) => updateRow(row.id, { activity_a: e.target.value })} className={field + ' w-44'}>
-                {activities.map((a) => <option key={a} value={a}>{a}</option>)}
-              </select>
-            </label>
+            <Select
+              label="Type"
+              size="sm"
+              value={row.type}
+              onChange={(e) => updateRow(row.id, { type: e.target.value as TimedConstraintType })}
+              title={CONSTRAINT_META[row.type].hint}
+              className="w-40"
+              options={(Object.keys(CONSTRAINT_META) as TimedConstraintType[]).map((t) => ({ value: t, label: CONSTRAINT_META[t].label }))}
+            />
+            <Select
+              label={binary ? 'Activity A' : 'Activity'}
+              size="sm"
+              value={row.activity_a}
+              onChange={(e) => updateRow(row.id, { activity_a: e.target.value })}
+              className="w-48"
+              options={activities.map((a) => ({ value: a, label: a }))}
+            />
             {binary && (
-              <label className={fieldLabel}>
-                Activity B
-                <select value={row.activity_b} onChange={(e) => updateRow(row.id, { activity_b: e.target.value })} className={field + ' w-44'}>
-                  {activities.map((a) => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </label>
-            )}
-            <label className={fieldLabel}>
-              Within
-              <input
-                type="number"
-                min={0}
-                step="any"
-                value={row.bound_value}
-                onChange={(e) => updateRow(row.id, { bound_value: e.target.value })}
-                className={field + ' w-20 font-mono'}
+              <Select
+                label="Activity B"
+                size="sm"
+                value={row.activity_b}
+                onChange={(e) => updateRow(row.id, { activity_b: e.target.value })}
+                className="w-48"
+                options={activities.map((a) => ({ value: a, label: a }))}
               />
-            </label>
-            <label className={fieldLabel}>
-              Unit
-              <select value={row.bound_unit} onChange={(e) => updateRow(row.id, { bound_unit: e.target.value as BoundUnit })} className={field + ' w-28'}>
-                {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-              </select>
-            </label>
+            )}
+            <Input
+              label="Within"
+              size="sm"
+              type="number"
+              min={0}
+              step="any"
+              value={row.bound_value}
+              onChange={(e) => updateRow(row.id, { bound_value: e.target.value })}
+              className="w-24"
+              controlClassName="font-mono"
+            />
+            <Select
+              label="Unit"
+              size="sm"
+              value={row.bound_unit}
+              onChange={(e) => updateRow(row.id, { bound_unit: e.target.value as BoundUnit })}
+              className="w-28"
+              options={UNITS.map((u) => ({ value: u, label: u }))}
+            />
             <label className="flex h-9 cursor-pointer items-center gap-1.5 text-[13px] text-fg-secondary" title="Measure the SLA window in Monday to Friday working time.">
               <input
                 type="checkbox"
                 checked={row.business_days}
                 onChange={(e) => updateRow(row.id, { business_days: e.target.checked })}
-                className="accent-accent"
+                className="accent-[rgb(var(--c-fg))]"
               />
               Business days only
             </label>

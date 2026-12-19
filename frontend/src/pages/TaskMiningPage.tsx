@@ -10,7 +10,7 @@ import {
 import type { EventLog } from '@/types';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatBar, Table, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, Select, StatBar, Table, num } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
@@ -227,21 +227,18 @@ export default function TaskMiningPage() {
           action={
             logs.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <label htmlFor="tm-log" className="text-[12px] text-fg-muted">
+                <label htmlFor="tm-log" className="text-[13px] text-fg-secondary">
                   Match to
                 </label>
-                <select
+                <Select
                   id="tm-log"
+                  aria-label="Match to"
+                  size="sm"
+                  className="max-w-[220px]"
                   value={selectedLogId ?? ''}
                   onChange={(e) => setSelectedLogId(e.target.value)}
-                  className="input h-8 max-w-[220px] py-0 text-[13px]"
-                >
-                  {logs.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
+                  options={logs.map((l) => ({ value: l.id, label: l.name }))}
+                />
                 <Button
                   variant="secondary"
                   size="sm"

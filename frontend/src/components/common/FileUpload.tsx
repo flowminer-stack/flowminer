@@ -8,6 +8,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { Button } from '@/components/ui';
 
 interface FileUploadProps {
   onFileSelect?: (file: File) => void;
@@ -240,9 +241,9 @@ export default function FileUpload({
           )}
 
           {uploadStatus === 'idle' && onUpload && (
-            <button onClick={handleUpload} className="btn-primary mt-3 w-full text-[12px]">
-              Upload File
-            </button>
+            <Button variant="primary" size="sm" onClick={handleUpload} className="mt-3 w-full">
+              Upload file
+            </Button>
           )}
 
           {uploadStatus === 'success' && (

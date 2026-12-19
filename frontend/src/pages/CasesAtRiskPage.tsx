@@ -9,7 +9,7 @@ import { predictive } from '@/api/predictive';
 import type { CasesAtRiskResponse, ModelHealthResponse, ModelHealthEntry } from '@/types/predictive';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { formatDuration, formatRelativeTime } from '@/utils/format';
-import { Button, EmptyState, Pill, Table, buttonClasses, num } from '@/components/ui';
+import { Button, EmptyState, Input, Pill, Table, buttonClasses, num } from '@/components/ui';
 import {
   Callout,
   DetailActions,
@@ -250,7 +250,7 @@ export default function CasesAtRiskPage() {
                     value={settings.threshold}
                     onChange={(e) => setSettings((s) => ({ ...s, threshold: Number(e.target.value) }))}
                     aria-label="Risk threshold"
-                    className="max-w-[360px] flex-[1_1_260px] accent-accent"
+                    className="max-w-[360px] flex-[1_1_260px] accent-[rgb(var(--c-fg))]"
                   />
                   <span className="font-mono text-[14px] font-medium text-fg">{settings.threshold}% risk or more</span>
                 </div>
@@ -322,18 +322,18 @@ export default function CasesAtRiskPage() {
       aria-label="Scoring settings"
       className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 px-4 py-3"
     >
-      <label className="flex flex-col gap-1 text-[12px] text-fg-muted">
-        SLA in days
-        <input
-          type="number"
-          min={0.1}
-          step={1}
-          value={slaInput}
-          onChange={(e) => setSlaInput(e.target.value)}
-          onBlur={commitSla}
-          className="input h-8 w-24 font-mono text-[13px]"
-        />
-      </label>
+      <Input
+        label="SLA in days"
+        size="sm"
+        type="number"
+        min={0.1}
+        step={1}
+        value={slaInput}
+        onChange={(e) => setSlaInput(e.target.value)}
+        onBlur={commitSla}
+        className="w-24"
+        controlClassName="font-mono"
+      />
       <label className="flex min-w-[220px] flex-col gap-1 text-[12px] text-fg-muted">
         <span>
           Flag at <span className="font-mono text-fg">{settings.threshold}%</span> risk or more
@@ -345,7 +345,7 @@ export default function CasesAtRiskPage() {
           step={5}
           value={settings.threshold}
           onChange={(e) => setSettings((s) => ({ ...s, threshold: Number(e.target.value) }))}
-          className="accent-accent"
+          className="accent-[rgb(var(--c-fg))]"
         />
       </label>
       <div className="flex flex-col gap-1 text-[12px] text-fg-muted">

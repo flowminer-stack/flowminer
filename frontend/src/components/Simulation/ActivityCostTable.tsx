@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Clock, TrendingDown } from "lucide-react";
-import { Button, Card, CardHeader, Table } from "@/components/ui";
+import { Button, Card, CardHeader, Input, Table } from "@/components/ui";
 import { competitive } from "@/api/client";
 import type { AutomationCandidatesResponse } from "@/types";
 
@@ -125,15 +125,15 @@ export default function ActivityCostTable({
             : `Work per run is measured from the log's ${source === "lifecycle" ? "start and complete events" : "start timestamps"}.`}
         </p>
         <div className="mt-3 flex items-center gap-3">
-          <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-            Default hourly rate
-            <input
-              type="number"
-              value={defaultHourly}
-              onChange={(e) => setDefaultHourly(Number(e.target.value))}
-              className="h-8 w-20 rounded-lg border border-line-strong bg-surface-2 px-2 text-right font-mono text-[13px] text-fg"
-            />
-          </label>
+          <Input
+            label="Default hourly rate"
+            size="sm"
+            type="number"
+            value={defaultHourly}
+            onChange={(e) => setDefaultHourly(Number(e.target.value))}
+            className="!flex-row items-center gap-2"
+            controlClassName="w-20 text-right font-mono"
+          />
           <Button size="sm" onClick={applyDefault}>
             Apply to all
           </Button>
@@ -204,7 +204,8 @@ export default function ActivityCostTable({
                         </>
                       ) : (
                         <label className="inline-flex items-center gap-1">
-                          <input
+                          <Input
+                            size="sm"
                             type="number"
                             min={0}
                             placeholder="min"
@@ -218,9 +219,10 @@ export default function ActivityCostTable({
                               })
                             }
                             aria-label={`Minutes of work per run of ${r.activity}`}
-                            className="w-14 rounded-md border border-line-strong bg-surface-2 px-1.5 py-1 text-right font-mono tabular-nums"
+                            className="w-16"
+                            controlClassName="px-1.5 text-right font-mono"
                           />
-                          <span className="text-fg-faint">min</span>
+                          <span className="text-fg-muted">min</span>
                         </label>
                       )}
                     </td>
@@ -228,18 +230,23 @@ export default function ActivityCostTable({
                       {r.waitSec != null ? fmtDur(r.waitSec) : "—"}
                     </td>
                     <td className="text-right">
-                      <input
+                      <Input
+                        size="sm"
                         type="number"
+                        aria-label={`Hourly rate for ${r.activity}`}
                         value={r.hourlyCost}
                         onChange={(e) =>
                           updateRow(i, { hourlyCost: Number(e.target.value) })
                         }
-                        className="w-16 rounded-md border border-line-strong bg-surface-2 px-1.5 py-1 text-right font-mono tabular-nums"
+                        className="ml-auto w-20"
+                        controlClassName="px-1.5 text-right font-mono"
                       />
                     </td>
                     <td className="text-right">
-                      <input
+                      <Input
+                        size="sm"
                         type="number"
+                        aria-label={`Automation percent for ${r.activity}`}
                         min={0}
                         max={100}
                         value={r.automationPct}
@@ -248,7 +255,8 @@ export default function ActivityCostTable({
                             automationPct: Number(e.target.value),
                           })
                         }
-                        className="w-14 rounded-md border border-line-strong bg-surface-2 px-1.5 py-1 text-right font-mono tabular-nums"
+                        className="ml-auto w-16"
+                        controlClassName="px-1.5 text-right font-mono"
                       />
                     </td>
                     <td className="text-right font-mono tabular-nums text-fg">

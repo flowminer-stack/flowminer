@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import Modal from '@/components/common/Modal';
 import EventLogPicker from '@/components/common/EventLogPicker';
+import { Button, Input } from '@/components/ui';
 import type { WidgetConfig } from '@/types';
 import WidgetConfigFields, { Field } from './WidgetConfigFields';
 import { buildWidgetConfig, readExtras, resolveWidget } from './registry';
@@ -75,27 +76,22 @@ export default function WidgetSettingsDialog({
               {blocker}
             </p>
           )}
-          <button type="button" onClick={onClose} className="btn-secondary shrink-0 whitespace-nowrap">
-            Cancel
-          </button>
-          <button type="button" onClick={save} disabled={saving || !!blocker} className="btn-primary shrink-0 whitespace-nowrap">
-            <Save size={16} />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={save} disabled={saving || !!blocker} icon={<Save size={15} />}>
             {saving ? 'Saving…' : 'Save'}
-          </button>
+          </Button>
         </div>
       }
     >
       <div className="space-y-5">
-        <Field label="Title" htmlFor="ws-title">
-          <input
-            id="ws-title"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="input"
-            maxLength={120}
-          />
-        </Field>
+        <Input
+          id="ws-title"
+          label="Title"
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={120}
+        />
         {def.needsEventLog && (
           <Field
             label="Event log"

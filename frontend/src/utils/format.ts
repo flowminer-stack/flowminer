@@ -97,29 +97,6 @@ export function truncate(str: string, max: number): string {
   return str.slice(0, max - 1) + '\u2026';
 }
 
-const CHART_PALETTE = [
-  '#6366f1', // indigo
-  '#8b5cf6', // violet
-  '#06b6d4', // cyan
-  '#10b981', // emerald
-  '#f59e0b', // amber
-  '#ef4444', // rose
-  '#ec4899', // pink
-  '#3b82f6', // blue
-  '#14b8a6', // teal
-  '#f97316', // orange
-  '#84cc16', // lime
-  '#a855f7', // purple
-  '#22d3ee', // cyan-light
-  '#34d399', // emerald-light
-  '#fbbf24', // amber-light
-  '#fb7185', // rose-light
-];
-
-export function generateColor(index: number): string {
-  return CHART_PALETTE[index % CHART_PALETTE.length];
-}
-
 export function performanceLabel(color: string): { label: string; className: string } {
   switch (color) {
     case 'green':

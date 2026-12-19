@@ -5,7 +5,7 @@ import { mining as miningApi } from '@/api/client';
 import advancedAnalyses, { type CounterfactualResponse } from '@/api/advancedAnalyses';
 import { filterKey, useActiveProcessFilter } from '@/store/filterStore';
 import type { CaseInfo } from '@/types';
-import { Button, SegmentedControl } from '@/components/ui';
+import { Button, Input, SegmentedControl } from '@/components/ui';
 import { SetupAsideCard, SetupBullets, SetupFirst, SetupPreview } from '@/components/patterns';
 import { AnalysisCard, Fact, FactRow, Note, RequestError, RequestProgress, pct, useRequest } from './analysisKit';
 
@@ -113,7 +113,7 @@ export default function Counterfactual({ eventLogId }: Props) {
             hint: "Usually one that doesn't follow the usual process.",
             children: (
               <>
-                <input
+                <Input
                   id="r006-cf-case"
                   aria-label="Case ID"
                   list="r006-cf-cases"
@@ -121,7 +121,8 @@ export default function Counterfactual({ eventLogId }: Props) {
                   onChange={(e) => setCaseInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && run()}
                   placeholder="Type or pick a case"
-                  className="input h-10 max-w-[280px] py-0 font-mono text-[14px]"
+                  className="max-w-[280px]"
+                  controlClassName="font-mono"
                 />
                 <datalist id="r006-cf-cases">
                   {cases.map((c) => <option key={c.case_id} value={c.case_id}>{`${c.event_count} events, ${c.start_activity} to ${c.end_activity}`}</option>)}

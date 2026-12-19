@@ -5,8 +5,8 @@ import type { MfaEnrollment } from '@/types';
 import { useAuthStore, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
 import CopyField from '@/components/common/CopyField';
-import { Button, Card, CardBody, CardHeader, Pill } from '@/components/ui';
-import { Field, useSelfServiceLock } from './fields';
+import { Button, Card, CardBody, CardHeader, Input, Pill } from '@/components/ui';
+import { useSelfServiceLock } from './fields';
 
 const sixDigits = (v: string) => v.replace(/[^0-9]/g, '').slice(0, 6);
 
@@ -148,16 +148,17 @@ export default function MfaCard() {
                   <CopyField value={enrollment.secret} label="setup key" />
                 </div>
               </div>
-              <Field id="mfa-setup-code" label="2. Enter the 6-digit code the app shows">
-                <input
-                  value={code}
-                  onChange={(e) => setCode(sixDigits(e.target.value))}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  placeholder="123456"
-                  className="input max-w-[10rem] font-mono tracking-widest"
-                />
-              </Field>
+              <Input
+                id="mfa-setup-code"
+                label="2. Enter the 6-digit code the app shows"
+                value={code}
+                onChange={(e) => setCode(sixDigits(e.target.value))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                className="max-w-[10rem]"
+                controlClassName="font-mono tracking-widest"
+              />
               <div className="flex gap-2">
                 <Button type="submit" variant="primary" disabled={busy || code.length !== 6}>
                   Turn on
@@ -174,16 +175,17 @@ export default function MfaCard() {
       {disabling && (
         <CardBody>
           <form onSubmit={turnOff} className="flex flex-col gap-3">
-            <Field id="mfa-proof" label={usePassword ? 'Your password' : 'A code from your authenticator app'}>
-              <input
-                type={usePassword ? 'password' : 'text'}
-                value={proof}
-                onChange={(e) => setProof(usePassword ? e.target.value : sixDigits(e.target.value))}
-                inputMode={usePassword ? undefined : 'numeric'}
-                autoComplete={usePassword ? 'current-password' : 'one-time-code'}
-                className={`input max-w-xs ${usePassword ? '' : 'font-mono tracking-widest'}`}
-              />
-            </Field>
+            <Input
+              id="mfa-proof"
+              label={usePassword ? 'Your password' : 'A code from your authenticator app'}
+              type={usePassword ? 'password' : 'text'}
+              value={proof}
+              onChange={(e) => setProof(usePassword ? e.target.value : sixDigits(e.target.value))}
+              inputMode={usePassword ? undefined : 'numeric'}
+              autoComplete={usePassword ? 'current-password' : 'one-time-code'}
+              className="max-w-xs"
+              controlClassName={usePassword ? undefined : 'font-mono tracking-widest'}
+            />
             <button
               type="button"
               onClick={() => {
@@ -195,9 +197,9 @@ export default function MfaCard() {
               {usePassword ? 'Use a code instead' : 'Lost your phone? Use your password instead'}
             </button>
             <div className="flex gap-2">
-              <button type="submit" disabled={busy || !proof} className="btn-danger">
+              <Button type="submit" variant="danger" disabled={busy || !proof}>
                 Turn off two-step sign-in
-              </button>
+              </Button>
               <Button
                 variant="ghost"
                 onClick={() => {

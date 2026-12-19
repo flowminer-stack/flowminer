@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
+import { Card, Input, Table } from '@/components/ui';
 import { competitive } from '@/api/client';
 import type { ComplianceMatrixResponse } from '@/api/client';
 
@@ -47,7 +48,7 @@ export default function ComplianceMatrix({
   };
 
   return (
-    <div className="card h-full px-[18px] py-4">
+    <Card padding="md" className="h-full">
       <div className="mb-1.5 flex items-center gap-2">
         <ShieldCheck size={15} className="text-fg-secondary" aria-hidden />
         <h2 className="text-[15px] font-semibold text-fg">Compliance by team</h2>
@@ -57,25 +58,27 @@ export default function ComplianceMatrix({
         that meet the rule; red marks concentrated non-compliance. A case belongs to
         the segment of its first non-empty value in the chosen column.
       </p>
-      <div className="mt-3 flex items-center gap-2 text-[12px]">
-        <label htmlFor="cm-segment" className="text-fg-muted">Segment by column</label>
-        <input
+      <div className="mt-3">
+        <Input
           id="cm-segment"
+          label="Segment by column"
+          size="sm"
           type="text"
           value={segment}
           onChange={(e) => setSegment(e.target.value)}
-          className="input w-48 py-1 font-mono text-[12px]"
+          className="w-56"
+          controlClassName="font-mono"
           placeholder="e.g. org:resource"
         />
       </div>
       {loading ? (
-        <p className="mt-4 text-[11px] text-fg-muted">Building matrix…</p>
+        <p className="mt-4 text-[12px] text-fg-muted">Building matrix…</p>
       ) : error ? (
-        <p className="mt-4 text-[11px] text-danger">{error}</p>
+        <p className="mt-4 text-[12px] text-danger">{error}</p>
       ) : data && data.segments.length > 0 ? (
         <>
         {((data.total_segments ?? 0) > data.segments.length || (data.cases_without_segment ?? 0) > 0) && (
-          <p className="mt-3 text-[11px] text-fg-faint">
+          <p className="mt-3 text-[12px] text-fg-muted">
             {(data.total_segments ?? 0) > data.segments.length
               ? `Showing the ${data.segments.length} largest of ${data.total_segments} segments. `
               : ''}
@@ -86,37 +89,27 @@ export default function ComplianceMatrix({
               : ''}
           </p>
         )}
-        <div className="mt-4 overflow-auto rounded-lg border border-line">
-          <table className="min-w-full text-[11px]">
+        <div className="mt-4 rounded-lg border border-line">
+          <Table minWidth={480}>
             <thead>
-              <tr className="border-b border-line bg-surface-1">
-                <th className="sticky left-0 bg-surface-1 px-3 py-2 text-left font-semibold text-fg-faint">
-                  Rule
-                </th>
+              <tr>
+                <th>Rule</th>
                 {data.segments.map((s) => (
-                  <th key={s} className="px-3 py-2 text-left font-semibold text-fg-faint">
-                    {s}
-                  </th>
+                  <th key={s}>{s}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {data.rules.map((r, ri) => (
-                <tr key={r} className={ri % 2 === 0 ? 'bg-surface-0' : 'bg-surface-1'}>
-                  <td className="sticky left-0 bg-surface-0 px-3 py-1.5 text-fg">{r}</td>
+              {data.rules.map((r) => (
+                <tr key={r}>
+                  <th scope="row" className="font-normal">{r}</th>
                   {data.segments.map((s) => {
                     const cell = cellFor(r, s);
-                    if (!cell)
-                      return (
-                        <td key={s} className="px-3 py-1.5 text-fg-ghost">—</td>
-                      );
+                    if (!cell) return <td key={s} className="text-fg-muted">–</td>;
                     return (
                       <td
                         key={s}
-                        className={clsx(
-                          'px-3 py-1.5 text-center font-semibold',
-                          colorForRate(cell.pass_rate),
-                        )}
+                        className={clsx('text-center font-mono font-semibold', colorForRate(cell.pass_rate))}
                         title={`${cell.cases} cases`}
                       >
                         {(cell.pass_rate * 100).toFixed(0)}%
@@ -126,12 +119,12 @@ export default function ComplianceMatrix({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
         </>
       ) : (
-        <p className="mt-4 text-[11px] text-fg-muted">No data for this segment.</p>
+        <p className="mt-4 text-[12px] text-fg-muted">No data for this segment.</p>
       )}
-    </div>
+    </Card>
   );
 }

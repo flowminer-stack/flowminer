@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import clsx from 'clsx';
 import {
   Check,
   Download,
@@ -243,9 +242,9 @@ export default function DashboardViewPage() {
     return (
       <div className="flex flex-col items-center justify-center py-20">
         <p className="text-fg-muted">Dashboard not found.</p>
-        <button onClick={() => navigate('/dashboards')} className="btn-primary mt-4">
+        <Button variant="primary" className="mt-4" onClick={() => navigate('/dashboards')}>
           Go to dashboards
-        </button>
+        </Button>
       </div>
     );
   }
@@ -454,16 +453,16 @@ export default function DashboardViewPage() {
           >
             Schedule email
           </Button>
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant={showVersions ? 'secondary' : 'ghost'}
+            iconOnly
             onClick={() => setShowVersions((v) => !v)}
-            className={clsx('h-8 px-2 py-0 text-[12px]', showVersions ? 'btn-secondary' : 'btn-ghost')}
             aria-pressed={showVersions}
             title="Version history"
             aria-label="Version history"
-          >
-            <History className="h-3.5 w-3.5" />
-          </button>
+            icon={<History size={14} />}
+          />
           <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
           {widgets.length > 0 && (
             <Button
@@ -536,14 +535,13 @@ export default function DashboardViewPage() {
             Drag a widget by its header, resize it from the right or bottom edge. Each change saves when you let go.
             Double-click a title to rename it.
           </span>
-          <button
-            type="button"
+          <Button
+            size="sm"
             onClick={() => saveWidgets(autoArrange(widgets), 'Could not rearrange the widgets')}
-            className="btn-secondary h-7 px-2.5 py-0 text-[12px]"
+            icon={<LayoutGrid size={14} />}
           >
-            <LayoutGrid className="h-3.5 w-3.5" />
             Auto-arrange
-          </button>
+          </Button>
         </div>
       )}
 

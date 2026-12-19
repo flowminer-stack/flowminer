@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { BookTemplate, Plus, Download, Target, AlertTriangle, ChevronDown, Save } from 'lucide-react';
+import { BookTemplate, Plus, Download, Target, AlertTriangle, Save } from 'lucide-react';
 import { templates as templatesApi } from '@/api/client';
 import type { ProcessTemplate } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import Modal from '@/components/common/Modal';
-import { Button, EmptyState, Page, PageHeader, Pill } from '@/components/ui';
+import { Button, EmptyState, Input, Page, PageHeader, Pill, Select, Textarea } from '@/components/ui';
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 
@@ -231,12 +231,7 @@ export default function TemplatesPage() {
         title={selectedTemplate?.name ?? ''}
         size="lg"
         footer={
-          <button
-            onClick={() => setSelectedTemplate(null)}
-            className="btn-secondary"
-          >
-            Close
-          </button>
+          <Button onClick={() => setSelectedTemplate(null)}>Close</Button>
         }
       >
         {selectedTemplate && (
@@ -333,100 +328,62 @@ export default function TemplatesPage() {
         size="lg"
         footer={
           <div className="flex items-center gap-3">
-            <button
+            <Button
               onClick={() => {
                 setShowCreateModal(false);
                 resetCreateForm();
               }}
-              className="btn-secondary"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
               onClick={handleCreateTemplate}
               disabled={createSaving || !createName.trim()}
-              className="btn-primary"
+              icon={createSaving ? undefined : <Save size={16} />}
             >
               {createSaving ? (
-                <div className="flex items-center gap-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-ink-fg/30 border-t-ink-fg" />
+                <span className="flex items-center gap-2">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-ink-fg/30 border-t-ink-fg" />
                   Creating…
-                </div>
+                </span>
               ) : (
-                <>
-                  <Save size={16} />
-                  Create template
-                </>
+                'Create template'
               )}
-            </button>
+            </Button>
           </div>
         }
       >
         <div className="space-y-5">
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Name
-            </label>
-            <input
-              type="text"
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-              placeholder="Invoice approval"
-              className="input w-full"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Category
-            </label>
-            <div className="relative">
-              <select
-                value={createCategory}
-                onChange={(e) => setCreateCategory(e.target.value)}
-                className="input w-full appearance-none pr-10 cursor-pointer"
-              >
-                {templateCategories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={16}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-faint pointer-events-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Description
-            </label>
-            <textarea
-              value={createDescription}
-              onChange={(e) => setCreateDescription(e.target.value)}
-              placeholder="What process this template describes"
-              rows={3}
-              className="input w-full resize-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-medium text-fg-muted mb-1.5">
-              Expected steps
-            </label>
-            <input
-              type="text"
-              value={createActivities}
-              onChange={(e) => setCreateActivities(e.target.value)}
-              placeholder="Submit request, Review, Approve, Complete"
-              className="input w-full"
-            />
-            <p className="mt-1.5 text-[11px] text-fg-faint">
-              Step names, separated by commas
-            </p>
-          </div>
+          <Input
+            label="Name"
+            type="text"
+            value={createName}
+            onChange={(e) => setCreateName(e.target.value)}
+            placeholder="Invoice approval"
+          />
+          <Select
+            label="Category"
+            value={createCategory}
+            onChange={(e) => setCreateCategory(e.target.value)}
+            options={templateCategories.map((cat) => ({ value: cat, label: cat }))}
+          />
+          <Textarea
+            label="Description"
+            value={createDescription}
+            onChange={(e) => setCreateDescription(e.target.value)}
+            placeholder="What process this template describes"
+            rows={3}
+            controlClassName="resize-none"
+          />
+          <Input
+            label="Expected steps"
+            type="text"
+            value={createActivities}
+            onChange={(e) => setCreateActivities(e.target.value)}
+            placeholder="Submit request, Review, Approve, Complete"
+            help="Step names, separated by commas"
+          />
         </div>
       </Modal>
     </Page>

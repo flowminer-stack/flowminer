@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import EChart, { escapeHtml, safeHtml, useChartColors } from '@/components/common/EChart';
+import EChart, { escapeHtml, safeHtml } from '@/components/common/EChart';
+import { baseChartOption, useChartTheme } from '@/components/viz/echartsViz';
+import { Card, CardBody, CardHeader } from '@/components/ui';
 import type { EChartsOption } from 'echarts';
 
 interface Variant {
@@ -23,7 +25,7 @@ interface Link {
 }
 
 export default function VariantSankey({ variants }: Props) {
-  const colors = useChartColors();
+  const colors = useChartTheme();
 
   const { nodes, links } = useMemo(() => {
     if (!variants || variants.length === 0) return { nodes: [], links: [] };
@@ -97,13 +99,11 @@ export default function VariantSankey({ variants }: Props) {
   const option = useMemo<EChartsOption>(() => {
     const cat = colors.categorical;
     return {
-      backgroundColor: 'transparent',
+      ...baseChartOption(colors),
       tooltip: {
+        ...baseChartOption(colors).tooltip,
         trigger: 'item',
         triggerOn: 'mousemove',
-        backgroundColor: colors.tooltipBg,
-        borderColor: colors.tooltipBorder,
-        textStyle: { color: colors.text, fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as {
             dataType?: string;
@@ -145,23 +145,26 @@ export default function VariantSankey({ variants }: Props) {
   if (nodes.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border border-line bg-surface-1">
-        <p className="text-[12px] text-fg-muted">
-          No flow data — variants need at least two activities each.
+        <p className="text-[13px] text-fg-muted">
+          No flow data. Variants need at least two activities each.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="card p-5">
-      <div className="mb-1">
-        <h3 className="text-[13px] font-semibold text-fg">Activity flow (Sankey)</h3>
-        <p className="text-[11px] text-fg-muted">
-          Link width proportional to case volume. Hover a link or node to highlight adjacent paths.
-          {' '}Showing top {links.length} transitions across {nodes.length} activities.
-        </p>
-      </div>
-      <EChart option={option} height={480} />
-    </div>
+    <Card>
+      <CardHeader
+        title="Activity flow (Sankey)"
+        subtitle={`Link width is proportional to case volume. Hover a link or node to highlight adjacent paths. Showing top ${links.length} transitions across ${nodes.length} activities.`}
+      />
+      <CardBody>
+        <EChart
+          option={option}
+          height={480}
+          ariaLabel={`Sankey diagram of the top ${links.length} transitions between ${nodes.length} activities`}
+        />
+      </CardBody>
+    </Card>
   );
 }

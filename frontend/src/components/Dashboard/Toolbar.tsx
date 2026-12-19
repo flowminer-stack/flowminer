@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import clsx from 'clsx';
 import { format as fmtDate } from 'date-fns';
 import { ChevronDown, RotateCw } from 'lucide-react';
+import { Button, Select } from '@/components/ui';
 
 export type RefreshInterval = 0 | 60 | 300 | 900;
 
@@ -61,40 +62,24 @@ export function RefreshControl({
       >
         {updatedText(lastUpdated, now)}
       </span>
-      <div className="flex h-8 items-stretch overflow-hidden rounded-lg border border-line bg-surface-2">
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="flex items-center px-2 text-fg-muted transition-colors hover:bg-surface-3 hover:text-fg"
-          title="Refresh every widget"
-          aria-label="Refresh every widget"
-        >
-          <RotateCw className={clsx('h-3.5 w-3.5', busy && 'animate-spin')} />
-        </button>
-        <label className="flex items-center border-l border-line">
-          <span className="sr-only">Auto-refresh</span>
-          <select
-            value={interval}
-            disabled={!canEdit}
-            onChange={(e) => onIntervalChange(asRefreshInterval(Number(e.target.value)))}
-            className="h-full cursor-pointer appearance-none bg-transparent pl-2 pr-6 text-[12px] font-medium text-fg-secondary focus:outline-none"
-            title="Auto-refresh"
-            style={{
-              backgroundImage:
-                'linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%)',
-              backgroundPosition: 'calc(100% - 11px) 50%, calc(100% - 7px) 50%',
-              backgroundSize: '4px 4px, 4px 4px',
-              backgroundRepeat: 'no-repeat',
-            }}
-          >
-            {REFRESH_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.value === 0 ? 'Auto-refresh off' : o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <Button
+        size="sm"
+        iconOnly
+        onClick={onRefresh}
+        title="Refresh every widget"
+        aria-label="Refresh every widget"
+        icon={<RotateCw className={clsx(busy && 'animate-spin')} size={14} />}
+      />
+      <Select
+        size="sm"
+        hideLabel
+        label="Auto-refresh"
+        value={String(interval)}
+        disabled={!canEdit}
+        onChange={(e) => onIntervalChange(asRefreshInterval(Number(e.target.value)))}
+        title="Auto-refresh"
+        options={REFRESH_OPTIONS.map((o) => ({ value: String(o.value), label: o.value === 0 ? 'Auto-refresh off' : o.label }))}
+      />
     </div>
   );
 }
@@ -140,22 +125,20 @@ export function MenuButton({
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <button
-        type="button"
+      <Button
+        size="sm"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="btn-secondary h-8 px-2.5 py-0 text-[12px]"
+        icon={icon}
       >
-        {icon}
         {label}
         <ChevronDown className="h-3 w-3 text-fg-faint" />
-      </button>
+      </Button>
       {open && (
         <div
           role="menu"
-          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-60 rounded-xl border border-line bg-surface-2 p-1`}
-          style={{ boxShadow: 'var(--shadow-lg)' }}
+          className={`absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-40 mt-1.5 w-60 rounded-xl border border-line bg-surface-2 p-1 shadow-lg`}
         >
           {items.map((it) => (
             <button
@@ -184,9 +167,10 @@ export function MenuButton({
 
 // ── Export ───────────────────────────────────────────────────────────────────
 
-function cssRgb(varName: string, fallback: string): string {
+/** A theme colour as rgb(), or undefined (a transparent export) when the token is missing. */
+function cssRgb(varName: string): string | undefined {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-  return raw ? `rgb(${raw.split(/\s+/).join(', ')})` : fallback;
+  return raw ? `rgb(${raw.split(/\s+/).join(', ')})` : undefined;
 }
 
 function safeFileName(name: string): string {
@@ -214,7 +198,7 @@ export async function exportPng(node: HTMLElement, name: string): Promise<void> 
         boxSizing: 'content-box',
         margin: '0',
       },
-      backgroundColor: cssRgb('--c-s0', '#f8f9fb'),
+      backgroundColor: cssRgb('--c-s0'),
       filter: (el) => !(el instanceof HTMLElement && el.dataset.exportHide !== undefined),
       // Fonts are embedded by fetching their stylesheets. The browser blocks
       // reading rules of the cross-origin font sheet and html-to-image logs

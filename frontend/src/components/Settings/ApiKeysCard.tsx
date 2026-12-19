@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { KeyRound, Trash2 } from 'lucide-react';
-import { Button, Card, CardHeader, EmptyState, Pill } from '@/components/ui';
-import { Field, useSelfServiceLock } from './fields';
+import { Button, Card, CardHeader, EmptyState, Input, Pill, Select } from '@/components/ui';
+import { useSelfServiceLock } from './fields';
 import { apiKeys as apiKeysApi } from '@/api/client';
 import type { ApiKeyRecord, ApiKeyScope, NewApiKey } from '@/types';
 import { useUIStore } from '@/store';
@@ -155,42 +155,39 @@ export default function ApiKeysCard() {
         onSubmit={create}
         className="grid gap-3 border-t border-line-divider bg-surface-1 px-5 py-4 sm:grid-cols-[1fr,auto,auto,auto] sm:items-end"
       >
-        <Field id="key-name" label="Name">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Nightly export script"
-            maxLength={100}
-            disabled={!!lock}
-            className="input disabled:opacity-60"
-          />
-        </Field>
-        <Field id="key-scope" label="Access">
-          <select
-            value={scope}
-            onChange={(e) => setScope(e.target.value as ApiKeyScope)}
-            disabled={!!lock}
-            className="select disabled:opacity-60"
-          >
-            <option value="read">Read only</option>
-            <option value="read_write">Read and write</option>
-          </select>
-        </Field>
-        <Field id="key-expiry" label="Expires after">
-          <select
-            value={expiry ?? ''}
-            onChange={(e) => setExpiry(e.target.value ? Number(e.target.value) : null)}
-            disabled={!!lock}
-            className="select disabled:opacity-60"
-          >
-            {EXPIRY_OPTIONS.map((o) => (
-              <option key={o.label} value={o.days ?? ''}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Button type="submit" variant="secondary" disabled={!!lock || creating || !name.trim()} title={lock ?? undefined} className="h-[38px]">
+        <Input
+          id="key-name"
+          label="Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Nightly export script"
+          maxLength={100}
+          disabled={!!lock}
+        />
+        <Select
+          id="key-scope"
+          label="Access"
+          value={scope}
+          onChange={(e) => setScope(e.target.value as ApiKeyScope)}
+          disabled={!!lock}
+        >
+          <option value="read">Read only</option>
+          <option value="read_write">Read and write</option>
+        </Select>
+        <Select
+          id="key-expiry"
+          label="Expires after"
+          value={expiry ?? ''}
+          onChange={(e) => setExpiry(e.target.value ? Number(e.target.value) : null)}
+          disabled={!!lock}
+        >
+          {EXPIRY_OPTIONS.map((o) => (
+            <option key={o.label} value={o.days ?? ''}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+        <Button type="submit" variant="secondary" disabled={!!lock || creating || !name.trim()} title={lock ?? undefined}>
           {creating ? 'Creating...' : 'Create key'}
         </Button>
       </form>

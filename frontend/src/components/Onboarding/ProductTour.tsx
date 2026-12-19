@@ -5,6 +5,7 @@ import { X, ChevronRight, Sparkles } from 'lucide-react';
 import { TOURS, type TourStep } from './tours.config';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
+import { Button } from '@/components/ui';
 
 // Guided product tour (Signavio / most enterprise tools).
 // A tour is an ordered list of steps, each pointing at a DOM element
@@ -126,7 +127,7 @@ export function ProductTour() {
       <div className="absolute inset-0 bg-black/60" onClick={skip} />
       {spotlight && (
         <div
-          className="pointer-events-none absolute rounded-lg ring-2 ring-accent"
+          className="pointer-events-none absolute rounded-lg ring-2 ring-white/70"
           style={{
             top: spotlight.top - 4,
             left: spotlight.left - 4,
@@ -141,7 +142,7 @@ export function ProductTour() {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="pointer-events-auto absolute max-w-sm rounded-lg border border-accent bg-surface-0 p-4 shadow-2xl"
+        className="pointer-events-auto absolute max-w-sm rounded-xl border border-line bg-surface-2 p-4 shadow-lg"
         style={{
           top: spotlight
             ? Math.min(window.innerHeight - 200, (spotlight.bottom ?? 0) + 12)
@@ -153,32 +154,27 @@ export function ProductTour() {
       >
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles size={13} className="text-accent" />
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
-              Tour · {idx + 1} / {steps.length}
+            <Sparkles size={13} className="text-fg-muted" aria-hidden />
+            <span className="text-[12px] font-medium text-fg-secondary">
+              Tour, step {idx + 1} of {steps.length}
             </span>
           </div>
           <button
             type="button"
             onClick={skip}
             aria-label="Close tour"
-            className="rounded p-1 text-fg-muted hover:bg-tint hover:text-fg"
+            className="rounded-md p-1 text-fg-muted hover:bg-tint hover:text-fg"
           >
             <X size={12} aria-hidden />
           </button>
         </div>
-        <p id={titleId} className="text-[13px] font-semibold text-fg">{step.title}</p>
-        <p className="mt-1 text-[11px] text-fg-muted">{step.body}</p>
+        <p id={titleId} className="m-0 text-[14px] font-semibold text-fg">{step.title}</p>
+        <p className="m-0 mt-1 text-[13px] text-fg-muted">{step.body}</p>
         <div className="mt-3 flex justify-end">
-          <button
-            type="button"
-            onClick={next}
-            data-autofocus
-            className="btn-primary text-[11px]"
-          >
+          <Button variant="primary" size="sm" onClick={next} data-autofocus>
             {idx >= steps.length - 1 ? 'Finish' : 'Next'}
-            <ChevronRight size={11} />
-          </button>
+            <ChevronRight size={12} aria-hidden />
+          </Button>
         </div>
       </div>
     </div>

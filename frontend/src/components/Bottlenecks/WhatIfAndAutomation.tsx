@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Gauge, ChevronDown } from 'lucide-react';
-import { Card, CardHeader, Table, num } from '@/components/ui';
+import { Card, CardHeader, Input, Table, num } from '@/components/ui';
 import clsx from 'clsx';
 import { competitive } from '@/api/client';
 import type {
@@ -80,21 +80,28 @@ export function WhatIfSlider({
       if (dropRef.current && !dropRef.current.contains(e.target as Node))
         setDropdownOpen(false);
     }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setDropdownOpen(false);
+    }
     document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('keydown', handleKey);
+    };
   }, []);
 
   if (!selected) return null;
 
   return (
-    <div className="card mt-8 p-5">
+    <Card padding="md" className="mt-8">
       <div className="mb-2 flex items-center gap-2">
-        <Gauge size={14} className="text-accent" />
-        <h3 className="text-[13px] font-semibold text-fg">
+        <Gauge size={14} className="text-fg-muted" aria-hidden />
+        <h3 className="m-0 text-[14px] font-semibold text-fg">
           What-if: speed up activity
         </h3>
       </div>
-      <p className="text-[11px] text-fg-muted">
+      <p className="m-0 text-[12px] text-fg-muted">
         Pick an activity and drag the slider to estimate cycle-time savings
         if it ran faster by the given percentage.
       </p>
@@ -104,7 +111,10 @@ export function WhatIfSlider({
         <button
           type="button"
           onClick={() => setDropdownOpen((o) => !o)}
-          className="flex w-full items-center justify-between rounded-lg border border-line bg-surface-1 px-3 py-2 text-left text-[12px] text-fg hover:border-accent/50 transition-colors"
+          aria-haspopup="listbox"
+          aria-expanded={dropdownOpen}
+          aria-label="Activity"
+          className="flex h-9 w-full items-center justify-between rounded-lg border border-line-strong bg-surface-2 px-3 text-left text-[13px] text-fg transition-colors hover:border-fg-faint"
         >
           <span className="truncate font-medium">{selected}</span>
           <ChevronDown
@@ -113,15 +123,19 @@ export function WhatIfSlider({
           />
         </button>
         {dropdownOpen && activities.length > 0 && (
-          <div className="absolute left-0 top-full z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-line bg-surface-2 py-1 shadow-xl animate-fade-in">
+          <div role="listbox"
+            aria-label="Activities"
+            className="absolute left-0 top-full z-50 mt-1 max-h-52 w-full animate-fade-in overflow-y-auto rounded-xl border border-line bg-surface-2 py-1 shadow-lg">
             {activities.map((act) => (
               <button
                 key={act}
                 type="button"
+                role="option"
+                aria-selected={act === selected}
                 onClick={() => { setSelected(act); setDropdownOpen(false); }}
                 className={clsx(
-                  'flex w-full items-center px-3 py-1.5 text-[12px] transition-colors hover:bg-tint',
-                  act === selected ? 'text-accent font-medium' : 'text-fg-secondary',
+                  'flex w-full items-center px-3 py-1.5 text-[13px] transition-colors hover:bg-tint',
+                  act === selected ? 'font-medium text-fg' : 'text-fg-secondary',
                 )}
               >
                 <span className="truncate">{act}</span>
@@ -132,7 +146,7 @@ export function WhatIfSlider({
       </div>
 
       <div className="mt-3 flex items-center gap-3">
-        <span className="shrink-0 text-[10px] text-fg-faint w-6">0%</span>
+        <span className="w-6 shrink-0 text-[11px] text-fg-muted">0%</span>
         <input
           type="range"
           aria-label="Speed-up percentage"
@@ -141,13 +155,13 @@ export function WhatIfSlider({
           step={5}
           value={speedup}
           onChange={(e) => setSpeedup(Number(e.target.value))}
-          className="flex-1"
+          className="flex-1 accent-[rgb(var(--c-fg))]"
         />
-        <span className="shrink-0 w-14 text-right text-[13px] font-bold tabular-nums text-accent">
+        <span className="w-14 shrink-0 text-right font-mono text-[13px] font-medium text-fg">
           {speedup}%
         </span>
         {loading && (
-          <div className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
+          <div className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-line border-t-fg-muted" />
         )}
       </div>
 
@@ -167,9 +181,9 @@ export function WhatIfSlider({
           <div className={clsx('mt-4 space-y-3 transition-opacity', loading && 'opacity-40')}>
             {/* Activity dwell — the part that visibly changes */}
             {hasDwell && (
-              <div className="rounded-lg border border-line bg-surface-1 p-4">
+              <div className="rounded-xl border border-line bg-surface-1 p-4">
                 <p
-                  className="text-[10px] font-semibold uppercase tracking-wider text-fg-faint mb-3"
+                  className="m-0 mb-3 text-[12px] font-medium text-fg-secondary"
                   title="Average time from the previous event in the case to this activity, as on the Bottlenecks list"
                 >
                   Time from the previous step (wait plus work)
@@ -179,7 +193,7 @@ export function WhatIfSlider({
                   <DurationBar label={`After −${speedup}%`} seconds={dwellAfter} max={dwellCurrent} color="bg-success/50" />
                 </div>
                 {occurrences > 0 && (
-                  <p className="mt-2.5 text-[11px] text-fg-muted">
+                  <p className="m-0 mt-2.5 text-[12px] text-fg-muted">
                     {occurrences.toLocaleString()} occurrences · {casesAffected.toLocaleString()} of {casesTotal.toLocaleString()} cases
                   </p>
                 )}
@@ -187,15 +201,15 @@ export function WhatIfSlider({
             )}
 
             {/* Process impact — always shown */}
-            <div className="rounded-lg border border-line bg-surface-1 p-4">
+            <div className="rounded-xl border border-line bg-surface-1 p-4">
               <div className="flex items-baseline gap-3 mb-3">
                 <span className={clsx(
-                  'text-[28px] font-black tabular-nums leading-none',
+                  'text-[28px] font-semibold tabular-nums leading-none',
                   pct >= 0.05 ? 'text-success' : 'text-fg-faint',
                 )}>
                   {pct >= 0.1 ? `−${pct.toFixed(1)}%` : pct >= 0.001 ? `−${pct.toFixed(2)}%` : '~0%'}
                 </span>
-                <span className="text-[11px] text-fg-muted">avg case duration</span>
+                <span className="text-[12px] text-fg-muted">avg case duration</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <Stat label="Saved / case" value={fmtDurPrecise(saving)} tone={saving > 0 ? 'accent' : 'neutral'} />
@@ -206,7 +220,7 @@ export function WhatIfSlider({
           </div>
         );
       })()}
-    </div>
+    </Card>
   );
 }
 
@@ -223,12 +237,12 @@ function Stat({
     tone === 'success'
       ? 'text-success'
       : tone === 'accent'
-        ? 'text-accent'
+        ? 'text-accent-strong'
         : 'text-fg';
   return (
     <div className="rounded-md border border-line bg-surface-1 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-fg-faint">{label}</div>
-      <div className={`text-[14px] font-bold tabular-nums ${cls}`}>{value}</div>
+      <div className="text-[12px] text-fg-muted">{label}</div>
+      <div className={`font-mono text-[14px] font-medium ${cls}`}>{value}</div>
     </div>
   );
 }
@@ -249,14 +263,14 @@ function DurationBar({
   const pct = m > 0 ? Math.max(1, (s / m) * 100) : 0;
   return (
     <div className="flex items-center gap-3">
-      <span className="w-24 shrink-0 text-right text-[11px] text-fg-muted">{label}</span>
+      <span className="w-24 shrink-0 text-right text-[12px] text-fg-muted">{label}</span>
       <div className="flex-1 h-5 rounded bg-surface-2 overflow-hidden">
         <div
           className={clsx('h-full rounded transition-all duration-300', color)}
           style={{ width: `${pct}%` }}
         />
       </div>
-      <span className="w-14 shrink-0 text-[11px] font-semibold tabular-nums text-fg-secondary">
+      <span className="w-14 shrink-0 font-mono text-[12px] text-fg-secondary">
         {fmtDur(seconds)}
       </span>
     </div>
@@ -302,17 +316,17 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-          Hourly cost
-          <input
-            type="number"
-            min={0}
-            step={5}
-            value={hourlyCost}
-            onChange={(e) => setHourlyCost(Number(e.target.value))}
-            className="input h-8 w-20 py-0 font-mono text-[13px]"
-          />
-        </label>
+        <Input
+          label="Hourly cost"
+          size="sm"
+          type="number"
+          min={0}
+          step={5}
+          value={hourlyCost}
+          onChange={(e) => setHourlyCost(Number(e.target.value))}
+          className="!flex-row items-center gap-2"
+          controlClassName="w-20 font-mono"
+        />
         <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
           Automation rate
           <input
@@ -328,18 +342,18 @@ export function AutomationCandidates({ eventLogId }: { eventLogId: string }) {
           <span className="w-10 text-right font-mono">{(automationRate * 100).toFixed(0)}%</span>
         </label>
         {needsMinutes && (
-          <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
-            Minutes per run
-            <input
-              type="number"
-              min={0}
-              step={1}
-              placeholder="e.g. 5"
-              value={minutesInput}
-              onChange={(e) => setMinutesInput(e.target.value)}
-              className="input h-8 w-20 py-0 font-mono text-[13px]"
-            />
-          </label>
+          <Input
+            label="Minutes per run"
+            size="sm"
+            type="number"
+            min={0}
+            step={1}
+            placeholder="e.g. 5"
+            value={minutesInput}
+            onChange={(e) => setMinutesInput(e.target.value)}
+            className="!flex-row items-center gap-2"
+            controlClassName="w-20 font-mono"
+          />
         )}
         {loading && <span className="text-[12px] text-fg-muted">Updating…</span>}
       </div>

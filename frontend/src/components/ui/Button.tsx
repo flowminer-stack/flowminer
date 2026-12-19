@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import clsx from 'clsx';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 // Heights from the redesign: 38px for page actions (primary, "New project"),
@@ -22,6 +22,9 @@ const VARIANT: Record<ButtonVariant, string> = {
   primary: 'bg-ink text-ink-fg font-medium hover:bg-ink/85 disabled:hover:bg-ink',
   secondary: 'border border-line-strong bg-surface-2 text-fg hover:bg-surface-3 disabled:hover:bg-surface-2',
   ghost: 'text-fg-secondary hover:bg-tint hover:text-fg disabled:hover:bg-transparent disabled:hover:text-fg-secondary',
+  // Destructive confirm (Delete, Revoke). Soft fill so it doesn't compete
+  // with the one ink primary on the page.
+  danger: 'bg-danger/10 font-medium text-danger hover:bg-danger/15 disabled:hover:bg-danger/10',
 };
 
 /** Class names for a button look, for elements that are not a <button>. */
@@ -61,7 +64,8 @@ export type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement>;
 
 /**
  * The redesign's button. `primary` is near-black ink (one per view),
- * `secondary` is white with a border, `ghost` has no border.
+ * `secondary` is white with a border, `ghost` has no border, `danger` is the
+ * soft red for destructive confirms.
  *
  *   <Button variant="primary" size="lg" icon={<Plus size={15} />}>New project</Button>
  */

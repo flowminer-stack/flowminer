@@ -3,6 +3,7 @@ import { MessageSquare, Send, Trash2 } from 'lucide-react';
 import { annotations as annotationsApi } from '@/api/client';
 import type { Annotation } from '@/types';
 import { useWriteLock } from '@/store/authStore';
+import { Button, Input } from '@/components/ui';
 
 // Signavio-style threaded comments anchored to a specific activity
 // node or DFG edge. Uses the existing /annotations endpoint — we
@@ -75,18 +76,18 @@ export default function CommentThread({
   };
 
   return (
-    <div className="mt-3 rounded-lg border border-line bg-surface-1 p-3">
+    <div className="mt-3 rounded-xl border border-line bg-surface-1 p-3">
       <div className="mb-2 flex items-center gap-2">
-        <MessageSquare size={12} className="text-accent" />
-        <span className="text-[11px] font-semibold text-fg">
+        <MessageSquare size={13} className="text-fg-muted" aria-hidden />
+        <span className="text-[13px] font-medium text-fg">
           Comments{' '}
-          <span className="font-normal text-fg-faint">({items.length})</span>
+          <span className="font-normal text-fg-muted">({items.length})</span>
         </span>
       </div>
       {loading ? (
-        <p className="text-[11px] text-fg-muted">Loading…</p>
+        <p className="text-[12px] text-fg-muted">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="text-[11px] text-fg-ghost">
+        <p className="text-[12px] text-fg-muted">
           No comments yet. Add one to start a thread on this {activityName ? 'activity' : 'edge'}.
         </p>
       ) : (
@@ -94,22 +95,22 @@ export default function CommentThread({
           {items.map((a) => (
             <div
               key={a.id}
-              className="group rounded-md border border-line bg-surface-0 px-2 py-1.5"
+              className="group rounded-lg border border-line bg-surface-2 px-2.5 py-2"
             >
               <div className="flex items-start justify-between gap-2">
-                <p className="flex-1 text-[11px] text-fg-secondary">{a.content}</p>
+                <p className="flex-1 text-[12px] text-fg-secondary">{a.content}</p>
                 <button
                   type="button"
                   onClick={() => remove(a.id)}
                   disabled={!!lock}
-                  className="shrink-0 text-fg-ghost opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:text-fg-ghost"
+                  className="shrink-0 text-fg-muted opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:text-fg-muted"
                   title={lock ?? 'Delete comment'}
                   aria-label="Delete comment"
                 >
-                  <Trash2 size={10} />
+                  <Trash2 size={12} />
                 </button>
               </div>
-              <p className="mt-0.5 text-[9px] text-fg-faint">
+              <p className="mt-0.5 text-[11px] text-fg-muted">
                 {new Date(a.created_at).toLocaleString()}
               </p>
             </div>
@@ -117,9 +118,13 @@ export default function CommentThread({
         </div>
       )}
       {projectId && (
-        <div className="flex items-center gap-1">
-          <input
+        <div className="flex items-center gap-1.5">
+          <Input
+            size="sm"
             type="text"
+            label="Add a comment"
+            hideLabel
+            className="flex-1"
             value={text}
             onChange={(e) => setText(e.target.value)}
             disabled={!!lock}
@@ -128,18 +133,17 @@ export default function CommentThread({
               if (e.key === 'Enter') post();
             }}
             placeholder={lock ? 'Comments are read-only here' : 'Add a comment'}
-            className="flex-1 bg-transparent text-[11px] text-fg outline-none placeholder:text-fg-ghost"
           />
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
             onClick={post}
             disabled={!!lock || !text.trim() || posting}
-            className="rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-accent disabled:opacity-40"
             title={lock ?? 'Post comment (Enter)'}
             aria-label="Post comment"
-          >
-            <Send size={11} />
-          </button>
+            icon={<Send size={13} />}
+          />
         </div>
       )}
     </div>

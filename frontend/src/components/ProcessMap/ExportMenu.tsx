@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { type Core } from 'cytoscape';
 import { Download, Image, FileCode2, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import clsx from 'clsx';
+import { mapPalette } from './mapTheme';
 import type { ProcessNode, ProcessEdge } from '@/types';
 import { useUIStore } from '@/store';
 import { csvCell } from '@/utils/csv';
@@ -75,14 +76,21 @@ const ExportMenu: React.FC<ExportMenuProps> = ({ cyRef, nodes, edges, isDark }) 
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const handleExportPNG = () => {
     const cy = cyRef.current;
     if (!cy) return;
-    const bgColor = isDark ? '#1e1e22' : '#ffffff';
+    const bgColor = mapPalette(isDark).stage;
     const png = cy.png({ full: true, scale: 2, bg: bgColor });
     const a = document.createElement('a');
     a.href = png;
@@ -102,7 +110,7 @@ const ExportMenu: React.FC<ExportMenuProps> = ({ cyRef, nodes, edges, isDark }) 
       useUIStore.getState().addNotification({
         type: 'error',
         title: 'SVG export unavailable',
-        message: 'This build does not include the SVG exporter — use PNG export instead.',
+        message: 'This build does not include the SVG exporter. Use PNG export instead.',
       });
     }
     setOpen(false);
@@ -148,6 +156,9 @@ const ExportMenu: React.FC<ExportMenuProps> = ({ cyRef, nodes, edges, isDark }) 
           open && 'bg-tint text-fg',
         )}
         title="Export"
+        aria-label="Export"
+        aria-haspopup="menu"
+        aria-expanded={open}
       >
         <Download size={14} />
         <ChevronDown
@@ -160,8 +171,8 @@ const ExportMenu: React.FC<ExportMenuProps> = ({ cyRef, nodes, edges, isDark }) 
         <div
           className={clsx(
             'absolute bottom-full right-0 mb-1 z-50',
-            'min-w-[200px] overflow-hidden rounded-lg border border-line',
-            'bg-surface-1 shadow-lg',
+            'min-w-[200px] overflow-hidden rounded-xl border border-line',
+            'bg-surface-2 shadow-lg',
           )}
         >
           {items.map(({ label, description, icon: Icon, action }) => (
@@ -172,10 +183,10 @@ const ExportMenu: React.FC<ExportMenuProps> = ({ cyRef, nodes, edges, isDark }) 
             >
               <Icon size={14} className="mt-0.5 shrink-0 text-fg-muted" />
               <div>
-                <p className="text-[12px] font-medium text-fg-secondary">
+                <p className="text-[13px] font-medium text-fg">
                   {label}
                 </p>
-                <p className="text-[10px] text-fg-faint">{description}</p>
+                <p className="text-[12px] text-fg-muted">{description}</p>
               </div>
             </button>
           ))}

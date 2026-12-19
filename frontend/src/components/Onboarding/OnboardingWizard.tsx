@@ -15,6 +15,7 @@ import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
 import { logBuilder } from '@/api/client';
 import { PALETTE_SHORTCUT_LABEL } from '@/components/Layout/paletteShortcut';
+import { Button } from '@/components/ui';
 import type { ProcessRecipe } from '@/api/client';
 import {
   getOnboardingProgress,
@@ -184,9 +185,9 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
               Press <kbd className="rounded border border-line bg-surface-1 px-1 text-[10px]">{PALETTE_SHORTCUT_LABEL}</kbd> anywhere to jump to any of the 30+ analyses.
             </p>
           </div>
-          <button onClick={onDismiss} className="btn-secondary shrink-0 text-[12px]">
+          <Button size="sm" className="shrink-0" onClick={onDismiss}>
             Hide
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -195,7 +196,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
             <IntentCard
               icon={Sparkles}
               title="Start with sample data"
-              blurb="A pre-mapped example process — see a mined map in one click, no setup."
+              blurb="A pre-mapped example process. See a mined map in one click, no setup."
               cta="Open sample project"
               primary
               onClick={() => onNavigate('/projects?seed=1')}
@@ -226,7 +227,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
                 </span>
               </div>
               <p className="mb-2.5 text-[11px] text-fg-muted">
-                Skip the ETL — these map a known system's tables straight to a
+                Skip the ETL. These map a known system's tables straight to a
                 mineable process. Create a project, then pick a pack in the event log builder.
               </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -239,7 +240,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
                     <span className="block text-[12px] font-semibold text-fg">
                       {r.process_name}
                     </span>
-                    <span className="mt-0.5 block text-[10px] uppercase tracking-wider text-fg-faint">
+                    <span className="mt-0.5 block text-[12px] text-fg-muted">
                       {r.category}
                     </span>
                     <span className="mt-1 line-clamp-2 block text-[11px] leading-relaxed text-fg-muted">

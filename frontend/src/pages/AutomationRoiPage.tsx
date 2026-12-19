@@ -1,18 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import ChartA11y from '@/components/common/ChartA11y';
+import type { EChartsOption } from 'echarts';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { baseChartOption, chartAxis, useChartTheme, useResolvedColors } from '@/components/viz/echartsViz';
 import { useParams } from 'react-router-dom';
 import { Bot, Clock } from 'lucide-react';
-import {
-  ScatterChart,
-  Scatter,
-  XAxis,
-  YAxis,
-  ZAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import { VizPageHeader } from '@/components/viz/vizKit';
@@ -182,6 +173,61 @@ export default function AutomationRoiPage() {
     const share = (priced.length > 0 ? r.cost ?? 0 : r.runs) / maxRanked;
     return share > 0.66 ? 0 : share > 0.33 ? 1 : share > 0.12 ? 2 : 3;
   };
+
+  const c = useChartTheme();
+  const tierColors = useResolvedColors(TIERS.map((t) => t.color));
+  const option = useMemo((): EChartsOption => {
+    const zs = bubbles.map((b) => b.z);
+    const zMin = Math.min(...zs, 0);
+    const zMax = Math.max(...zs, 1);
+    // Bubble area follows z. Diameters match the old 60 to 1800 px area range.
+    const diameter = (z: number) => {
+      const area = 60 + ((z - zMin) / Math.max(zMax - zMin, 1)) * (1800 - 60);
+      return 2 * Math.sqrt(area / Math.PI);
+    };
+    const xName = measuredLog ? 'Work time per run' : 'Wait until the next step';
+    const base = baseChartOption(c);
+    return {
+      ...base,
+      animation: false,
+      grid: { left: 8, right: 24, top: 16, bottom: 8, containLabel: true },
+      tooltip: {
+        ...base.tooltip,
+        trigger: 'item',
+        formatter: (p: unknown) => {
+          const d = bubbles[(p as { dataIndex: number }).dataIndex];
+          if (!d) return '';
+          return safeHtml`<b>${d.activity}</b><br/>Recoverable: ${d.cost != null ? money(d.cost) : 'not priced'}<br/>Hours saved: ${d.hours != null ? formatNumber(Math.round(d.hours)) : 'none'}<br/>Work per run: ${d.workPerRun != null ? `${formatDuration(d.workPerRun)} (${d.basis})` : 'unknown'}<br/>Wait until next step: ${d.gap != null ? formatDuration(d.gap) : 'none'}<br/>Runs: ${formatNumber(d.runs)}`;
+        },
+      },
+      xAxis: {
+        type: 'log',
+        name: xName,
+        nameLocation: 'middle',
+        nameGap: 28,
+        nameTextStyle: { color: c.textMuted, fontSize: 11 },
+        ...chartAxis(c),
+        axisLabel: { ...chartAxis(c).axisLabel, formatter: (v: number) => formatDuration(v) },
+      },
+      yAxis: {
+        type: 'value',
+        name: 'Runs',
+        nameTextStyle: { color: c.textMuted, fontSize: 11 },
+        ...chartAxis(c),
+        axisLabel: { ...chartAxis(c).axisLabel, formatter: (v: number) => formatNumber(v) },
+      },
+      series: [
+        {
+          type: 'scatter',
+          data: bubbles.map((b) => ({
+            value: [b.x, b.y, b.z],
+            symbolSize: diameter(b.z),
+            itemStyle: { color: tierColors[b.tierIdx], opacity: 0.7, borderColor: tierColors[b.tierIdx], borderWidth: 1 },
+          })),
+        },
+      ],
+    };
+  }, [bubbles, c, tierColors, measuredLog]);
 
   const header = (
     <>
@@ -358,66 +404,13 @@ export default function AutomationRoiPage() {
                   </div>
                 }
               />
-              <ChartA11y className="h-[380px] w-full px-2 py-3 sm:h-[440px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ScatterChart margin={{ top: 16, right: 24, bottom: 16, left: 8 }}>
-                    <CartesianGrid stroke="var(--chart-grid)" />
-                    <XAxis
-                      type="number"
-                      dataKey="x"
-                      name={measuredLog ? 'Work time per run' : 'Wait until the next step'}
-                      scale="log"
-                      domain={['auto', 'auto']}
-                      tickFormatter={(v) => formatDuration(v)}
-                      tick={{ fontSize: 11, fill: 'var(--chart-tick)' }}
-                      stroke="var(--chart-grid)"
-                    />
-                    <YAxis
-                      type="number"
-                      dataKey="y"
-                      name="Runs"
-                      tickFormatter={(v) => formatNumber(v)}
-                      tick={{ fontSize: 11, fill: 'var(--chart-tick)' }}
-                      stroke="var(--chart-grid)"
-                      width={48}
-                    />
-                    <ZAxis type="number" dataKey="z" range={[60, 1800]} name={priced.length > 0 ? 'Recoverable' : 'Runs'} />
-                    <Tooltip
-                      cursor={{ strokeDasharray: '3 3' }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const d = payload[0].payload as BubbleDatum;
-                        return (
-                          <div className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12px] shadow-card">
-                            <div className="font-semibold text-fg">{d.activity}</div>
-                            <div className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-fg-muted">
-                              <span>Recoverable</span>
-                              <span className="font-mono text-fg">{d.cost != null ? money(d.cost) : 'not priced'}</span>
-                              <span>Hours saved</span>
-                              <span className="font-mono text-fg-secondary">
-                                {d.hours != null ? formatNumber(Math.round(d.hours)) : 'none'}
-                              </span>
-                              <span>Work per run</span>
-                              <span className="font-mono text-fg-secondary">
-                                {d.workPerRun != null ? `${formatDuration(d.workPerRun)} (${d.basis})` : 'unknown'}
-                              </span>
-                              <span>Wait until next step</span>
-                              <span className="font-mono text-fg-secondary">{d.gap != null ? formatDuration(d.gap) : 'none'}</span>
-                              <span>Runs</span>
-                              <span className="font-mono text-fg-secondary">{formatNumber(d.runs)}</span>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Scatter data={bubbles} fillOpacity={0.7}>
-                      {bubbles.map((b, i) => (
-                        <Cell key={i} fill={TIERS[b.tierIdx].color} stroke={TIERS[b.tierIdx].color} />
-                      ))}
-                    </Scatter>
-                  </ScatterChart>
-                </ResponsiveContainer>
-              </ChartA11y>
+              <div className="px-2 py-3">
+                <EChart
+                  option={option}
+                  height={420}
+                  ariaLabel={`Bubble chart of ${bubbles.length} activities. Across, ${measuredLog ? 'work time per run' : 'wait until the next step'}. Up, runs. Size, ${priced.length > 0 ? 'money recoverable' : 'runs'}.`}
+                />
+              </div>
             </Card>
 
             <Card aria-labelledby="roi-rank-h" className="flex-[1_1_320px]">

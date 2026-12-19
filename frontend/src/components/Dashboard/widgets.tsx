@@ -1,15 +1,15 @@
 // Widget bodies, one component per data kind, plus the dispatcher that picks
 // the right one for a stored widget.
 
-import ChartA11y from '@/components/common/ChartA11y';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, BellOff, BellRing, Info } from 'lucide-react';
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import type { TooltipProps } from 'recharts';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { Pill, Table, num } from '@/components/ui';
+import type { PillTone } from '@/components/ui';
+import { baseChartOption, useChartTheme, useResolvedColors } from '@/components/viz/echartsViz';
 import { alerts as alertsApi } from '@/api/alerts';
-import { useUIStore } from '@/store';
 import type { Alert, WidgetConfig } from '@/types';
 import type {
   ActivityFrequencyData,
@@ -28,7 +28,7 @@ import { formatDuration, formatRelativeTime } from '@/utils/format';
 import KPICard from './KPICard';
 import MiniProcessMap from './MiniProcessMap';
 import SafeMarkdown from './SafeMarkdown';
-import { BarList, ChartTooltipBox, Histogram, TimeSeriesChart } from './charts';
+import { BarList, Histogram, TimeSeriesChart } from './charts';
 import type { BarRow } from './charts';
 import { formatDurationShort, formatMetric, pluralize, shortDate, timeFormatters } from './format';
 import { readExtras, resolveWidget } from './registry';
@@ -222,71 +222,115 @@ function ActivityBarsWidget({ widget, resolved }: { widget: WidgetConfig; resolv
   );
 }
 
-// Reference categorical palette from the dataviz skill, light and dark steps.
-const CATEGORICAL_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'];
-const CATEGORICAL_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
+// Slices shown before the rest fold into "Other".
+const MAX_SLICES = 6;
+
+interface Slice {
+  name: string;
+  value: number;
+  color: string;
+  other: boolean;
+}
+
+function ActivityShareChart({
+  slices,
+  total,
+  by,
+  onSelect,
+}: {
+  slices: Slice[];
+  total: number;
+  by: string;
+  onSelect?: (name: string) => void;
+}) {
+  const c = useChartTheme();
+  // The canvas keeps the click handler it was given at init, so route it
+  // through a ref that always holds the latest callback.
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
+  const option = useMemo(
+    () => ({
+      ...baseChartOption(c),
+      animation: false,
+      tooltip: {
+        ...baseChartOption(c).tooltip,
+        trigger: 'item' as const,
+        formatter: (raw: unknown) => {
+          const p = raw as { name?: string; value?: number };
+          const v = Number(p.value ?? 0);
+          return safeHtml`<div style="font-size:11px;opacity:0.7;margin-bottom:2px">${p.name}</div><b>${((v / total) * 100).toFixed(
+            1,
+          )}%</b> <span style="opacity:0.7">(${v.toLocaleString('en-US')} ${by})</span>`;
+        },
+      },
+      series: [
+        {
+          type: 'pie' as const,
+          radius: ['58%', '94%'],
+          center: ['50%', '50%'],
+          cursor: onSelect ? 'pointer' : 'default',
+          label: { show: false },
+          labelLine: { show: false },
+          itemStyle: { borderColor: c.surface, borderWidth: 2 },
+          emphasis: { scale: false },
+          data: slices.map((s) => ({ name: s.name, value: s.value, itemStyle: { color: s.color } })),
+        },
+      ],
+    }),
+    [c, slices, total, by, onSelect],
+  );
+  const ariaLabel = `Share of ${by} by activity: ${slices
+    .map((s) => `${s.name} ${((s.value / total) * 100).toFixed(0)}%`)
+    .join(', ')}`;
+  return (
+    <EChart
+      option={option}
+      height="100%"
+      ariaLabel={ariaLabel}
+      onInit={(chart) => {
+        chart.on('click', (p) => {
+          const name = (p as { name?: string }).name;
+          const slice = slices.find((s) => s.name === name);
+          if (name && slice && !slice.other) selectRef.current?.(name);
+        });
+      }}
+    />
+  );
+}
 
 function ActivityShareWidget({ widget, resolved }: { widget: WidgetConfig; resolved: ResolvedWidget }) {
   const state = useWidgetData<ActivityFrequencyData>(widget.id, resolved);
-  const isDark = useUIStore((s) => s.theme === 'dark');
   const drill = useDrill();
+  const c = useChartTheme();
+  const [otherColor] = useResolvedColors(['rgb(var(--c-fgg))']);
   const { ref, width, height } = useElementSize<HTMLDivElement>();
-  const palette = isDark ? CATEGORICAL_DARK : CATEGORICAL_LIGHT;
   // Legend beside the donut in wide widgets, below it in narrow ones.
   const row = width > height * 1.5;
   return (
     <div ref={ref} className="h-full">
       <DataGate state={state} isEmpty={(d) => d.items.length === 0} emptyTitle="No activities">
         {(d, env) => {
-          const items = d.items.slice(0, palette.length);
-          const rest = d.items.slice(palette.length).reduce((s, it) => s + it.value, 0) + d.other;
-          const slices = [
-            ...items.map((it, i) => ({ name: it.label, value: it.value, color: palette[i], other: false })),
-            ...(rest > 0 ? [{ name: 'Other', value: rest, color: 'rgb(var(--c-fgg))', other: true }] : []),
+          const items = d.items.slice(0, MAX_SLICES);
+          const rest = d.items.slice(MAX_SLICES).reduce((s, it) => s + it.value, 0) + d.other;
+          const slices: Slice[] = [
+            ...items.map((it, i) => ({ name: it.label, value: it.value, color: c.categorical[i], other: false })),
+            ...(rest > 0 ? [{ name: 'Other', value: rest, color: otherColor, other: true }] : []),
           ];
           const total = slices.reduce((s, x) => s + x.value, 0) || 1;
-          const tooltip = (props: TooltipProps<number, string>) => {
-            if (!props.active || !props.payload?.length) return null;
-            const p = props.payload[0];
-            const v = Number(p.value);
-            return (
-              <ChartTooltipBox title={String(p.name)}>
-                <span className="font-semibold text-fg">{((v / total) * 100).toFixed(1)}%</span>{' '}
-                <span className="text-fg-muted">
-                  ({v.toLocaleString('en-US')} {d.by})
-                </span>
-              </ChartTooltipBox>
-            );
-          };
           return (
             <div className={clsx('flex h-full min-h-0 gap-3 px-3 py-2.5', row ? 'flex-row items-center' : 'flex-col')}>
-              <ChartA11y className={clsx('min-h-[96px]', row ? 'h-full w-[45%] min-w-[96px]' : 'w-full flex-1')}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Tooltip content={tooltip} />
-                    <Pie
-                      data={slices}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius="58%"
-                      outerRadius="94%"
-                      stroke="rgb(var(--c-s2))"
-                      strokeWidth={2}
-                      isAnimationActive={false}
-                      onClick={(slice: { name?: string; other?: boolean }) => {
-                        if (drill && slice?.name && !slice.other) {
-                          drill({ eventLogId: env.event_log_id, filters: { activities_include: [slice.name] } });
-                        }
-                      }}
-                      style={{ cursor: drill ? 'pointer' : 'default' }}
-                    >
-                      {slices.map((s) => (
-                        <Cell key={s.name} fill={s.color} />
-                      ))}
-                    </Pie>
-                  </PieChart>
-                </ResponsiveContainer>
-              </ChartA11y>
+              <div className={clsx('min-h-[96px]', row ? 'h-full w-[45%] min-w-[96px]' : 'w-full flex-1')}>
+                <ActivityShareChart
+                  slices={slices}
+                  total={total}
+                  by={d.by}
+                  onSelect={
+                    drill
+                      ? (name) => drill({ eventLogId: env.event_log_id, filters: { activities_include: [name] } })
+                      : undefined
+                  }
+                />
+              </div>
               <ul
                 className={clsx(
                   'min-w-0 text-[11px]',
@@ -445,25 +489,16 @@ function ReworkWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Re
 
 // ── Tables ───────────────────────────────────────────────────────────────────
 
-const SEVERITY_CLASS: Record<string, string> = {
-  critical: 'bg-danger/10 text-danger',
-  high: 'bg-danger/10 text-danger',
-  medium: 'bg-warning/10 text-warning',
-  low: 'bg-success/10 text-success',
+const SEVERITY_TONE: Record<string, PillTone> = {
+  critical: 'critical',
+  high: 'accent',
+  medium: 'warning',
+  low: 'success',
 };
 
-function Th({ children, right }: { children: ReactNode; right?: boolean }) {
-  return (
-    <th
-      className={clsx(
-        'sticky top-0 z-[1] bg-surface-2 px-2 py-1.5 text-[11px] font-medium text-fg-muted',
-        right ? 'text-right' : 'text-left',
-      )}
-    >
-      {children}
-    </th>
-  );
-}
+/** Compact table inside a widget: fixed layout, tight rows, 8px edge padding. */
+const WIDGET_TABLE =
+  'table-fixed text-[12px] [&_thead_th]:py-1.5 [&_thead_th]:text-[11px] [&_tbody_th]:py-1.5 [&_tbody_td]:py-1.5 [&_tr>:first-child]:pl-2 [&_tr>:last-child]:pr-2';
 
 function rowProps(onClick: (() => void) | undefined, title: string) {
   if (!onClick) return { title };
@@ -478,7 +513,7 @@ function rowProps(onClick: (() => void) | undefined, title: string) {
     },
     tabIndex: 0,
     role: 'link' as const,
-    className: 'cursor-pointer hover:bg-tint focus-visible:bg-tint focus-visible:outline-none',
+    className: 'cursor-pointer focus-visible:bg-tint focus-visible:outline-none',
   };
 }
 
@@ -497,17 +532,17 @@ function BottlenecksWidget({ widget, resolved }: { widget: WidgetConfig; resolve
             </Caption>
           )}
           <ScrollArea className="px-2 pb-2">
-            <table className="w-full table-fixed text-[12px]">
+            <Table className={WIDGET_TABLE}>
               <thead>
-                <tr className="border-b border-line">
-                  <Th>Activity</Th>
-                  <Th right>
+                <tr>
+                  <th>Activity</th>
+                  <th className="text-right">
                     <span title="Average time from the previous event in the case to this activity (wait plus work)">
                       Avg time before
                     </span>
-                  </Th>
-                  <Th right>Events</Th>
-                  <Th right>Severity</Th>
+                  </th>
+                  <th className="text-right">Events</th>
+                  <th className="text-right">Severity</th>
                 </tr>
               </thead>
               <tbody>
@@ -517,38 +552,28 @@ function BottlenecksWidget({ widget, resolved }: { widget: WidgetConfig; resolve
                     : undefined;
                   const p = rowProps(go, `${b.activity}${go ? `\n${DRILL_HINT} activity` : ''}`);
                   return (
-                    <tr key={b.activity} {...p} className={clsx('border-b border-line/60', p.className)}>
-                      <td className="truncate px-2 py-1.5 font-medium text-fg-secondary">{b.activity}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
-                        {formatDuration(b.avg_duration)}
-                      </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">
-                        {b.frequency.toLocaleString('en-US')}
-                      </td>
-                      <td className="px-2 py-1.5 text-right">
+                    <tr key={b.activity} {...p}>
+                      <th scope="row" className="truncate font-medium text-fg-secondary">
+                        {b.activity}
+                      </th>
+                      <td className={clsx(num, 'text-fg-muted')}>{formatDuration(b.avg_duration)}</td>
+                      <td className={clsx(num, 'text-fg-muted')}>{b.frequency.toLocaleString('en-US')}</td>
+                      <td className="text-right">
                         {b.too_few_events ? (
-                          <span
-                            className="rounded bg-tint px-1.5 py-0.5 text-[10px] font-semibold text-fg-muted"
-                            title="Too few events to rate"
-                          >
+                          <Pill shape="tag" title="Too few events to rate">
                             n/a
-                          </span>
+                          </Pill>
                         ) : (
-                          <span
-                            className={clsx(
-                              'rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize',
-                              SEVERITY_CLASS[b.severity] ?? 'bg-tint text-fg-muted',
-                            )}
-                          >
+                          <Pill shape="tag" tone={SEVERITY_TONE[b.severity] ?? 'neutral'} className="capitalize">
                             {b.severity}
-                          </span>
+                          </Pill>
                         )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </ScrollArea>
         </div>
       )}
@@ -618,7 +643,7 @@ function CasesWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Res
     <DataGate state={state} skeleton="rows" isEmpty={(d) => d.items.length === 0} emptyTitle="No cases">
       {(d, env) => (
         <ScrollArea className="px-2 pb-2">
-          <table className="w-full table-fixed text-[12px]">
+          <Table className={WIDGET_TABLE}>
             <colgroup>
               <col className="w-[22%]" />
               <col className="w-[18%]" />
@@ -627,12 +652,12 @@ function CasesWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Res
               <col className="w-[22%]" />
             </colgroup>
             <thead>
-              <tr className="border-b border-line">
-                <Th>Case</Th>
-                <Th right>Duration</Th>
-                <Th right>Events</Th>
-                <Th>Last activity</Th>
-                <Th right>Ended</Th>
+              <tr>
+                <th>Case</th>
+                <th className="text-right">Duration</th>
+                <th className="text-right">Events</th>
+                <th>Last activity</th>
+                <th className="text-right">Ended</th>
               </tr>
             </thead>
             <tbody>
@@ -648,17 +673,19 @@ function CasesWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Res
                   : undefined;
                 const p = rowProps(go, `Case ${c.case_id}${go ? '\nClick to open this case in the process view' : ''}`);
                 return (
-                  <tr key={c.case_id} {...p} className={clsx('border-b border-line/60', p.className)}>
-                    <td className="truncate px-2 py-1.5 font-mono text-[11px] text-fg-secondary">{c.case_id}</td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-fg-secondary">{formatDuration(c.duration)}</td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">{c.events}</td>
-                    <td className="truncate px-2 py-1.5 text-fg-muted">{c.last_activity}</td>
-                    <td className="px-2 py-1.5 text-right tabular-nums text-fg-muted">{shortDate(c.end)}</td>
+                  <tr key={c.case_id} {...p}>
+                    <th scope="row" className="truncate font-mono text-[11px] text-fg-secondary">
+                      {c.case_id}
+                    </th>
+                    <td className={clsx(num, 'text-fg-secondary')}>{formatDuration(c.duration)}</td>
+                    <td className={clsx(num, 'text-fg-muted')}>{c.events}</td>
+                    <td className="truncate text-fg-muted">{c.last_activity}</td>
+                    <td className={clsx(num, 'text-fg-muted')}>{shortDate(c.end)}</td>
                   </tr>
                 );
               })}
             </tbody>
-          </table>
+          </Table>
           {d.total > d.items.length && (
             <p className="px-2 pt-1.5 text-[11px] text-fg-faint">
               Showing {d.items.length} of {pluralize(d.total, 'case')}

@@ -7,7 +7,7 @@ import clsx from 'clsx';
 import CyMinimap from '@/components/common/CyMinimap';
 import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Table, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Select, Table, num } from '@/components/ui';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import { projects as projectsApi } from '@/api/projects';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
@@ -171,11 +171,11 @@ function LogSelect({
     return [...m.entries()];
   }, [options]);
   return (
-    <select
+    <Select
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={placeholder}
-      className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 font-mono text-[13px] text-fg focus:border-ink focus:outline-none"
+      controlClassName="font-mono"
     >
       <option value="">{placeholder}</option>
       {groups.map(([project, logs]) => (
@@ -187,7 +187,7 @@ function LogSelect({
           ))}
         </optgroup>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -533,24 +533,24 @@ function SelectionPanel({ selection }: { selection: Selection }) {
           ? ` (${points(selection.edge.share_diff)} of cases)`
           : ''}
       </p>
-      <table className="mt-3 w-full text-[12px]">
+      <Table className="mt-3" pinFirst={false}>
         <thead>
-          <tr className="text-fg-muted">
-            <th className="py-1 text-left font-medium" />
-            <th className="py-1 text-right font-medium">Log A</th>
-            <th className="py-1 text-right font-medium">Log B</th>
+          <tr>
+            <th scope="col">Measure</th>
+            <th scope="col" className="!text-right">Log A</th>
+            <th scope="col" className="!text-right">Log B</th>
           </tr>
         </thead>
         <tbody>
           {rows.map(([label, a, b]) => (
-            <tr key={label} className="border-t border-line-divider">
-              <td className="py-1.5 text-fg-muted">{label}</td>
-              <td className="py-1.5 text-right font-mono tabular-nums text-fg">{a}</td>
-              <td className="py-1.5 text-right font-mono tabular-nums text-fg">{b}</td>
+            <tr key={label}>
+              <th scope="row" className="text-fg-muted">{label}</th>
+              <td className={num}>{a}</td>
+              <td className={num}>{b}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

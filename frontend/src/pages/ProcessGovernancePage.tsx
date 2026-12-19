@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FileCheck, Plus, Clock } from 'lucide-react';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, SegmentedControl, type PillTone } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, Page, PageHeader, Pill, SegmentedControl, Select, type PillTone } from '@/components/ui';
 import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import { useWriteLock } from '@/store/authStore';
 import { governance, type GovernanceEntry, type GovernanceStatus } from '@/api/client';
@@ -182,10 +182,11 @@ export default function ProcessGovernancePage() {
         {!currentProjectId && (
           <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
             Project
-            <select
+            <Select
+              aria-label="Project"
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="h-9 min-w-[220px] rounded-lg border border-line-strong bg-surface-2 px-3 text-[13px] text-fg"
+              className="min-w-[220px]"
             >
               <option value="">Choose a project</option>
               {projects.map((p) => (
@@ -193,7 +194,7 @@ export default function ProcessGovernancePage() {
                   {p.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
       </div>

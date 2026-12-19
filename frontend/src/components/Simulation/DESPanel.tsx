@@ -13,6 +13,7 @@ import {
 import clsx from 'clsx';
 import { mining } from '@/api/client';
 import { useUIStore } from '@/store';
+import { Button, Input } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { formatDuration } from '@/utils/format';
 import { formatPct } from './format';
@@ -133,22 +134,20 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
 
         {/* Arrival rate */}
         <div className="rounded-xl border border-line bg-surface-2 px-5 py-4">
-          <label className="mb-2 block text-[14px] font-semibold text-fg">
-            How often cases arrive
-          </label>
-          <p className="mb-2 text-[11px] text-fg-muted">
+          <h3 className="m-0 mb-2 text-[14px] font-semibold text-fg">How often cases arrive</h3>
+          <p className="m-0 mb-2 text-[12px] text-fg-muted">
             Observed: <span className="font-semibold text-fg-secondary">{casesPerDay} cases/day</span>
           </p>
-          <label className="mb-1 block text-[10px] font-medium text-fg-muted">
+          <label className="mb-1 block text-[12px] font-medium text-fg-secondary">
             Multiplier: {arrivalMult.toFixed(2)}x
           </label>
           <input
             type="range" min={0.1} max={5.0} step={0.05}
             value={arrivalMult}
             onChange={(e) => setArrivalMult(parseFloat(e.target.value))}
-            className="w-full accent-accent"
+            className="w-full accent-[rgb(var(--c-fg))]"
           />
-          <div className="mt-0.5 flex justify-between text-[10px] text-fg-faint">
+          <div className="mt-0.5 flex justify-between text-[11px] text-fg-muted">
             <span>0.1x</span><span>5x</span>
           </div>
         </div>
@@ -156,9 +155,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
         {/* Activity duration overrides */}
         {actList.length > 0 && (
           <div className="rounded-xl border border-line bg-surface-2 px-5 py-4">
-            <label className="mb-3 block text-[14px] font-semibold text-fg">
-              How long steps take
-            </label>
+            <h3 className="m-0 mb-3 text-[14px] font-semibold text-fg">How long steps take</h3>
             <div className="space-y-3 max-h-56 overflow-y-auto">
               {actList.map((act) => {
                 const info = params?.activity_durations[act];
@@ -167,26 +164,26 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                 return (
                   <div key={act} className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="truncate text-[11px] text-fg-secondary" title={act}>
+                      <span className="truncate text-[12px] text-fg-secondary" title={act}>
                         {act}
                       </span>
-                      <label className="flex items-center gap-1 text-[10px] text-fg-muted cursor-pointer select-none">
+                      <label className="flex cursor-pointer select-none items-center gap-1 text-[12px] text-fg-muted">
                         <input
                           type="checkbox"
                           checked={isAuto}
                           onChange={(e) =>
                             setAutomations((prev) => ({ ...prev, [act]: e.target.checked }))
                           }
-                          className="accent-accent"
+                          className="accent-[rgb(var(--c-fg))]"
                         />
-                        <Zap size={10} className="text-accent" />
+                        <Zap size={11} className="text-fg-muted" aria-hidden />
                         Auto
                       </label>
                     </div>
                     {!isAuto && (
                       <>
                         {info && (
-                          <p className="text-[9px] text-fg-faint">
+                          <p className="m-0 text-[11px] text-fg-muted">
                             mean {formatDuration(info.mean)} · std {formatDuration(info.std)}
                           </p>
                         )}
@@ -197,16 +194,16 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                             onChange={(e) =>
                               setDurOverrides((prev) => ({ ...prev, [act]: parseFloat(e.target.value) }))
                             }
-                            className="flex-1 accent-accent"
+                            className="flex-1 accent-[rgb(var(--c-fg))]"
                           />
-                          <span className="w-10 text-right text-[10px] tabular-nums text-fg-secondary">
+                          <span className="w-12 text-right font-mono text-[12px] text-fg-secondary">
                             {mult.toFixed(2)}x
                           </span>
                         </div>
                       </>
                     )}
                     {isAuto && (
-                      <p className="text-[10px] text-success">Duration set to 0 (automated)</p>
+                      <p className="m-0 text-[12px] text-success">Duration set to 0 (automated)</p>
                     )}
                   </div>
                 );
@@ -218,10 +215,8 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
         {/* Resource pools */}
         {poolNames.length > 0 && (
           <div className="rounded-xl border border-line bg-surface-2 px-5 py-4">
-            <label className="mb-3 block text-[14px] font-semibold text-fg">
-              People per resource
-            </label>
-            <p className="mb-2.5 text-[10px] text-fg-faint">
+            <h3 className="m-0 mb-3 text-[14px] font-semibold text-fg">People per resource</h3>
+            <p className="m-0 mb-2.5 text-[12px] text-fg-muted">
               Capacity starts at the most steps each pool held at once in the log, so the baseline matches the log.
               Lower it to see the queue that forms.
             </p>
@@ -231,11 +226,13 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                 const cap = poolOverrides[name] ?? info.capacity;
                 return (
                   <div key={name} className="flex items-center gap-2">
-                    <Users size={12} className="shrink-0 text-fg-faint" />
-                    <span className="flex-1 truncate text-[11px] text-fg-secondary" title={name}>
+                    <Users size={13} className="shrink-0 text-fg-muted" aria-hidden />
+                    <span className="flex-1 truncate text-[12px] text-fg-secondary" title={name}>
                       {name}
                     </span>
-                    <input
+                    <Input
+                      size="sm"
+                      aria-label={`People in ${name}`}
                       type="number" min={1} max={100}
                       value={cap}
                       onChange={(e) =>
@@ -244,7 +241,8 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                           [name]: Math.max(1, parseInt(e.target.value) || 1),
                         }))
                       }
-                      className="w-14 rounded border border-line bg-surface-1 px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg-secondary focus:outline-none focus:ring-1 focus:ring-accent"
+                      className="w-16 shrink-0"
+                      controlClassName="text-right font-mono"
                     />
                   </div>
                 );
@@ -252,26 +250,33 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             </div>
 
             {/* Add resource */}
-            <button
-              className="mt-3 flex items-center gap-1 text-[11px] text-accent hover:underline"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mt-3 -ml-3"
+              icon={<Plus size={13} />}
               onClick={() =>
                 setNewResources((prev) => [...prev, { name: `Resource ${prev.length + 1}`, capacity: 1 }])
               }
             >
-              <Plus size={11} /> Add resource
-            </button>
+              Add resource
+            </Button>
             {newResources.map((nr, idx) => (
               <div key={idx} className="mt-2 flex items-center gap-2">
-                <input
+                <Input
+                  size="sm"
+                  aria-label="Resource name"
                   type="text"
                   value={nr.name}
                   onChange={(e) =>
                     setNewResources((prev) => prev.map((r, i) => i === idx ? { ...r, name: e.target.value } : r))
                   }
-                  className="flex-1 rounded border border-line bg-surface-1 px-2 py-0.5 text-[11px] text-fg-secondary focus:outline-none focus:ring-1 focus:ring-accent"
+                  className="flex-1"
                   placeholder="Resource name"
                 />
-                <input
+                <Input
+                  size="sm"
+                  aria-label={`People in ${nr.name || 'new resource'}`}
                   type="number" min={1} max={100}
                   value={nr.capacity}
                   onChange={(e) =>
@@ -279,14 +284,17 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                       prev.map((r, i) => i === idx ? { ...r, capacity: Math.max(1, parseInt(e.target.value) || 1) } : r)
                     )
                   }
-                  className="w-14 rounded border border-line bg-surface-1 px-1.5 py-0.5 text-right text-[11px] tabular-nums text-fg-secondary focus:outline-none focus:ring-1 focus:ring-accent"
+                  className="w-16 shrink-0"
+                  controlClassName="text-right font-mono"
                 />
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  aria-label={`Remove ${nr.name || 'resource'}`}
                   onClick={() => setNewResources((prev) => prev.filter((_, i) => i !== idx))}
-                  className="text-fg-faint hover:text-accent-strong"
-                >
-                  <X size={12} />
-                </button>
+                  icon={<X size={13} />}
+                />
               </div>
             ))}
           </div>
@@ -294,49 +302,40 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
 
         {/* Sim settings */}
         <div className="rounded-xl border border-line bg-surface-2 px-5 py-4">
-          <label className="mb-3 block text-[14px] font-semibold text-fg">
-            Runs
-          </label>
+          <h3 className="m-0 mb-3 text-[14px] font-semibold text-fg">Runs</h3>
           <div className="space-y-2">
             <div>
-              <label className="mb-1 block text-[10px] font-medium text-fg-muted">
+              <label className="mb-1 block text-[12px] font-medium text-fg-secondary">
                 Replications: {runs}
               </label>
               <input type="range" min={1} max={20} step={1} value={runs}
                 onChange={(e) => setRuns(parseInt(e.target.value))}
-                className="w-full accent-accent"
+                className="w-full accent-[rgb(var(--c-fg))]"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-medium text-fg-muted">
+              <label className="mb-1 block text-[12px] font-medium text-fg-secondary">
                 Max cases per run: {maxCases.toLocaleString()}
               </label>
               <input type="range" min={50} max={5000} step={50} value={maxCases}
                 onChange={(e) => setMaxCases(parseInt(e.target.value))}
-                className="w-full accent-accent"
+                className="w-full accent-[rgb(var(--c-fg))]"
               />
             </div>
           </div>
         </div>
 
         {/* Run button */}
-        <button
+        <Button
+          variant="primary"
+          size="lg"
           onClick={handleRun}
           disabled={running || !params}
-          className="btn-primary h-[38px] w-full"
+          className="w-full"
+          icon={running ? <RefreshCw size={14} className="animate-spin" /> : <Cpu size={14} />}
         >
-          {running ? (
-            <span className="flex items-center justify-center gap-2">
-              <RefreshCw size={13} className="animate-spin" />
-              Running…
-            </span>
-          ) : (
-            <span className="flex items-center justify-center gap-2">
-              <Cpu size={13} />
-              Run simulation
-            </span>
-          )}
-        </button>
+          {running ? 'Running…' : 'Run simulation'}
+        </Button>
       </div>
 
       {/* ── Results panel ───────────────────────────────────────────────── */}
@@ -346,7 +345,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             <div className="text-center">
               <RefreshCw size={28} className="mx-auto mb-3 animate-spin text-fg-muted" />
               <p className="text-[13px] font-medium text-fg-secondary">Running…</p>
-              <p className="mt-1 text-[11px] text-fg-muted">{runs} replications × {maxCases.toLocaleString()} cases</p>
+              <p className="m-0 mt-1 text-[12px] text-fg-muted">{runs} replications × {maxCases.toLocaleString()} cases</p>
             </div>
           </div>
         )}
@@ -356,7 +355,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             <div className="text-center">
               <Cpu size={36} className="mx-auto mb-3 text-fg-ghost" />
               <p className="text-[15px] font-semibold text-fg">Set up a scenario and run it</p>
-              <p className="mt-1 text-[11px] text-fg-muted">
+              <p className="m-0 mt-1 text-[12px] text-fg-muted">
                 Set how often cases arrive, how long steps take and how many people work them, then run.
               </p>
             </div>
@@ -391,14 +390,14 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                   </div>
                   <div className="flex-1">
                     <p className={clsx(
-                      'text-[28px] font-black leading-none tabular-nums',
+                      'text-[28px] font-semibold leading-none tabular-nums',
                       noChange ? 'text-fg-secondary' : isImproved ? 'text-success' : 'text-accent-strong',
                     )}>
                       {noChange ? 'No change' : formatPct(durDelta)}
                     </p>
                     <p className="mt-0.5 text-[12px] font-medium text-fg-secondary">avg case duration vs baseline</p>
                     {!noChange && range && result.runs > 1 && (
-                      <p className="mt-0.5 text-[11px] text-fg-muted">
+                      <p className="m-0 mt-0.5 text-[12px] text-fg-muted">
                         {formatPct(range[0])} to {formatPct(range[1])} across the {result.runs} replications
                       </p>
                     )}
@@ -440,8 +439,8 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                         : []),
                     ].map((row) => (
                       <div key={row.label} className="flex items-center justify-between py-1">
-                        <span className="text-[11px] text-fg-muted">{row.label}</span>
-                        <span className="text-[11px] font-semibold tabular-nums text-fg-secondary">{row.value}</span>
+                        <span className="text-[12px] text-fg-muted">{row.label}</span>
+                        <span className="font-mono text-[12px] text-fg-secondary">{row.value}</span>
                       </div>
                     ))}
                   </div>
@@ -463,8 +462,8 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                   const improved = lowerBetter ? val < 0 : val > 0;
                   return (
                     <div key={key} className="flex items-center justify-between">
-                      <span className="text-[11px] text-fg-muted">{label}</span>
-                      <span className={clsx('text-[12px] font-bold tabular-nums', improved ? 'text-success' : val === 0 ? 'text-fg-secondary' : 'text-accent-strong')}>
+                      <span className="text-[12px] text-fg-muted">{label}</span>
+                      <span className={clsx('font-mono text-[12px] font-medium', improved ? 'text-success' : val === 0 ? 'text-fg-secondary' : 'text-accent-strong')}>
                         {formatPct(val)}
                       </span>
                     </div>
@@ -476,7 +475,7 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
             {/* Resource utilization bars */}
             {Object.keys(result.summary.resource_utilization).length > 0 && (
               <div className="rounded-xl border border-line bg-surface-2 px-5 py-4">
-                <p className="mb-3 text-[12px] font-semibold text-fg">Resource Utilization</p>
+                <p className="m-0 mb-3 text-[14px] font-semibold text-fg">Resource utilization</p>
                 <div className="space-y-2.5">
                   {Object.entries(result.summary.resource_utilization).map(([res, util]) => {
                     const baseUtil = result.baseline.resource_utilization[res] ?? util;
@@ -486,11 +485,11 @@ export default function DESPanel({ eventLogId, activities, focusActivity }: DESP
                     return (
                       <div key={res}>
                         <div className="mb-1 flex items-center justify-between">
-                          <span className="truncate text-[11px] text-fg-muted" title={res}>{res}</span>
-                          <span className={clsx('text-[11px] font-semibold tabular-nums', isHigh ? 'text-accent-strong' : 'text-success')}>
+                          <span className="truncate text-[12px] text-fg-muted" title={res}>{res}</span>
+                          <span className={clsx('font-mono text-[12px]', isHigh ? 'text-accent-strong' : 'text-success')}>
                             {pct}%
                             {basePct !== pct && (
-                              <span className="ml-1 text-[9px] text-fg-faint">(was {basePct}%)</span>
+                              <span className="ml-1 text-[11px] text-fg-muted">(was {basePct}%)</span>
                             )}
                           </span>
                         </div>

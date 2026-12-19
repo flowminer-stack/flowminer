@@ -74,8 +74,11 @@ Notes:
 - Chart colours for ECharts and Recharts read `--chart-grid`, `--chart-tick`
   and the `--chart-tooltip-*` variables.
 - Shared CSS classes (`.btn-primary`, `.btn-secondary`, `.card`, `.badge-*`,
-  `.segment-*`, `.input`, `.page-title`, `.fm-table`) already match the
-  redesign. Prefer the components below in new code.
+  `.segment-*`, `.page-title`, `.fm-table`) match the redesign. The old
+  button, card, badge and select classes are deleted; use the components
+  below. `.input` stays only until the OCPM and AI files move to `Input`.
+  `npm run check:legacy-ui` fails on any of them, on raw `<select>`, on
+  Recharts imports and on literal hex colours in `.tsx`.
 
 ## Shell
 
@@ -257,6 +260,58 @@ chips, mono stats on the right, an action. **AddFilterButton** is the dashed
 **EmptyState** says what is missing and what to do. `card` draws a dashed
 box and `inline` sits inside a card.
 `<EmptyState title="No sources yet" description="Connect a system or upload a file." action={<Button variant="primary">Add data</Button>} />`
+
+**Input**, **Select** and **Textarea** are form controls with an optional
+label, a help line and an error line. The label is 13px secondary text above
+the control; the control is 36px (`size="sm"` is 32px) with the
+`border-line-strong` border and the accent focus ring. `error` turns the border
+red, shows the message in place of the help line and sets `aria-invalid`.
+`hideLabel` keeps the label for screen readers only. A control without a label
+needs an `aria-label`. Disabled controls keep their `title`, so a demo lock
+(`useWriteLock`) still explains itself on hover. Select is the native element
+(keyboard and phone pickers work) and takes `options` or `<option>` children,
+plus `placeholder` for an empty first option. `className` goes on the wrapper,
+`controlClassName` on the control. **Field** labels any other control, and
+`controlClasses()` gives the control look alone.
+`<Select label="Metric" value={m} onChange={(e) => setM(e.target.value)} options={[{ value: 'count', label: 'Case count' }]} />`
+
+**Dialog** is the modal: 16px title, optional 13px description, a Close
+button, a scrolling body and a footer bar for buttons (one primary at most).
+Sizes are `sm` 400px, `md` 520px, `lg` 680px and `xl` 900px. Under 640px it
+sits at the bottom of the screen at full width. Escape and Close close it, Tab
+stays inside, the first field gets focus (or the element with `autoFocus`),
+the page behind doesn't scroll and focus goes back to the trigger. Nested
+dialogs work: Escape closes only the top one. `disableBackdropClose` keeps a
+form open on a stray backdrop click. It renders into `document.body`.
+`common/Modal` is the older API (`isOpen`) drawn with Dialog.
+`<Dialog open={open} onClose={close} title="Rename log" footer={<><Button onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></>}>...</Dialog>`
+
+**Drawer** is the same thing sliding in from the right, for detail that keeps
+the page in view (variant explanations, case detail). Widths are `sm` 380px,
+`md` 480px and `lg` 640px; under 640px it is full width.
+
+`confirmDialog()` and `promptDialog()` in `common/ConfirmDialog` are awaitable
+replacements for `window.confirm` and `window.prompt`, drawn with Dialog,
+Input and Button. `danger: true` uses the `danger` Button variant, the soft
+red that sits beside the one ink primary.
+
+**PageLoading** and **PageError** (`common/PageStates`) keep the page's
+`PageHeader` on screen while a page loads or fails. A string `backTo` turns
+into a breadcrumb.
+
+## Charts
+
+Charts use the shared `EChart` wrapper (`components/common/EChart.tsx`) with
+`useChartTheme()` from `components/viz/echartsViz.ts`. That hook resolves the
+theme tokens to rgb() for the canvas and re-resolves when the theme flips:
+`text`, `textSecondary`, `textMuted`, `grid`, `tick`, `axis`, `surface`,
+`tooltip*`, `accent`, `info`, `good`, `warn`, `bad` and `categorical`.
+`baseChartOption(c)` and `chartAxis(c)` give the design's text, tooltip,
+legend and axis styling. Series colours come from `SERIES_COLORS` /
+`seriesColor(i)`, built from the tokens; the accent is left out because it
+marks findings. Bar, line, pie, scatter, gauge, heatmap and sankey are
+registered. Recharts is gone apart from the AI chat charts. Process map
+renderers take their colours from `components/ProcessMap/mapTheme.ts`.
 
 ## Patterns from the artboards
 

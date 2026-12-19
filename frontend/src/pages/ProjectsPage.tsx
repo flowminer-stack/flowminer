@@ -23,7 +23,7 @@ import { projects as projectsApi, eventLogs as eventLogsApi } from '@/api/client
 import OnboardingWizard from '@/components/Onboarding/OnboardingWizard';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 import { markOnboardingStep } from '@/utils/onboarding';
-import { Button, ButtonLink, Card, Dot, EmptyState, Page, PageHeader, Pill, Table, num } from '@/components/ui';
+import { Button, ButtonLink, Card, Dot, EmptyState, Input, Page, PageHeader, Pill, Table, Textarea, num } from '@/components/ui';
 import { MenuButton } from '@/components/Project/MenuButton';
 import {
   healthBand,
@@ -698,34 +698,29 @@ export default function ProjectsPage() {
         }
       >
         <div className="space-y-4">
-          <div>
-            <label htmlFor="new-project-name" className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
-              Project name
-            </label>
-            <input
-              id="new-project-name"
-              type="text"
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-              placeholder="Order to cash"
-              className="input"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label htmlFor="new-project-desc" className="mb-1.5 block text-[13px] font-medium text-fg-secondary">
-              Description <span className="font-normal text-fg-muted">(optional)</span>
-            </label>
-            <textarea
-              id="new-project-desc"
-              value={newProjectDescription}
-              onChange={(e) => setNewProjectDescription(e.target.value)}
-              placeholder="What process is this, and where does the data come from?"
-              rows={3}
-              className="input resize-none"
-            />
-          </div>
+          <Input
+            id="new-project-name"
+            label="Project name"
+            type="text"
+            value={newProjectName}
+            onChange={(e) => setNewProjectName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
+            placeholder="Order to cash"
+            autoFocus
+          />
+          <Textarea
+            id="new-project-desc"
+            label={
+              <>
+                Description <span className="font-normal text-fg-muted">(optional)</span>
+              </>
+            }
+            value={newProjectDescription}
+            onChange={(e) => setNewProjectDescription(e.target.value)}
+            placeholder="What process is this, and where does the data come from?"
+            rows={3}
+            controlClassName="resize-none"
+          />
         </div>
       </Modal>
     </Page>

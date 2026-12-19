@@ -1,16 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from 'recharts';
-import {
-  Activity,
   Clock,
   ArrowLeft,
   ArrowRight,
@@ -19,7 +8,9 @@ import {
   Play,
   Flag,
 } from 'lucide-react';
-import Modal from '@/components/common/Modal';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { baseChartOption, chartAxis, useChartTheme } from '@/components/viz/echartsViz';
+import { Dialog, Pill } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { mining } from '@/api/client';
 import { formatDuration } from '@/utils/format';
@@ -44,10 +35,10 @@ function StatPill({
   icon: React.ElementType;
 }) {
   return (
-    <div className="flex flex-col items-center gap-1 rounded-lg border border-line bg-surface-1 px-4 py-3 text-center">
-      <Icon size={14} className="text-fg-faint" />
-      <span className="text-[15px] font-bold tabular-nums text-fg">{value}</span>
-      <span className="text-[10px] text-fg-faint uppercase tracking-wide">{label}</span>
+    <div className="flex flex-col items-center gap-1 rounded-xl border border-line bg-surface-1 px-4 py-3 text-center">
+      <Icon size={14} className="text-fg-muted" aria-hidden />
+      <span className="text-[16px] font-semibold tabular-nums text-fg">{value}</span>
+      <span className="text-[12px] text-fg-muted">{label}</span>
     </div>
   );
 }
@@ -59,7 +50,7 @@ function FreqBar({ label, value, max }: { label: string; value: number; max: num
       <span className="w-28 shrink-0 truncate text-fg-secondary" title={label}>{label}</span>
       <div className="flex-1 rounded-full bg-surface-1 overflow-hidden" style={{ height: 6 }}>
         <div
-          className="h-full rounded-full bg-accent/60 transition-all"
+          className="h-full rounded-full bg-info/60 transition-all"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -94,12 +85,54 @@ export default function ActivityDetailModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, eventLogId, activityName, fKey]);
 
-  const histogramData =
-    data?.duration_histogram.map((bin, i) => ({
-      name: `${i + 1}`,
-      count: bin.count,
-      label: `${formatDuration(bin.bin_start)} – ${formatDuration(bin.bin_end)}`,
-    })) ?? [];
+  const c = useChartTheme();
+  const histogramData = useMemo(
+    () =>
+      data?.duration_histogram.map((bin, i) => ({
+        name: `${i + 1}`,
+        count: bin.count,
+        label: `${formatDuration(bin.bin_start)} – ${formatDuration(bin.bin_end)}`,
+      })) ?? [],
+    [data],
+  );
+  const histogramOption = useMemo(
+    () => ({
+      ...baseChartOption(c),
+      animation: false,
+      grid: { top: 8, right: 4, bottom: 0, left: 0, containLabel: true },
+      tooltip: {
+        ...baseChartOption(c).tooltip,
+        trigger: 'axis' as const,
+        axisPointer: { type: 'shadow' as const, shadowStyle: { color: c.grid, opacity: 0.5 } },
+        formatter: (raw: unknown) => {
+          const p = (Array.isArray(raw) ? raw[0] : raw) as { dataIndex?: number };
+          const row = histogramData[p.dataIndex ?? 0];
+          return safeHtml`<div style="font-size:11px;opacity:0.7;margin-bottom:2px">${row?.label ?? ''}</div><b>${(row?.count ?? 0).toLocaleString()}</b> <span style="opacity:0.7">cases</span>`;
+        },
+      },
+      xAxis: {
+        type: 'category' as const,
+        data: histogramData.map((d) => d.name),
+        ...chartAxis(c),
+        axisLine: { show: false },
+        splitLine: { show: false },
+      },
+      yAxis: {
+        type: 'value' as const,
+        minInterval: 1,
+        ...chartAxis(c),
+        axisLine: { show: false },
+      },
+      series: [
+        {
+          type: 'bar' as const,
+          data: histogramData.map((d) => d.count),
+          itemStyle: { color: c.info, opacity: 0.8, borderRadius: [3, 3, 0, 0] },
+        },
+      ],
+    }),
+    [c, histogramData],
+  );
 
   const maxResourceCount = data
     ? Math.max(...data.resources.map((r) => r.count), 1)
@@ -112,33 +145,22 @@ export default function ActivityDetailModal({
     : 1;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="xl">
-      {/* Custom header (not using Modal's title prop so we can add badges) */}
-      <div className="flex items-start justify-between mb-5">
-        <div className="flex items-center gap-2 min-w-0">
-          <Activity size={18} className="shrink-0 text-accent" />
-          <h2 className="text-[15px] font-bold text-fg truncate">{activityName}</h2>
-          {data && (
-            <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
-              {data.frequency.toLocaleString()} events
-            </span>
+    <Dialog open={isOpen} onClose={onClose} size="xl" title={activityName}>
+      {data && (
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <Pill tone="neutral">{data.frequency.toLocaleString()} events</Pill>
+          {data.is_start && (
+            <Pill tone="success">
+              <Play size={10} aria-hidden /> Start
+            </Pill>
+          )}
+          {data.is_end && (
+            <Pill tone="neutral">
+              <Flag size={10} aria-hidden /> End
+            </Pill>
           )}
         </div>
-        <div className="ml-3 flex shrink-0 gap-1">
-          {data?.is_start && (
-            <span className="flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success">
-              <Play size={10} />
-              Start
-            </span>
-          )}
-          {data?.is_end && (
-            <span className="flex items-center gap-1 rounded-full bg-danger/10 px-2 py-0.5 text-[11px] font-semibold text-danger">
-              <Flag size={10} />
-              End
-            </span>
-          )}
-        </div>
-      </div>
+      )}
 
       {loading && (
         <div className="flex items-center justify-center py-16">
@@ -147,7 +169,7 @@ export default function ActivityDetailModal({
       )}
 
       {error && (
-        <div className="rounded-lg border border-line bg-surface-1 p-8 text-center">
+        <div className="rounded-xl border border-line bg-surface-1 p-8 text-center">
           <p className="text-[13px] text-fg-muted">{error}</p>
         </div>
       )}
@@ -156,11 +178,11 @@ export default function ActivityDetailModal({
         <div className="space-y-6">
           {/* Duration stats */}
           <div>
-            <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-              <Clock size={13} />
+            <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-medium text-fg-secondary">
+              <Clock size={13} aria-hidden />
               Time from the previous step
             </h3>
-            <p className="-mt-2 mb-3 text-[11px] text-fg-faint">
+            <p className="-mt-2 mb-3 text-[12px] text-fg-muted">
               From the previous event in the case to this activity: the wait for it plus the work on it.
               {data.avg_duration == null && ' This activity only starts cases, so there is no previous step.'}
             </p>
@@ -175,48 +197,14 @@ export default function ActivityDetailModal({
           {/* Duration histogram */}
           {histogramData.length > 0 && (
             <div>
-              <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
+              <h3 className="mb-3 text-[13px] font-medium text-fg-secondary">
                 Distribution of the time from the previous step
               </h3>
-              <div className="h-40">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={histogramData} margin={{ top: 4, right: 4, bottom: 4, left: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                    <XAxis
-                      dataKey="name"
-                      fontSize={10}
-                      tick={{ fill: 'var(--chart-tick)' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      fontSize={10}
-                      tick={{ fill: 'var(--chart-tick)' }}
-                      axisLine={false}
-                      tickLine={false}
-                      width={32}
-                    />
-                    <Tooltip
-                      formatter={(v: number) => [v.toLocaleString(), 'Cases']}
-                      labelFormatter={(_: string, payload) =>
-                        payload?.[0]?.payload?.label ?? ''
-                      }
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid var(--chart-tooltip-border)',
-                        fontSize: '11px',
-                        backgroundColor: 'var(--chart-tooltip-bg)',
-                        color: 'var(--chart-tooltip-text)',
-                      }}
-                    />
-                    <Bar dataKey="count" radius={[3, 3, 0, 0]}>
-                      {histogramData.map((_, i) => (
-                        <Cell key={i} fill="#6ea8d8" fillOpacity={0.8} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              <EChart
+                option={histogramOption}
+                height={160}
+                ariaLabel={`Histogram of the time from the previous step to ${activityName}`}
+              />
             </div>
           )}
 
@@ -225,8 +213,8 @@ export default function ActivityDetailModal({
             {/* Resources */}
             {data.resources.length > 0 && (
               <div>
-                <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-                  <Users size={13} />
+                <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-medium text-fg-secondary">
+                  <Users size={13} aria-hidden />
                   Resources
                 </h3>
                 <div className="space-y-2">
@@ -239,7 +227,7 @@ export default function ActivityDetailModal({
                     />
                   ))}
                   {data.resources.length > 8 && (
-                    <p className="text-[11px] text-fg-faint">
+                    <p className="text-[12px] text-fg-muted">
                       +{data.resources.length - 8} more
                     </p>
                   )}
@@ -249,15 +237,15 @@ export default function ActivityDetailModal({
 
             {/* Cases */}
             <div>
-              <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-                <Hash size={13} />
+              <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-medium text-fg-secondary">
+                <Hash size={13} aria-hidden />
                 Cases
               </h3>
-              <div className="rounded-lg border border-line bg-surface-1 p-3 text-center">
+              <div className="rounded-xl border border-line bg-surface-1 p-3 text-center">
                 <p className="text-2xl font-bold tabular-nums text-fg">
                   {data.case_count.toLocaleString()}
                 </p>
-                <p className="text-[11px] text-fg-muted mt-0.5">cases involve this activity</p>
+                <p className="text-[12px] text-fg-muted mt-0.5">cases involve this activity</p>
               </div>
             </div>
           </div>
@@ -266,8 +254,8 @@ export default function ActivityDetailModal({
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             {/* Predecessors */}
             <div>
-              <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-                <ArrowLeft size={13} />
+              <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-medium text-fg-secondary">
+                <ArrowLeft size={13} aria-hidden />
                 Predecessors
               </h3>
               {data.predecessors.length > 0 ? (
@@ -282,14 +270,14 @@ export default function ActivityDetailModal({
                   ))}
                 </div>
               ) : (
-                <p className="text-[12px] text-fg-faint">No predecessors (start activity)</p>
+                <p className="text-[12px] text-fg-muted">No predecessors (start activity)</p>
               )}
             </div>
 
             {/* Successors */}
             <div>
-              <h3 className="mb-3 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-muted">
-                <ArrowRight size={13} />
+              <h3 className="mb-3 flex items-center gap-1.5 text-[13px] font-medium text-fg-secondary">
+                <ArrowRight size={13} aria-hidden />
                 Successors
               </h3>
               {data.successors.length > 0 ? (
@@ -304,12 +292,12 @@ export default function ActivityDetailModal({
                   ))}
                 </div>
               ) : (
-                <p className="text-[12px] text-fg-faint">No successors (end activity)</p>
+                <p className="text-[12px] text-fg-muted">No successors (end activity)</p>
               )}
             </div>
           </div>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }

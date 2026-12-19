@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
 import { connectors as connectorsApi, projects as projectsApi } from '@/api/client';
 import type { Connector, Project } from '@/types';
-import { Button, EmptyState, Page, PageHeader } from '@/components/ui';
+import { Button, EmptyState, Page, PageHeader, Select } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ExtractionCopilot from '@/components/Connectors/ExtractionCopilot';
 import BiExportCard from '@/components/BI/BiExportCard';
@@ -85,21 +85,21 @@ export default function ConnectorsPage() {
                   if (target) navigate(`/projects/${target}/connect`);
                 }}
               >
-                <label htmlFor="conn-project" className="sr-only">
-                  Project to connect a system to
-                </label>
-                <select
+                <Select
                   id="conn-project"
+                  label="Project to connect a system to"
+                  hideLabel
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
-                  className="h-[38px] max-w-[200px] rounded-[9px] border border-line-strong bg-surface-2 px-2.5 text-[14px] text-fg"
+                  className="max-w-[200px]"
+                  controlClassName="h-[38px]"
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <Button type="submit" variant="primary" size="lg">
                   Connect a system
                 </Button>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { analytics as analyticsApi } from '@/api/client';
-import { Button } from '@/components/ui';
+import { Button, Textarea } from '@/components/ui';
 import { useAuthStore, useWriteLock } from '@/store/authStore';
 import { AnalysisCard, Note, RequestError } from './analysisKit';
 
@@ -53,12 +53,12 @@ export default function SqlSandbox({ eventLogId }: Props) {
           </Button>
         }
       >
-        <textarea
+        <Textarea
           aria-label="SQL query"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           rows={7}
-          className="input w-full font-mono text-[13px]"
+          controlClassName="font-mono"
           spellCheck={false}
         />
       </AnalysisCard>

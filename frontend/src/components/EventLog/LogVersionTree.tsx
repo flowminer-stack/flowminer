@@ -3,6 +3,7 @@ import { GitBranch, Plus, Trash2, Download } from 'lucide-react';
 import { governance, type LogVersion } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
 import { useWriteLock } from '@/store/authStore';
+import { Button } from '@/components/ui';
 import { confirmDialog, promptDialog } from '@/components/common/ConfirmDialog';
 
 // Apromore-style log version tree. Users snapshot the current filter
@@ -92,88 +93,76 @@ export default function LogVersionTree({ eventLogId }: { eventLogId: string }) {
   const renderNode = (node: TreeNode, depth = 0) => (
     <div key={node.id} style={{ marginLeft: depth * 16 }}>
       <div
-        className={`mt-1 flex items-center gap-2 rounded-md border px-2 py-1.5 transition-colors ${
+        className={`mt-1 flex items-center gap-2 rounded-lg border px-2 py-1 transition-colors ${
           selectedParent === node.id
-            ? 'border-accent bg-accent/5'
-            : 'border-line bg-surface-0 hover:border-line-strong'
+            ? 'border-fg-muted bg-tint'
+            : 'border-line bg-surface-2 hover:border-line-strong'
         }`}
       >
         <button
           type="button"
           onClick={() => setSelectedParent(node.id === selectedParent ? null : node.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          aria-pressed={selectedParent === node.id}
+          className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left"
           title="Click to select as parent for the next snapshot"
         >
-          <GitBranch size={11} className="shrink-0 text-fg-muted" />
-          <span className="truncate text-[11px] font-semibold text-fg">
-            {node.name}
-          </span>
-          {node.description && (
-            <span className="truncate text-[10px] text-fg-faint">· {node.description}</span>
-          )}
+          <GitBranch size={13} className="shrink-0 text-fg-muted" aria-hidden />
+          <span className="truncate text-[13px] font-medium text-fg">{node.name}</span>
+          {node.description && <span className="truncate text-[12px] text-fg-muted">· {node.description}</span>}
         </button>
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Download size={13} />}
           onClick={() => handleLoad(node)}
-          className="rounded border border-line bg-surface-0 px-1.5 py-0.5 text-[9px] text-fg-muted hover:border-accent hover:text-accent"
           title="Load this version's filters"
         >
-          <Download size={9} className="mr-0.5 inline" />
-          load
-        </button>
-        <button
-          type="button"
+          Load
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          iconOnly
+          icon={<Trash2 size={13} />}
           onClick={() => handleDelete(node.id)}
           disabled={!!lock}
           title={lock ?? 'Delete this version'}
           aria-label="Delete this version"
-          className="rounded border border-line bg-surface-0 px-1.5 py-0.5 text-[9px] text-fg-muted hover:border-danger hover:text-danger disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-fg-muted"
-        >
-          <Trash2 size={9} />
-        </button>
+        />
       </div>
       {node.children.map((c) => renderNode(c, depth + 1))}
     </div>
   );
 
   return (
-    <div className="rounded-lg border border-line bg-surface-1 p-3">
+    <div className="rounded-xl border border-line bg-surface-1 p-3">
       <div className="mb-2 flex items-center gap-2">
-        <GitBranch size={12} className="text-accent" />
-        <span className="text-[11px] font-semibold text-fg">Log version tree</span>
-        <button
-          type="button"
+        <GitBranch size={13} className="text-fg-muted" aria-hidden />
+        <span className="text-[13px] font-medium text-fg">Log version tree</span>
+        <Button
+          size="sm"
+          className="ml-auto"
+          icon={<Plus size={14} />}
           onClick={handleSnapshot}
           disabled={!!lock}
-          className="ml-auto flex items-center gap-1 rounded border border-line bg-surface-0 px-2 py-0.5 text-[10px] font-medium text-fg-muted hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-fg-muted"
           title={lock ?? 'Snapshot current filters as a new version'}
         >
-          <Plus size={9} />
           Snapshot
-        </button>
+        </Button>
       </div>
       {selectedParent && (
-        <p className="mb-2 text-[10px] text-fg-muted">
-          Parent selected — next snapshot branches from{' '}
-          <span className="font-semibold">
-            {versions.find((v) => v.id === selectedParent)?.name}
-          </span>
-          .{' '}
-          <button
-            type="button"
-            onClick={() => setSelectedParent(null)}
-            className="text-accent hover:underline"
-          >
-            clear
+        <p className="mb-2 text-[12px] text-fg-muted">
+          Parent selected. The next snapshot branches from{' '}
+          <span className="font-medium text-fg">{versions.find((v) => v.id === selectedParent)?.name}</span>.{' '}
+          <button type="button" onClick={() => setSelectedParent(null)} className="text-fg-secondary underline hover:text-fg">
+            Clear
           </button>
         </p>
       )}
       {loading ? (
-        <p className="text-[10px] text-fg-muted">Loading…</p>
+        <p className="text-[12px] text-fg-muted">Loading…</p>
       ) : tree.length === 0 ? (
-        <p className="text-[10px] text-fg-ghost">
-          No versions yet. Apply some filters, then hit Snapshot.
-        </p>
+        <p className="text-[12px] text-fg-muted">No versions yet. Apply some filters, then hit Snapshot.</p>
       ) : (
         <div>{tree.map((n) => renderNode(n))}</div>
       )}
