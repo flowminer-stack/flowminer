@@ -341,7 +341,7 @@ export default function StochasticConformancePanel({
         <Activity size={18} className="text-fg-muted" aria-hidden />
         <div>
           <h2 className="text-[16px] font-semibold text-fg">
-            Stochastic conformance (EMD)
+            Path frequencies against the model
           </h2>
           <p className="text-[12px] text-fg-muted">
             Measures how closely the log's variant frequency distribution

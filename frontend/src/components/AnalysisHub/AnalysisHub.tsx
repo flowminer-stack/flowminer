@@ -103,6 +103,12 @@ interface AnalysisItem {
   subtitleInModule?: boolean;
   /** Search aliases: the words users actually type (jargon, synonyms, tool names). */
   keywords?: string[];
+  /**
+   * The technical name for analysts who know it ("DECLARE constraints"),
+   * when the label is a plain-words name. Shown small on the catalogue card
+   * and under the title, and searchable.
+   */
+  term?: string;
   /** Intent group the item is filed under in the hub + palette. */
   group: HubGroup;
   /** A good first analysis to try — flagged with a "Start here" star. */
@@ -139,10 +145,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'spectrum',
-    label: 'Perf spectrum',
+    label: 'Hand-off timeline',
+    term: 'Performance spectrum',
     icon: Activity,
     description: 'Per-case timeline showing where time goes.',
-    keywords: ['gantt', 'timeline', 'spectrum'],
+    keywords: ['gantt', 'timeline', 'spectrum', 'perf spectrum', 'performance spectrum'],
     group: 'Performance',
     appliesFilters: true,
     component: PerformanceSpectrum,
@@ -189,41 +196,45 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'declare',
-    label: 'DECLARE rules',
+    label: 'Rules your cases follow',
+    term: 'DECLARE constraints',
     icon: FileCheck,
     description: 'Discover the rules your cases already follow.',
-    keywords: ['constraints', 'rules', 'declarative'],
+    keywords: ['constraints', 'rules', 'declarative', 'declare', 'declare rules'],
     group: 'Conformance',
     appliesFilters: true,
     component: DeclareRules,
   },
   {
     id: 'log-skeleton',
-    label: 'Log skeleton',
+    label: 'Always or never together',
+    term: 'Log skeleton',
     icon: Bone,
     description: 'Steps that always or never go together.',
-    keywords: ['ordering', 'always', 'never', 'invariants'],
+    keywords: ['ordering', 'always', 'never', 'invariants', 'log skeleton'],
     group: 'Conformance',
     appliesFilters: true,
     component: LogSkeleton,
   },
   {
     id: 'four-eyes',
-    label: 'Four-eyes',
+    label: 'Separation of duties',
+    term: 'Four-eyes principle',
     icon: Eye,
     description: 'Same person doing two steps that need two people.',
-    keywords: ['segregation of duties', 'fraud', 'approval', 'audit'],
+    keywords: ['segregation of duties', 'fraud', 'approval', 'audit', 'four-eyes', 'four eyes', 'sod'],
     group: 'Conformance',
     appliesFilters: true,
     component: FourEyes,
   },
   {
     id: 'efg',
-    label: 'Eventually-follows',
+    label: 'What happens later',
+    term: 'Eventually-follows graph',
     icon: GitFork,
     description: 'Which steps follow which, even far apart.',
     subtitle: 'How often one step happens anywhere after another in the same case, not just straight after.',
-    keywords: ['order', 'precedence', 'follows'],
+    keywords: ['order', 'precedence', 'follows', 'eventually-follows', 'eventually follows', 'efg'],
     group: 'Behavior & Variants',
     appliesFilters: true,
     component: EventuallyFollowsGraph,
@@ -251,20 +262,22 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'sna',
-    label: 'SNA networks',
+    label: 'Collaboration measures',
+    term: 'Social network analysis',
     icon: Network,
     description: 'Network measures for each resource.',
-    keywords: ['handover', 'handoff', 'social network', 'collaboration'],
+    keywords: ['handover', 'handoff', 'social network', 'collaboration', 'sna', 'centrality'],
     group: 'Organization',
     appliesFilters: true,
     component: SNAView,
   },
   {
     id: 'agent-mining',
-    label: 'Agent mining',
+    label: 'People and bots',
+    term: 'Agent mining',
     icon: Bot,
     description: 'How people and systems act on cases.',
-    keywords: ['bots', 'rpa', 'robots', 'automation'],
+    keywords: ['bots', 'rpa', 'robots', 'automation', 'agent mining', 'agents'],
     group: 'Organization',
     component: AgentMining,
   },
@@ -289,10 +302,11 @@ export const ANALYSIS_ITEMS: AnalysisItem[] = [
   },
   {
     id: 'features',
-    label: 'Feature export',
+    label: 'Case table for ML',
+    term: 'Feature export',
     icon: Download,
     description: 'Per-case features as CSV for ML or BI.',
-    keywords: ['csv', 'ml', 'machine learning', 'export', 'download'],
+    keywords: ['csv', 'ml', 'machine learning', 'export', 'download', 'feature export', 'features'],
     group: 'Advanced & Data',
     appliesFilters: true,
     component: FeatureExport,
@@ -333,6 +347,8 @@ export type CatalogueTarget =
 export interface CatalogueEntry {
   key: string;
   name: string;
+  /** Technical name shown small under `name`, see AnalysisItem.term. */
+  term?: string;
   description: string;
   target: CatalogueTarget;
   keywords?: string[];
@@ -350,9 +366,10 @@ function hubEntry(id: string): CatalogueEntry {
   return {
     key: id,
     name: item.label,
+    term: item.term,
     description: item.description,
     target: { kind: 'hub', id },
-    keywords: item.keywords,
+    keywords: item.term ? [...(item.keywords ?? []), item.term] : item.keywords,
   };
 }
 
@@ -688,6 +705,7 @@ function Catalogue({
                         {e.name}
                         <Lock size={12} aria-hidden />
                       </span>
+                      {e.term && <span className="text-[11.5px]">{e.term}</span>}
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
                       <span className="text-[12px] font-medium text-fg-muted">{shortLockReason(lock)}</span>
                       <span id={`lock-${e.key}`} hidden>
@@ -700,6 +718,7 @@ function Catalogue({
                       className="flex w-full flex-col gap-1 rounded-[10px] border border-line bg-surface-2 px-3.5 py-3 text-fg no-underline transition-colors hover:border-fg-faint hover:text-fg"
                     >
                       <span className="text-[14px] font-medium">{e.name}</span>
+                      {e.term && <span className="text-[11.5px] text-fg-muted">{e.term}</span>}
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
                     </Link>
                   )}
@@ -783,6 +802,7 @@ function AnalysisView({
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
           <h2 className="m-0 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-fg">{item.label}</h2>
+          {item.term && <p className="m-0 text-[12px] text-fg-muted">Also known as {item.term}</p>}
           {subtitle && <p className="m-0 text-[14px] text-fg-secondary">{subtitle}</p>}
         </div>
         <div ref={setSlot} className="flex flex-wrap items-center gap-2.5 empty:hidden" />

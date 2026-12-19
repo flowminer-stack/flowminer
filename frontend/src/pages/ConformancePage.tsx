@@ -350,7 +350,7 @@ function RuleChecks({ eventLogId, hasResource }: { eventLogId: string; hasResour
     { name: 'Order and must-happen', text: 'A step that must happen, or must come before another, in every case.', id: 'ltl-check' },
     { name: 'Discover rules automatically', text: 'Find the rules your cases already follow (DECLARE).', id: 'declare' },
     { name: 'Always / never ordering', text: 'Spot pairs of steps that always or never happen together (log skeleton).', id: 'log-skeleton' },
-    { name: 'Four-eyes', text: 'The same person must not do both of two steps.', id: 'four-eyes', needsResource: true },
+    { name: 'Separation of duties', text: 'The same person must not do both of two steps (four-eyes).', id: 'four-eyes', needsResource: true },
   ];
   return (
     <section aria-label="Rule checks" className="rounded-xl border border-line bg-surface-2 p-2">
@@ -717,8 +717,8 @@ export default function ConformancePage() {
 
           <OnDemand
             id="emd-h"
-            title="Stochastic conformance (EMD)"
-            subtitle="Compares how often each path happens in the log with how likely the model makes it."
+            title="Do paths happen as often as the model expects?"
+            subtitle="Compares how often each path happens in the log with how likely the model makes it. Also known as stochastic conformance (earth mover's distance)."
             label="Run"
           >
             <StochasticConformancePanel key={modelVersion} eventLogId={eventLogId} model={modelChoice} filters={filters} />

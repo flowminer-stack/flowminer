@@ -85,7 +85,7 @@ function hub(id: string): PaletteItem {
     label: src.label,
     description: src.description,
     icon: src.icon,
-    keywords: src.keywords,
+    keywords: src.term ? [...(src.keywords ?? []), src.term] : src.keywords,
   };
 }
 
