@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, PackageOpen, Save, ArrowRight } from 'lucide-react';
 import { Button, EmptyState, Table, mono } from '@/components/ui';
@@ -6,7 +6,7 @@ import { Callout } from '@/components/patterns';
 import { MiniStats } from './MiniStats';
 import { ocel } from '@/api/client';
 import { useWriteLock } from '@/store/authStore';
-import type { StateAwareResponse } from '@/types';
+import type { ObjectAttributesResponse, StateAwareResponse } from '@/types';
 
 // ─── State-Aware OCPM Panel ───────────────────────────────────────────────────
 
@@ -20,6 +20,27 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
   const [saving, setSaving] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const lock = useWriteLock();
+  const [attrs, setAttrs] = useState<ObjectAttributesResponse | null>(null);
+  const [attrsLoading, setAttrsLoading] = useState(false);
+
+  // The attributes of the chosen type, most state-like first. The first one
+  // that changes over time is picked for the user.
+  useEffect(() => {
+    let live = true;
+    setAttrsLoading(true);
+    ocel.getObjectAttributes(ocelId, objectType || undefined)
+      .then((d) => {
+        if (!live) return;
+        setAttrs(d);
+        setStateColumn((cur) =>
+          d.attributes.some((a) => a.name === cur) ? cur : (d.attributes.find((a) => a.changes > 0)?.name ?? ''),
+        );
+      })
+      .catch(() => { if (live) setAttrs(null); })
+      .finally(() => { if (live) setAttrsLoading(false); });
+    return () => { live = false; };
+  }, [ocelId, objectType]);
+  const chosenAttr = attrs?.attributes.find((a) => a.name === stateColumn);
 
   // Computes the enrichment and shows it. Nothing is written.
   const run = useCallback(() => {
@@ -69,18 +90,6 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
       </p>
 
       <div className="flex flex-wrap items-end gap-3 rounded-[10px] border border-line bg-surface-1 p-3.5">
-        <label className="flex min-w-[180px] flex-1 flex-col gap-1">
-          <span className="text-[12px] font-medium text-fg-secondary">State attribute</span>
-          <input
-            type="text"
-            value={stateColumn}
-            onChange={(e) => setStateColumn(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && run()}
-            placeholder="status"
-            className="input"
-          />
-          <span className="text-[11px] text-fg-muted">The object attribute that holds the state.</span>
-        </label>
         <label className="flex min-w-[160px] flex-1 flex-col gap-1">
           <span className="text-[12px] font-medium text-fg-secondary">Object type</span>
           <select value={objectType} onChange={(e) => setObjectType(e.target.value)} className="input">
@@ -89,7 +98,31 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
               <option key={t} value={t}>{t}</option>
             ))}
           </select>
-          <span className="text-[11px] text-fg-muted">Optional.</span>
+          <span className="text-[11px] text-fg-muted">
+            {attrs ? `${attrs.object_count.toLocaleString()} objects` : 'Whose states to follow.'}
+          </span>
+        </label>
+        <label className="flex min-w-[200px] flex-1 flex-col gap-1">
+          <span className="text-[12px] font-medium text-fg-secondary">State attribute</span>
+          <select
+            value={stateColumn}
+            onChange={(e) => setStateColumn(e.target.value)}
+            disabled={attrsLoading || !attrs?.attributes.length}
+            className="input"
+          >
+            {!attrs?.attributes.length && <option value="">{attrsLoading ? 'Loading attributes…' : 'No object attributes'}</option>}
+            {attrs?.attributes.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.name} ({a.distinct_values} {a.distinct_values === 1 ? 'value' : 'values'}
+                {a.changes > 0 ? `, ${a.changes.toLocaleString()} changes` : ', never changes'})
+              </option>
+            ))}
+          </select>
+          <span className="truncate text-[11px] text-fg-muted" title={chosenAttr?.top_values.map((v) => `${v.value}: ${v.count}`).join(', ')}>
+            {chosenAttr
+              ? chosenAttr.top_values.slice(0, 4).map((v) => `${v.value} (${v.count.toLocaleString()})`).join(', ')
+              : 'The object attribute that holds the state.'}
+          </span>
         </label>
         <Button
           variant="primary"

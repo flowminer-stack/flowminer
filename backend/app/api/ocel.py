@@ -956,8 +956,7 @@ async def get_object_lifecycle(
                 None,
             )
             if type_col and oid_col:
-                for _, row in obj_df.iterrows():
-                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+                oid_to_type = dict(zip(obj_df[oid_col].astype(str), obj_df[type_col].astype(str)))
         except Exception as e:
             logger.warning("OCEL object lifecycle: oid→type index build failed: %s", e)
 
@@ -1264,13 +1263,22 @@ async def get_oc_petri_net(
 # ---------------------------------------------------------------------------
 
 _VALID_GRAPH_TYPES = {
+    "object_relationship",
     "object_interaction",
     "object_descendants",
     "object_inheritance",
     "object_cobirth",
     "object_codeath",
 }
-_DIRECTED_GRAPH_TYPES = {"object_descendants", "object_inheritance"}
+_DIRECTED_GRAPH_TYPES = {"object_relationship", "object_descendants", "object_inheritance"}
+
+
+def _o2o_edges(ocel) -> list[tuple[str, str]]:
+    """Object-to-object relations recorded in an OCEL 2.0 log."""
+    o2o = getattr(ocel, "o2o", None)
+    if o2o is None or o2o.empty or "ocel:oid_2" not in o2o.columns:
+        return []
+    return list(zip(o2o["ocel:oid"].astype(str), o2o["ocel:oid_2"].astype(str)))
 
 
 @router.get("/{ocel_id}/objects-graph", response_model=ObjectsGraphResponse)
@@ -1282,6 +1290,7 @@ async def get_objects_graph(
 ):
     """
     Discover an object-level graph.  Supports graph_type values:
+    object_relationship (the log's own object-to-object relations),
     object_interaction (default), object_descendants, object_inheritance,
     object_cobirth, object_codeath.  Returns up to 1000 edges.
     """
@@ -1306,7 +1315,10 @@ async def get_objects_graph(
         ocel = _get_ocel_or_404(ocel_id)
 
         try:
-            graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
+            if graph_type == "object_relationship":
+                graph = _o2o_edges(ocel)
+            else:
+                graph = pm4py.discover_objects_graph(ocel, graph_type=graph_type)
         except Exception as e:
             logger.error("discover_objects_graph failed: %s", e, exc_info=True)
             raise HTTPException(
@@ -1338,8 +1350,7 @@ async def get_objects_graph(
             type_col = next((c for c in obj_df.columns if c.lower() in ("ocel:type", "type")), None)
             oid_col = next((c for c in obj_df.columns if c.lower() in ("ocel:oid", "oid")), None)
             if type_col and oid_col:
-                for _, row in obj_df.iterrows():
-                    oid_to_type[str(row[oid_col])] = str(row[type_col])
+                oid_to_type = dict(zip(obj_df[oid_col].astype(str), obj_df[type_col].astype(str)))
         except Exception as e:
             logger.warning("OCEL objects graph: oid→type index build failed: %s", e)
 
@@ -1611,13 +1622,24 @@ def _compute_connected_components(ocel) -> dict:
     else:
         components = list(nx.connected_components(G))
 
-    sizes = [len(c) for c in components]
+    # A component's size is its number of objects. The graph also holds the
+    # events that link them, and counting those made the largest component
+    # 49,203 on a log with 13,882 objects. Components with only events (an
+    # event with no object) are not groups of objects and are left out.
+    sizes = [n for n in (sum(1 for node in c if str(node).startswith("o::")) for c in components) if n > 0]
+    if not sizes:
+        return {
+            "total_components": 0,
+            "size_distribution": [],
+            "largest_component_size": 0,
+            "avg_component_size": 0.0,
+        }
     size_dist = Counter(sizes)
     largest = max(sizes, default=0)
     avg = float(sum(sizes) / len(sizes)) if sizes else 0.0
 
     return {
-        "total_components": len(components),
+        "total_components": len(sizes),
         "size_distribution": [
             {"size": sz, "count": cnt} for sz, cnt in sorted(size_dist.items())
         ],
@@ -1923,7 +1945,7 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                 "category": "ocel_balance",
                 "severity": "warning",
                 "title": f"Extreme object type imbalance",
-                "description": f'"{biggest}" has {type_counts[biggest]:,} objects while "{smallest}" has only {type_counts[smallest]:,} — a {ratio:.0f}x difference.',
+                "description": f'"{biggest}" has {type_counts[biggest]:,} objects while "{smallest}" has only {type_counts[smallest]:,}, a {ratio:.0f}x difference.',
                 "metric_value": ratio,
                 "recommendation": f'The small number of "{smallest}" objects may create bottlenecks or indicate shared resources. Investigate if this is expected.',
             })
@@ -1974,7 +1996,7 @@ def _compute_ocel_structural_insights(ocel_obj) -> tuple[list[dict], dict]:
                             "category": "ocel_lifecycle",
                             "severity": "warning",
                             "title": f'"{ot}" has extreme lifecycle outliers',
-                            "description": f"The longest {ot} lifecycle is {max_dur/86400:.1f} days while the average is {mean_dur/86400:.1f} days — a {max_dur/max(mean_dur,1):.0f}x difference.",
+                            "description": f"The longest {ot} lifecycle is {max_dur/86400:.1f} days while the average is {mean_dur/86400:.1f} days, a {max_dur/max(mean_dur,1):.0f}x difference.",
                             "metric_value": max_dur / max(mean_dur, 1),
                             "recommendation": f"Investigate the slowest {ot} objects for stuck cases, waiting times, or data issues.",
                         })
@@ -2360,6 +2382,99 @@ async def generate_ocel_report(
 
 
 # ---------------------------------------------------------------------------
+# Endpoint — GET /ocel/{ocel_id}/object-attributes
+# The object attributes of a type, with their most common values, so the
+# state-aware picker can show which attribute holds states.
+# ---------------------------------------------------------------------------
+
+
+class ObjectAttributeValue(BaseModel):
+    value: str
+    count: int
+
+
+class ObjectAttributeInfo(BaseModel):
+    name: str
+    objects_with_value: int = Field(0, description="Objects of the type with a value")
+    distinct_values: int = 0
+    changes: int = Field(0, description="Later value changes recorded for the attribute")
+    top_values: list[ObjectAttributeValue] = Field(default_factory=list)
+
+
+class ObjectAttributesResponse(BaseModel):
+    ocel_id: str
+    object_type: str | None
+    object_count: int
+    attributes: list[ObjectAttributeInfo]
+
+
+def _object_attributes(ocel_obj, object_type: str | None) -> dict:
+    import pandas as pd
+
+    objects = ocel_obj.objects
+    if object_type:
+        objects = objects[objects["ocel:type"] == object_type]
+    changes = getattr(ocel_obj, "object_changes", None)
+    if changes is not None and not changes.empty and "ocel:field" in changes.columns:
+        if object_type and "ocel:type" in changes.columns:
+            changes = changes[changes["ocel:type"] == object_type]
+    else:
+        changes = None
+
+    skip = {"ocel:oid", "ocel:type", "ocel:timestamp", "ocel:field"}
+    names = [c for c in objects.columns if c not in skip]
+    if changes is not None:
+        names += [f for f in changes["ocel:field"].dropna().astype(str).unique() if f not in names]
+
+    out = []
+    for name in names:
+        initial = objects[name].dropna() if name in objects.columns else pd.Series(dtype=object)
+        later = pd.Series(dtype=object)
+        n_changes = 0
+        if changes is not None and name in changes.columns:
+            rows = changes[changes["ocel:field"].astype(str) == name]
+            later = rows[name].dropna()
+            n_changes = int(len(rows))
+        values = pd.concat([initial.astype(str), later.astype(str)])
+        if values.empty:
+            continue
+        counts = values.value_counts()
+        out.append(
+            {
+                "name": name,
+                "objects_with_value": int(len(initial)),
+                "distinct_values": int(len(counts)),
+                "changes": n_changes,
+                "top_values": [{"value": str(v), "count": int(c)} for v, c in counts.head(6).items()],
+            }
+        )
+    # Attributes that change over time come first, those with few values
+    # first among them. A state attribute looks like that.
+    out.sort(key=lambda a: (a["changes"] == 0, a["distinct_values"], a["name"]))
+    return {"object_type": object_type, "object_count": int(len(objects)), "attributes": out}
+
+
+@router.get("/{ocel_id}/object-attributes", response_model=ObjectAttributesResponse)
+async def get_object_attributes(
+    ocel_id: str,
+    object_type: str | None = Query(None),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List the object attributes of a type with their common values."""
+    await _assert_ocel_access(ocel_id, db, current_user)
+    params = {"object_type": object_type}
+    cached = _ocel_cache_get(ocel_id, "object_attributes", params)
+    if cached is not None:
+        return ObjectAttributesResponse(**cached)
+    ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
+    result = await _run_in_thread(_object_attributes, ocel_obj, object_type)
+    response = ObjectAttributesResponse(ocel_id=ocel_id, **result)
+    _ocel_cache_set(ocel_id, "object_attributes", response.model_dump(), params)
+    return response
+
+
+# ---------------------------------------------------------------------------
 # Endpoint — POST /ocel/{ocel_id}/state-aware
 # State-Aware OCPM pre-processor (Kretzschmann, Berti, van der Aalst, EDOC 2025)
 # ---------------------------------------------------------------------------
@@ -2499,227 +2614,62 @@ async def ocel_state_aware(
 
 # ---------------------------------------------------------------------------
 # Endpoint — GET /ocel/{ocel_id}/opera-performance
-# OPerA object-centric performance metrics (Park, Adams, van der Aalst).
-# Computes synchronization / pooling / lagging / flow time per activity via
-# ocpa's token-replay-based performance over a discovered OC Petri net.
+# OPerA object-centric performance metrics (Park, Adams, van der Aalst),
+# computed from the object lifecycles in the log (app.services.ocel_opera).
 # ---------------------------------------------------------------------------
 
 
+class OPeraTypeMetrics(BaseModel):
+    pooling_time: float | None = None
+    lagging_time: float | None = None
+
+
 class OPeraActivityMetrics(BaseModel):
-    """Per-activity OPerA timing metrics, all in seconds (None when the
-    underlying replay produced no measurement for that activity)."""
+    """Per-activity OPerA timing metrics, mean seconds over the activity's
+    events. None when no event of the activity had an arriving object."""
 
     activity: str
-    flow_time: float | None = Field(
-        None,
-        description="Total time from the first to last object-token arrival at the activity",
+    events: int = Field(0, description="Events of this activity")
+    measured_events: int = Field(
+        0, description="Events with at least one object arriving from an earlier event"
     )
+    waiting_time: float | None = Field(None, description="Start minus the last object arrival")
+    service_time: float | None = Field(
+        None, description="Completion minus start, only when events carry a start timestamp"
+    )
+    sojourn_time: float | None = Field(None, description="Completion minus the last object arrival")
     synchronization_time: float | None = Field(
-        None,
-        description="Time the activity waits for the last required object to become available",
+        None, description="Last object arrival minus the first"
     )
     pooling_time: float | None = Field(
-        None,
-        description="Time spent pooling objects of a single type before the activity fires",
+        None, description="Largest gap between the first and last arrival of one object type"
     )
     lagging_time: float | None = Field(
-        None,
-        description="Time an object spends waiting because objects of other types lag behind",
+        None, description="Largest delay of one object type behind the first arrival of the other types"
     )
+    flow_time: float | None = Field(None, description="Completion minus the first object arrival")
+    by_object_type: dict[str, OPeraTypeMetrics] = Field(default_factory=dict)
 
 
 class OPeraPerformanceResponse(BaseModel):
     ocel_id: str
     activities: list[OPeraActivityMetrics]
-    method: str = "opera_token_replay_based_performance"
+    has_service_time: bool = False
+    method: str = "opera_object_lifecycles"
     note: str | None = None
 
 
-# Map the four user-facing OPerA metric names to the substrings that appear
-# in ocpa diagnostics keys across versions (e.g. ``agg_merged_flow_times``,
-# ``flow_time``, ``flow``). Order matters — more specific first.
-_OPERA_METRIC_KEYS: dict[str, tuple[str, ...]] = {
-    "flow_time": ("flow",),
-    "synchronization_time": ("synchronization", "sync"),
-    "pooling_time": ("pooling", "pool"),
-    "lagging_time": ("lagging", "lag"),
-}
-
-
-def _opera_coerce_seconds(value) -> float | None:
-    """Reduce an ocpa diagnostics value to a single float (seconds).
-
-    ocpa hands back numbers, timedeltas, or aggregates (lists / dicts of
-    per-trace measurements). We average lists and pull the mean out of an
-    aggregate dict so the response is a single comparable number.
-    """
-    if value is None:
-        return None
-    if hasattr(value, "total_seconds"):
-        try:
-            return float(value.total_seconds())
-        except Exception:
-            return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, dict):
-        # Prefer an explicit mean/avg key if ocpa already aggregated it.
-        for k in ("mean", "avg", "average"):
-            if k in value:
-                return _opera_coerce_seconds(value[k])
-        nums = [_opera_coerce_seconds(v) for v in value.values()]
-        nums = [n for n in nums if n is not None]
-        return float(sum(nums) / len(nums)) if nums else None
-    if isinstance(value, (list, tuple, set)):
-        nums = [_opera_coerce_seconds(v) for v in value]
-        nums = [n for n in nums if n is not None]
-        return float(sum(nums) / len(nums)) if nums else None
-    return None
-
-
-def _opera_extract_metrics(diagnostics: dict) -> dict[str, dict[str, float | None]]:
-    """Pull the four OPerA metrics per activity out of ocpa diagnostics.
-
-    ocpa's ``token_replay_based_performance`` returns a dict whose timing
-    sections are keyed by something like ``agg_merged_flow_times`` and map
-    activity (transition) name -> measurement. Key names drift across ocpa
-    releases, so we match defensively by substring and skip anything we
-    can't interpret rather than failing the whole request.
-    """
-    per_activity: dict[str, dict[str, float | None]] = {}
-    if not isinstance(diagnostics, dict):
-        return per_activity
-
-    for metric, needles in _OPERA_METRIC_KEYS.items():
-        # Find the diagnostics section for this metric: an activity->value
-        # mapping whose key name contains one of the needles plus "time".
-        section = None
-        for key, val in diagnostics.items():
-            key_l = str(key).lower()
-            if "time" not in key_l:
-                continue
-            if any(n in key_l for n in needles) and isinstance(val, dict):
-                section = val
-                break
-        if section is None:
-            continue
-        for activity, raw in section.items():
-            secs = _opera_coerce_seconds(raw)
-            per_activity.setdefault(str(activity), {})[metric] = secs
-
-    return per_activity
-
-
-def _resolve_ocel_disk_path_sync(ocel_id: str) -> str | None:
-    """Best-effort lookup of the on-disk OCEL file for a real EventLog id.
-
-    Mirrors the reload path in ``_get_ocel_or_404``. Returns None for
-    synthetic conversion ids (which never have a file on disk) — the
-    caller falls back to materialising the in-memory OCEL to a temp file.
-    """
-    from sqlalchemy.orm import Session as SyncSession
-    from app.database import sync_engine
-
-    try:
-        with SyncSession(sync_engine) as db:
-            event_log = db.query(EventLog).filter(
-                EventLog.id == UUID(ocel_id),
-                EventLog.log_type == LogType.ocel,
-            ).first()
-        if event_log and event_log.file_path and os.path.exists(event_log.file_path):
-            return event_log.file_path
-    except Exception as e:
-        logger.warning("OPerA: on-disk OCEL path lookup failed for %s: %s", ocel_id, e)
-    return None
-
-
-# Deliberately no install hint: following "pip install ocpa" downgrades
-# pm4py to 2.2.32 and breaks OCEL 2.0 reading for the whole OCPM page.
-OPERA_UNAVAILABLE = (
-    "OPerA metrics are not available in this build of FlowMiner. They need "
-    "the ocpa library, which requires an old pm4py that can't read OCEL 2.0 "
-    "logs, so FlowMiner ships without it. The other object-centric views "
-    "cover lifecycles, interactions and per-type performance."
-)
-
-
-def _ocpa_available() -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec("ocpa") is not None
-
-
 def _compute_opera_performance(ocel_id: str, ocel_obj) -> dict:
-    """Synchronous OPerA computation (dispatched to a thread).
+    from app.services.ocel_opera import compute_opera
 
-    Imports ocpa LAZILY — the import is allowed to raise ImportError so the
-    async endpoint can translate it into a 501. ocpa needs to import the OCEL
-    from a file via its own importer, so we feed it the original upload path
-    when available, otherwise we serialise the in-memory pm4py OCEL to a
-    temporary ``.jsonocel`` first.
-    """
-    import tempfile
-
-    # Lazy import — propagates ImportError to the endpoint for a clean 501.
-    from ocpa.objects.ocel.importer import factory as ocel_import_factory
-    from ocpa.algo.discovery.ocpn import algorithm as ocpn_discovery_factory
-    from ocpa.algo.enhancement.token_replay_based_performance import (
-        algorithm as performance_factory,
-    )
-
-    tmp_path: str | None = None
-    file_path = _resolve_ocel_disk_path_sync(ocel_id)
-
-    if file_path is None or os.path.splitext(file_path)[1].lower() not in (".jsonocel", ".json"):
-        # Materialise the in-memory OCEL to an OCEL 1.0 JSON file that ocpa's
-        # importer reliably reads (covers converted logs and OCEL 2.0
-        # sqlite/xml uploads ocpa can't parse directly).
-        import pm4py
-
-        fd, tmp_path = tempfile.mkstemp(suffix=".jsonocel", prefix="opera_")
-        os.close(fd)
-        try:
-            pm4py.write_ocel_json(ocel_obj, tmp_path)
-        except Exception:
-            writer = getattr(pm4py, "write_ocel2_json", None)
-            if writer is None:
-                raise
-            writer(ocel_obj, tmp_path)
-        file_path = tmp_path
-
-    try:
-        ocpa_ocel = ocel_import_factory.apply(file_path)
-        ocpn = ocpn_discovery_factory.apply(ocpa_ocel)
-        diagnostics = performance_factory.apply(ocpn, ocpa_ocel)
-    finally:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-
-    per_activity = _opera_extract_metrics(diagnostics)
-
-    activities = [
-        {
-            "activity": act,
-            "flow_time": metrics.get("flow_time"),
-            "synchronization_time": metrics.get("synchronization_time"),
-            "pooling_time": metrics.get("pooling_time"),
-            "lagging_time": metrics.get("lagging_time"),
-        }
-        for act, metrics in sorted(per_activity.items())
-    ]
-
-    return {
-        "ocel_id": ocel_id,
-        "activities": activities,
-        "method": "opera_token_replay_based_performance",
-        "note": None if activities else (
-            "ocpa produced no per-activity timing diagnostics for this OCEL. "
-            "The log may lack the multi-object overlaps OPerA measures."
-        ),
-    }
+    result = compute_opera(ocel_obj)
+    measured = any(a["measured_events"] for a in result["activities"])
+    note = None
+    if not measured:
+        note = "No event in this log has an object that arrived from an earlier event, so there is no time to split."
+    elif not result["has_service_time"]:
+        note = "Events have one timestamp, so service time is unknown and waiting time equals sojourn time."
+    return {"ocel_id": ocel_id, **result, "note": note}
 
 
 @router.get("/{ocel_id}/opera-performance", response_model=OPeraPerformanceResponse)
@@ -2730,40 +2680,24 @@ async def get_opera_performance(
 ):
     """Compute **OPerA** object-centric performance metrics for the OCEL.
 
-    OPerA (Object-centric Performance Analysis, Park / Adams / van der
-    Aalst) decomposes activity time into *flow*, *synchronization*,
-    *pooling* and *lagging* time — the object-centric analogue of the
-    waiting/service split in a flat log, and FlowMiner's named
-    anti-Celonis differentiator on the OCPM side.
-
-    The computation uses ocpa's token-replay-based performance over a
-    discovered object-centric Petri net. FlowMiner ships without ocpa:
-    ocpa 1.3.4 hard-pins pm4py 2.2.32, which can't read OCEL 2.0 and would
-    break every other OCPM view (see backend/requirements.txt). Without it
-    this endpoint answers ``501 Not Implemented`` before loading the log.
+    Splits the time at each activity into waiting, service and sojourn time
+    and the object-centric synchronization, pooling, lagging and flow time.
+    See app.services.ocel_opera for the definitions.
     """
-    import asyncio as _asyncio
-
     await _assert_ocel_access(ocel_id, db, current_user)
-
-    if not _ocpa_available():
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
 
     cached = _ocel_cache_get(ocel_id, "opera_performance")
     if cached is not None:
         return OPeraPerformanceResponse(**cached)
 
     ocel_obj = await _run_in_thread(_get_ocel_or_404, ocel_id)
-
     try:
-        result = await _asyncio.to_thread(_compute_opera_performance, ocel_id, ocel_obj)
-    except ImportError:
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=OPERA_UNAVAILABLE)
+        result = await _run_in_thread(_compute_opera_performance, ocel_id, ocel_obj)
     except Exception as e:
         logger.error("OPerA performance computation failed: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"OPerA performance computation failed: {e}",
+            detail="The OPerA timing split failed for this log.",
         )
 
     response = OPeraPerformanceResponse(**result)

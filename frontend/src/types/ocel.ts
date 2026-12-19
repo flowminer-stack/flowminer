@@ -166,17 +166,43 @@ export interface ConnectedComponentsResponse {
 
 export interface OPeraActivityMetrics {
   activity: string;
-  flow_time: number | null;
+  /** Events of this activity. */
+  events: number;
+  /** Events with at least one object arriving from an earlier event. */
+  measured_events: number;
+  waiting_time: number | null;
+  /** Only when events carry a start timestamp. */
+  service_time: number | null;
+  sojourn_time: number | null;
   synchronization_time: number | null;
   pooling_time: number | null;
   lagging_time: number | null;
+  flow_time: number | null;
+  by_object_type: Record<string, { pooling_time: number | null; lagging_time: number | null }>;
 }
 
 export interface OPeraPerformanceResponse {
   ocel_id: string;
   activities: OPeraActivityMetrics[];
+  has_service_time: boolean;
   method: string;
   note: string | null;
+}
+
+export interface ObjectAttributeInfo {
+  name: string;
+  objects_with_value: number;
+  distinct_values: number;
+  /** Later value changes recorded for the attribute. */
+  changes: number;
+  top_values: { value: string; count: number }[];
+}
+
+export interface ObjectAttributesResponse {
+  ocel_id: string;
+  object_type: string | null;
+  object_count: number;
+  attributes: ObjectAttributeInfo[];
 }
 
 // ─── State-Aware OCPM ──────────────────────────────────────────────────────────

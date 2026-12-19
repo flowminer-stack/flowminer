@@ -1,16 +1,42 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { Boxes, Maximize2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { Boxes } from 'lucide-react';
 import cytoscape from 'cytoscape';
 import dagre from 'cytoscape-dagre';
+import clsx from 'clsx';
 
 try { cytoscape.use(dagre); } catch { /* already registered */ }
 import type { Core } from 'cytoscape';
-import type { OCELSummary, OCDFGResponse } from '@/types';
+import type { OCELSummary, OCDFGResponse, OCDFGEdge } from '@/types';
 import { getTypeColor, formatNumber, useGraphColors, useTypeColorResolver } from './shared';
-import { Button } from '@/components/ui';
-import CyMinimap from '@/components/common/CyMinimap';
+import { useResolvedColors } from '@/components/viz/echartsViz';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
 
 // ─── OC-DFG Cytoscape graph ───────────────────────────────────────────────────
+
+type Detail = 'simple' | 'medium' | 'full';
+
+/**
+ * Detail levels. An edge stays when it carries at least this share of the
+ * busiest edge of its own object type, so a small type (a few trucks) keeps
+ * its main path next to a busy one (thousands of handling units).
+ */
+const DETAIL_SHARE: Record<Detail, number> = { simple: 0.2, medium: 0.05, full: 0 };
+const DETAIL_OPTIONS: { value: Detail; label: string; title: string }[] = [
+  { value: 'simple', label: 'Simple', title: 'Main paths of each object type' },
+  { value: 'medium', label: 'Medium', title: 'Hide paths under 5% of the busiest path of their type' },
+  { value: 'full', label: 'All', title: 'Every path' },
+];
+
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+
+function filterEdges(edges: OCDFGEdge[], detail: Detail): OCDFGEdge[] {
+  const share = DETAIL_SHARE[detail];
+  if (share === 0) return edges;
+  const maxByType = new Map<string, number>();
+  for (const e of edges) maxByType.set(e.object_type, Math.max(maxByType.get(e.object_type) ?? 0, e.frequency));
+  return edges.filter((e) => e.frequency >= share * (maxByType.get(e.object_type) ?? 0));
+}
 
 export default function OCDFGGraph({
   data,
@@ -20,144 +46,184 @@ export default function OCDFGGraph({
   summary: OCELSummary;
 }) {
   const colors = useGraphColors();
+  const [stage] = useResolvedColors(['rgb(var(--c-s1))']);
   const typeColor = useTypeColorResolver(summary.object_types);
   const cyContainerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   // Bumped after each (re)build so the minimap rebinds to the new core.
   const [cyEpoch, setCyEpoch] = useState(0);
+  const [detail, setDetail] = useState<Detail>(data.edges.length > 30 ? 'medium' : 'full');
+  const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() => new Set());
 
-  const buildGraph = useCallback(() => {
-    if (!cyContainerRef.current) return;
-    if (data.nodes.length === 0) return;
+  const visibleEdges = useMemo(() => filterEdges(data.edges, detail), [data.edges, detail]);
 
-    // Preserve the user's zoom/pan across a rebuild (e.g. a theme toggle)
-    // so the camera doesn't snap back to the whole graph.
-    const prevView = cyRef.current
-      ? { zoom: cyRef.current.zoom(), pan: { ...cyRef.current.pan() } }
-      : null;
-    if (cyRef.current) {
-      cyRef.current.destroy();
-      cyRef.current = null;
-    }
+  const styles = useMemo(
+    () => [
+      {
+        selector: 'node',
+        style: {
+          'label': 'data(label)',
+          'text-wrap': 'wrap',
+          'text-max-width': '84px',
+          'font-size': '11px',
+          'font-family': 'Geist, system-ui, sans-serif',
+          'font-weight': 500,
+          'background-color': colors.nodeBg,
+          'border-width': 1.5,
+          'border-color': colors.nodeBorder,
+          'shape': 'roundrectangle',
+          'width': 'label',
+          'height': 'label',
+          'padding': '8px',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'color': colors.nodeText,
+        },
+      },
+      {
+        selector: 'edge',
+        style: {
+          // Rounded elbows that flow left to right and turn just before the target,
+          // so a long edge runs along its source row instead of through nodes. Parallel edges (one per
+          // object type) and loops switch to bezier below so they fan apart.
+          'curve-style': 'taxi',
+          'taxi-direction': 'horizontal',
+          'taxi-turn': -22,
+          'taxi-turn-min-distance': 10,
+          'taxi-radius': 14,
+          'source-endpoint': 'outside-to-node',
+          'target-arrow-shape': 'triangle',
+          'arrow-scale': 0.7,
+          'line-color': 'data(edgeColor)',
+          'target-arrow-color': 'data(edgeColor)',
+          'width': 'data(width)',
+          'opacity': 1,
+          'label': 'data(label)',
+          'min-zoomed-font-size': 8,
+          'font-size': '10px',
+          'font-family': 'Geist Mono, monospace',
+          'color': colors.edgeText,
+          // A halo in the canvas colour keeps the number off the lines.
+          'text-outline-color': stage,
+          'text-outline-width': 3,
+          'text-outline-opacity': 1,
+        },
+      },
+      { selector: 'edge.tb', style: { 'taxi-direction': 'vertical' } },
+      {
+        selector: 'edge.multi',
+        style: { 'curve-style': 'bezier', 'control-point-step-size': 44 },
+      },
+      {
+        selector: 'edge:loop',
+        style: { 'curve-style': 'bezier', 'control-point-step-size': 48, 'loop-direction': '-40deg', 'loop-sweep': '-50deg' },
+      },
+      { selector: 'edge.type-hidden', style: { display: 'none' } },
+      { selector: 'node.type-hidden', style: { opacity: 0.35 } },
+    ] as cytoscape.StylesheetJson,
+    [colors, stage],
+  );
+  const stylesRef = useRef(styles);
+  stylesRef.current = styles;
+  const typeColorRef = useRef(typeColor);
+  typeColorRef.current = typeColor;
 
-    const { nodeBg, nodeBorder, nodeText, edgeTextBg, edgeText: edgeTextColor } = colors;
+  // Build the graph when the data or the detail level changes. Theme and
+  // type toggles restyle the live graph below and keep the layout.
+  useEffect(() => {
+    const container = cyContainerRef.current;
+    if (!container || data.nodes.length === 0) return;
 
-    const uniqueNodeIds = new Set<string>();
+    const used = new Set<string>();
+    for (const e of visibleEdges) { used.add(e.source); used.add(e.target); }
+    const seen = new Set<string>();
     const nodeElements: cytoscape.ElementDefinition[] = [];
     for (const node of data.nodes) {
-      if (!uniqueNodeIds.has(node.id)) {
-        uniqueNodeIds.add(node.id);
-        nodeElements.push({
-          data: {
-            id: node.id,
-            label: node.label,
-            frequency: node.frequency,
-          },
-        });
-      }
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      // Keep every activity at full detail; at lower detail drop those left without a path.
+      if (detail !== 'full' && used.size > 0 && !used.has(node.id)) continue;
+      nodeElements.push({ data: { id: node.id, label: node.label, frequency: node.frequency } });
     }
 
-    const edgeElements: cytoscape.ElementDefinition[] = data.edges.map((edge, i) => ({
+    // A portrait canvas (a phone) reads better top to bottom.
+    const vertical = container.clientWidth > 0 && container.clientWidth < container.clientHeight;
+    const maxFreq = Math.max(1, ...visibleEdges.map((e) => e.frequency));
+    // Node pairs joined by more than one edge, in either direction.
+    const pairKey = (e: OCDFGEdge) => [e.source, e.target].sort().join('\u0000');
+    const pairCount = new Map<string, number>();
+    for (const e of visibleEdges) pairCount.set(pairKey(e), (pairCount.get(pairKey(e)) ?? 0) + 1);
+    const edgeElements: cytoscape.ElementDefinition[] = visibleEdges.map((edge, i) => ({
       data: {
         id: `e-${i}`,
         source: edge.source,
         target: edge.target,
         frequency: edge.frequency,
-        label: String(edge.frequency),
-        edgeColor: typeColor(edge.object_type),
+        label: compact.format(edge.frequency),
+        edgeColor: typeColorRef.current(edge.object_type),
+        width: 1.25 + 2.75 * (Math.log1p(edge.frequency) / Math.log1p(maxFreq)),
         object_type: edge.object_type,
       },
+      classes: clsx((pairCount.get(pairKey(edge)) ?? 0) > 1 && 'multi', vertical && 'tb'),
     }));
 
     const cy = cytoscape({
-      container: cyContainerRef.current,
+      container,
       elements: [...nodeElements, ...edgeElements],
-      style: [
-        {
-          selector: 'node',
-          style: {
-            'label': 'data(label)',
-            'text-wrap': 'wrap',
-            'text-max-width': '90px',
-            'font-size': '11px',
-            'font-family': 'Geist, system-ui, sans-serif',
-            'font-weight': 500,
-            'background-color': nodeBg,
-            'border-width': 1.5,
-            'border-color': nodeBorder,
-            'shape': 'roundrectangle',
-            'width': 'label',
-            'height': 'label',
-            'padding': '10px',
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'color': nodeText,
-          } as any,
-        },
-        {
-          selector: 'edge',
-          style: {
-            'curve-style': 'bezier',
-            'target-arrow-shape': 'vee',
-            'arrow-scale': 0.8,
-            'line-color': 'data(edgeColor)',
-            'target-arrow-color': 'data(edgeColor)',
-            'width': 2,
-            // Opaque edges-with-arrows render >2x faster than
-            // semi-transparent ones; the colour already reads as light.
-            'opacity': 1,
-            'label': 'data(label)',
-            'min-zoomed-font-size': 9,
-            'font-size': '9px',
-            'font-family': 'Geist Mono, monospace',
-            'text-rotation': 'autorotate',
-            'text-background-color': edgeTextBg,
-            'text-background-opacity': 0.85,
-            'text-background-padding': '3px',
-            'text-background-shape': 'roundrectangle',
-            'color': edgeTextColor,
-            'text-margin-y': -8,
-          } as any,
-        },
-      ],
+      style: stylesRef.current,
       layout: {
         name: 'dagre',
-        rankDir: 'LR',
-        nodeSep: 60,
-        rankSep: 120,
-        edgeSep: 30,
+        rankDir: vertical ? 'TB' : 'LR',
+        nodeSep: 28,
+        rankSep: 52,
+        edgeSep: 18,
+        ranker: 'network-simplex',
         animate: false,
-        fit: !prevView,
-        padding: 50,
-      } as any,
-      userZoomingEnabled: true,
-      userPanningEnabled: true,
-      minZoom: 0.15,
-      maxZoom: 5,
-      // 1.0 is cytoscape's calibrated default; 0.3 made wheel zoom ~3x
-      // slower than every other app. hideEdgesOnViewport keeps pan/zoom
-      // cheap without blanking the canvas (see ProcessMap for why not
-      // textureOnViewport).
-      wheelSensitivity: 1.0,
-      pixelRatio: 'auto',
-      textureOnViewport: false,
-      hideEdgesOnViewport: false,
+        fit: false,
+      } as cytoscape.LayoutOptions,
+      ...CY_VIEWPORT,
+      autoungrabify: true,
     });
-
-    if (prevView) cy.viewport({ zoom: prevView.zoom, pan: prevView.pan });
-    // Readable label floor: 11px labels at 0.85 render at about 9px.
-    else if (cy.zoom() < 0.85) { cy.zoom(0.85); cy.center(); }
     cyRef.current = cy;
     setCyEpoch((e) => e + 1);
-  }, [data, colors, typeColor]);
 
-  useEffect(() => {
-    buildGraph();
     return () => {
-      cyRef.current?.destroy();
-      cyRef.current = null;
+      destroyCy(cy);
+      if (cyRef.current === cy) cyRef.current = null;
     };
-  }, [buildGraph]);
+  }, [data, visibleEdges, detail]);
+
+  // Theme change: restyle in place so the camera stays put.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.batch(() => {
+      cy.style().fromJson(styles).update();
+      cy.edges().forEach((e) => { e.data('edgeColor', typeColor(e.data('object_type'))); });
+    });
+  }, [styles, typeColor, cyEpoch]);
+
+  // Object type toggles hide that type's edges and fade activities left with none.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.batch(() => {
+      cy.edges().forEach((e) => { e.toggleClass('type-hidden', hiddenTypes.has(e.data('object_type'))); });
+      cy.nodes().forEach((n) => {
+        const edges = n.connectedEdges();
+        n.toggleClass('type-hidden', edges.nonempty() && edges.filter('.type-hidden').length === edges.length);
+      });
+    });
+  }, [hiddenTypes, cyEpoch]);
+
+  const toggleType = useCallback((type: string) => {
+    setHiddenTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  }, []);
 
   if (data.nodes.length === 0) {
     return (
@@ -170,48 +236,80 @@ export default function OCDFGGraph({
     );
   }
 
+  const typesInGraph = new Set(data.edges.map((e) => e.object_type));
+
   return (
-    <div className="relative h-full">
-      <div ref={cyContainerRef} className="h-full w-full" />
-      {/* A small graph fits the canvas, and an open minimap would hide part of it. */}
-      <CyMinimap
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Legend and detail, above the canvas so nothing covers the graph. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-3 py-2">
+        <div
+          role="group"
+          aria-label="Object types, click to show or hide"
+          className="-mx-1 flex min-w-0 basis-full gap-1 overflow-x-auto px-1 sm:basis-0 sm:flex-1 sm:flex-wrap"
+        >
+          {summary.object_types.map((type) => {
+            const hidden = hiddenTypes.has(type);
+            const present = typesInGraph.has(type);
+            const color = getTypeColor(summary.object_types, type);
+            return (
+              <button
+                key={type}
+                type="button"
+                onClick={() => toggleType(type)}
+                disabled={!present}
+                aria-pressed={!hidden}
+                title={hidden ? `Show ${type} paths` : `Hide ${type} paths`}
+                className={clsx(
+                  'flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] transition-colors',
+                  hidden || !present
+                    ? 'border-dashed border-line text-fg-muted'
+                    : 'border-line bg-surface-2 text-fg-secondary hover:text-fg',
+                  !present && 'cursor-default opacity-60',
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: hidden ? 'transparent' : color,
+                    boxShadow: hidden ? `inset 0 0 0 1.5px ${color}` : undefined,
+                  }}
+                />
+                <span className={clsx(hidden && 'line-through')}>{type}</span>
+                <span className="font-mono text-[11px] text-fg-muted">
+                  {formatNumber(summary.objects_per_type?.[type] ?? 0)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            label="Detail"
+            showLabel
+            size="sm"
+            variant="muted"
+            value={detail}
+            onChange={setDetail}
+            options={DETAIL_OPTIONS}
+          />
+          {visibleEdges.length < data.edges.length && (
+            <span className="whitespace-nowrap text-[11px] text-fg-muted">
+              {visibleEdges.length} of {data.edges.length} paths
+            </span>
+          )}
+        </div>
+      </div>
+
+      <GraphCanvas
         cyRef={cyRef}
         cyEpoch={cyEpoch}
-        corner="bottom-right"
-        defaultOpen={data.nodes.length > 15}
+        containerRef={cyContainerRef}
+        label="Object-centric directly-follows graph"
+        minimapDefault={data.nodes.length > 15}
+        className="flex-1"
+        footnote="Numbers count how often an object of that type went directly from one activity to the next."
       />
-      <Button
-        variant="secondary"
-        size="sm"
-        icon={<Maximize2 size={13} />}
-        onClick={() => cyRef.current?.fit(undefined, 50)}
-        className="absolute right-3 top-3"
-      >
-        Fit
-      </Button>
-
-      {/* Legend */}
-      <div className="absolute bottom-3 left-3 max-w-[calc(100%-24px)] rounded-[10px] border border-line bg-surface-2/95 px-3 py-2 max-sm:hidden">
-        <p className="mb-1.5 text-[12px] font-medium text-fg-muted">Object types</p>
-        <div className="space-y-1">
-          {summary.object_types.map((type) => (
-            <div key={type} className="flex items-center gap-2">
-              <div
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: getTypeColor(summary.object_types, type) }}
-              />
-              <span className="text-[11px] text-fg-secondary">{type}</span>
-              <span className="ml-1 font-mono text-[11px] text-fg-muted">
-                {formatNumber(summary.objects_per_type?.[type] ?? 0)}
-              </span>
-            </div>
-          ))}
-        </div>
-        <p className="mt-1.5 max-w-[220px] text-[11px] leading-snug text-fg-muted">
-          Edge numbers count how often an object of that type went directly from one activity to
-          the next, as on the flattened map.
-        </p>
-      </div>
     </div>
   );
 }

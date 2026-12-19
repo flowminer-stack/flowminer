@@ -1,6 +1,6 @@
 // ─── Shared constants & helpers for OCPM panels ───────────────────────────────
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { CATEGORY_COLORS, vizColor } from '@/components/viz/vizKit';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 
@@ -49,7 +49,12 @@ export function useGraphColors() {
     `color-mix(in srgb, ${vizColor.info} 12%, ${vizColor.surface})`,
     vizColor.accent,
   ]);
-  return { nodeBg, nodeBorder, nodeText, edgeText, edgeTextBg, edge, info, infoSoft, accent };
+  // One object per theme. A fresh object each render made every graph that
+  // lists it as a dependency rebuild on every render.
+  return useMemo(
+    () => ({ nodeBg, nodeBorder, nodeText, edgeText, edgeTextBg, edge, info, infoSoft, accent }),
+    [nodeBg, nodeBorder, nodeText, edgeText, edgeTextBg, edge, info, infoSoft, accent],
+  );
 }
 
 // Compute a relative intensity 0–1 for heat mapping

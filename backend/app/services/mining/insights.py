@@ -169,7 +169,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                             f'of {total_cases:,} that go through it. The worst case waited {_fmt_dur(top_wait["max_waiting"])}.'
                         ),
                         'metric_value': avg_wait,
-                        'recommendation': f'This idle time is not processing — it is waiting. Investigate whether it is queue buildup, email-based handoffs, or a capacity issue on "{top_wait["target"]}".',
+                        'recommendation': f'This idle time is waiting, not processing. Check whether it comes from a queue building up, handoffs by email, or too little capacity at "{top_wait["target"]}".',
                         'related_activities': [top_wait['source'], top_wait['target']],
                         'impact_estimate': (
                             f'Cutting this wait in half would shorten each of those {cases_word} by about '
@@ -218,7 +218,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'category': 'duration',
                         'severity': 'warning',
                         'title': 'Large duration spread between variants',
-                        'description': f'The slowest variant takes {_fmt_dur(slow)}, while the fastest takes {_fmt_dur(fast)} — a {slow/fast:.1f}x difference.',
+                        'description': f'The slowest variant takes {_fmt_dur(slow)}, while the fastest takes {_fmt_dur(fast)}, a {slow/fast:.1f}x difference.',
                         'metric_value': slow / fast,
                         'recommendation': 'Investigate what causes slower variants. They may involve additional approval steps, rework, or waiting times.',
                     })
@@ -367,7 +367,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     'category': 'automation',
                     'severity': 'info',
                     'title': f'"{best["activity"]}" is a strong automation candidate',
-                    'description': f'This activity occurs {freq:,} times with an average duration of {_fmt_dur(dur)} — high-frequency, low-complexity, and consumes significant resource time.',
+                    'description': f'This activity occurs {freq:,} times with an average duration of {_fmt_dur(dur)}. It runs often, is simple, and takes a lot of staff time.',
                     'metric_value': hours_saved,
                     'dollar_roi': round(dollar_roi, 2),
                     'fte_hourly_rate_used': _fte_rate,
@@ -438,9 +438,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                             'category': 'root_cause',
                             'severity': 'critical' if ratio > 2 else 'warning',
                             'title': f'Cases with "{factor["attribute"]} = {factor["value"]}" take {ratio:.1f}x longer',
-                            'description': f'The {case_count} cases where {factor["attribute"]} is "{factor["value"]}" average {_fmt_dur(dur_affected)}, versus {_fmt_dur(dur_normal)} for all other cases — a difference of {_fmt_dur(diff)}.',
+                            'description': f'The {case_count} cases where {factor["attribute"]} is "{factor["value"]}" average {_fmt_dur(dur_affected)}, versus {_fmt_dur(dur_normal)} for all other cases, {_fmt_dur(diff)} longer.',
                             'metric_value': ratio,
-                            'recommendation': f'This attribute strongly predicts slow cases. Investigate what is different about "{factor["value"]}" — staffing, data quality, or process differences.',
+                            'recommendation': f'This attribute strongly predicts slow cases. Look at what is different about "{factor["value"]}", such as staffing, data quality or the way the work is done.',
                             'impact_estimate': f'~{_fmt_dur(diff)} extra per case, affecting {case_count} cases.',
                         })
     except Exception:
@@ -481,7 +481,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'category': 'timing_anomaly',
                 'severity': 'info' if dev_count < 50 else 'warning',
                 'title': f'{dev_count} case{"s have" if dev_count != 1 else " has"} timing anomalies',
-                'description': f'{dev_count} case{"s show" if dev_count != 1 else " shows"} at least one activity transition that took more than 2 standard deviations from the expected time — either unusually fast or unusually slow.',
+                'description': f'{dev_count} case{"s show" if dev_count != 1 else " shows"} at least one activity transition that took more than 2 standard deviations from the expected time, so it was unusually fast or unusually slow.',
                 'metric_value': dev_count,
                 'recommendation': 'Review these cases for missed steps, data entry delays, or exceptional handling that inflated timestamps.',
             })
@@ -562,7 +562,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'category': 'cost',
                         'severity': 'warning',
                         'title': f'Rework accounts for {rework_pct:.0f}% of total cost',
-                        'description': f'Cases with rework have an average cost of {avg_cost_rework:,.0f}, versus {avg_cost_normal:,.0f} for cases without rework — a {((avg_cost_rework / max(avg_cost_normal, 1)) - 1) * 100:.0f}% premium.',
+                        'description': f'Cases with rework have an average cost of {avg_cost_rework:,.0f}, versus {avg_cost_normal:,.0f} for cases without rework, a {((avg_cost_rework / max(avg_cost_normal, 1)) - 1) * 100:.0f}% premium.',
                         'metric_value': rework_pct,
                         'recommendation': 'Reducing rework would directly lower costs. Target the activities with the highest rework rates for quality improvements.',
                         'impact_estimate': f'Eliminating rework could save up to {rework_cost:,.0f} in cost.',
@@ -604,7 +604,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         f'and the 99th percentile reaches {_fmt_dur(p99)}. {pct_over_p90} cases exceed the P90 threshold.'
                     ),
                     'metric_value': p90 / p50,
-                    'recommendation': 'Investigate the slowest cases individually — they are often stuck on a single step, waiting on external approval, or abandoned. Eliminating the tail is usually cheaper than speeding up the median.',
+                    'recommendation': 'Look at the slowest cases one by one. They are often stuck on a single step, waiting for an outside approval, or abandoned. Eliminating the tail is usually cheaper than speeding up the median.',
                 })
     except Exception:
         pass
@@ -710,7 +710,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     insights.append({
                         'category': 'variant',
                         'severity': 'warning',
-                        'title': f'No dominant path — {needed} variants needed to cover 80% of cases',
+                        'title': f'No dominant path, {needed} variants needed to cover 80% of cases',
                         'description': (
                             f'Out of {tv} variants, {needed} are required to capture 80% of cases. '
                             'A well-standardised process usually needs 20% of variants to cover 80% of cases.'
@@ -743,7 +743,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'title': f'Four-eyes violations: {violations} case{"s" if violations != 1 else ""}',
                         'description': (
                             f'{violations} of {total} cases ({viol_pct:.1f}%) have the same resource performing both '
-                            f'"{req_acts[0]}" and "{app_acts[0]}" — a segregation-of-duties break.'
+                            f'"{req_acts[0]}" and "{app_acts[0]}", which breaks segregation of duties.'
                         ),
                         'metric_value': float(violations),
                         'recommendation': f'Enforce role separation in your workflow so the person requesting "{req_acts[0]}" cannot approve it. Each violation is an audit finding waiting to happen.',
@@ -791,7 +791,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                             'title': f'Process is getting {direction} over time',
                             'description': (
                                 f'Cases in the second half of the log average {_fmt_dur(dur_late)}, '
-                                f'compared to {_fmt_dur(dur_early)} in the first half — a {abs(drift)*100:.0f}% shift. '
+                                f'compared to {_fmt_dur(dur_early)} in the first half, a {abs(drift)*100:.0f}% shift. '
                                 f'The {left_out} case{"s" if left_out != 1 else ""} that started within '
                                 f'{_fmt_dur(settle)} of the end of the log are left out, since they may still be open.'
                             ),
@@ -895,7 +895,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'title': f'Rare variant {ratio:.1f}x slower than the median',
                         'description': (
                             f'A variant covering only {worst_rare.get("percentage", 0):.1f}% of cases ({cc} cases) '
-                            f'averages {_fmt_dur(worst_rare.get("avg_duration") or 0)} — '
+                            f'averages {_fmt_dur(worst_rare.get("avg_duration") or 0)}, '
                             f'{ratio:.1f}x the median variant.'
                         ),
                         'metric_value': ratio,

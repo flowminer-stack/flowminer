@@ -29,7 +29,7 @@ interface NativeAnalysisItem {
 
 const NATIVE_ANALYSIS_ITEMS: NativeAnalysisItem[] = [
   { id: 'oc-petri-net',  label: 'Activity coverage',    icon: Network,   description: 'Which activities each object type takes part in.' },
-  { id: 'opera',         label: 'OPerA timing',         icon: Timer,     description: 'Flow, sync, pooling and lagging time per activity.' },
+  { id: 'opera',         label: 'OPerA timing',         icon: Timer,     description: 'Where time goes at each activity: waiting for objects to arrive, and waiting for each other.' },
   { id: 'state-aware',   label: 'Object states',        icon: Workflow,  description: 'The states each object type moves through, and how often.' },
   { id: 'object-graph',  label: 'Object graph',         icon: Share2,    description: 'Which objects interact with or descend from which.' },
   { id: 'features',      label: 'Object features',      icon: Sparkles,  description: 'One row of numbers per object, with a CSV export.' },
@@ -67,13 +67,13 @@ export default function NativeAnalysisHub({ ocelId, objectTypes }: { ocelId: str
         })}
       </nav>
 
-      <Card aria-labelledby="ocpm-tool-h" className="min-h-[420px] flex-[4_1_560px]">
+      <Card aria-labelledby="ocpm-tool-h" className="min-h-[420px] min-w-0 flex-[4_1_560px]">
         <CardHeader id="ocpm-tool-h" title={active.label} subtitle={active.description} />
         <CardBody>
-          {active.id === 'oc-petri-net'  && <OCPetriNetPanel key={ocelId} ocelId={ocelId} />}
+          {active.id === 'oc-petri-net'  && <OCPetriNetPanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
           {active.id === 'opera'         && <OPeraPerformancePanel key={ocelId} ocelId={ocelId} />}
           {active.id === 'state-aware'   && <StateAwarePanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
-          {active.id === 'object-graph'  && <ObjectGraphPanel key={ocelId} ocelId={ocelId} />}
+          {active.id === 'object-graph'  && <ObjectGraphPanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
           {active.id === 'features'      && <ObjectFeaturesPanel key={ocelId} ocelId={ocelId} objectTypes={objectTypes} />}
           {active.id === 'temporal'      && <TemporalSummaryPanel key={ocelId} ocelId={ocelId} />}
           {active.id === 'components'    && <ConnectedComponentsPanel key={ocelId} ocelId={ocelId} />}

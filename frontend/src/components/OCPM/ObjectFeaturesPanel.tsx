@@ -8,6 +8,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { getCached, setCached } from '@/store/analysisCache';
 import type { OCELFeaturesResponse } from '@/types';
 import { csvCell } from '@/utils/csv';
+import { formatDuration } from '@/utils/format';
 
 // ─── OCEL-Native: Object Features ────────────────────────────────────────────
 
@@ -64,13 +65,16 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
     URL.revokeObjectURL(url);
   };
 
-  const fmt = (v: number | null) => {
+  // Durations read as time, timestamps (epoch seconds) as dates, the rest
+  // as plain numbers. Treating every big number as a duration turned the
+  // lifecycle start into "19536.1d".
+  const fmt = (col: string, v: number | null) => {
     if (v === null) return '-';
-    if (Math.abs(v) > 86400) return `${(v / 86400).toFixed(1)}d`;
-    if (Math.abs(v) > 3600) return `${(v / 3600).toFixed(1)}h`;
-    if (Math.abs(v) > 60) return `${(v / 60).toFixed(1)}m`;
+    const lower = col.toLowerCase();
+    if (lower.includes('timestamp')) return new Date(v * 1000).toISOString().slice(0, 10);
+    if (lower.includes('duration')) return formatDuration(v);
     if (Number.isInteger(v)) return v.toLocaleString();
-    return v.toFixed(2);
+    return v.toLocaleString(undefined, { maximumFractionDigits: 2 });
   };
 
   return (
@@ -121,9 +125,9 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
                     return (
                       <div key={col} className="rounded-[10px] border border-line bg-surface-1 px-3 py-2.5">
                         <p className="m-0 truncate text-[12px] text-fg-muted" title={col}>{cleanColumnName(col)}</p>
-                        <p className="m-0 mt-0.5 font-mono text-[16px] font-medium tabular-nums text-fg">{fmt(avg)}</p>
+                        <p className="m-0 mt-0.5 font-mono text-[16px] font-medium tabular-nums text-fg">{fmt(col, avg)}</p>
                         {min !== null && max !== null && (
-                          <p className="m-0 mt-0.5 font-mono text-[11px] text-fg-muted">min {fmt(min)} · max {fmt(max)}</p>
+                          <p className="m-0 mt-0.5 font-mono text-[11px] text-fg-muted">min {fmt(col, min)} · max {fmt(col, max)}</p>
                         )}
                       </div>
                     );

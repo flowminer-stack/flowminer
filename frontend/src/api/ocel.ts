@@ -14,6 +14,7 @@ import type {
   OCELTemporalResponse,
   ConnectedComponentsResponse,
   OPeraPerformanceResponse,
+  ObjectAttributesResponse,
   StateAwareResponse,
   OCPMImprovementReport,
   OCPMImprovementReportJob,
@@ -144,10 +145,13 @@ export const ocel = {
       event_log_name: string | null;
     },
 
-  // OPerA object-centric performance metrics (flow / synchronization /
-  // pooling / lagging time per activity, all in seconds). Returns HTTP 501
-  // in builds without ocpa (the default: ocpa needs a pm4py that can't read
-  // OCEL 2.0). Callers show the 501 detail as an empty state, not an error.
+  // OPerA object-centric performance metrics per activity, in seconds:
+  // waiting, service, sojourn, synchronization, pooling, lagging and flow time.
+  getObjectAttributes: async (ocelId: string, objectType?: string): Promise<ObjectAttributesResponse> =>
+    (await api.get<ObjectAttributesResponse>(`/ocel/${ocelId}/object-attributes`, {
+      params: objectType ? { object_type: objectType } : undefined,
+    })).data,
+
   getOPeraPerformance: async (ocelId: string): Promise<OPeraPerformanceResponse> =>
     (await api.get<OPeraPerformanceResponse>(`/ocel/${ocelId}/opera-performance`)).data,
 

@@ -219,10 +219,80 @@ async def test_flatten_unknown_type_is_a_clean_400(planted):
 
 
 @pytest.mark.asyncio
-async def test_opera_without_ocpa_is_a_clean_501(planted):
+async def test_opera_metrics_match_hand_computed_answers(planted):
+    """An object arrives at an event when its previous event ends.
+
+    Pick Item: i1 09:00->12:00, i2 09:00->13:00, i3 day1 09:00->day2 09:00.
+    Ship e6 at day2 10:00: o1 from 09:00, i1 from 12:00, i2 from 13:00.
+    Ship e8 at day4 09:00: o2 from day1 09:00.
+    Invoice e7: o1 from Ship day2 10:00, inv1 is new. Pay e9: inv1 from day3.
+    """
     audit, oid, _ = planted
-    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
-    assert r.status_code == 501
+    r = await audit.get(f"/ocel/{oid}/opera-performance")
+    acts = {a["activity"]: a for a in r["activities"]}
+    assert sorted(acts) == ACTIVITIES
+    assert r["has_service_time"] is False
+
+    # Every object starts its life at Create Order, so nothing arrives.
+    co = acts["Create Order"]
+    assert co["events"] == 2 and co["measured_events"] == 0 and co["flow_time"] is None
+
+    pick = acts["Pick Item"]
+    assert pick["flow_time"] == pytest.approx((3 + 4 + 24) / 3 * HOUR)
+    assert pick["synchronization_time"] == 0
+    assert pick["sojourn_time"] == pick["flow_time"] == pick["waiting_time"]
+
+    ship = acts["Ship"]
+    assert ship["flow_time"] == pytest.approx((25 + 72) / 2 * HOUR)
+    assert ship["synchronization_time"] == pytest.approx(2 * HOUR)  # (4h + 0) / 2
+    assert ship["sojourn_time"] == pytest.approx((21 + 72) / 2 * HOUR)
+    assert ship["pooling_time"] == pytest.approx(0.5 * HOUR)  # items 12:00..13:00 at e6
+    assert ship["lagging_time"] == pytest.approx(2 * HOUR)  # items last 13:00 after o1 09:00
+    assert ship["by_object_type"]["item"]["lagging_time"] == pytest.approx(4 * HOUR)
+    assert ship["by_object_type"]["order"]["lagging_time"] == 0
+    assert ship["service_time"] is None
+
+    assert acts["Invoice"]["flow_time"] == pytest.approx(23 * HOUR)
+    assert acts["Pay"]["flow_time"] == pytest.approx(2 * DAY)
+
+    # flow = synchronization + sojourn, for every measured activity.
+    for a in r["activities"]:
+        if a["measured_events"]:
+            assert a["flow_time"] == pytest.approx(a["synchronization_time"] + a["sojourn_time"])
+
+
+@pytest.mark.asyncio
+async def test_object_attributes_list_states_with_counts(planted):
+    """Orders start "new" and o1 changes to "invoiced", so status has one
+    change and two values for orders."""
+    audit, oid, _ = planted
+    r = await audit.get(f"/ocel/{oid}/object-attributes", object_type="order")
+    assert r["object_count"] == 2
+    status_attr = next(a for a in r["attributes"] if a["name"] == "status")
+    assert status_attr["changes"] == 1
+    assert status_attr["objects_with_value"] == 2
+    assert {v["value"]: v["count"] for v in status_attr["top_values"]} == {"new": 2, "invoiced": 1}
+    everything = await audit.get(f"/ocel/{oid}/object-attributes")
+    assert everything["object_count"] == 6
+
+
+@pytest.mark.asyncio
+async def test_relationship_graph_reads_object_to_object_relations(planted):
+    """The planted log records no object-to-object relations, so the
+    relationship graph is empty, not an error. The helper reads the o2o
+    table of a log that has one."""
+    import pandas as pd
+
+    from app.api.ocel import _o2o_edges
+
+    audit, oid, _ = planted
+    body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type="object_relationship")
+    assert body["edges"] == [] and body["total_edges"] == 0
+
+    class _Log:
+        o2o = pd.DataFrame({"ocel:oid": ["o1", "o2"], "ocel:oid_2": ["inv1", "i3"], "ocel:qualifier": ["bills", "has"]})
+
+    assert _o2o_edges(_Log()) == [("o1", "inv1"), ("o2", "i3")]
 
 
 @pytest.mark.asyncio
@@ -378,10 +448,38 @@ async def test_connected_components_sizes(planted, mirrored_sync_db):
     audit, oid, _ = planted
     await mirror_rows(audit, mirrored_sync_db, oid)  # the handler checks access via the sync engine
     body = await audit.get(f"/ocel/{oid}/connected-components")
-    # {o1, i1, i2, inv1, e1, e3, e4, e6, e7, e9} and {o2, i3, e2, e5, e8}
+    # Sizes count objects: {o1, i1, i2, inv1} and {o2, i3}, linked through
+    # e1, e3, e4, e6, e7, e9 and e2, e5, e8.
     assert body["total_components"] == 2
-    assert body["largest_component_size"] == 10
-    assert body["size_distribution"] == [{"size": 5, "count": 1}, {"size": 10, "count": 1}]
+    assert body["largest_component_size"] == 4
+    assert body["avg_component_size"] == 3.0
+    assert body["size_distribution"] == [{"size": 2, "count": 1}, {"size": 4, "count": 1}]
+
+
+def test_connected_components_count_objects_not_events():
+    """Hand-built log. a1 and b1 share e1, b1 and c1 share e2, so {a1, b1, c1}
+    is one group of 3 objects even though 3 events link it. d1 is alone with
+    e4. z1 has no event and is a group of 1. e5 has no object and is not a
+    group of objects at all."""
+    import pandas as pd
+
+    from app.api.ocel import _compute_connected_components
+
+    class _Log:
+        relations = pd.DataFrame(
+            {
+                "ocel:eid": ["e1", "e1", "e2", "e2", "e3", "e4"],
+                "ocel:oid": ["a1", "b1", "b1", "c1", "c1", "d1"],
+            }
+        )
+        objects = pd.DataFrame({"ocel:oid": ["a1", "b1", "c1", "d1", "z1"]})
+        events = pd.DataFrame({"ocel:eid": ["e1", "e2", "e3", "e4", "e5"]})
+
+    r = _compute_connected_components(_Log())
+    assert r["total_components"] == 3
+    assert r["largest_component_size"] == 3
+    assert r["size_distribution"] == [{"size": 1, "count": 2}, {"size": 3, "count": 1}]
+    assert r["avg_component_size"] == round(5 / 3, 2)
 
 
 @pytest.mark.asyncio
@@ -397,14 +495,6 @@ async def test_narrate_not_cached_while_llm_missing(planted, monkeypatch):
     second = await audit.post(f"/ocel/{oid}/improvement-report/narrate")
     assert second["llm_configured"] is True
     assert second["narrative"] == "Real narrative."
-
-
-@pytest.mark.asyncio
-async def test_opera_501_does_not_recommend_breaking_install(planted):
-    audit, oid, _ = planted
-    r = await audit.raw("GET", f"/ocel/{oid}/opera-performance")
-    assert r.status_code == 501
-    assert "pip install ocpa" not in r.json()["detail"]
 
 
 @pytest.mark.asyncio
