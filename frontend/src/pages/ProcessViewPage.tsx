@@ -47,6 +47,7 @@ import { mining as miningApi, ai as aiApi, competitive as competitiveApi, govern
 import type { BpmnQResponse, HierarchyResponse } from '@/api/competitive';
 import { formatDuration } from '@/utils/format';
 import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
+import JustBuiltNotice from '@/components/DataQuality/JustBuiltNotice';
 import { bottleneckPrefill } from '@/components/Value/prefills';
 import { isWebGLAvailable } from '@/utils/webgl';
 import type { ProcessFilter } from '@/types';
@@ -1118,6 +1119,9 @@ export default function ProcessViewPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
       {trackDialog}
+      {eventLogId && isMapView && (
+        <JustBuiltNotice eventLogId={eventLogId} cases={eventLog.total_cases} events={eventLog.total_events} />
+      )}
       {eventLogId && isMapView && (
         <LogScopeBar
           eventLogId={eventLogId}
