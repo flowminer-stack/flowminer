@@ -31,6 +31,7 @@ import SafeMarkdown from './SafeMarkdown';
 import { BarList, Histogram, TimeSeriesChart } from './charts';
 import type { BarRow } from './charts';
 import { formatDurationShort, formatMetric, pluralize, shortDate, timeFormatters } from './format';
+import { pluralWord } from '@/utils/format';
 import { readExtras, resolveWidget } from './registry';
 import type { ResolvedWidget } from './registry';
 import { useDashboardRuntime, useWidgetData } from './runtime';
@@ -123,6 +124,11 @@ function KpiWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Resol
         return (
           <KPICard
             value={fmt(d.value)}
+            caption={
+              d.metric === 'throughput'
+                ? `${pluralWord(d.value ?? 0, 'case')} completed${d.period ? ` in the latest ${pluralize(d.period.days, 'day')}` : ''}`
+                : undefined
+            }
             numericValue={d.value}
             changePct={d.change_pct}
             lowerIsBetter={d.lower_is_better}
@@ -374,9 +380,7 @@ function ResourceWorkloadWidget({ widget, resolved }: { widget: WidgetConfig; re
           label: it.label,
           value: it.events,
           valueText: `${it.events.toLocaleString('en-US')} · ${(it.share * 100).toFixed(0)}%`,
-          title: `${it.label}: ${it.events.toLocaleString('en-US')} events in ${it.cases.toLocaleString(
-            'en-US',
-          )} cases, ${(it.share * 100).toFixed(1)}% of all events`,
+          title: `${it.label}: ${pluralize(it.events, 'event')} in ${pluralize(it.cases, 'case')}, ${(it.share * 100).toFixed(1)}% of all events`,
         }));
         return (
           <div className="flex h-full flex-col">
@@ -467,10 +471,8 @@ function ReworkWidget({ widget, resolved }: { widget: WidgetConfig; resolved: Re
                   key: it.activity,
                   label: it.activity,
                   value: it.cases,
-                  valueText: `${it.cases.toLocaleString('en-US')} cases`,
-                  title: `${it.activity}: repeated in ${it.cases.toLocaleString('en-US')} cases, ${it.repeats.toLocaleString(
-                    'en-US',
-                  )} extra runs in total`,
+                  valueText: pluralize(it.cases, 'case'),
+                  title: `${it.activity}: repeated in ${pluralize(it.cases, 'case')}, ${pluralize(it.repeats, 'extra run')} in total`,
                 }))}
                 onSelect={
                   drill
@@ -601,7 +603,7 @@ function VariantsWidget({ widget, resolved }: { widget: WidgetConfig; resolved: 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-fg-faint">#{v.index + 1}</span>
                     <span className="text-[11px] tabular-nums text-fg-muted">
-                      {v.count.toLocaleString('en-US')} cases · {(v.share * 100).toFixed(1)}%
+                      {pluralize(v.count, 'case')} · {(v.share * 100).toFixed(1)}%
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-left text-[12px] text-fg-secondary">
