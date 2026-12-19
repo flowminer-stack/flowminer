@@ -38,10 +38,12 @@ def _frame(cases: dict[str, list[tuple[str, str]]]) -> pd.DataFrame:
 
 
 def test_chat_variant_chart_counts_cases():
-    from app.services.ai.chat_tools import _run_show_variants
+    import uuid
 
-    chart = _run_show_variants(_frame(CASES), {"top_n": 5})
-    counts = [row["case_count"] for row in chart["data"]]
+    from app.services.ai.chat_tools import ToolContext, _variants
+
+    chart = _variants(ToolContext(log_id=uuid.uuid4(), df=_frame(CASES)), {"top_n": 5})
+    counts = [row["cases"] for row in chart["render"]["data"]]
     assert sum(counts) == len(CASES)
     assert counts[0] == 2
 

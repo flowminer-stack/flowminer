@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 // Minimal inline markdown renderer tuned for streaming LLM output.
 //
@@ -26,7 +27,39 @@ import { Fragment, type ReactNode } from 'react';
 //
 // Order matters. We split on bold first so the italic pass can't
 // accidentally grab one of the asterisks from a bold marker.
-function renderInline(text: string): ReactNode[] {
+// Optional links: exact values (case ids from a chat tool) that become
+// links to an app path. Only paths starting with "/" are used.
+type Links = Record<string, string> | undefined;
+
+const LINK_CLASS = 'font-medium text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg';
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function linkPattern(links: Links): RegExp | null {
+  const keys = Object.keys(links ?? {}).filter((k) => k && links![k]?.startsWith('/'));
+  if (keys.length === 0) return null;
+  keys.sort((a, b) => b.length - a.length);
+  return new RegExp(`(?<![\\w-])(${keys.map(escapeRe).join('|')})(?![\\w-])`, 'g');
+}
+
+function linkify(text: string, links: Links, pattern: RegExp | null, keyBase: string): ReactNode[] {
+  if (!pattern || !links) return [text];
+  const parts = text.split(pattern);
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <Link key={`${keyBase}-${i}`} to={links[p]} className={LINK_CLASS}>
+        {p}
+      </Link>
+    ) : (
+      p
+    ),
+  );
+}
+
+function renderInline(text: string, links?: Links): ReactNode[] {
+  const pattern = linkPattern(links);
   // Split on bold markers.
   const boldParts = text.split(/(\*\*[^*\n]+\*\*)/g);
   const out: ReactNode[] = [];
@@ -34,9 +67,10 @@ function renderInline(text: string): ReactNode[] {
 
   for (const part of boldParts) {
     if (part.startsWith('**') && part.endsWith('**')) {
+      const k = key++;
       out.push(
-        <strong key={key++} className="font-semibold text-fg">
-          {part.slice(2, -2)}
+        <strong key={k} className="font-semibold text-fg">
+          {linkify(part.slice(2, -2), links, pattern, `b${k}`)}
         </strong>,
       );
       continue;
@@ -71,7 +105,8 @@ function renderInline(text: string): ReactNode[] {
             </em>,
           );
         } else if (segment) {
-          out.push(<Fragment key={key++}>{segment}</Fragment>);
+          const k = key++;
+          out.push(<Fragment key={k}>{linkify(segment, links, pattern, `t${k}`)}</Fragment>);
         }
       }
     }
@@ -84,9 +119,11 @@ export interface MarkdownProps {
   /** Optional density override. Defaults to the wider spacing used
       in the OCPM narrative. Set to "compact" for inline chat. */
   variant?: 'default' | 'compact';
+  /** Exact values (such as case ids) to render as links to app paths. */
+  links?: Record<string, string>;
 }
 
-export function Markdown({ text, variant = 'default' }: MarkdownProps) {
+export function Markdown({ text, variant = 'default', links }: MarkdownProps) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -116,7 +153,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
           key={key++}
           className={`${headingSpacing} ${compact ? 'text-[13px]' : 'text-[14px]'} font-bold text-fg first:mt-0`}
         >
-          {renderInline(line.replace(/^#\s+/, ''))}
+          {renderInline(line.replace(/^#\s+/, ''), links)}
         </h3>,
       );
       i += 1;
@@ -130,7 +167,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
           key={key++}
           className={`${headingSpacing} ${textSize} font-semibold text-fg-secondary first:mt-0`}
         >
-          {renderInline(line.replace(/^##\s+/, ''))}
+          {renderInline(line.replace(/^##\s+/, ''), links)}
         </h4>,
       );
       i += 1;
@@ -144,7 +181,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
           key={key++}
           className={`${headingSpacing} ${textSize} font-semibold text-fg first:mt-0`}
         >
-          {renderInline(line.replace(/^###\s+/, ''))}
+          {renderInline(line.replace(/^###\s+/, ''), links)}
         </h5>,
       );
       i += 1;
@@ -158,7 +195,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
         const body = lines[i].trim().replace(/^[-*]\s+/, '');
         items.push(
           <li key={key++} className="leading-relaxed">
-            {renderInline(body)}
+            {renderInline(body, links)}
           </li>,
         );
         i += 1;
@@ -181,7 +218,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
         const body = lines[i].trim().replace(/^\d+\.\s+/, '');
         items.push(
           <li key={key++} className="leading-relaxed">
-            {renderInline(body)}
+            {renderInline(body, links)}
           </li>,
         );
         i += 1;
@@ -216,7 +253,7 @@ export function Markdown({ text, variant = 'default' }: MarkdownProps) {
         key={key++}
         className={`${paraSpacing} ${textSize} leading-relaxed text-fg-secondary`}
       >
-        {renderInline(para.join(' '))}
+        {renderInline(para.join(' '), links)}
       </p>,
     );
   }
