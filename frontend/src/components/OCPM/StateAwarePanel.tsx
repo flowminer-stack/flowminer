@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, PackageOpen, Save, ArrowRight } from 'lucide-react';
-import { Button, EmptyState, Table, mono } from '@/components/ui';
+import { Button, EmptyState, Table, mono, Select } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import { MiniStats } from './MiniStats';
 import { ocel } from '@/api/client';
@@ -90,40 +90,36 @@ export default function StateAwarePanel({ ocelId, objectTypes }: { ocelId: strin
       </p>
 
       <div className="flex flex-wrap items-end gap-3 rounded-[10px] border border-line bg-surface-1 p-3.5">
-        <label className="flex min-w-[160px] flex-1 flex-col gap-1">
-          <span className="text-[12px] font-medium text-fg-secondary">Object type</span>
-          <select value={objectType} onChange={(e) => setObjectType(e.target.value)} className="input">
-            <option value="">All object types</option>
-            {objectTypes.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
-          <span className="text-[11px] text-fg-muted">
-            {attrs ? `${attrs.object_count.toLocaleString()} objects` : 'Whose states to follow.'}
-          </span>
-        </label>
-        <label className="flex min-w-[200px] flex-1 flex-col gap-1">
-          <span className="text-[12px] font-medium text-fg-secondary">State attribute</span>
-          <select
-            value={stateColumn}
-            onChange={(e) => setStateColumn(e.target.value)}
-            disabled={attrsLoading || !attrs?.attributes.length}
-            className="input"
-          >
-            {!attrs?.attributes.length && <option value="">{attrsLoading ? 'Loading attributes…' : 'No object attributes'}</option>}
-            {attrs?.attributes.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name} ({a.distinct_values} {a.distinct_values === 1 ? 'value' : 'values'}
-                {a.changes > 0 ? `, ${a.changes.toLocaleString()} changes` : ', never changes'})
-              </option>
-            ))}
-          </select>
-          <span className="truncate text-[11px] text-fg-muted" title={chosenAttr?.top_values.map((v) => `${v.value}: ${v.count}`).join(', ')}>
-            {chosenAttr
-              ? chosenAttr.top_values.slice(0, 4).map((v) => `${v.value} (${v.count.toLocaleString()})`).join(', ')
-              : 'The object attribute that holds the state.'}
-          </span>
-        </label>
+        <Select
+          label="Object type"
+          className="min-w-[160px] flex-1"
+          value={objectType}
+          onChange={(e) => setObjectType(e.target.value)}
+          placeholder="All object types"
+          options={objectTypes.map((t) => ({ value: t, label: t }))}
+          help={attrs ? `${attrs.object_count.toLocaleString()} objects` : 'Whose states to follow.'}
+        />
+        <Select
+          label="State attribute"
+          className="min-w-[200px] flex-1"
+          value={stateColumn}
+          onChange={(e) => setStateColumn(e.target.value)}
+          disabled={attrsLoading || !attrs?.attributes.length}
+          placeholder={!attrs?.attributes.length ? (attrsLoading ? 'Loading attributes…' : 'No object attributes') : undefined}
+          options={(attrs?.attributes ?? []).map((a) => ({
+            value: a.name,
+            label: `${a.name} (${a.distinct_values} ${a.distinct_values === 1 ? 'value' : 'values'}${
+              a.changes > 0 ? `, ${a.changes.toLocaleString()} changes` : ', never changes'
+            })`,
+          }))}
+          help={
+            <span className="block truncate" title={chosenAttr?.top_values.map((v) => `${v.value}: ${v.count}`).join(', ')}>
+              {chosenAttr
+                ? chosenAttr.top_values.slice(0, 4).map((v) => `${v.value} (${v.count.toLocaleString()})`).join(', ')
+                : 'The object attribute that holds the state.'}
+            </span>
+          }
+        />
         <Button
           variant="primary"
           onClick={run}

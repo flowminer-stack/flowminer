@@ -29,12 +29,12 @@ export default defineConfig({
   },
   build: {
     // Split heavy visualization libraries into their own chunks so the
-    // initial load doesn't ship cytoscape + bpmn-js + recharts together.
+    // initial load doesn't ship cytoscape, bpmn-js and echarts together.
     rollupOptions: {
       output: {
         manualChunks: {
           'cytoscape-chunk': ['cytoscape', 'cytoscape-dagre'],
-          'charts-chunk': ['recharts'],
+          'charts-chunk': ['echarts'],
           'date-chunk': ['date-fns'],
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
         },

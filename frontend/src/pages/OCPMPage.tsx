@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ocel, projects as projectsApi, eventLogs as logsApi } from '@/api/client';
 import { useUIStore } from '@/store';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardBody, CardHeader, EmptyState, Page, PageHeader, SegmentedControl } from '@/components/ui';
+import { Button, Card, CardBody, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Select, controlClasses } from '@/components/ui';
 import { useWriteLock } from '@/store/authStore';
 import ImprovementReport from '@/components/OCPM/ImprovementReport';
 import OcelDropZone from '@/components/OCPM/OcelDropZone';
@@ -387,21 +387,15 @@ export default function OCPMPage() {
           <Card aria-labelledby="ocel-up-h" className="flex-[1_1_380px]">
             <CardHeader id="ocel-up-h" title="Upload an OCEL file" subtitle="JSON, XML or SQLite in the OCEL 2.0 format." />
             <CardBody className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-[12px] font-medium text-fg-secondary">Save in project</span>
-                <select
-                  value={uploadProjectId}
-                  onChange={(e) => setUploadProjectId(e.target.value)}
-                  disabled={projectList.length === 0 || !!lock}
-                  title={lock ?? undefined}
-                  className="input"
-                >
-                  {projectList.length === 0 && <option value="">Create a project first</option>}
-                  {projectList.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </label>
+              <Select
+                label="Save in project"
+                value={uploadProjectId}
+                onChange={(e) => setUploadProjectId(e.target.value)}
+                disabled={projectList.length === 0 || !!lock}
+                title={lock ?? undefined}
+                placeholder={projectList.length === 0 ? 'Create a project first' : undefined}
+                options={projectList.map((p) => ({ value: p.id, label: p.name }))}
+              />
               <OcelDropZone onFile={handleUpload} loading={uploadLoading} lock={lock} />
             </CardBody>
           </Card>
@@ -422,7 +416,7 @@ export default function OCPMPage() {
                     aria-expanded={eventLogDropdownOpen}
                     onClick={() => setEventLogDropdownOpen((o) => !o)}
                     disabled={eventLogsLoading}
-                    className="input flex w-full items-center justify-between text-left disabled:opacity-60"
+                    className={controlClasses({ className: 'flex items-center justify-between text-left' })}
                   >
                     <span className={clsx('truncate', selectedLog ? 'text-fg' : 'text-fg-muted')}>
                       {eventLogsLoading ? 'Loading event logs…' : selectedLog ? selectedLog.name : 'Choose an event log'}

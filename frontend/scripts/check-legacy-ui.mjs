@@ -22,15 +22,10 @@ import { join, relative, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname, 'src');
 
-// Other work owns these right now. They are reported but don't fail.
-const EXEMPT = process.env.NO_EXEMPT ? [] : [
-  'components/AI/',
-  'components/OCPM/',
-  'pages/OCPMPage.tsx',
-  'components/AnalysisHub/AskAI.tsx',
-];
-// The one place allowed to import recharts until it moves to ECharts.
-const RECHARTS_ALLOWED = ['components/AI/ChatCharts.tsx'];
+// Files allowed to keep legacy UI. Keep this empty.
+const EXEMPT = [];
+// Recharts is gone; every chart uses the shared EChart wrapper.
+const RECHARTS_ALLOWED = [];
 
 const LEGACY_CLASSES = new Set([
   'btn', 'btn-primary', 'btn-secondary', 'btn-danger', 'btn-ghost',

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { controlClasses } from '@/components/ui';
 import { useLocation } from 'react-router-dom';
 import {
   Sparkles,
@@ -480,7 +481,7 @@ export default function FloatingAIChat() {
               disabled={loading}
               data-autofocus
               autoFocus
-              className="input min-w-0 flex-1 disabled:opacity-50"
+              className={controlClasses({ size: 'sm', className: 'h-9 flex-1' })}
             />
             <button
               type="button"

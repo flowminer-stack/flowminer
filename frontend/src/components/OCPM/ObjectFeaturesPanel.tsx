@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import { Button, Table, num } from '@/components/ui';
+import { Button, Table, num, Select } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import { MiniStats } from './MiniStats';
 import { ocel } from '@/api/client';
@@ -80,14 +80,13 @@ export default function ObjectFeaturesPanel({ ocelId, objectTypes }: { ocelId: s
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[12px] font-medium text-fg-secondary">Object type</span>
-          <select value={selectedType} onChange={(e) => setSelectedType(e.target.value)} className="input min-w-[180px]">
-            {objectTypes.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label="Object type"
+          className="min-w-[180px]"
+          value={selectedType}
+          onChange={(e) => setSelectedType(e.target.value)}
+          options={objectTypes.map((t) => ({ value: t, label: t }))}
+        />
         {data && data.rows.length > 0 && (
           <Button variant="secondary" size="sm" onClick={handleDownload} icon={<Download size={13} />} className="ml-auto">
             Download CSV

@@ -168,12 +168,6 @@
 
 @layer components {
 
-  /* ─── Inputs ───────────────────────────────────────────────────────── */
-  /* Only the OCPM and AI files still use this; everything else uses the ui
-     Input, Select and Textarea. Delete it once those files move over. */
-  .input {
-    @apply block w-full rounded-lg border border-line-strong bg-surface-2 px-3 py-2 text-[14px] text-fg placeholder-fg-faint transition-colors focus:border-fg-muted focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
-  }
   /* ─── Skeleton ─────────────────────────────────────────────────────── */
   .skeleton {
     @apply animate-pulse-subtle rounded-lg bg-tint;

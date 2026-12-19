@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Send, Sparkles, Zap, User as UserIcon, Bot } from 'lucide-react';
 import clsx from 'clsx';
-import { Button, SegmentedControl } from '@/components/ui';
+import { Button, SegmentedControl, controlClasses } from '@/components/ui';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { ai as aiApi } from '@/api/client';
 import { useFilterStore } from '@/store/filterStore';
@@ -186,7 +186,7 @@ export default function AskAI({ eventLogId }: Props) {
                 : 'e.g. Call the tools needed to rank automation candidates.'
             }
             disabled={loading}
-            className="input h-9 min-w-[200px] flex-1 py-0 text-[14px]"
+            className={controlClasses({ size: 'sm', className: 'h-9 min-w-[200px] flex-1' })}
           />
           <Button variant="primary" icon={<Send size={14} />} onClick={() => ask(question)} disabled={loading || !question.trim()}>
             {loading ? 'Asking…' : 'Ask'}

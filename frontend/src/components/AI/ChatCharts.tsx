@@ -23,7 +23,8 @@ import type {
   ChatToolResultEvent,
   ChatValueUnit,
 } from '@/api/client';
-import EChart, { safeHtml, useChartColors } from '@/components/common/EChart';
+import EChart, { safeHtml } from '@/components/common/EChart';
+import { useChartTheme } from '@/components/viz/echartsViz';
 import { useFilterStore } from '@/store/filterStore';
 import { formatDuration } from '@/utils/format';
 
@@ -64,7 +65,9 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function ChartRender({ render }: { render: ChatRenderChart }) {
-  const c = useChartColors();
+  const theme = useChartTheme();
+  // Plain series use the info blue; the accent is kept for findings.
+  const c = { ...theme, accent: theme.info };
   const navigate = useNavigate();
   const horizontal = render.kind === 'bar' && render.orientation === 'horizontal';
   const cats = render.data.map((r) => String(r[render.x_key] ?? ''));

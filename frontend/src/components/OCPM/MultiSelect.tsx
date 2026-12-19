@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { controlClasses } from '@/components/ui';
 import { ChevronDown, Check } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -41,7 +42,7 @@ export default function MultiSelect({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="input flex w-full items-center justify-between text-left disabled:opacity-60"
+        className={controlClasses({ className: 'flex items-center justify-between text-left' })}
         disabled={disabled}
         aria-expanded={open}
       >
