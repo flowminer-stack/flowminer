@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,6 +28,14 @@ class DashboardUpdate(BaseModel):
     is_shared: bool | None = Field(
         default=None, description="Whether dashboard is shared"
     )
+    share_expiry: Literal["7d", "30d", "never"] | None = Field(
+        default=None,
+        description=(
+            "How long the public link works, counted from now: 7d, 30d or never. "
+            "Used when turning sharing on (30d when left out) or to change the expiry "
+            "of a link that is on."
+        ),
+    )
 
 
 class DashboardResponse(BaseModel):
@@ -38,6 +47,7 @@ class DashboardResponse(BaseModel):
     widgets: list[dict] = []
     is_shared: bool = False
     share_token: str | None = None
+    share_expires_at: datetime | None = None
     created_by: UUID
     created_at: datetime
     updated_at: datetime | None = None

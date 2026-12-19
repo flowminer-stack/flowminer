@@ -11,10 +11,18 @@ export interface Dashboard {
   widgets: WidgetConfig[];
   is_shared: boolean;
   share_token: string | null;
+  /** When the public link stops working; null when it never does. */
+  share_expires_at?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
 }
+
+/** How long a public dashboard link works. */
+export type ShareExpiry = '7d' | '30d' | 'never';
+
+/** A dashboard change: any field, plus the expiry of its public link. */
+export type DashboardPatch = Partial<Dashboard> & { share_expiry?: ShareExpiry };
 
 export interface WidgetConfig {
   id: string;

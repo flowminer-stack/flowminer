@@ -6,6 +6,7 @@ import type {
   DiscoveryResponse,
   ProcessFilter,
   Dashboard,
+  DashboardPatch,
   DriftResponse,
   QueueMiningResponse,
 } from '@/types';
@@ -215,7 +216,7 @@ interface DashboardState {
   // Applies the change locally first, then saves it. On failure the local
   // copy is rolled back and the error is rethrown for the caller to report.
   // A failed save never sets `error`, which is reserved for the initial load.
-  updateDashboard: (data: Partial<Dashboard>) => Promise<void>;
+  updateDashboard: (data: DashboardPatch) => Promise<void>;
 }
 
 export function useDashboard(dashboardId: string | undefined): DashboardState {
@@ -257,11 +258,12 @@ export function useDashboard(dashboardId: string | undefined): DashboardState {
   }, [dashboardId]);
 
   const updateDashboard = useCallback(
-    async (data: Partial<Dashboard>) => {
+    async (data: DashboardPatch) => {
       if (!dashboardId) return;
       const previous = dashboardRef.current;
       if (previous) {
-        const next = { ...previous, ...data };
+        const { share_expiry: _expiry, ...fields } = data;
+        const next = { ...previous, ...fields };
         dashboardRef.current = next;
         setDashboard(next);
       }

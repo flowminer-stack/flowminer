@@ -175,6 +175,13 @@ async def get_shared_widget_data(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This dashboard is not currently shared",
         )
+    from app.api.dashboards import share_link_expired
+
+    if share_link_expired(dashboard):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This share link has expired. Ask the person who sent it for a new one.",
+        )
 
     widget = next(
         (

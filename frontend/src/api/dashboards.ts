@@ -1,5 +1,5 @@
 import api from './http';
-import type { Dashboard, DashboardCreate } from '@/types';
+import type { Dashboard, DashboardCreate, DashboardPatch } from '@/types';
 
 // ─── Dashboards ──────────────────────────────────────────────────────────────
 
@@ -20,7 +20,7 @@ export const dashboards = {
     return response.data;
   },
 
-  update: async (id: string, data: Partial<Dashboard>): Promise<Dashboard> => {
+  update: async (id: string, data: DashboardPatch): Promise<Dashboard> => {
     const response = await api.put<Dashboard>(`/dashboards/${id}`, data);
     return response.data;
   },
