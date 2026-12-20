@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Boxes, RefreshCw, ChevronDown, X, Check, Sparkles, FileSearch, ArrowRight } from 'lucide-react';
 import clsx from 'clsx';
 import { ocel, projects as projectsApi, eventLogs as logsApi } from '@/api/client';
@@ -29,6 +29,13 @@ import { plural } from '@/utils/format';
 export default function OCPMPage() {
   const { eventLogId } = useParams<{ eventLogId?: string }>();
   const navigate = useNavigate();
+  // ?tab=analysis&analysis=<id> opens the Analyses tab on one analysis.
+  // ?project=<id>&upload=1 (from "Add a log") preselects the project and
+  // brings the upload form into view.
+  const [searchParams] = useSearchParams();
+  const wantedProjectId = searchParams.get('project');
+  const wantsUpload = searchParams.get('upload') === '1';
+  const uploadFocused = useRef(false);
   const addNotification = useUIStore((s) => s.addNotification);
   // Upload, convert and flatten each create a new log, so the demo and
   // viewers can't use them.
@@ -67,7 +74,7 @@ export default function OCPMPage() {
     setEventLogsLoading(true);
     projectsApi.list().then(async (projs) => {
       setProjectList(projs);
-      setUploadProjectId((cur) => cur || projs[0]?.id || '');
+      setUploadProjectId((cur) => cur || projs.find((p) => p.id === wantedProjectId)?.id || projs[0]?.id || '');
       const results = await Promise.allSettled(
         projs.map((p) => logsApi.list(p.id)),
       );
@@ -77,7 +84,18 @@ export default function OCPMPage() {
     }).catch(() => setEventLogsLoading(false));
   }, []);
 
+  // Bring the upload form into view once the projects are known.
+  useEffect(() => {
+    if (!wantsUpload || eventLogId || eventLogsLoading || uploadFocused.current) return;
+    if (projectList.length === 0) return;
+    uploadFocused.current = true;
+    const select = document.getElementById('ocel-upload-project') as HTMLSelectElement | null;
+    if (select && !select.disabled) select.focus();
+    else document.getElementById('ocel-up-h')?.scrollIntoView({ block: 'center' });
+  }, [wantsUpload, eventLogId, eventLogsLoading, projectList.length]);
+
   const logName = eventLogId ? allEventLogs.find((l) => l.id === eventLogId)?.name : undefined;
+  const logProjectId = eventLogId ? allEventLogs.find((l) => l.id === eventLogId)?.project_id : undefined;
   const projectName = (id: string) => projectList.find((p) => p.id === id)?.name ?? '';
   const ocelLogs = allEventLogs.filter((l) => l.log_type === 'ocel');
   // Only standard logs can be converted; an OCEL log is already object-centric.
@@ -139,7 +157,8 @@ export default function OCPMPage() {
     let cancelled = false;
     setSummary(null);
     setDfg(null);
-    setPageTab('overview');
+    const wantedTab = searchParams.get('tab');
+    setPageTab(wantedTab === 'analysis' || wantedTab === 'improvements' ? wantedTab : 'overview');
     setDiscoverLoading(true);
     ocel
       .getSummary(eventLogId)
@@ -291,8 +310,18 @@ export default function OCPMPage() {
   return (
     <Page>
       <PageHeader
-        title={summary ? logName ?? 'Object-centric log' : 'Object-centric mining'}
-        breadcrumb={summary ? [{ label: 'Object-centric mining', to: '/ocpm' }] : undefined}
+        title={summary ? logName ?? 'Object-centric log' : 'Object-centric logs'}
+        breadcrumb={
+          summary
+            ? logProjectId && projectName(logProjectId)
+              ? [
+                  { label: 'Projects', to: '/projects' },
+                  { label: projectName(logProjectId), to: `/projects/${logProjectId}` },
+                  { label: 'Object-centric logs', to: '/ocpm' },
+                ]
+              : [{ label: 'Object-centric logs', to: '/ocpm' }]
+            : undefined
+        }
         subtitle={
           summary ? (
             <>
@@ -302,7 +331,10 @@ export default function OCPMPage() {
               {summary.activities.length === 1 ? 'activity' : 'activities'}
             </>
           ) : (
-            'Orders, items and invoices move together. Mine them as one log instead of flattening each to its own case.'
+            <>
+              <span className="font-mono text-[12px]">OCEL · OCPM</span> Orders, items and invoices move together. Mine
+              them as one log instead of flattening each to its own case.
+            </>
           )
         }
         actions={
@@ -394,6 +426,7 @@ export default function OCPMPage() {
             <CardHeader id="ocel-up-h" title="Upload an OCEL file" subtitle="JSON, XML or SQLite in the OCEL 2.0 format." />
             <CardBody className="flex flex-col gap-3">
               <Select
+                id="ocel-upload-project"
                 label="Save in project"
                 value={uploadProjectId}
                 onChange={(e) => setUploadProjectId(e.target.value)}
@@ -529,7 +562,11 @@ export default function OCPMPage() {
           )}
 
           {pageTab === 'analysis' && (
-            <NativeAnalysisHub ocelId={summary.ocel_id} objectTypes={summary.object_types} />
+            <NativeAnalysisHub
+              ocelId={summary.ocel_id}
+              objectTypes={summary.object_types}
+              initialId={searchParams.get('analysis') ?? undefined}
+            />
           )}
 
           {pageTab === 'improvements' && <ImprovementReport ocelId={summary.ocel_id} />}

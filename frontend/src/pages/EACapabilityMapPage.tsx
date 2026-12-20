@@ -299,6 +299,7 @@ export default function EACapabilityMapPage() {
   return (
     <Page>
       <PageHeader
+        breadcrumb={[{ label: 'Process library' }]}
         title="Process landscape"
         subtitle="What your business does, as a tree of capabilities, with the event logs that carry each one out."
         actions={newButton}
