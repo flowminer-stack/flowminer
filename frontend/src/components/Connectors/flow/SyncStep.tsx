@@ -13,6 +13,7 @@ import { dataPath, stepPath, useFlowData } from './useFlowData';
 import { FlowError } from './FlowError';
 import { ScheduleChooser } from '../ScheduleChooser';
 import { useWriteLock } from '@/store/authStore';
+import { plural } from '@/utils/format';
 
 // Step 5, ConnSync: the first sync with its stages, then the summary with
 // the schedule choice. The run lives on the server, so leaving and coming
@@ -212,7 +213,7 @@ export default function SyncStep() {
                 <div className="h-2.5 rounded-full bg-info transition-[width] duration-300" style={{ width: `${pct}%` }} />
               </div>
               <div className="flex justify-between text-[13px]">
-                <span className="font-mono font-medium">{(run?.rows ?? 0).toLocaleString()} rows fetched</span>
+                <span className="font-mono font-medium">{plural(run?.rows ?? 0, 'row')} fetched</span>
                 <span className="text-fg-muted">{run?.status === 'queued' ? 'Waiting for a worker' : `${pct}%`}</span>
               </div>
               {pollFailures > 0 && pollFailures < MAX_POLL_FAILURES && (

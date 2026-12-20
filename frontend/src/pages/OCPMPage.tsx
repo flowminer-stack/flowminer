@@ -296,8 +296,10 @@ export default function OCPMPage() {
         subtitle={
           summary ? (
             <>
-              OCEL 2.0 · <span className="font-mono text-[13px]">{summary.object_types.length}</span> object types ·{' '}
-              <span className="font-mono text-[13px]">{summary.activities.length}</span> activities
+              OCEL 2.0 · <span className="font-mono text-[13px]">{summary.object_types.length}</span> object{' '}
+              {summary.object_types.length === 1 ? 'type' : 'types'} ·{' '}
+              <span className="font-mono text-[13px]">{summary.activities.length}</span>{' '}
+              {summary.activities.length === 1 ? 'activity' : 'activities'}
             </>
           ) : (
             'Orders, items and invoices move together. Mine them as one log instead of flattening each to its own case.'

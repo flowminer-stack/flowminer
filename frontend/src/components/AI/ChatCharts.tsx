@@ -26,7 +26,7 @@ import type {
 import EChart, { safeHtml } from '@/components/common/EChart';
 import { useChartTheme } from '@/components/viz/echartsViz';
 import { useFilterStore } from '@/store/filterStore';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 
 export function formatValue(v: unknown, unit: ChatValueUnit | null | undefined): string {
   if (v === null || v === undefined || v === '') return 'n/a';
@@ -265,7 +265,7 @@ export function PathRender({ render }: { render: ChatRenderPath }) {
           </li>
         ))}
       </ol>
-      {render.more > 0 && <p className="m-0 mt-1 text-[11px] text-fg-faint">{render.more} more steps not shown.</p>}
+      {render.more > 0 && <p className="m-0 mt-1 text-[11px] text-fg-faint">{plural(render.more, 'more step')} not shown.</p>}
     </Card>
   );
 }

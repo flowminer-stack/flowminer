@@ -24,7 +24,7 @@ import Modal from '@/components/common/Modal';
 import { Button, ButtonLink, Card, CardHeader, EmptyState, Input, Page, PageHeader, Pill, Select, StatCard, Table, Textarea, LockNote, mono } from '@/components/ui';
 import { useUIStore, useProjectsStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
-import { formatDuration, formatRelativeTime } from '@/utils/format';
+import { formatDuration, formatRelativeTime, plural } from '@/utils/format';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
 
 // ─── Domain constants ─────────────────────────────────────────────────────────
@@ -767,13 +767,13 @@ export default function ActionRulesPage() {
         addNotification({
           type: 'error',
           title: 'Rule ran with errors',
-          message: `${matched} matching cases, ${failures} actions failed.`,
+          message: `${plural(matched, 'matching case')}, ${plural(failures, 'action')} failed.`,
         });
       } else {
         addNotification({
           type: 'success',
           title: 'Rule ran',
-          message: `${matched} matching cases. ${actionLabel(rule.action?.type)} sent for each.`,
+          message: `${plural(matched, 'matching case')}. ${actionLabel(rule.action?.type)} sent for each.`,
         });
       }
       await loadForProject(projectId);

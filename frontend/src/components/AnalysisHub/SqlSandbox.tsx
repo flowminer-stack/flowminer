@@ -4,6 +4,7 @@ import { analytics as analyticsApi } from '@/api/client';
 import { Button, Textarea } from '@/components/ui';
 import { useAuthStore, useWriteLock } from '@/store/authStore';
 import { AnalysisCard, Note, RequestError } from './analysisKit';
+import { pluralWord } from '@/utils/format';
 
 interface Props {
   eventLogId: string;
@@ -70,7 +71,7 @@ export default function SqlSandbox({ eventLogId }: Props) {
           title="Result"
           subtitle={
             <>
-              <span className="font-mono">{result.row_count}</span> rows returned
+              <span className="font-mono">{result.row_count}</span> {pluralWord(result.row_count, 'row')} returned
               {result.truncated && ', cut off at the row limit'}
               {result.rows.length > 200 && '. The first 200 are shown'}.
             </>

@@ -336,7 +336,7 @@ export default function ReworkPage() {
                   Repeats in {plural(current.cases_with_rework, 'case')} ({pct(current.rework_rate)}),{' '}
                   {current.avg_repetitions.toFixed(2)} times on average.{' '}
                   {loops[current.activity]
-                    ? `It runs twice in a row ${loops[current.activity].toLocaleString()} times.`
+                    ? `It runs twice in a row ${plural(loops[current.activity], 'time')}.`
                     : 'It never runs twice in a row.'}
                 </DetailHeader>
                 <DetailInset title="Is this repeat expected?">
