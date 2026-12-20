@@ -1,8 +1,7 @@
-import { Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { LayoutGrid, MoreHorizontal, Sparkles } from 'lucide-react';
-import clsx from 'clsx';
 import { useUIStore } from '@/store';
 import { formatDate } from '@/utils/format';
 import { Breadcrumb, type Crumb } from '@/components/ui/Breadcrumb';
@@ -184,9 +183,25 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
   const crumbs: Crumb[] = [{ label: 'Projects', to: '/projects' }];
   if (log) crumbs.push({ label: project?.name ?? 'Project', to: `/projects/${log.project_id}` });
 
+  // The tab bar sticks under the top of the page. Once the header above it
+  // has scrolled away, the bar shows the log name so you still know where
+  // you are.
+  const headerRef = useRef<HTMLElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    // 56px is the phone top bar, which is sticky too.
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: '-56px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
   return (
-    <div className="flex flex-col gap-3.5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    // `contents` so the sticky tab bar belongs to the page column, not to this
+    // short wrapper, and stays stuck for the whole page.
+    <div className="contents">
+      <header ref={headerRef} className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <Breadcrumb items={crumbs} />
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -225,7 +240,19 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
         </div>
       </header>
       {!hideTabs && !isOcel && (
-        <SectionTabs label="Log views" tabs={logTabs(logId, badges)} active={current} />
+        <div className="sticky top-14 z-20 flex min-w-0 items-end gap-3 bg-surface-0 md:top-0">
+          {stuck && log && (
+            <span
+              className="hidden max-w-[220px] shrink-0 truncate py-2.5 font-mono text-[13px] text-fg sm:block"
+              title={log.name}
+            >
+              {log.name}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <SectionTabs label="Log views" tabs={logTabs(logId, badges)} active={current} />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -233,13 +260,13 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
 
 /**
  * Layout route for log pages. Renders LogPageHeader, the sub-view pills for
- * tabs that have them, then the page. `fill` makes the page take the rest of
- * the viewport (the process map needs a fixed-height canvas).
+ * tabs that have them, then the page. The document is the one scroller, so
+ * pages never take a viewport-derived height here.
  *
  * In App.tsx:
  *   <Route element={<LogFrame />}>  <Route path="/variants/:eventLogId" ... />  </Route>
  */
-export default function LogFrame({ fill = false }: { fill?: boolean }) {
+export default function LogFrame() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const location = useLocation();
   const [search] = useSearchParams();
@@ -253,7 +280,9 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
   const pills = SUBVIEWS[tab];
 
   return (
-    <div className={clsx('mx-auto flex w-full max-w-[1320px] flex-col gap-3.5', fill && 'h-canvas-page')}>
+    // The page grows with its content and the document scrolls. Canvases set
+    // their own height (see .h-canvas in index.css).
+    <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-3.5">
       {/* Every log tab gets Export and Share. A page that sets no actions gets
           the plain pair, whose Export menu offers the event log file. */}
       <LogPageHeader
@@ -269,7 +298,7 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
           tabs={pills.map((p) => ({ id: p.id, label: p.label, to: p.to(eventLogId) }))}
         />
       )}
-      <div className={clsx('min-w-0', fill && 'flex min-h-0 flex-1 flex-col')}>
+      <div className="min-w-0">
         {/* Its own boundary, so the header stays put while a page chunk loads. */}
         <Suspense
           fallback={

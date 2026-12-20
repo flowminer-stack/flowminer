@@ -100,6 +100,14 @@ Notes:
   their own. It hides itself while any `PageHeader`, `LogPageHeader` or the
   legacy `common/PageHeader` is mounted. A page with a hand-built header can
   call `usePageHeader()` to hide it.
+- One scroller per page, the document. No page section gets a height from
+  the viewport (`calc(100vh - ...)`, `h-screen`, `max-h-[..vh]`) together with
+  `overflow-auto`. Canvases take `.h-canvas` (fits the viewport, 420px to
+  720px) and side panels next to them grow with the page. Inner scrolling is
+  for bounded widgets only, such as a list in a card with a fixed pixel
+  max height, a dialog, a drawer or the command palette. The log tab bar is
+  sticky and shows the log name once the header has scrolled away.
+  `frontend/scripts/check-single-scroll.mjs` checks this in a real browser.
 - `useActiveContextStore` has the current project and log (resolved once by
   the sidebar). Read it instead of fetching the project again.
 - Every route must stay reachable. `npm run check:nav-coverage` checks

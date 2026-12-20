@@ -123,15 +123,17 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
   const { eventLog } = useEventLogData(eventLogId);
   const hints = useMemo(() => getAnalysisHints(eventLog), [eventLog]);
   const active = initialAnalysisId ? ANALYSIS_ITEMS.find((a) => a.id === initialAnalysisId) ?? null : null;
-  const scroller = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
 
-  // A new view starts at the top, not where the catalogue was scrolled to.
+  // A new view starts at its top, not where the catalogue was scrolled to.
+  // The page scrolls as a whole, so bring the hub's top back into view.
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    const el = top.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
   }, [active?.id]);
 
   return (
-    <div ref={scroller} className="mt-3 min-h-0 flex-1 overflow-y-auto">
+    <div ref={top} className="mt-3 scroll-mt-16">
       {active ? (
         <AnalysisView eventLogId={eventLogId} item={active} blockedReason={hints.disabledReason(active.id)} projectId={eventLog?.project_id} />
       ) : (

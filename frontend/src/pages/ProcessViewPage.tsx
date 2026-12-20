@@ -588,10 +588,10 @@ export default function ProcessViewPage() {
   /* ── Cases and All analyses keep their own layouts ─────────────────── */
   if (tab === 'cases' && eventLogId) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-col gap-3">
         {/* The chips scope the case list; say so, with a way out (P2-6). */}
         <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
-        <div className="flex-1 overflow-hidden">
+        <div>
           <CaseExplorer
             eventLogId={eventLogId}
             isOpen={true}
@@ -607,7 +607,7 @@ export default function ProcessViewPage() {
   }
   if (tab === 'analysis' && eventLogId) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div>
         <AnalysisHub eventLogId={eventLogId} initialAnalysisId={initialAnalysisId} />
       </div>
     );
@@ -870,7 +870,7 @@ export default function ProcessViewPage() {
   const inspector = (
     <aside
       aria-label="Inspector"
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface-2 p-[18px] xl:w-[320px] xl:shrink-0 xl:overflow-y-auto"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface-2 p-[18px] xl:w-[320px] xl:shrink-0"
     >
       {selectedNodeData && eventLogId ? (
         <StepInspector
@@ -1120,7 +1120,8 @@ export default function ProcessViewPage() {
     ) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+    // No height or overflow here. The document is the page's one scroller.
+    <div className="flex flex-col gap-3.5">
       {trackDialog}
       {eventLogId && isMapView && (
         <JustBuiltNotice eventLogId={eventLogId} cases={eventLog.total_cases} events={eventLog.total_events} />
@@ -1145,18 +1146,13 @@ export default function ProcessViewPage() {
         </div>
       )}
 
-      <div
-        className={clsx(
-          'flex flex-col gap-3.5 xl:flex-row',
-          // On wide screens the map row takes the rest of the viewport, and at
-          // least the artboard's height, so a medium-detail map fits readably;
-          // below that the map gets a share of the screen and the page scrolls.
-          'xl:min-h-[52rem] xl:flex-1',
-        )}
-      >
+      {/* The canvas has its own height (.h-canvas) and the card around it
+          grows with its toolbar and panels. The side panel grows with the
+          page too, so nothing in this row scrolls on its own. */}
+      <div className="flex flex-col gap-3.5 xl:flex-row xl:items-start">
         <section
           aria-label="Process map"
-          className="flex h-[68dvh] min-h-[24rem] min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface-2 xl:h-auto xl:min-h-0 xl:flex-1"
+          className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface-2 xl:flex-1"
         >
           {toolbar}
 
@@ -1313,11 +1309,15 @@ export default function ProcessViewPage() {
 
           {/* The stage */}
           {tab === 'map' ? (
-            <div className="relative min-h-0 flex-1 bg-surface-1" style={STAGE_STYLE}>
+            <div className="relative h-canvas bg-surface-1" style={STAGE_STYLE}>
               {mapStage}
             </div>
+          ) : tab === 'city' ? (
+            <div className="relative flex h-canvas flex-col overflow-hidden">{otherView}</div>
           ) : (
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-auto">{otherView}</div>
+            // BPMN and Happy path are drawings you read, not zoom. They grow
+            // with the page and scroll sideways only.
+            <div className="relative flex min-h-canvas flex-col">{otherView}</div>
           )}
 
           {tab === 'map' && animationOpen && discovery && eventLogId && (
@@ -1356,7 +1356,7 @@ export default function ProcessViewPage() {
         {tab === 'map' ? (
           inspector
         ) : (
-          <div ref={setAsideSlot} className="flex min-w-0 flex-col gap-3.5 xl:w-[320px] xl:shrink-0 xl:overflow-y-auto" />
+          <div ref={setAsideSlot} className="flex min-w-0 flex-col gap-3.5 xl:w-[320px] xl:shrink-0" />
         )}
       </div>
 
