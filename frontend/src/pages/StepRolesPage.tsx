@@ -100,7 +100,7 @@ export default function StepRolesPage() {
         <span className="block">
           Work is a normal step. Scheduled or routine steps (a lab test taken at intervals) and moves between units are
           not rework, and the wait before them is not ranked as a bottleneck. A return visit starts a new visit, so the
-          gap before it is time between visits, not a queue. FlowMiner sets roles from rules; a role you pick here wins
+          gap before it is time between visits, not a queue. FlowMiner sets roles from rules. A role you pick here wins
           for everyone who uses this log.
         </span>
       </Callout>
