@@ -8,6 +8,7 @@ import { shortLabels } from '@/components/MapViz/shortLabels';
 import { RequestProgress } from './analysisKit';
 import { AnalysisHeaderActions } from './analysisHeader';
 import { HeatLegend, VizCard, fmtInt, heatFill, heatText, vizColor } from '@/components/viz/vizKit';
+import { pluralWord } from '@/utils/format';
 
 // Eventually-follows (FollowsMatrix.dc.html): how often one step happens
 // anywhere after another in the same case.
@@ -64,7 +65,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
     if (loop && loop[2] > 0)
       notes.push({
         lead: `${loop[0]} and ${loop[1]} chase each other.`,
-        text: `Each comes after the other at least ${fmtInt(loop[2])} times, a sign of repeats or loops rather than one pass.`,
+        text: `Each comes after the other at least ${fmtInt(loop[2])} ${pluralWord(loop[2], 'time')}, a sign of repeats or loops rather than one pass.`,
       });
     const ends = order.filter((a) => (out.get(a) ?? 0) <= Math.max(1, (inn.get(a) ?? 0) * 0.02) && (inn.get(a) ?? 0) > 0);
     if (ends.length)
@@ -76,7 +77,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
     if (selfLoops.length)
       notes.push({
         lead: `${selfLoops[0]} repeats within a case.`,
-        text: `It follows itself ${fmtInt(get(selfLoops[0], selfLoops[0]))} times.`,
+        text: `It follows itself ${fmtInt(get(selfLoops[0], selfLoops[0]))} ${pluralWord(get(selfLoops[0], selfLoops[0]), 'time')}.`,
       });
 
     let best: [string, string] = [order[0], order[Math.min(1, order.length - 1)]];
@@ -171,7 +172,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
                           <button
                             type="button"
                             aria-pressed={on}
-                            aria-label={`${r} then ${c}: ${fmtInt(n)} times`}
+                            aria-label={`${r} then ${c}: ${fmtInt(n)} ${pluralWord(n, 'time')}`}
                             title={`${r} … then ${c}: ${fmtInt(n)}`}
                             onClick={() => setSel([r, c])}
                             className="block h-[30px] w-14 rounded border-0 font-mono text-[10.5px] hover:outline hover:outline-[1.5px] hover:-outline-offset-1 hover:outline-fg"
@@ -200,7 +201,7 @@ export default function EventuallyFollowsGraph({ eventLogId }: Props) {
           <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em] text-fg" aria-live="polite">
             {sf} … then {st}
           </h2>
-          <span className="font-mono text-[26px] font-semibold text-fg">{sv ? `${fmtInt(sv)} times` : 'Never'}</span>
+          <span className="font-mono text-[26px] font-semibold text-fg">{sv ? `${fmtInt(sv)} ${pluralWord(sv, 'time')}` : 'Never'}</span>
           <span className="text-[13px] text-fg-secondary">
             {sv
               ? `Counted across all cases, every time the second step appears anywhere later. ${Math.round((sv / (out.get(sf) || 1)) * 100)}% of what follows ${sf}.`

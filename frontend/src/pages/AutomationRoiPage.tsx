@@ -431,7 +431,7 @@ export default function AutomationRoiPage() {
                     <div className="min-w-0 flex-1">
                       <p className="m-0 truncate text-[13px] font-medium text-fg">{r.activity}</p>
                       <p className="m-0 text-[12px] text-fg-muted">
-                        <span className="font-mono">{formatNumber(r.runs)}</span> runs ·{' '}
+                        <span className="font-mono">{formatNumber(r.runs)}</span> {pluralWord(r.runs, 'run')} ·{' '}
                         {r.workPerRun != null
                           ? `${formatDuration(r.workPerRun)} work each${r.basis === 'assumed' ? ', assumed' : ''}`
                           : 'work time unknown'}{' '}

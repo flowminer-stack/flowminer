@@ -81,7 +81,7 @@ export default function FilterExpressionBar({ eventLogId }: { eventLogId: string
       </div>
       {matched !== null && (
         <p className="text-[12px] text-fg-muted">
-          Matched <span className="font-mono">{matched.toLocaleString()}</span> cases. A filter chip now scopes the map
+          Matched <span className="font-mono">{matched.toLocaleString()}</span> {matched === 1 ? 'case' : 'cases'}. A filter chip now scopes the map
           and every analysis to them.
         </p>
       )}

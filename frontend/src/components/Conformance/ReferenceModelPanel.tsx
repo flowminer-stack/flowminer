@@ -3,7 +3,7 @@ import { FileUp, Trash2, Loader2, FileCheck2 } from 'lucide-react';
 import clsx from 'clsx';
 import { mining as miningApi } from '@/api/client';
 import { useCanWrite, useWriteLock } from '@/store/authStore';
-import { formatRelativeTime } from '@/utils/format';
+import { formatRelativeTime, pluralWord } from '@/utils/format';
 import { apiErrorMessage } from '@/utils/apiError';
 import { Button, Card, CardHeader, CardBody, Pill } from '@/components/ui';
 import type { ReferenceModelInfo } from '@/types';
@@ -239,10 +239,12 @@ export default function ReferenceModelPanel({
       />
       <CardBody className="flex flex-col gap-2">
         <p className="text-[13px] text-fg-secondary">
-          <span className="font-mono">{info.visible_transitions ?? 0}</span> activities
+          <span className="font-mono">{info.visible_transitions ?? 0}</span>{' '}
+          {pluralWord(info.visible_transitions ?? 0, 'activity', 'activities')}
           {info.silent_transitions ? (
             <>
-              , <span className="font-mono">{info.silent_transitions}</span> silent steps
+              , <span className="font-mono">{info.silent_transitions}</span> silent{' '}
+              {pluralWord(info.silent_transitions, 'step')}
             </>
           ) : null}
           .

@@ -142,7 +142,7 @@ export default function SimulationRanges({ eventLogId }: Props) {
           },
           {
             title: 'Run the simulation',
-            hint: validMods ? `Replays the log ${runs} times.` : 'Add at least one change with an activity first.',
+            hint: validMods ? `Replays the log ${plural(runs, 'time')}.` : 'Add at least one change with an activity first.',
             state: req.loading ? 'running' : data ? 'done' : 'todo',
             children: (
               <Button
@@ -153,7 +153,7 @@ export default function SimulationRanges({ eventLogId }: Props) {
                 onClick={start}
                 disabled={req.loading || !validMods}
               >
-                Run {runs} times
+                Run {plural(runs, 'time')}
               </Button>
             ),
           },

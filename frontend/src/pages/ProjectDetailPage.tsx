@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronRight, FolderInput, Lock, Trash2, Upload } from 'lucide-react';
 import { format } from 'date-fns';
 import { projects as projectsApi, eventLogs as eventLogsApi, mining } from '@/api/client';
@@ -534,6 +534,9 @@ function LogBlock({
   const isOcel = log.log_type === 'ocel';
   const ready = log.status === 'ready';
   const status = STATUS[log.status];
+  // ?sla=<log id> (Ctrl K "Change SLA target") opens that log's target editor.
+  const [search] = useSearchParams();
+  const slaLogId = search.get('sla');
   const openPath = isOcel ? `/ocpm/${log.id}` : `/process/${log.id}`;
   const findings = insights[log.id];
   const ranked = Array.isArray(findings) ? rankFindings(findings) : [];
@@ -613,7 +616,7 @@ function LogBlock({
                 {variants !== null ? variants.toLocaleString() : '—'}
               </Metric>
             </dl>
-            <SlaTargetControl logId={log.id} metrics={metrics} />
+            <SlaTargetControl logId={log.id} metrics={metrics} openOnLoad={slaLogId === log.id} />
             <nav
               aria-label={`Jump to a view of ${log.name}`}
               className="flex flex-wrap items-center gap-2 border-t border-line-divider bg-surface-1 px-5 py-3.5"

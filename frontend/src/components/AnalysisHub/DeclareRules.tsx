@@ -177,7 +177,7 @@ export default function DeclareRules({ eventLogId }: Props) {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-muted">
               <span>
                 Showing <span className="font-mono">{shown.toLocaleString()}</span> of{' '}
-                <span className="font-mono">{filtered.length.toLocaleString()}</span> rules.
+                <span className="font-mono">{filtered.length.toLocaleString()}</span> {filtered.length === 1 ? 'rule' : 'rules'}.
               </span>
               <Button size="sm" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, filtered.length - shown)} more</Button>
             </div>

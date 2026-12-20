@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import type { OverviewLogMetrics } from '@/types/dashboardData';
 import { readLogTargets, writeLogTarget } from './workspaceMetrics';
@@ -7,10 +7,29 @@ import { readLogTargets, writeLogTarget } from './workspaceMetrics';
 // FlowMiner has no per-log settings on the server, so a target set here is
 // kept in this browser and sent with each metrics request.
 
-export default function SlaTargetControl({ logId, metrics }: { logId: string; metrics: OverviewLogMetrics | null }) {
+export default function SlaTargetControl({
+  logId,
+  metrics,
+  openOnLoad = false,
+}: {
+  logId: string;
+  metrics: OverviewLogMetrics | null;
+  /** Open the editor once the metrics arrive (Ctrl K "Change SLA target"). */
+  openOnLoad?: boolean;
+}) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const custom = readLogTargets()[logId];
+  const rootRef = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  const canEdit = !!metrics?.sla_label && metrics.sla_source !== 'override';
+  useEffect(() => {
+    if (!openOnLoad || opened.current || !canEdit || !metrics) return;
+    opened.current = true;
+    setDraft(String(readLogTargets()[logId] ?? metrics.sla_days ?? ''));
+    setEditing(true);
+    rootRef.current?.scrollIntoView({ block: 'center' });
+  }, [openOnLoad, canEdit, metrics, logId]);
 
   if (!metrics?.sla_label) return null;
 
@@ -32,7 +51,10 @@ export default function SlaTargetControl({ logId, metrics }: { logId: string; me
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-divider px-5 py-2.5 text-[12px] text-fg-secondary">
+    <div
+      ref={rootRef}
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-divider px-5 py-2.5 text-[12px] text-fg-secondary"
+    >
       {editing ? (
         <form
           className="flex flex-wrap items-end gap-2"

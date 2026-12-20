@@ -211,7 +211,8 @@ export default function TemplatesPage() {
                   </div>
                   <p className="m-0 line-clamp-2 text-[13px] text-fg-secondary">{template.description}</p>
                   <p className="m-0 mt-auto pt-1 text-[12px] text-fg-muted">
-                    <span className="font-mono">{template.expected_activities.length}</span> steps ·{' '}
+                    <span className="font-mono">{template.expected_activities.length}</span>{' '}
+                    {template.expected_activities.length === 1 ? 'step' : 'steps'} ·{' '}
                     <span className="font-mono">{template.kpis.length}</span> KPIs ·{' '}
                     <span className="font-mono">{template.anti_patterns.length}</span> patterns to avoid
                   </p>

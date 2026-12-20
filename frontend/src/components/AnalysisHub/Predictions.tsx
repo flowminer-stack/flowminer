@@ -206,7 +206,7 @@ function RestOfCase({ data }: { data: SuffixResponse }) {
         {trainingText(info)} These models trained on the same cases they score, so the paths look more certain than
         they are. Treat them as the usual route from here, not a forecast for one case.
         {predictions.length - continuing.length > 0 &&
-          ` ${(predictions.length - continuing.length).toLocaleString()} cases are expected to end where they are and are not shown.`}
+          ` ${plural(predictions.length - continuing.length, 'case')} ${predictions.length - continuing.length === 1 ? 'is' : 'are'} expected to end where ${predictions.length - continuing.length === 1 ? 'it is and is' : 'they are and are'} not shown.`}
       </Note>
       {continuing.length === 0 ? (
         <p className="rounded-xl border border-line bg-surface-2 px-5 py-8 text-center text-[14px] text-fg-secondary">
@@ -220,7 +220,7 @@ function RestOfCase({ data }: { data: SuffixResponse }) {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
                   <span className="font-mono font-medium text-fg">{p.case_id}</span>
                   <span className="text-fg-muted">
-                    <span className="font-mono">{p.prefix_length}</span> events so far, latest {p.current_activity}
+                    <span className="font-mono">{p.prefix_length}</span> {pluralWord(p.prefix_length, 'event')} so far, latest {p.current_activity}
                   </span>
                   {p.predicted_suffix[0]?.remaining_seconds_estimate != null && (
                     <span className="text-fg-muted">About <span className="font-mono">{duration(p.predicted_suffix[0].remaining_seconds_estimate)}</span> left</span>

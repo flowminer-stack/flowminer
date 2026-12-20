@@ -621,7 +621,7 @@ export default function ConformancePage() {
                   <MeterRow
                     label="Your model"
                     share={logActivities ? (refInfo.visible_transitions ?? 0) / Math.max(logActivities, refInfo.visible_transitions ?? 0) : 0}
-                    value={`${refInfo.visible_transitions ?? 0} activities`}
+                    value={plural(refInfo.visible_transitions ?? 0, 'activity', 'activities')}
                     tone="ink"
                   />
                   <MeterRow

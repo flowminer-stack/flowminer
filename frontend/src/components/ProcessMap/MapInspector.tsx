@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button, ButtonLink, LockNote, Pill } from '@/components/ui';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, plural } from '@/utils/format';
 import type { Bottleneck, ProcessEdge, ProcessNode } from '@/types';
 import { useWriteLock } from '@/store/authStore';
 
@@ -191,7 +191,7 @@ export function PathInspector({ edge, sourceLabel, targetLabel, onClose, onScope
         <Metric label="Median" value={dur(edge.median_duration)} />
       </div>
       <p className="text-[13px] leading-[1.5] text-fg-secondary">
-        {edge.frequency.toLocaleString()} times a case went straight from {sourceLabel} to {targetLabel}
+        {plural(edge.frequency, 'time')} a case went straight from {sourceLabel} to {targetLabel}
         {edge.avg_duration != null ? `, taking ${formatDuration(edge.avg_duration)} on average.` : '.'}
       </p>
       <div className="mt-auto flex flex-col gap-2">

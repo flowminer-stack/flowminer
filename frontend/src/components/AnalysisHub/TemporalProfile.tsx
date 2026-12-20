@@ -308,7 +308,7 @@ export default function TemporalProfile({ eventLogId }: Props) {
         {outs.length > cases && (
           <div className="border-t border-line-divider px-5 py-2.5">
             <Button variant="secondary" size="sm" onClick={() => setCases((c) => c + PAGE_CASES)}>
-              Show {Math.min(PAGE_CASES, outs.length - cases)} more cases
+              Show {Math.min(PAGE_CASES, outs.length - cases)} more {pluralWord(Math.min(PAGE_CASES, outs.length - cases), 'case')}
             </Button>
             <span className="ml-3 text-[12px] text-fg-muted">
               {fmtInt(outs.length)} {pluralWord(outs.length, 'case')} in all

@@ -7,7 +7,7 @@ import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { Button } from '@/components/ui';
 import { useAuthStore } from '@/store/authStore';
-import { demoWelcomeDismissed } from './DemoWelcome';
+import { useUIStore } from '@/store';
 
 // Guided product tour (Signavio / most enterprise tools).
 // A tour is an ordered list of steps, each pointing at a DOM element
@@ -35,9 +35,42 @@ function toursDisabled(): boolean {
   return false;
 }
 
+// A step's target counts only when it is on screen with a real size, so the
+// spotlight never points at empty space.
+function visibleTarget(selector: string): HTMLElement | null {
+  const el = document.querySelector(selector) as HTMLElement | null;
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width < 4 || r.height < 4) return null;
+  const cs = getComputedStyle(el);
+  if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) return null;
+  return el;
+}
+
+// The demo welcome panel is open: the tour waits for as long as it stays.
+function welcomeOpen(): boolean {
+  return !!document.querySelector('[data-demo-welcome]');
+}
+
+// The page's main content is still loading. Spinners and the map (until its
+// layout is placed) mark themselves aria-busy.
+function mainBusy(): boolean {
+  return !!document.querySelector('main [aria-busy="true"]');
+}
+
+const POLL_MS = 300;
+// How long a page may take to show the first step's target before the tour
+// gives up for this visit (it tries again on the next one).
+const START_TIMEOUT_MS = 20000;
+// How long a later step waits for its target before it is skipped.
+const STEP_TIMEOUT_MS = 3000;
+
 export function ProductTour() {
   const location = useLocation();
   const demoMode = useAuthStore((s) => s.demoMode);
+  const aiChatOpen = useUIStore((s) => s.aiChatOpen);
+  const aiOpenRef = useRef(aiChatOpen);
+  aiOpenRef.current = aiChatOpen;
   const [tourId, setTourId] = useState<string | null>(null);
   const [steps, setSteps] = useState<TourStep[]>([]);
   const [idx, setIdx] = useState<number | null>(null);
@@ -51,9 +84,6 @@ export function ProductTour() {
   // the generic welcome one.
   useEffect(() => {
     if (toursDisabled()) return;
-    // The demo has its own welcome panel on Projects; don't stack a tour
-    // on top of it until it is closed.
-    if (demoMode && location.pathname === '/projects' && !demoWelcomeDismissed()) return;
     const mode = demoMode ? 'demo' : 'full';
     const candidates = TOURS.filter(
       (t) => location.pathname.startsWith(t.routePrefix) && (!t.mode || t.mode === mode),
@@ -62,41 +92,95 @@ export function ProductTour() {
     if (!tour) return;
     const key = userScopedKey(`flowminer-tour-done::${tour.id}`);
     if (localStorage.getItem(key) === '1') return;
-    // Delay so the page has a chance to mount its target elements.
-    const t = setTimeout(() => {
+    // Wait until the page is ready: no welcome panel or Ask AI panel open, no
+    // main content still loading, and a step's target on screen. Ready must
+    // hold for two polls in a row, so a layout that is still settling
+    // doesn't get a spotlight that then drifts.
+    let readyPolls = 0;
+    let waited = 0;
+    const timer = setInterval(() => {
+      if (aiOpenRef.current || welcomeOpen()) {
+        readyPolls = 0;
+        return;
+      }
+      waited += POLL_MS;
+      const first = mainBusy() ? -1 : tour.steps.findIndex((st) => visibleTarget(st.selector));
+      if (first < 0) {
+        readyPolls = 0;
+        if (waited >= START_TIMEOUT_MS) clearInterval(timer);
+        return;
+      }
+      readyPolls += 1;
+      if (readyPolls < 2) return;
+      clearInterval(timer);
       setTourId(tour.id);
       setSteps(tour.steps);
-      setIdx(0);
-    }, 800);
-    return () => clearTimeout(t);
+      setIdx(first);
+    }, POLL_MS);
+    return () => clearInterval(timer);
   }, [location.pathname, demoMode]);
 
+  // A route change ends a tour that belongs to the page being left.
+  useEffect(() => {
+    return () => {
+      setTourId(null);
+      setSteps([]);
+      setIdx(null);
+      setSpotlight(null);
+    };
+  }, [location.pathname]);
+
+  // Point the current step at its target. A step whose target doesn't show
+  // within a few seconds is skipped rather than drawn over empty space.
+  const [waitingForTarget, setWaitingForTarget] = useState(false);
   useEffect(() => {
     if (idx === null) return;
     const step = steps[idx];
     if (!step) return;
-    const el = document.querySelector(step.selector) as HTMLElement | null;
-    if (!el) {
-      // Dev-time guard: a step pointing at a selector that no longer
-      // exists in the DOM means the tour silently highlights nothing.
-      // Warn loudly during development so this drift is caught the
-      // moment a target element is renamed or removed.
-      if (import.meta.env.DEV) {
-        // eslint-disable-next-line no-console
-        console.warn(
-          `[ProductTour] step ${idx + 1} selector "${step.selector}" matched no element — the tour will show no spotlight. Add the matching data-tour attribute or fix the selector.`,
-        );
-      }
-      setSpotlight(null);
-      return;
+    let el = visibleTarget(step.selector);
+    let detach: (() => void) | null = null;
+    const attach = (target: HTMLElement) => {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      setSpotlight(target.getBoundingClientRect());
+      setWaitingForTarget(false);
+      const update = () => setSpotlight(target.getBoundingClientRect());
+      window.addEventListener('resize', update);
+      window.addEventListener('scroll', update, true);
+      detach = () => {
+        window.removeEventListener('resize', update);
+        window.removeEventListener('scroll', update, true);
+      };
+    };
+    if (el) {
+      attach(el);
+      return () => detach?.();
     }
-    setSpotlight(el.getBoundingClientRect());
-    const update = () => setSpotlight(el.getBoundingClientRect());
-    window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
+    setSpotlight(null);
+    setWaitingForTarget(true);
+    let waited = 0;
+    const timer = setInterval(() => {
+      waited += POLL_MS;
+      el = visibleTarget(step.selector);
+      if (el) {
+        clearInterval(timer);
+        attach(el);
+        return;
+      }
+      if (waited >= STEP_TIMEOUT_MS) {
+        clearInterval(timer);
+        if (import.meta.env.DEV) {
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[ProductTour] step ${idx + 1} selector "${step.selector}" matched no visible element, so the step was skipped. Add the matching data-tour attribute or fix the selector.`,
+          );
+        }
+        setWaitingForTarget(false);
+        setIdx((i) => (i === null ? null : i + 1));
+      }
+    }, POLL_MS);
     return () => {
-      window.removeEventListener('resize', update);
-      window.removeEventListener('scroll', update, true);
+      clearInterval(timer);
+      detach?.();
     };
   }, [idx, steps]);
 
@@ -117,33 +201,39 @@ export function ProductTour() {
     }
   };
 
-  const touring = idx !== null && !!steps[idx];
+  // Past the last step (the last targets were skipped): the tour is over.
+  useEffect(() => {
+    if (idx !== null && steps.length > 0 && idx >= steps.length) skip();
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The Ask AI panel pauses the tour: it never draws on top of the panel.
+  const touring = idx !== null && !!steps[idx] && !aiChatOpen && !waitingForTarget && !!spotlight;
   // Escape ends the tour like the close button, and focus stays inside the
   // card while it is open.
   useEscapeKey(skip, touring);
   useDialogFocus(cardRef, touring);
 
-  if (idx === null) return null;
+  if (idx === null || !touring) return null;
   const step = steps[idx];
-  if (!step) return null;
+  if (!step || !spotlight) return null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[100]">
-      {/* Dark backdrop with a cut-out around the target, plus the
-          tour card floating next to it. */}
-      <div className="absolute inset-0 bg-black/60" onClick={skip} />
-      {spotlight && (
-        <div
-          className="pointer-events-none absolute rounded-lg ring-2 ring-white/70"
-          style={{
-            top: spotlight.top - 4,
-            left: spotlight.left - 4,
-            width: spotlight.width + 8,
-            height: spotlight.height + 8,
-            boxShadow: '0 0 0 9999px rgba(0,0,0,0.55)',
-          }}
-        />
-      )}
+      {/* A click-catcher (clicking outside ends the tour), the cut-out
+          around the target whose shadow dims the rest of the page, and the
+          tour card next to it. The catcher itself is clear: a dark layer
+          here would dim the target too and hide the spotlight. */}
+      <div className="pointer-events-auto absolute inset-0" onClick={skip} />
+      <div
+        className="pointer-events-none absolute rounded-lg ring-2 ring-white/70"
+        style={{
+          top: spotlight.top - 4,
+          left: spotlight.left - 4,
+          width: spotlight.width + 8,
+          height: spotlight.height + 8,
+          boxShadow: '0 0 0 9999px rgba(0,0,0,0.55)',
+        }}
+      />
       <div
         ref={cardRef}
         role="dialog"
@@ -151,12 +241,13 @@ export function ProductTour() {
         aria-labelledby={titleId}
         className="pointer-events-auto absolute max-w-sm rounded-xl border border-line bg-surface-2 p-4 shadow-lg"
         style={{
-          top: spotlight
-            ? Math.min(window.innerHeight - 200, (spotlight.bottom ?? 0) + 12)
-            : window.innerHeight / 2 - 80,
-          left: spotlight
-            ? Math.max(16, Math.min(window.innerWidth - 360, spotlight.left))
-            : window.innerWidth / 2 - 160,
+          // Under the target when there is room, otherwise above it.
+          top:
+            spotlight.bottom + 12 <= window.innerHeight - 200
+              ? spotlight.bottom + 12
+              : Math.max(16, spotlight.top - 212),
+          left: Math.max(16, Math.min(window.innerWidth - 16 - Math.min(384, window.innerWidth - 32), spotlight.left)),
+          width: Math.min(384, window.innerWidth - 32),
         }}
       >
         <div className="mb-2 flex items-center justify-between">

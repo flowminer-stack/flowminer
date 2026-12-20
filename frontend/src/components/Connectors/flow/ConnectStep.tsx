@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { Check, Lock, Minus, X } from 'lucide-react';
+import { Check, Lock, Minus, Plug, X } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { Connector, ConnectorTypeId, SetupCheck, TestConfigResult } from '@/types';
-import { Button, Select, useLockProps } from '@/components/ui';
+import { Button, ButtonLink, EmptyState, Select, useLockProps } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useAuthStore, useCanWrite, useUIStore } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -16,7 +16,7 @@ import {
   type FieldSpec,
 } from '../catalog';
 import { FOOT_BTN, SourceMark, StepList, WizardFooter, WizardShell } from '../WizardShell';
-import { dataPath, nextStep, stepPath, useFlowData } from './useFlowData';
+import { dataPath, nextStep, stepPath, useFlowData, useRegistry } from './useFlowData';
 import { FlowError } from './FlowError';
 import { useWriteLock } from '@/store/authStore';
 import { Callout } from '@/components/patterns';
@@ -163,7 +163,69 @@ function CheckRow({ check }: { check: SetupCheck | { id: string; label: string; 
   );
 }
 
+// Names people type for a source that the app files under another id.
+const TYPE_ALIASES: Record<string, ConnectorTypeId> = {
+  postgres: 'postgresql',
+  pg: 'postgresql',
+  psql: 'postgresql',
+  mssql: 'sqlserver',
+  sql_server: 'sqlserver',
+  azure_sql: 'sqlserver',
+  mariadb: 'mysql',
+  csv: 'csv_watch',
+  rest: 'api_endpoint',
+  api: 'api_endpoint',
+  http: 'api_endpoint',
+  sfdc: 'salesforce',
+};
+
+/** The id a typed source name stands for, or null when it is already an id. */
+export function connectorAlias(type: string): string | null {
+  const norm = type.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const id = TYPE_ALIASES[norm] ?? norm;
+  return id === type ? null : id;
+}
+
+// A source the registry doesn't list (a typo or an old link) gets a plain
+// "we don't know it" screen instead of a form with nothing to fill in. An
+// obvious alias (postgres, mssql) goes to the real source.
 export default function ConnectStep() {
+  const { projectId = '', type = '', connectorId } = useParams();
+  const location = useLocation();
+  const { registry } = useRegistry();
+  const alias = connectorAlias(type);
+  if (alias) {
+    const parts = location.pathname.split('/');
+    parts[parts.indexOf('connect') + 1] = alias;
+    return <Navigate replace to={parts.join('/') + location.search} />;
+  }
+  if (!connectorId && registry && !registry.some((r) => r.id === type)) {
+    return (
+      <WizardShell closeTo={dataPath(projectId)} stepList={<span />}>
+        <div className="mx-auto max-w-[640px]">
+          <EmptyState
+            icon={Plug}
+            title="We don't know that source"
+            description={
+              <>
+                There is no source called <span className="font-mono">{type}</span>. Pick one from the list of
+                systems, databases and files you can connect.
+              </>
+            }
+            action={
+              <ButtonLink to={`/projects/${projectId}/connect`} variant="primary">
+                See all sources
+              </ButtonLink>
+            }
+          />
+        </div>
+      </WizardShell>
+    );
+  }
+  return <ConnectForm />;
+}
+
+function ConnectForm() {
   const { projectId = '', type = '', connectorId } = useParams();
   const [search] = useSearchParams();
   const navigate = useNavigate();

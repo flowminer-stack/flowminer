@@ -218,7 +218,8 @@ export default function FourEyes({ eventLogId }: Props) {
           />
         ) : (
           <div role="status" className="rounded-xl border border-success/30 bg-success/5 px-5 py-4 text-[14px] text-success">
-            No violations. In <span className="font-mono">{result.total_cases.toLocaleString()}</span> cases, nobody did
+            No violations. In <span className="font-mono">{result.total_cases.toLocaleString()}</span>{' '}
+            {result.total_cases === 1 ? 'case' : 'cases'}, nobody did
             both &quot;{checkedPair[0]}&quot; and &quot;{checkedPair[1]}&quot;.
           </div>
         )
