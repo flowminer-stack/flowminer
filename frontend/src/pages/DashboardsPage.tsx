@@ -43,6 +43,17 @@ export default function DashboardsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchProjects]);
 
+  // ?new=1 (Ctrl K "New dashboard") opens the template picker.
+  // It sits above the loading return so the hook order never changes.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    searchParams.delete('new');
+    setSearchParams(searchParams, { replace: true });
+    if (!lock) setCreateWith('picker');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
   const loadDashboards = async () => {
     setLoading(true);
     try {
@@ -80,15 +91,6 @@ export default function DashboardsPage() {
   const pick = (t: DashboardTemplate | null | 'picker') => {
     if (!lock) setCreateWith(t);
   };
-  // ?new=1 (Ctrl K "New dashboard") opens the template picker.
-  const [searchParams, setSearchParams] = useSearchParams();
-  useEffect(() => {
-    if (searchParams.get('new') !== '1') return;
-    searchParams.delete('new');
-    setSearchParams(searchParams, { replace: true });
-    if (!lock) pick('picker');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
 
 
   const gallery = (
