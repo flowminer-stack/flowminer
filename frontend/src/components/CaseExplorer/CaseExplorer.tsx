@@ -518,7 +518,7 @@ const CaseExplorer: React.FC<CaseExplorerProps> = ({
   );
 
   if (embedded) {
-    return <div className="h-full overflow-y-auto pb-6">{content}</div>;
+    return <div className="pb-6">{content}</div>;
   }
 
   // Slide-over mode. The Drawer closes on Escape and the backdrop and keeps focus inside.

@@ -353,7 +353,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
     const diagram = layoutDiagram(model);
     body = (
       <>
-        <div className="relative min-h-[380px] flex-1 overflow-auto bg-surface-1" style={DOT_GRID_STYLE}>
+        <div className="relative min-h-[380px] flex-1 overflow-x-auto overflow-y-hidden bg-surface-1" style={DOT_GRID_STYLE}>
           <div className="flex min-h-full w-max items-center">
             <TreeDiagram diagram={diagram} />
           </div>
@@ -602,7 +602,7 @@ function StageView({
         </div>
       </div>
 
-      <div className="relative min-h-[460px] flex-1 overflow-auto bg-surface-1" style={DOT_GRID_STYLE}>
+      <div className="relative min-h-[460px] flex-1 overflow-x-auto overflow-y-hidden bg-surface-1" style={DOT_GRID_STYLE}>
         <div className="flex min-h-full w-max items-center px-7 py-10">
           <span aria-label="Start" role="img" className="h-[30px] w-[30px] shrink-0 rounded-full border-2 border-fg bg-surface-2" />
           {view.map((v) => (

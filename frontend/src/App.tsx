@@ -297,12 +297,9 @@ export default function App() {
             <Route path="/projects/:projectId/data" element={<ProjectDataPage />} />
             <Route path="/upload/:projectId" element={<UploadPage />} />
             {/* Log pages with the shared log header and tab bar
-                (components/Layout/LogFrame). The process view fills the
-                viewport, so it gets its own fixed-height frame. */}
-            <Route element={<LogFrame fill />}>
-              <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
-            </Route>
+                (components/Layout/LogFrame). */}
             <Route element={<LogFrame />}>
+              <Route path="/process/:eventLogId" element={<ProcessViewPage />} />
               <Route path="/variants/:eventLogId" element={<VariantsPage />} />
               <Route path="/bottlenecks/:eventLogId" element={<BottlenecksPage />} />
               <Route path="/rework/:eventLogId" element={<ReworkPage />} />
