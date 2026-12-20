@@ -108,6 +108,10 @@ class EventLog(Base):
     # project file list so they don't clutter it.
     hidden = Column(Boolean, nullable=False, default=False, server_default="false")
 
+    # Per-log settings a person set: the SLA target and step roles. See
+    # app.services.log_settings for the shape.
+    settings = Column(JSON, nullable=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships

@@ -18,7 +18,13 @@ from starlette.concurrency import run_in_threadpool
 from app.config import settings
 from app.database import get_db
 from app.models import EventLog, EventLogStatus, LogType, Project, SourceType, User
-from app.schemas.event_log import ColumnMappingRequest, EventLogPreview, EventLogResponse
+from app.schemas.event_log import (
+    ColumnMappingRequest,
+    EventLogPreview,
+    EventLogResponse,
+    LogSettingsResponse,
+    LogSettingsUpdate,
+)
 from app.api.deps import (
     assert_project_access,
     get_accessible_event_log,
@@ -327,6 +333,133 @@ async def get_event_log(
 ):
     """Get a single event log by ID."""
     return event_log
+
+
+# ─── Per-log settings ────────────────────────────────────────────────────────
+
+
+async def _settings_response(event_log: EventLog, db: AsyncSession, user: User) -> LogSettingsResponse:
+    from app.api._mining_deps import _get_cached, _load_event_log_and_df, _run_in_thread, _set_cached
+    from app.services import log_settings
+    from app.services.evidence_rules import resolve_step_roles
+
+    settings_ = event_log.settings or {}
+    rows = None
+    if event_log.log_type != "ocel" and event_log.case_id_column:
+        rows = _get_cached(event_log.id, "step_roles_v1")
+        if rows is None:
+            try:
+                _log, df = await _load_event_log_and_df(event_log.id, db, user)
+                rows = await _run_in_thread(resolve_step_roles, df)
+                _set_cached(event_log.id, "step_roles_v1", rows)
+            except HTTPException:
+                rows = None
+    who = (settings_.get("changed_by") or {}).get("activity_roles") or {}
+    for r in rows or []:
+        r["set_by"] = (who.get(r["activity"]) or {}).get("name") if r["source"] == "person" else None
+    return LogSettingsResponse(
+        event_log_id=event_log.id,
+        sla_target_days=log_settings.sla_target_of(settings_),
+        sla_target_set_by=log_settings.sla_set_by(settings_),
+        activity_roles=log_settings.roles_of(settings_),
+        step_roles=rows or [],
+    )
+
+
+@router.get("/{event_log_id}/settings", response_model=LogSettingsResponse)
+async def get_log_settings(
+    event_log: EventLog = Depends(get_accessible_event_log),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The log's settings: the SLA target a person set (null means the
+    target comes from the log's typical duration) and the step roles, one
+    row per activity with the role in effect, where it comes from and the
+    rule's reason."""
+    from app.api._mining_deps import _current_user_ctx
+
+    _current_user_ctx.set(current_user)
+    return await _settings_response(event_log, db, current_user)
+
+
+@router.patch("/{event_log_id}/settings", response_model=LogSettingsResponse)
+async def update_log_settings(
+    body: LogSettingsUpdate,
+    event_log: EventLog = Depends(get_accessible_event_log),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Change the log's SLA target or step roles. Analysts on the project
+    and admins may; viewers and the demo get 403 from the write guards. The
+    audit log records the request. Cached results for the log are dropped."""
+    from datetime import datetime, timezone
+
+    from app.api._mining_deps import (
+        _clear_cache_for_event_log,
+        _current_user_ctx,
+        _load_event_log_and_df,
+        _run_in_thread,
+    )
+    from app.services import log_settings
+    from app.services.evidence_rules import ACTIVITY_COL
+
+    _current_user_ctx.set(current_user)
+    sent = body.model_fields_set
+    current = dict(event_log.settings or {})
+    changed_by = {k: dict(v) for k, v in (current.get("changed_by") or {}).items()}
+    stamp = {
+        "user_id": str(current_user.id),
+        "name": current_user.full_name or current_user.email,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    if "sla_target_days" in sent:
+        if body.sla_target_days is None:
+            current.pop("sla_target_days", None)
+            changed_by.pop("sla_target_days", None)
+        else:
+            current["sla_target_days"] = float(body.sla_target_days)
+            changed_by["sla_target_days"] = stamp
+
+    if "activity_roles" in sent and body.activity_roles is not None:
+        if event_log.log_type == "ocel":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OCEL logs have no step roles.")
+        _log, df = await _load_event_log_and_df(event_log.id, db, current_user)
+        known = set(await _run_in_thread(lambda: df[ACTIVITY_COL].astype(str).unique().tolist()))
+        unknown = sorted(a for a in body.activity_roles if a not in known)
+        if unknown:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"These activities are not in this log: {', '.join(unknown[:10])}"
+                + (f" and {len(unknown) - 10} more" if len(unknown) > 10 else "")
+                + ". Use the names exactly as they appear in the log.",
+            )
+        roles = log_settings.roles_of(current)
+        role_meta = dict(changed_by.get("activity_roles") or {})
+        for activity, role in body.activity_roles.items():
+            if role is None:
+                roles.pop(activity, None)
+                role_meta.pop(activity, None)
+            else:
+                roles[activity] = role
+                role_meta[activity] = stamp
+        if roles:
+            current["activity_roles"] = roles
+            changed_by["activity_roles"] = role_meta
+        else:
+            current.pop("activity_roles", None)
+            changed_by.pop("activity_roles", None)
+
+    if changed_by:
+        current["changed_by"] = changed_by
+    else:
+        current.pop("changed_by", None)
+    event_log.settings = current or None
+    await db.commit()
+    await db.refresh(event_log)
+    log_settings.remember(event_log.id, event_log.settings)
+    _clear_cache_for_event_log(event_log.id)
+    return await _settings_response(event_log, db, current_user)
 
 
 @router.delete("/{event_log_id}", status_code=status.HTTP_200_OK)

@@ -34,6 +34,7 @@ from app.schemas.mining import ProcessFilter
 from app.services.dashboard_metrics import ranked_variants
 from app.services.ingestion import ACTIVITY_COL, CASE_COL, RESOURCE_COL, TIMESTAMP_COL
 from app.services.mining_engine import mining_engine
+from app.services import log_settings
 
 # Shared mining result cache (Redis-backed, with in-process fallback).
 # Using a shared cache means multi-worker deployments don't recompute the
@@ -78,21 +79,26 @@ def _make_params_hash(params: dict | None) -> str:
 _current_user_ctx: ContextVar[User | None] = ContextVar("mining_current_user", default=None)
 
 
-def _scope_params(params: dict | None) -> dict:
-    """Expand the cache params with a privacy scope. See _current_user_ctx."""
+def _scope_params(params: dict | None, event_log_id: UUID | str | None = None) -> dict:
+    """Expand the cache params with a privacy scope (see _current_user_ctx)
+    and a hash of the log's step roles, so a settings change recomputes."""
     scoped = dict(params or {})
     user = _current_user_ctx.get()
     if user is not None:
         scoped["_role"] = getattr(user.role, "value", str(user.role))
+    if event_log_id is not None:
+        roles_hash = log_settings.hash_for(event_log_id)
+        if roles_hash:
+            scoped["_roles"] = roles_hash
     return scoped
 
 
 def _get_cached(event_log_id: UUID, analysis_type: str, params: dict | None = None) -> dict | None:
-    return cache_get(str(event_log_id), analysis_type, _make_params_hash(_scope_params(params)))
+    return cache_get(str(event_log_id), analysis_type, _make_params_hash(_scope_params(params, event_log_id)))
 
 
 def _set_cached(event_log_id: UUID, analysis_type: str, result: dict, params: dict | None = None):
-    cache_set(str(event_log_id), analysis_type, result, _make_params_hash(_scope_params(params)))
+    cache_set(str(event_log_id), analysis_type, result, _make_params_hash(_scope_params(params, event_log_id)))
 
 
 def _clear_cache_for_event_log(event_log_id: UUID):
@@ -271,6 +277,10 @@ async def _load_event_log_and_df(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not apply this project's privacy settings.",
         ) from None
+
+    # The step roles a person set for this log travel with the frame, where
+    # the rules in app.services.evidence_rules read them.
+    log_settings.apply_to_frame(df, event_log.settings)
 
     if filters is not None and not df.empty:
         try:
