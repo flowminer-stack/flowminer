@@ -285,17 +285,18 @@ const deviationColumns: ColumnDef<Deviation, unknown>[] = [
   {
     accessorKey: 'deviation_type',
     header: 'Type',
-    cell: ({ getValue }) => {
+    cell: ({ getValue, row }) => {
       const type = getValue<string>();
-      const hint =
-        type === 'missing'
-          ? 'An expected activity was skipped'
-          : type === 'unexpected'
-            ? "An activity occurred that the model doesn't expect"
-            : null;
+      const unexpected = type === 'unexpected' || type === 'unexpected_activity';
+      const missing = type === 'missing' || type === 'missing_activity';
+      const hint = missing
+        ? 'A step the model expects was skipped'
+        : unexpected
+          ? "A step happened that the model doesn't expect"
+          : null;
       const pill = (
-        <Pill shape="tag" tone={type === 'unexpected' ? 'accent' : type === 'missing' ? 'warning' : 'neutral'}>
-          {type}
+        <Pill shape="tag" tone={unexpected ? 'accent' : missing ? 'warning' : 'neutral'}>
+          {row.original.deviation_label ?? type}
         </Pill>
       );
       return hint ? <HintTooltip text={hint}>{pill}</HintTooltip> : pill;

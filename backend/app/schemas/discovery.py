@@ -454,6 +454,15 @@ class ActivityRework(BaseModel):
         description="PERCENT (0 to 100) of the cases containing this activity that repeat it",
     )
     avg_repetitions: float
+    routine_repeat: bool = Field(
+        default=False,
+        description="True when the step repeats by design (a regular measurement or check), not as rework",
+    )
+
+
+class RoutineRepeat(ActivityRework):
+    label: str
+    reason: str | None = None
 
 
 class ReworkResponse(BaseModel):
@@ -470,6 +479,16 @@ class ReworkResponse(BaseModel):
     cases_with_rework: int
     total_cases: int
     self_loops: list[dict]  # [{activity, count}] — immediate self-loops (A→A)
+    routine_repeats: list[RoutineRepeat] = Field(
+        default_factory=list,
+        description="Steps repeated by design. Left out of the rate and activities unless include_routine_repeats.",
+    )
+    routine_repeat_label: str | None = None
+    routine_repeat_note: str | None = None
+    include_routine_repeats: bool = False
+    overall_rework_rate_with_routine: float | None = Field(
+        default=None, description="PERCENT of cases with any repeated activity, routine repeats included",
+    )
 
 
 # --- Activity Detail ---
@@ -620,6 +639,16 @@ class Insight(BaseModel):
     sample_label: str | None = None   # "Based on 1 case of 1,050." when capped by the case rule
 
 
+class InsightCounts(BaseModel):
+    findings: int = 0          # every finding, info notes included
+    needs_attention: int = 0   # critical plus warning
+    critical: int = 0
+    warning: int = 0
+    info: int = 0
+    performance: int = 0       # flagged bottleneck activities, as on the Performance tab
+
+
 class InsightsResponse(BaseModel):
     insights: list[Insight]
     summary: str
+    counts: InsightCounts | None = None

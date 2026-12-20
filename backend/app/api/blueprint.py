@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Bump when measure() changes what it returns.
-CACHE_KIND = "blueprint_v2"
+CACHE_KIND = "blueprint_v3"
 
 
 def _measure(df, event_log_id: UUID, risk_kinds: list[str]) -> dict:
@@ -72,6 +72,7 @@ async def _blueprint(
     minutes_per_run: float | None,
     currency: str | None,
     include_return_visits: bool = False,
+    include_routine_repeats: bool = False,
 ) -> tuple[dict, object]:
     await _assert_event_log_access(event_log_id, db, user)
     risk = bp.trained_outcome_models(event_log_id)
@@ -99,6 +100,7 @@ async def _blueprint(
         minutes_per_run=minutes_per_run,
         currency=(currency or "").strip()[:8],
         include_return_visits=include_return_visits,
+        include_routine_repeats=include_routine_repeats,
     )
     risk_block = base.get("cases_at_risk")
     result["cases_at_risk"] = (
@@ -171,6 +173,13 @@ async def get_blueprint(
             "coming back) like other waits. Off by default: they are listed under return_visits instead."
         ),
     ),
+    include_routine_repeats: bool = Query(
+        False,
+        description=(
+            "Rank steps repeated by design (regular lab tests, recurring checks) as rework. Off by default: "
+            "they are listed under routine_repeats instead."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -203,6 +212,7 @@ async def get_blueprint(
         minutes_per_run=minutes_per_run,
         currency=currency,
         include_return_visits=include_return_visits,
+        include_routine_repeats=include_routine_repeats,
     )
     return result
 
@@ -222,6 +232,7 @@ async def get_blueprint_pdf(
     minutes_per_run: float | None = Query(None, ge=0, le=60 * 24),
     currency: str | None = Query(None, max_length=8),
     include_return_visits: bool = Query(False),
+    include_routine_repeats: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -257,6 +268,7 @@ async def get_blueprint_pdf(
         minutes_per_run=minutes_per_run,
         currency=currency,
         include_return_visits=include_return_visits,
+        include_routine_repeats=include_routine_repeats,
     )
     if event_log is None:
         from sqlalchemy import select
@@ -375,6 +387,23 @@ async def get_blueprint_pdf(
             story.append(Paragraph(
                 esc(f'"{v["source_activity"]}" to "{v["activity"]}". {v["why"]}')
                 + (f" <i>{esc(v['reason'])}.</i>" if v.get("reason") else ""),
+                small,
+            ))
+    routine = result.get("routine_repeats") or []
+    if routine:
+        story.append(Paragraph("Repeated by design, not rework", h2))
+        story.append(Paragraph(
+            esc(result.get("routine_repeat_note") or "")
+            + (
+                " They are counted as rework above because the report was made with them switched on."
+                if result.get("include_routine_repeats")
+                else " They are not in the ranking or the totals above."
+            ),
+            body,
+        ))
+        for r in routine:
+            story.append(Paragraph(
+                esc(f'"{r["activity"]}". {r["why"]}') + (f" <i>{esc(r['reason'])}</i>" if r.get("reason") else ""),
                 small,
             ))
     if result["skipped"]:

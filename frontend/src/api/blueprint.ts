@@ -65,6 +65,20 @@ export interface BlueprintReturnVisit {
   included: boolean;
 }
 
+/** A step repeated by design, like a regular lab test: not rework. */
+export interface BlueprintRoutineRepeat {
+  id: string;
+  activity: string;
+  label: string;
+  why: string;
+  reason: string | null;
+  cases_affected: number;
+  case_share: number;
+  repeats: number;
+  hours_per_year: number;
+  included: boolean;
+}
+
 export interface BlueprintFactor {
   key: BlueprintFactorKey;
   label: string;
@@ -107,6 +121,10 @@ export interface BlueprintResponse {
   return_visits?: BlueprintReturnVisit[];
   return_visit_note?: string | null;
   include_return_visits?: boolean;
+  /** Left out of items, totals and the rework rate unless include_routine_repeats was set. */
+  routine_repeats?: BlueprintRoutineRepeat[];
+  routine_repeat_note?: string | null;
+  include_routine_repeats?: boolean;
   cases_at_risk: {
     sla_seconds: number;
     open_cases: number;
@@ -126,6 +144,8 @@ export interface BlueprintInputs {
   factors?: Partial<Record<BlueprintFactorKey, number>>;
   /** Rank time between visits like other waits. Off by default. */
   include_return_visits?: boolean;
+  /** Rank steps repeated by design as rework. Off by default. */
+  include_routine_repeats?: boolean;
 }
 
 function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
@@ -135,6 +155,7 @@ function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
   if (inputs.minutes_per_run != null && inputs.minutes_per_run > 0) out.minutes_per_run = inputs.minutes_per_run;
   if (inputs.currency) out.currency = inputs.currency;
   if (inputs.include_return_visits) out.include_return_visits = true;
+  if (inputs.include_routine_repeats) out.include_routine_repeats = true;
   for (const [k, v] of Object.entries(inputs.factors ?? {})) if (v != null) out[k] = v;
   return out;
 }

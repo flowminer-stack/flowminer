@@ -73,6 +73,29 @@ def _sentence(key: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+# Conformance deviation types. The deviations table showed raw keys like
+# ``unexpected_activity``.
+DEVIATION_LABELS: dict[str, str] = {
+    "unexpected_activity": "Step not in the model",
+    "missing_activity": "Step skipped",
+    "wrong_order": "Steps out of order",
+    "extra_activity": "Extra step",
+    "unsupported_variant": "Path the model does not allow",
+    "footprint_violation": "Hand-off the model does not allow",
+    "unexpected_start": "Starts at an unusual step",
+    "unexpected_end": "Ends at an unusual step",
+    "missing": "Step skipped",
+    "unexpected": "Step not in the model",
+}
+
+
+def deviation_label(key: str | None) -> str:
+    """"Step not in the model" for ``unexpected_activity``."""
+    if not key:
+        return "Deviation"
+    return DEVIATION_LABELS.get(key) or _sentence(key)
+
+
 def metric_label(key: str | None) -> str:
     """A readable name for a metric key. ``late_shipment_pct`` is in the
     table; an unknown ``on_time_delivery_pct`` becomes "On time delivery

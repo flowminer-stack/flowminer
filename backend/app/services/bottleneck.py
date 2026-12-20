@@ -103,10 +103,18 @@ def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
     return pd.Series(secs[mask].to_numpy(), index=frame.loc[mask, CASE_COL].to_numpy(), dtype=float)
 
 
+def _activity_reason(activity: str, reasons: dict[tuple[str, str], str]) -> str | None:
+    """The reason of the first return-visit hand-off into ``activity``."""
+    for (_src, tgt), why in reasons.items():
+        if tgt == activity:
+            return why
+    return None
+
+
 class BottleneckService:
     """Service for bottleneck detection and waiting time analysis."""
 
-    def analyze_bottlenecks(self, df: pd.DataFrame) -> dict:
+    def analyze_bottlenecks(self, df: pd.DataFrame, include_return_visits: bool = False) -> dict:
         """
         Rank activities by the time cases spend reaching them.
 
@@ -124,11 +132,22 @@ class BottleneckService:
         For each pair of consecutive activities (source -> target):
         - avg/median/max_waiting: seconds between the two events.
 
+        Activities reached after the case had ended (time between visits,
+        ``app.services.evidence_rules`` rule 2) are never flagged. By
+        default they are left out of "bottlenecks" and listed under
+        "return_visit_activities" with a plain label, so no page ranks or
+        prices them. ``include_return_visits`` keeps them in "bottlenecks"
+        (still unflagged, with ``return_visit`` True).
+
         Returns:
-            dict with "bottlenecks", "waiting_times", "dbsm_scores" and
-            "min_events_to_rate".
+            dict with "bottlenecks", "waiting_times", "dbsm_scores",
+            "min_events_to_rate", "return_visits" (hand-offs) and
+            "return_visit_activities".
         """
-        empty = {"bottlenecks": [], "waiting_times": [], "dbsm_scores": [], "min_events_to_rate": _MIN_EVENTS_TO_RATE}
+        empty = {
+            "bottlenecks": [], "waiting_times": [], "dbsm_scores": [], "min_events_to_rate": _MIN_EVENTS_TO_RATE,
+            "return_visits": [], "return_visit_activities": [], "include_return_visits": include_return_visits,
+        }
         if df.empty:
             return empty
 
@@ -154,8 +173,18 @@ class BottleneckService:
             [w for w in waiting_times if not w["return_visit"]],
         )
 
+        return_activities = [
+            {**b, "label": RETURN_VISIT_LABEL, "reason": _activity_reason(b["activity"], visits.reasons)}
+            for b in bottlenecks
+            if b["return_visit"]
+        ]
+        if not include_return_visits:
+            bottlenecks = [b for b in bottlenecks if not b["return_visit"]]
+
         return {
             "bottlenecks": bottlenecks,
+            "return_visit_activities": return_activities,
+            "include_return_visits": include_return_visits,
             "waiting_times": waiting_times,
             "dbsm_scores": dbsm_scores,
             "min_events_to_rate": min_events,

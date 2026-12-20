@@ -44,6 +44,7 @@ import pandas as pd
 from app.services.ai import chat_render as R
 from app.services.ai import chat_sources as S
 from app.services.mining_engine import mining_engine
+from app.services.cache_versions import BOTTLENECKS_CACHE_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +264,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     case, _act, _ts, _res = _cols()
     df, pf, scope = _filtered(ctx, args.get("filters"))
     top_n = max(1, min(int(args.get("top_n") or 5), 10))
-    result = _cached(ctx, "bottlenecks_v2", mining_engine.run_bottleneck_analysis, df, pf)
+    result = _cached(ctx, BOTTLENECKS_CACHE_KEY, mining_engine.run_bottleneck_analysis, df, pf)
     n_cases = int(df[case].nunique()) if len(df) else 0
     min_events = max(5, int(n_cases * 0.01))
     acts = [b for b in result.get("bottlenecks") or [] if int(b.get("frequency") or 0) >= min_events]
@@ -327,7 +328,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
 def _rework(ctx: ToolContext, args: dict) -> dict:
     df, pf, scope = _filtered(ctx, args.get("filters"))
     top_n = max(1, min(int(args.get("top_n") or 5), 10))
-    r = _cached(ctx, "rework", mining_engine.get_rework, df, pf)
+    r = _cached(ctx, "rework_v2", mining_engine.get_rework, df, pf)
     acts = sorted(r.get("activities") or [], key=lambda a: -(a.get("cases_with_rework") or 0))
     acts = [a for a in acts if (a.get("cases_with_rework") or 0) > 0][:top_n]
     data_rows = [
@@ -342,6 +343,14 @@ def _rework(ctx: ToolContext, args: dict) -> dict:
         "steps_repeated_most": data_rows,
     }
     notes = ["Rework = the same activity happens more than once in a case. case_pct is the share of all cases."]
+    routine = [str(a.get("activity")) for a in r.get("routine_repeats") or []]
+    if routine:
+        data["repeated_by_design"] = routine
+        data["cases_with_any_repeat_pct_including_routine"] = _num(r.get("overall_rework_rate_with_routine"))
+        notes.append(
+            f"{', '.join(routine)} repeat by design (a regular measurement or check), so they are left out of "
+            "the rework figures. Say so, and don't call them rework."
+        )
     rows = [{"activity": d["activity"], "case_pct": d["case_pct"]} for d in data_rows]
     links = {d["activity"]: S.href("rework", ctx.log_id, activity=d["activity"]) for d in data_rows}
     render = R.chart("bar", "Share of cases that repeat each step", rows, "activity", "case_pct", unit="percent",

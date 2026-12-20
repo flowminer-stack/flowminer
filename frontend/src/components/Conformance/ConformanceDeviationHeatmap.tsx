@@ -32,7 +32,9 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
 
     // Collect distinct deviation types
     const typeSet = new Set<string>();
-    deviations.forEach((d) => typeSet.add(d.deviation_type));
+    // Plain labels from the API ("Step not in the model"), raw type as a fallback.
+    const typeOf = (d: (typeof deviations)[number]) => d.deviation_label ?? d.deviation_type;
+    deviations.forEach((d) => typeSet.add(typeOf(d)));
     const types = Array.from(typeSet).sort();
 
     // Aggregate: activity -> type -> count
@@ -41,7 +43,7 @@ export default function ConformanceDeviationHeatmap({ conformance }: Props) {
       const act = d.activity as string;
       if (!countMap.has(act)) countMap.set(act, new Map());
       const inner = countMap.get(act)!;
-      inner.set(d.deviation_type, (inner.get(d.deviation_type) ?? 0) + 1);
+      inner.set(typeOf(d), (inner.get(typeOf(d)) ?? 0) + 1);
     });
 
     // Sort activities by total deviation count desc, cap to top 25

@@ -3,7 +3,7 @@ Rules that keep automated numbers honest. One place, used by the findings
 (``mining.insights``), the bottleneck flags (``bottleneck``), Blueprint
 (``blueprint``) and the Overview health band (``dashboard_metrics``).
 
-Two rules live here.
+Three rules live here.
 
 1. How sure a finding is (``calibrate_severity``).
 
@@ -42,6 +42,32 @@ Two rules live here.
    Return visits are left out of bottleneck flags, waiting-time findings and
    Blueprint savings by default and listed on their own as "Time until cases
    come back, not a queue".
+
+3. Routine repeats (``detect_routine_repeats``).
+
+   Doing a step again is not always rework. In a sepsis pathway CRP and
+   Leucocytes are measured again and again on purpose, to watch the patient.
+   Counting them as rework made 71% of cases look broken and ranked "stop
+   doing lab tests" first in Blueprint.
+
+   An activity is a routine repeat when all three hold:
+
+   * it is in at least ``ROUTINE_MIN_CASE_SHARE`` (50%) of the cases,
+   * the cases that have it do it ``ROUTINE_MIN_MEDIAN_REPEATS`` (2) or more
+     times at the median, and
+   * the repeats are spread over the case: at least ``ROUTINE_MIN_SPREAD``
+     (50%) of them have other steps in between, not back-to-back.
+
+   A step taken together with a routine repeat is one too: when it is in at
+   least half the cases and at least ``ROUTINE_MIN_SPREAD`` of its repeats
+   have the same timestamp as a routine repeat in the same case (LacticAcid
+   drawn with CRP and Leucocytes).
+
+   Rework rates, findings, Blueprint and the rework page leave routine
+   repeats out by default and list them on their own as "Repeated by
+   design, like regular lab tests", with a way to count them. A loop such as
+   "Reinitiate request" stays rework: it is in half the cases at most and
+   the cases that have it rarely do it twice.
 """
 
 from __future__ import annotations
@@ -225,3 +251,112 @@ def detect_return_visits(df: pd.DataFrame) -> ReturnVisits:
             if n * 2 > int(incoming.get(t, 0)):
                 activities.add(t)
     return ReturnVisits(edges=flagged, activities=activities, reasons=reasons)
+
+
+# ─── Rule 3: routine repeats ────────────────────────────────────────────────
+
+ROUTINE_MIN_CASE_SHARE = 0.5
+ROUTINE_MIN_MEDIAN_REPEATS = 2
+ROUTINE_MIN_SPREAD = 0.5
+
+ROUTINE_REPEAT_LABEL = "Repeated by design, like regular lab tests"
+ROUTINE_REPEAT_NOTE = (
+    "These steps happen several times in most cases, spread over the case, like a measurement taken "
+    "at intervals. That looks planned, so they are not counted as rework unless you include them."
+)
+
+
+@dataclass
+class RoutineRepeats:
+    """Activities that repeat by design."""
+
+    activities: set[str] = field(default_factory=set)
+    # Per activity: case share, median count in the cases that have it,
+    # share of repeats with other steps in between, and a plain reason.
+    stats: dict[str, dict] = field(default_factory=dict)
+
+    def __contains__(self, activity: object) -> bool:
+        return str(activity) in self.activities
+
+    def __bool__(self) -> bool:
+        return bool(self.activities)
+
+    def reason(self, activity: str) -> str | None:
+        st = self.stats.get(str(activity))
+        if not st or str(activity) not in self.activities:
+            return None
+        if st.get("with_routine_share", 0.0) >= ROUTINE_MIN_SPREAD:
+            return (
+                f'In {st["case_share"]:.0%} of cases, and {st["with_routine_share"]:.0%} of its repeats '
+                "happen at the same moment as another routine step."
+            )
+        return (
+            f'In {st["case_share"]:.0%} of cases, {st["median_count"]:g} times per case at the median, '
+            f'and {st["spread_share"]:.0%} of the repeats have other steps in between.'
+        )
+
+
+def classify_routine(stats: dict[str, dict]) -> set[str]:
+    """The rule on precomputed numbers: ``{activity: {case_share,
+    median_count, spread_share}}`` to the set of routine repeats."""
+    return {
+        a
+        for a, st in stats.items()
+        if st.get("case_share", 0.0) >= ROUTINE_MIN_CASE_SHARE
+        and st.get("median_count", 0.0) >= ROUTINE_MIN_MEDIAN_REPEATS
+        and st.get("spread_share", 0.0) >= ROUTINE_MIN_SPREAD
+    }
+
+
+def detect_routine_repeats(df: pd.DataFrame) -> RoutineRepeats:
+    """Find the activities that repeat by design (rule 3 above)."""
+    if df is None or df.empty:
+        return RoutineRepeats()
+    f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    case = f[CASE_COL].to_numpy()
+    act = f[ACTIVITY_COL].astype(str).to_numpy()
+    n_cases = int(pd.unique(case).size)
+    if n_cases == 0:
+        return RoutineRepeats()
+
+    counts = pd.DataFrame({"c": case, "a": act}).groupby(["a", "c"], sort=False).size()
+    by_act = counts.groupby(level=0)
+    case_share = by_act.size() / n_cases
+    median_count = by_act.median()
+    repeats = (counts - 1).groupby(level=0).sum()
+
+    # Back-to-back repeats: the next event in the same case is the same step.
+    same = np.zeros(len(f), dtype=bool)
+    same[:-1] = (case[:-1] == case[1:]) & (act[:-1] == act[1:])
+    adjacent = pd.Series(act[same]).value_counts()
+
+    stats: dict[str, dict] = {}
+    for a, n_rep in repeats.items():
+        if n_rep <= 0:
+            continue
+        spread = 1.0 - float(adjacent.get(a, 0)) / float(n_rep)
+        stats[str(a)] = {
+            "case_share": float(case_share.get(a, 0.0)),
+            "median_count": float(median_count.get(a, 0.0)),
+            "spread_share": max(0.0, spread),
+            "repeats": int(n_rep),
+        }
+    routine = classify_routine(stats)
+
+    # Steps taken at the same moment as a routine repeat (a lab panel).
+    if routine:
+        ts = f[TIMESTAMP_COL].to_numpy()
+        occ = pd.DataFrame({"c": case, "a": act}).groupby(["c", "a"], sort=False).cumcount().to_numpy()
+        is_routine = np.isin(act, list(routine))
+        moments = set(zip(case[is_routine], ts[is_routine]))
+        for a, st in stats.items():
+            if a in routine or st["case_share"] < ROUTINE_MIN_CASE_SHARE:
+                continue
+            rows = np.flatnonzero((act == a) & (occ >= 1))
+            if rows.size == 0:
+                continue
+            together = sum(1 for i in rows if (case[i], ts[i]) in moments) / rows.size
+            st["with_routine_share"] = together
+            if together >= ROUTINE_MIN_SPREAD:
+                routine.add(a)
+    return RoutineRepeats(activities=routine, stats=stats)

@@ -130,7 +130,9 @@ async def test_bottleneck_rare_activity_is_listed_but_not_rated(audit):
     ])
     lid = await audit.add_log(pd.concat([df, extra], ignore_index=True), name="rare.csv")
     body = await audit.get(f"/mining/bottlenecks/{lid}")
-    rows = {b["activity"]: b for b in body["bottlenecks"]}
+    # "Release E" comes long after the case ended, so it is also time
+    # between visits and listed apart from the ranking.
+    rows = {b["activity"]: b for b in body["bottlenecks"] + body.get("return_visit_activities", [])}
     assert body["min_events_to_rate"] == 5
     assert rows["Release E"]["too_few_events"] is True and rows["Release E"]["is_bottleneck"] is False
     assert rows["C"]["too_few_events"] is False and rows["C"]["is_bottleneck"] is True
@@ -253,12 +255,16 @@ async def test_insights_still_report_a_real_slowdown(audit):
 
 
 async def test_insights_duration_spread_ignores_single_event_variants(audit):
-    """A one-event variant takes 0 s; the fastest timed variant is the 1-hour one."""
-    spec = [(["A", "B", "C"], 10 * DAY)] * 10 + [(["A", "C"], HOUR)] * 3 + [(["A"], 0)] * 2
+    """A one-event variant takes 0 s and is left out: the median of the timed
+    variants (10 days, 1 day, 1 hour) is 1 day, not 1 hour."""
+    spec = (
+        [(["A", "B", "C"], 10 * DAY)] * 10 + [(["A", "C"], DAY)] * 3 + [(["A", "B"], HOUR)] * 3
+        + [(["A"], 0)] * 2 + [(["B"], 0)] * 2
+    )
     lid = await audit.add_log(_cases(spec), name="spread.csv")
     body = await audit.get(f"/mining/insights/{lid}")
     spread = [i for i in body["insights"] if i["title"] == "Large duration spread between variants"]
-    assert spread and spread[0]["metric_value"] == pytest.approx(10 * DAY / HOUR)
+    assert spread and spread[0]["metric_value"] == pytest.approx(10.0)
 
 
 # ─── case overlap (A-208) ────────────────────────────────────────────────────

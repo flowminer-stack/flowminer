@@ -13,6 +13,7 @@ import CaseGantt from '@/components/CaseExplorer/CaseGantt';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import { Button, ButtonLink, Card, CardHeader, EmptyState, LockNote, Pill, Table, num } from '@/components/ui';
+import { Callout, calloutButtonClass } from '@/components/patterns';
 import { mining } from '@/api/client';
 import { formatDuration, plural } from '@/utils/format';
 import type { Bottleneck } from '@/types';
@@ -20,11 +21,12 @@ import { useWriteLock } from '@/store/authStore';
 import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
 import { bottleneckPrefill } from '@/components/Value/prefills';
 
-type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low';
+type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low' | 'between';
 
 const TOP = 10;
 
 function flagOf(b: Bottleneck): Flag {
+  if (b.return_visit) return 'between';
   if (b.too_few_events) return 'few';
   if (!b.is_bottleneck) return 'low';
   if (b.severity === 'critical') return 'critical';
@@ -39,6 +41,7 @@ const FLAG_LABEL: Record<Flag, string> = {
   medium: 'Medium',
   few: 'Few waits measured',
   low: 'Low',
+  between: 'Between visits',
 };
 
 const FLAG_BAR: Record<Flag, string> = {
@@ -47,13 +50,15 @@ const FLAG_BAR: Record<Flag, string> = {
   medium: 'bg-accent/50',
   few: 'bg-fg-faint/60',
   low: 'bg-line-strong',
+  between: 'bg-info/40',
 };
 
 // The design's flag chip: 11px semibold, 5px corners, 2px by 7px padding.
 const CHIP = 'px-[7px] py-0.5 leading-[14px]';
 
 function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
-  const label = FLAG_LABEL[flag] + (long && flag !== 'few' && flag !== 'low' ? ' bottleneck' : '');
+  const label = FLAG_LABEL[flag] + (long && flag !== 'few' && flag !== 'low' && flag !== 'between' ? ' bottleneck' : '');
+  if (flag === 'between') return <Pill tone="info" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'critical') return <Pill tone="critical" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'few')
@@ -83,6 +88,8 @@ export default function BottlenecksPage() {
   const view = searchParams.get('view') === 'timing' ? 'timing' : searchParams.get('view') === 'automation' ? 'automation' : 'list';
   const [selected, setSelected] = useState<string | null>(searchParams.get('activity'));
   const [showAll, setShowAll] = useState(false);
+  // Time between visits stays out of the ranking unless asked for, as in Blueprint.
+  const [includeReturns, setIncludeReturns] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -95,11 +102,18 @@ export default function BottlenecksPage() {
     if (activity) setSelected(activity);
   }, [searchParams]);
 
+  const returnVisits = useMemo(() => bottlenecks?.return_visit_activities ?? [], [bottlenecks]);
   const rows = useMemo(
-    () => [...(bottlenecks?.bottlenecks ?? [])].sort((a, b) => b.avg_duration - a.avg_duration),
-    [bottlenecks],
+    () =>
+      [...(bottlenecks?.bottlenecks ?? []), ...(includeReturns ? returnVisits : [])].sort(
+        (a, b) => b.avg_duration - a.avg_duration,
+      ),
+    [bottlenecks, includeReturns, returnVisits],
   );
-  const waitingTimes = bottlenecks?.waiting_times ?? [];
+  const waitingTimes = useMemo(
+    () => (bottlenecks?.waiting_times ?? []).filter((w) => includeReturns || !w.return_visit),
+    [bottlenecks, includeReturns],
+  );
   const flagged = rows.filter((b) => b.is_bottleneck && !b.too_few_events).length;
   const maxAvg = rows[0]?.avg_duration || 1;
   const dbsmByActivity = useMemo(
@@ -107,7 +121,13 @@ export default function BottlenecksPage() {
     [bottlenecks?.dbsm_scores],
   );
 
-  const current = rows.find((b) => b.activity === selected) ?? rows[0];
+  // A deep link can pick any row. The default is the slowest flagged
+  // bottleneck, then the slowest real wait, never time between visits.
+  const current =
+    rows.find((b) => b.activity === selected) ??
+    rows.find((b) => b.is_bottleneck && !b.too_few_events && !b.return_visit) ??
+    rows.find((b) => !b.return_visit) ??
+    rows[0];
   // Keep a deep-linked row visible even when it is below the top ten.
   const currentIndex = current ? rows.indexOf(current) : -1;
   const visibleRows = showAll || currentIndex >= TOP ? rows : rows.slice(0, TOP);
@@ -282,7 +302,9 @@ export default function BottlenecksPage() {
                         <td className="!py-1.5">
                           <span
                             title={
-                              flag === 'few'
+                              flag === 'between'
+                                ? 'Reached after the case had ended. Time between visits is never flagged.'
+                                : flag === 'few'
                                 ? `Only ${b.frequency} measured ${b.frequency === 1 ? 'time' : 'times'}. Activities need ${minRuns} or more to be rated.`
                                 : 'Rated by the average wait against all rated activities: critical above the 95th percentile, high above the 90th, medium above the 75th.'
                             }
@@ -313,6 +335,36 @@ export default function BottlenecksPage() {
                 )}
               </div>
             )}
+            {returnVisits.length > 0 && !bottlenecksLoading && (
+              <Callout
+                className="m-4 mt-0"
+                action={
+                  <button
+                    type="button"
+                    className={calloutButtonClass()}
+                    aria-pressed={includeReturns}
+                    onClick={() => setIncludeReturns((v) => !v)}
+                  >
+                    {includeReturns ? 'Leave them out' : 'Include them in the ranking'}
+                  </button>
+                }
+              >
+                <span className="block font-medium">Time until cases come back, not a queue</span>
+                <span className="block">
+                  {includeReturns
+                    ? 'These steps come after the case had ended, for example a patient released and later coming back. They are in the list because you included them. They are never flagged, and shortening them is not a saving.'
+                    : 'These steps come after the case had ended, for example a patient released and later coming back. The time before them is spent between visits, so they are not in the list above.'}
+                </span>
+                <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
+                  {returnVisits.map((r) => (
+                    <li key={r.activity}>
+                      <span className="font-medium">{r.activity}</span>, {formatDuration(r.avg_duration)} later on
+                      average, {plural(r.frequency, 'time')}.{r.reason ? ` ${r.reason}.` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </Callout>
+            )}
           </section>
 
           {/* Selected activity */}
@@ -333,11 +385,19 @@ export default function BottlenecksPage() {
                 </span>
               </div>
 
-              <WhatIfBox
-                eventLogId={eventLogId}
-                activity={current.activity}
-                simulateHref={`/simulate/${eventLogId}?focus=${encodeURIComponent(current.activity)}&kind=des`}
-              />
+              {current.return_visit ? (
+                <div className="rounded-[10px] bg-surface-0 p-3.5 text-[13px] leading-[1.5] text-fg-secondary">
+                  <span className="block font-semibold text-fg">Time until cases come back, not a queue</span>
+                  Cases reach this step after they had ended, so the wait before it is time between visits.
+                  Shortening it would mean cases come back sooner, which is not a saving.
+                </div>
+              ) : (
+                <WhatIfBox
+                  eventLogId={eventLogId}
+                  activity={current.activity}
+                  simulateHref={`/simulate/${eventLogId}?focus=${encodeURIComponent(current.activity)}&kind=des`}
+                />
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-fg-secondary">Main hand-offs into this step</span>
@@ -357,17 +417,21 @@ export default function BottlenecksPage() {
               </div>
 
               <div className="flex flex-col gap-2">
-                <Button
-                  variant="primary"
-                  size="lg"
-                  className="w-full text-[13px]"
-                  onClick={() => trackAsInitiative(current)}
-                  lockReason={writeLock}
-                  disabled={!eventLog?.project_id}
-                >
-                  Track as initiative
-                </Button>
-                <LockNote reason={writeLock} />
+                {!current.return_visit && (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      className="w-full text-[13px]"
+                      onClick={() => trackAsInitiative(current)}
+                      lockReason={writeLock}
+                      disabled={!eventLog?.project_id}
+                    >
+                      Track as initiative
+                    </Button>
+                    <LockNote reason={writeLock} />
+                  </>
+                )}
                 <Button
                   size="lg"
                   className="w-full text-[13px]"

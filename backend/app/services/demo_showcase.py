@@ -713,6 +713,34 @@ async def _seed_tasks(db: AsyncSession, user: User, logs: _Logs) -> None:
     await db.flush()
 
 
+async def _refresh_drift_tasks(db: AsyncSession, user: User, logs: _Logs) -> None:
+    """Rewrite or close drift tasks an older nightly job made. They said
+    "max JSD 0.513" and "around 2011-01-06T08:02:00+00:00", and some came
+    from a looser rule. Each one is checked against today's rule: closed when
+    the log no longer passes, otherwise rewritten in plain words. Idempotent,
+    and tasks a person or a rule made are never touched."""
+    from app.services.drift import drift_task_decision, is_job_drift_task, refresh_drift_task
+    from app.services.mining_engine import mining_engine
+
+    by_id = {log.id: name for name, log in logs.logs.items()}
+    if not by_id:
+        return
+    rows = (await db.execute(
+        select(Task).where(Task.event_log_id.in_(list(by_id)), Task.status.in_(("open", "in_progress", "snoozed")))
+    )).scalars().all()
+    decisions: dict = {}
+    for task in rows:
+        if not is_job_drift_task(task):
+            continue
+        name = by_id.get(task.event_log_id)
+        if name is None or not logs.has(name):
+            continue
+        if name not in decisions:
+            decisions[name] = drift_task_decision(mining_engine.detect_drifts(logs.df(name)))
+        refresh_drift_task(task, decisions[name])
+    await db.flush()
+
+
 # ─── dashboards, governance, log versions, reports ─────────────────────
 
 
@@ -975,7 +1003,7 @@ async def seed_showcase(db: AsyncSession, user: User) -> None:
             })
     source = _Logs(projects, logs)
 
-    for section in (_seed_rules, _seed_alerts, _seed_kpis, _seed_initiatives, _seed_tasks,
+    for section in (_seed_rules, _seed_alerts, _seed_kpis, _seed_initiatives, _seed_tasks, _refresh_drift_tasks,
                     _seed_dashboards, _seed_governance, _seed_log_versions, _seed_reports,
                     _seed_templates, _seed_flattened):
         try:

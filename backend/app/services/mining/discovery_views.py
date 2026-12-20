@@ -283,15 +283,67 @@ def get_efg(df: pd.DataFrame) -> dict:
     return {"pairs": pairs, "activities": activities}
 
 
-def get_rework(df: pd.DataFrame) -> dict:
+def get_rework(df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
     """
     Detect rework (activity repeated within the same case) and self-loops
     (consecutive identical activities).
 
+    Steps repeated by design (a lab test taken again and again, see rule 3
+    in ``app.services.evidence_rules``) are not rework. By default they are
+    left out of ``activities``, ``self_loops`` and the overall rate, and
+    listed under ``routine_repeats``. ``include_routine_repeats`` counts
+    them like any other repeat (they still carry ``routine_repeat``).
+
     Returns:
         dict with keys: activities, overall_rework_rate, cases_with_rework,
-        total_cases, self_loops
+        total_cases, self_loops, routine_repeats, routine_repeat_label,
+        routine_repeat_note, include_routine_repeats,
+        overall_rework_rate_with_routine
     """
+    from app.services.evidence_rules import (
+        ROUTINE_REPEAT_LABEL,
+        ROUTINE_REPEAT_NOTE,
+        detect_routine_repeats,
+    )
+
+    result = _get_rework_all(df)
+    routine = detect_routine_repeats(df) if result["total_cases"] else None
+    result["include_routine_repeats"] = include_routine_repeats
+    result["overall_rework_rate_with_routine"] = result["overall_rework_rate"]
+    result["routine_repeat_label"] = ROUTINE_REPEAT_LABEL
+    result["routine_repeat_note"] = None
+    result["routine_repeats"] = []
+    if not routine:
+        for a in result["activities"]:
+            a["routine_repeat"] = False
+        return result
+
+    for a in result["activities"]:
+        a["routine_repeat"] = a["activity"] in routine
+    result["routine_repeats"] = [
+        {**a, "label": ROUTINE_REPEAT_LABEL, "reason": routine.reason(a["activity"])}
+        for a in result["activities"]
+        if a["routine_repeat"]
+    ]
+    result["routine_repeat_note"] = ROUTINE_REPEAT_NOTE
+    if include_routine_repeats:
+        return result
+
+    total_cases = int(result["total_cases"])
+    counts = df.groupby([CASE_COL, ACTIVITY_COL], sort=False).size()
+    repeated = counts[counts > 1].reset_index()
+    repeated = repeated[~repeated[ACTIVITY_COL].astype(str).isin(routine.activities)]
+    cases = int(repeated[CASE_COL].nunique())
+    result["cases_with_rework"] = cases
+    result["overall_rework_rate"] = round(100.0 * cases / total_cases, 2) if total_cases else 0.0
+    result["activities"] = [a for a in result["activities"] if not a["routine_repeat"]]
+    result["self_loops"] = [s for s in result.get("self_loops", []) if s["activity"] not in routine]
+    return result
+
+
+def _get_rework_all(df: pd.DataFrame) -> dict:
+    """Every repeat counts as rework here. ``get_rework`` applies the
+    routine-repeat rule on top."""
     total_cases = df[CASE_COL].nunique()
     if total_cases == 0:
         return {

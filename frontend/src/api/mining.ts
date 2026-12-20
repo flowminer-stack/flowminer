@@ -358,8 +358,9 @@ export const mining = {
     return r.data;
   },
 
-  getRework: async (eventLogId: string, filters?: ProcessFilter): Promise<ReworkResponse> => {
-    const r = await api.get<ReworkResponse>(`/mining/rework/${eventLogId}`, { params: filterParams(filters) });
+  getRework: async (eventLogId: string, filters?: ProcessFilter, includeRoutine = false): Promise<ReworkResponse> => {
+    const params = { ...filterParams(filters), ...(includeRoutine ? { include_routine_repeats: true } : {}) };
+    const r = await api.get<ReworkResponse>(`/mining/rework/${eventLogId}`, { params });
     return r.data;
   },
 

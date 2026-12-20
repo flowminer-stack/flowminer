@@ -587,3 +587,57 @@ def drift_task_description(decision: dict) -> str:
     if count > 1:
         parts.append(f"FlowMiner found {count} changes like this. This is the largest.")
     return " ".join(parts)
+
+
+# The nightly job marks its tasks with context.source.
+DRIFT_TASK_SOURCE = "conformance_drift"
+
+
+def is_job_drift_task(task) -> bool:
+    """A drift task the nightly job made. A person (created_by) or an action
+    rule (source_rule_id) never made one of these, so the job may refresh or
+    close it."""
+    return (
+        (task.context or {}).get("source") == DRIFT_TASK_SOURCE
+        and task.created_by is None
+        and task.source_rule_id is None
+    )
+
+
+# Statuses the drift job may close. In-progress tasks are left to the person
+# working on them.
+DRIFT_TASK_CLOSABLE = ("open", "snoozed")
+DRIFT_TASK_NO_CHANGE = "The latest drift check found no change big enough to report."
+
+
+def refresh_drift_task(task, decision: dict | None, context: dict | None = None, now=None) -> str:
+    """Bring one drift task the job made up to date with a fresh
+    ``drift_task_decision``. Returns "closed", "updated" or "kept".
+
+    No decision: an open or snoozed task is closed with a note. A decision:
+    the description is rewritten in plain words (old tasks said "max JSD"
+    and showed ISO timestamps), and the priority follows the decision unless
+    someone changed it since the job set it. The caller checks that the job
+    made the task; tasks a person or a rule made must never reach here.
+    """
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    if decision is None:
+        if task.status in DRIFT_TASK_CLOSABLE:
+            task.status = "closed"
+            task.resolved_at = now
+            task.context = {**(task.context or {}), "closed_by_job": DRIFT_TASK_NO_CHANGE}
+            return "closed"
+        return "kept"
+    last_auto = (task.context or {}).get("auto_priority", "high")
+    if task.priority == last_auto:
+        task.priority = decision["priority"]
+    task.description = drift_task_description(decision)
+    task.context = {
+        **(task.context or {}),
+        **(context or {}),
+        "top_drift": decision["drift"],
+        "auto_priority": decision["priority"],
+    }
+    return "updated"

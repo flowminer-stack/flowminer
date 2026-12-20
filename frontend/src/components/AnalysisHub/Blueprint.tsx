@@ -213,9 +213,11 @@ export default function Blueprint({ eventLogId }: Props) {
   // Time between visits (a case that ends and later comes back) is not a
   // queue, so it stays out of the ranking unless the user asks for it.
   const [includeReturns, setIncludeReturns] = useState(false);
+  // Steps repeated by design (regular lab tests) are not rework either.
+  const [includeRoutine, setIncludeRoutine] = useState(false);
   const inputs = useMemo(
-    () => ({ ...toInputs(stored), include_return_visits: includeReturns }),
-    [stored, includeReturns],
+    () => ({ ...toInputs(stored), include_return_visits: includeReturns, include_routine_repeats: includeRoutine }),
+    [stored, includeReturns, includeRoutine],
   );
   const inputsKey = JSON.stringify(inputs);
 
@@ -499,6 +501,35 @@ export default function Blueprint({ eventLogId }: Props) {
                   {v.source_activity} to {v.activity}
                 </span>
                 . {v.why}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+
+      {(data.routine_repeats?.length ?? 0) > 0 && (
+        <Callout
+          action={
+            <button
+              type="button"
+              className={calloutButtonClass()}
+              aria-pressed={includeRoutine}
+              onClick={() => setIncludeRoutine((v) => !v)}
+            >
+              {includeRoutine ? 'Leave them out' : 'Count them as rework'}
+            </button>
+          }
+        >
+          <span className="block font-medium">Repeated by design, like regular lab tests</span>
+          <span className="block">
+            {includeRoutine
+              ? 'These steps happen several times in most cases, spread over the case. They are in the ranking as rework because you included them.'
+              : 'These steps happen several times in most cases, spread over the case, like a measurement taken at intervals. That looks planned, so they are not in the ranking, the totals or the rework rate.'}
+          </span>
+          <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
+            {data.routine_repeats!.map((r) => (
+              <li key={r.id}>
+                <span className="font-medium">{r.activity}</span>. {r.why}
               </li>
             ))}
           </ul>

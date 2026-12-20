@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, INSIGHTS_CACHE_KEY
 from app.database import get_db
 from app.models import EventLog, User
 import pandas as pd
@@ -315,19 +316,35 @@ async def get_variant_count(
 async def get_bottlenecks(
     event_log_id: UUID,
     filters: ProcessFilter | None = Depends(process_filter_query),
+    include_return_visits: bool = Query(
+        False,
+        description=(
+            "Keep activities reached after the case had ended (time between visits) in the ranking. "
+            "They are never flagged either way."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Run bottleneck analysis on the event log."""
+    """Run bottleneck analysis on the event log.
+
+    Time between visits (a patient released and later coming back) is not a
+    queue: by default it is left out of the ranking and listed under
+    ``return_visit_activities``, the same rule as Blueprint.
+    """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "bottlenecks_v2", _filter_cache_params(filters))
+    params = {"include_return_visits": True} if include_return_visits else None
+    cache_params = _filter_cache_params(filters, params)
+    cached = _get_cached(event_log_id, BOTTLENECKS_CACHE_KEY, cache_params)
     if cached is not None:
         return BottleneckResponse(**cached)
 
     event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
-        result = await _run_in_thread(mining_engine.run_bottleneck_analysis, df)
+        result = await _run_in_thread(
+            mining_engine.run_bottleneck_analysis, df, include_return_visits,
+        )
     except Exception as e:
         logger.error(f"Bottleneck analysis failed: {e}", exc_info=True)
         raise HTTPException(
@@ -335,7 +352,7 @@ async def get_bottlenecks(
             detail=f"Bottleneck analysis failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "bottlenecks_v2", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, BOTTLENECKS_CACHE_KEY, result, cache_params)
     return BottleneckResponse(**result)
 
 
@@ -1341,23 +1358,31 @@ async def compare_process(
 async def get_rework(
     event_log_id: UUID,
     filters: ProcessFilter | None = Depends(process_filter_query),
+    include_routine_repeats: bool = Query(
+        False,
+        description="Count steps repeated by design (regular lab tests, recurring checks) as rework.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """
     Detect rework (activities repeated within a case) and self-loops
     (consecutive identical activities). Returns per-activity rework rates and
-    overall rework statistics.
+    overall rework statistics. Steps repeated by design are listed under
+    ``routine_repeats`` and left out of the rate unless asked for.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "rework", _filter_cache_params(filters))
+    cache_params = _filter_cache_params(
+        filters, {"include_routine_repeats": True} if include_routine_repeats else None,
+    )
+    cached = _get_cached(event_log_id, "rework_v2", cache_params)
     if cached is not None:
         return ReworkResponse(**cached)
 
     event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
-        result = await _run_in_thread(mining_engine.get_rework, df)
+        result = await _run_in_thread(mining_engine.get_rework, df, include_routine_repeats)
     except Exception as e:
         logger.error(f"Rework detection failed: {e}", exc_info=True)
         raise HTTPException(
@@ -1365,7 +1390,7 @@ async def get_rework(
             detail=f"Rework detection failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "rework", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, "rework_v2", result, cache_params)
     return ReworkResponse(**result)
 
 
@@ -2126,7 +2151,7 @@ async def get_insights(
     severity (critical → warning → info) with a short summary string.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "insights_v2", _filter_cache_params(filters))
+    cached = _get_cached(event_log_id, INSIGHTS_CACHE_KEY, _filter_cache_params(filters))
     if cached is not None:
         return InsightsResponse(**cached)
 
@@ -2141,7 +2166,7 @@ async def get_insights(
             detail=f"Insights generation failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "insights_v2", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, INSIGHTS_CACHE_KEY, result, _filter_cache_params(filters))
     return InsightsResponse(**result)
 
 

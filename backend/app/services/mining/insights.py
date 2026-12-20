@@ -26,10 +26,25 @@ from app.services.rust_accel import (
 from app.services.evidence_rules import (
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
+    ROUTINE_REPEAT_LABEL,
     calibrate_severity,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _vcount(v: dict) -> int:
+    """Cases in a variant. The variant service calls it "frequency"; older
+    callers used "case_count", which read as 0 and broke the coverage maths."""
+    return int(v.get('frequency') or v.get('case_count') or 0)
+
+
+def _rework_case_ids(df: pd.DataFrame, rework_result: dict | None) -> set:
+    """Cases that repeat a step, leaving out steps repeated by design."""
+    routine = {str(a['activity']) for a in (rework_result or {}).get('routine_repeats') or []}
+    counts = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name='cnt')
+    counts = counts[(counts['cnt'] > 1) & ~counts[ACTIVITY_COL].astype(str).isin(routine)]
+    return set(counts[CASE_COL].unique())
 
 # ── Automation dollar-ROI defaults ───────────────────────────────────────────
 # Default fully-loaded FTE hourly rate used to convert hours_saved → dollar_roi
@@ -38,6 +53,10 @@ logger = logging.getLogger(__name__)
 # for administrative/clerical workers — a conservative anchor that under-sells
 # rather than over-sells automation value.
 DEFAULT_FTE_HOURLY_RATE: float = 45.0
+
+# When there are at least this many variants per case, nearly every case is
+# its own path and the "variants needed to cover 80%" count says nothing.
+UNIQUE_PATH_SHARE: float = 0.5
 
 
 def _fmt_dur(seconds):
@@ -88,7 +107,11 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     # An empty log has nothing to say. Running the blocks anyway produced a
     # critical "Low process conformance (0%)" alarm (A-207).
     if total_cases == 0:
-        return {'insights': [], 'summary': 'The log has no cases, so there is nothing to analyse.'}
+        return {
+            'insights': [],
+            'summary': 'The log has no cases, so there is nothing to analyse.',
+            'counts': {'findings': 0, 'needs_attention': 0, 'critical': 0, 'warning': 0, 'info': 0, 'performance': 0},
+        }
 
     # Case durations — computed early so downstream blocks can reference it
     try:
@@ -223,7 +246,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
         total_variants = variant_result.get('total_variants', len(variants))
         if variants:
             top_coverage = variants[0].get('percentage', 0)
-            if top_coverage < 50:
+            # Nearly unique paths get their own plainer finding below.
+            nearly_unique = total_cases > 0 and total_variants >= UNIQUE_PATH_SHARE * total_cases
+            if top_coverage < 50 and not nearly_unique:
                 insights.append({
                     'category': 'variant',
                     'severity': 'warning',
@@ -243,18 +268,30 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 })
 
             if len(variants) >= 2:
-                # variants[0] is the most frequent variant, not the fastest
-                # (A-205). Zero-length variants (one event) have no ratio.
-                timed = [v.get('avg_duration') or 0 for v in variants]
-                fast = min((d for d in timed if d > 0), default=0)
-                slow = max(timed, default=0)
-                if fast and slow and fast > 0 and slow / fast > 3:
+                # Compare the slowest variant with the median variant, not
+                # the fastest: the fastest is often a one-case path of a few
+                # minutes, which made "a 103075.7x difference". The ratio is
+                # only spelled out while it reads as a plain number.
+                timed = [float(v.get('avg_duration') or 0) for v in variants if (v.get('avg_duration') or 0) > 0]
+                slow = max(timed, default=0.0)
+                typical = float(np.median(timed)) if timed else 0.0
+                if typical > 0 and slow / typical > 3:
+                    ratio = slow / typical
+                    if ratio < 10:
+                        times = f'{ratio:.1f} times as long'
+                    elif ratio < 100:
+                        times = f'{ratio:.0f} times as long'
+                    else:
+                        times = 'over 100 times as long'
                     insights.append({
                         'category': 'duration',
                         'severity': 'warning',
                         'title': 'Large duration spread between variants',
-                        'description': f'The slowest variant takes {_fmt_dur(slow)}, while the fastest takes {_fmt_dur(fast)}, a {slow/fast:.1f}x difference.',
-                        'metric_value': slow / fast,
+                        'description': (
+                            f'The slowest variant takes {_fmt_dur(slow)} on average, against '
+                            f'{_fmt_dur(typical)} for the median variant, {times}.'
+                        ),
+                        'metric_value': min(ratio, 100.0),
                         'recommendation': 'Investigate what causes slower variants. They may involve additional approval steps, rework, or waiting times.',
                     })
     except Exception:
@@ -274,7 +311,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     other_total_cases = 0
                     other_weighted_dur = 0.0
                     for v in variants[1:]:
-                        vc = v.get('case_count', 0)
+                        vc = _vcount(v)
                         vd = v.get('avg_duration') or 0
                         other_total_cases += vc
                         other_weighted_dur += vc * vd
@@ -305,7 +342,9 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
         rework_result = engine.get_rework(df)
         overall_rework_rate = rework_result.get('overall_rework_rate', 0)
         if overall_rework_rate > 20:
-            rework_acts = rework_result.get('activities', [])
+            rework_acts = sorted(
+                rework_result.get('activities', []), key=lambda a: -(a.get('cases_with_rework') or 0),
+            )
             worst_rework = max(rework_acts, key=lambda a: a.get('rework_rate', 0)) if rework_acts else None
             insights.append({
                 'category': 'rework',
@@ -319,6 +358,28 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                 'recommendation': 'Rework often indicates errors, incomplete work, or unclear requirements. Investigate the root cause of repeated activities and consider adding quality checks earlier in the process.',
                 'related_activities': [a['activity'] for a in rework_acts[:3]] if rework_acts else None,
                 'support_cases': int(rework_result.get('cases_with_rework', 0) or 0),
+            })
+
+        # Steps repeated by design are not rework (evidence_rules rule 3).
+        routine = rework_result.get('routine_repeats') or []
+        if routine:
+            names = [str(a['activity']) for a in routine]
+            shown = ', '.join(f'"{n}"' for n in names[:4])
+            n_rout = max(int(a.get('cases_with_rework') or 0) for a in routine)
+            insights.append({
+                'category': 'routine_repeat',
+                'severity': 'info',
+                'title': f'{ROUTINE_REPEAT_LABEL}: {", ".join(names[:3])}',
+                'description': (
+                    f'{shown} {"is" if len(names) == 1 else "are"} done several times in most cases, spread over '
+                    'the case, so they are not counted as rework. With them, '
+                    f'{rework_result.get("overall_rework_rate_with_routine", overall_rework_rate):.0f}% of cases '
+                    f'would count as rework instead of {overall_rework_rate:.0f}%.'
+                ),
+                'metric_value': len(names),
+                'recommendation': 'If these repeats are not planned in your process, count them on the rework page.',
+                'related_activities': names[:5],
+                'support_cases': n_rout,
             })
 
         self_loops = rework_result.get('self_loops', [])
@@ -534,8 +595,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     cases_with_rework_set.add(cid)
             if not cases_with_rework_set:
                 # Derive from df: cases where any activity appears >1 time
-                case_act_counts = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name='cnt')
-                cases_with_rework_set = set(case_act_counts[case_act_counts['cnt'] > 1][CASE_COL].unique())
+                cases_with_rework_set = _rework_case_ids(df, rework_result)
 
             if cases_with_rework_set:
                 # Primary resource per case = most frequent resource (mode) in that case.
@@ -587,8 +647,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             total_cost = df[COST_COL].sum()
             if total_cost > 0 and rework_result:
                 # Rework cost: derive cases with rework
-                case_act_counts = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name='cnt')
-                rework_case_ids = set(case_act_counts[case_act_counts['cnt'] > 1][CASE_COL].unique())
+                rework_case_ids = _rework_case_ids(df, rework_result)
                 case_costs = df.groupby(CASE_COL)[COST_COL].sum()
                 rework_cost = float(case_costs[case_costs.index.isin(rework_case_ids)].sum())
                 rework_pct = (rework_cost / total_cost * 100) if total_cost > 0 else 0
@@ -732,24 +791,39 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
         if variant_result:
             variants = variant_result.get('variants', [])
             tv = variant_result.get('total_variants', len(variants))
-            if tv >= 5 and total_cases > 0:
+            if tv >= 5 and total_cases > 0 and tv >= UNIQUE_PATH_SHARE * total_cases:
+                # Nearly every case is its own variant: a coverage count
+                # would only restate that, so say it plainly.
+                insights.append({
+                    'category': 'variant',
+                    'severity': 'warning',
+                    'title': f'Almost every case takes its own path, {tv:,} variants for {total_cases:,} cases',
+                    'description': (
+                        f'{tv:,} different paths for {total_cases:,} cases. The most common one covers '
+                        f'{_vcount(variants[0]) if variants else 0:,} cases. Variants are too spread out to compare '
+                        'one by one, so look at the map or group cases by an attribute instead.'
+                    ),
+                    'metric_value': tv / total_cases,
+                    'recommendation': 'Hide rare steps on the map, or filter by a case attribute, to find the paths most cases share.',
+                })
+            elif tv >= 5 and total_cases > 0:
                 # How many variants to cover 80% of cases?
                 covered = 0
                 needed = 0
                 target = total_cases * 0.8
                 for v in variants:
-                    covered += v.get('case_count', 0)
+                    covered += _vcount(v)
                     needed += 1
                     if covered >= target:
                         break
                 concentration = needed / tv
-                if concentration > 0.6:
+                if covered >= target and concentration > 0.6:
                     insights.append({
                         'category': 'variant',
                         'severity': 'warning',
-                        'title': f'No dominant path, {needed} variants needed to cover 80% of cases',
+                        'title': f'No dominant path, {needed:,} variants needed to cover 80% of cases',
                         'description': (
-                            f'Out of {tv} variants, {needed} are required to capture 80% of cases. '
+                            f'Out of {tv:,} variants, the {needed:,} most common cover 80% of cases. '
                             'A well-standardised process usually needs 20% of variants to cover 80% of cases.'
                         ),
                         'metric_value': concentration,
@@ -920,13 +994,13 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                     dur = v.get('avg_duration') or 0
                     if pct < 10 and dur > 0 and median_dur > 0 and dur / median_dur > 3:
                         # Score by total wasted time
-                        score = v.get('case_count', 0) * (dur - median_dur)
+                        score = _vcount(v) * (dur - median_dur)
                         if score > worst_score:
                             worst_score = score
                             worst_rare = v
                 if worst_rare:
                     ratio = (worst_rare.get('avg_duration') or 0) / max(median_dur, 1)
-                    cc = worst_rare.get('case_count', 0)
+                    cc = _vcount(worst_rare)
                     insights.append({
                         'category': 'variant',
                         'severity': 'warning',
@@ -940,6 +1014,7 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
                         'recommendation': 'Rare-but-slow variants are usually exception-handling paths. Check whether they deserve their own SLA or can be eliminated by fixing the upstream trigger.',
                         'related_activities': (worst_rare.get('activities') or [])[:5],
                         'impact_estimate': f'Eliminating this variant would save ~{_fmt_dur(worst_score / max(cc, 1))} per affected case.',
+                        'support_cases': cc,
                     })
     except Exception:
         pass
@@ -978,4 +1053,20 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
     if critical_count == 0 and warning_count == 0:
         summary += " No critical issues detected."
 
-    return {'insights': insights, 'summary': summary}
+    # One set of counts for every page that shows them (the project page and
+    # the log page once disagreed, 11 against 17 findings and 2 against 3
+    # flagged steps). "performance" is the number of flagged bottleneck
+    # activities, the same rule as the Performance tab's badge.
+    flagged = [
+        b for b in ((bottleneck_result or {}).get('bottlenecks') or [])
+        if b.get('is_bottleneck') and not b.get('too_few_events')
+    ]
+    counts = {
+        'findings': len(insights),
+        'needs_attention': critical_count + warning_count,
+        'critical': critical_count,
+        'warning': warning_count,
+        'info': len(insights) - critical_count - warning_count,
+        'performance': len(flagged),
+    }
+    return {'insights': insights, 'summary': summary, 'counts': counts}
