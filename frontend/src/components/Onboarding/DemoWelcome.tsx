@@ -84,6 +84,7 @@ export default function DemoWelcome({ projects, onDismiss }: { projects: Project
 
   return (
     <section
+      data-demo-welcome
       aria-labelledby="demo-welcome-h"
       className="relative flex flex-col gap-4 rounded-2xl border border-line bg-surface-2 p-6 max-sm:p-4"
     >

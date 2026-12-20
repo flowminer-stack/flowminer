@@ -648,7 +648,10 @@ export default function ProcessViewPage() {
   // On a phone the switcher takes the top row and the view's controls go
   // under it, so neither is squeezed.
   const toolbar = (
-    <div className="flex flex-col-reverse gap-2.5 border-b border-line-divider px-3 py-2.5 sm:flex-row sm:items-start sm:gap-3">
+    <div
+      data-tour="process-map-toolbar"
+      className="flex flex-col-reverse gap-2.5 border-b border-line-divider px-3 py-2.5 sm:flex-row sm:items-start sm:gap-3"
+    >
     <div className="flex min-h-[34px] min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2.5">
       {tab !== 'map' && <div ref={setToolbarSlot} className="contents" />}
       {tab === 'map' && (

@@ -57,7 +57,8 @@ export default function LoadingSpinner({
   fullPage = false,
 }: LoadingSpinnerProps) {
   const spinner = (
-    <div className={clsx('flex flex-col items-center gap-3', className)}>
+    // aria-busy also tells the product tour that the page is still loading.
+    <div className={clsx('flex flex-col items-center gap-3', className)} role="status" aria-busy="true">
       <div
         className={clsx(
           'animate-spin rounded-full border-line border-t-cyan-500',

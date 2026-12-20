@@ -80,7 +80,7 @@ export const TOURS: Tour[] = [
       {
         selector: '[data-tour="process-map-toolbar"]',
         title: 'Toolbar controls',
-        body: 'Swap absolute / percentage labels, highlight slow activities, or hide individual steps. Every change re-renders without losing your viewport.',
+        body: 'Show how many cases take each path, or how long they wait. Detail adds or hides the rarer steps. The map keeps your zoom and position when you change either.',
       },
       {
         selector: '[data-tour="filter-chip-bar"]',
@@ -90,7 +90,7 @@ export const TOURS: Tour[] = [
       {
         selector: '[data-tour="ask-ai"]',
         title: 'Ask AI about this log',
-        body: 'Chat mode answers questions about the discovered process — it automatically picks up any active filter chips so "how does this compare to last week" just works.',
+        body: 'Ask about this process in plain words. The answer uses the filters you have on, so it covers the cases you are looking at.',
       },
     ],
   },
@@ -106,7 +106,7 @@ export const TOURS: Tour[] = [
       {
         selector: '[data-tour="variant-evolution"]',
         title: 'Watch the process drift',
-        body: 'Variant mix plotted over time reveals concept drift — if the stacked bars shift colour, the current process is no longer the process you modelled.',
+        body: 'Variant mix plotted over time shows drift. If the colours in the stacked bars shift, the current process is no longer the process you modelled.',
       },
     ],
   },

@@ -20,7 +20,7 @@ export default function AnalysisLoading({
   const verySlow = elapsedSec >= 30;
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-16">
+    <div className="flex flex-col items-center justify-center gap-3 py-16" role="status" aria-busy="true">
       <LoadingSpinner size="md" />
       <div className="text-center">
         <p className="text-[12px] font-medium text-fg-muted">{label}</p>
