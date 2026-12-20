@@ -60,6 +60,7 @@ ANONYMOUS: dict[str, str] = {
 # API keys themselves (deps.get_session_user), whatever the key's scope.
 SELF_SERVICE: dict[str, str] = {
     "POST /api/v1/auth/logout": "revoke own token",
+    "POST /api/v1/search/no-results": "count a search that found nothing (no query text)",
     "POST /api/v1/auth/mfa/enroll": "own MFA",
     "POST /api/v1/auth/mfa/verify": "own MFA",
     "POST /api/v1/auth/mfa/disable": "own MFA",
