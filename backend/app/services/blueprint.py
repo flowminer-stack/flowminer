@@ -52,6 +52,11 @@ not a queue. ``price`` leaves them out of the ranking and the totals by
 default and lists them under ``return_visits``; ``include_return_visits``
 puts them back, each with the caveat in its text. Items on fewer cases than
 the warning bar of the same rules carry a ``sample_label``.
+
+Steps repeated by design (a lab test taken again and again, rule 3 of the
+same rules) are not rework. ``price`` lists them under ``routine_repeats``
+and leaves them out of the ranking, the totals and the rework rate unless
+``include_routine_repeats``.
 """
 
 from __future__ import annotations
@@ -66,8 +71,12 @@ import pandas as pd
 from app.services.evidence_rules import (
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
+    ROUTINE_REPEAT_LABEL,
+    ROUTINE_REPEAT_NOTE,
     ReturnVisits,
+    RoutineRepeats,
     detect_return_visits,
+    detect_routine_repeats,
     max_severity,
     sample_label,
 )
@@ -226,10 +235,14 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
     ]
 
 
-def _repeats(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> list[dict]:
+def _repeats(
+    f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None, routine: RoutineRepeats | None = None,
+) -> list[dict]:
     """Steps done again in the same case: every occurrence after the first.
     A step done again right after a return visit (``visits``) belongs to
-    the new visit, so it is not counted as a repeat."""
+    the new visit, so it is not counted as a repeat. Steps repeated by
+    design (``routine``) are kept apart so they can't push real rework out
+    of the top ``MAX_PER_KIND``."""
     rep = f[f["_occ"] >= 1]
     if visits:
         keys = {f"{a}\x1f{b}" for a, b in visits.edges}
@@ -245,7 +258,12 @@ def _repeats(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) ->
         "cases": g[CASE_COL].nunique(),
     })
     table = table[(table["repeats"] >= min_n) & (table["gap_total"] > 0)]
-    table = table.sort_values("gap_total", ascending=False).head(MAX_PER_KIND)
+    routine = routine or RoutineRepeats()
+    is_routine = np.array([str(a) in routine for a in table.index], dtype=bool)
+    table = pd.concat([
+        table[~is_routine].sort_values("gap_total", ascending=False).head(MAX_PER_KIND),
+        table[is_routine].sort_values("gap_total", ascending=False).head(MAX_PER_KIND),
+    ])
     cost = None
     if COST_COL in f.columns:
         cost = f.groupby(ACTIVITY_COL)[COST_COL].mean()
@@ -259,6 +277,8 @@ def _repeats(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) ->
             "avg_gap_seconds": float(row.gap_avg),
             "cases": int(row.cases),
             "mean_logged_cost": mean_cost,
+            "routine_repeat": str(act) in routine,
+            "routine_reason": routine.reason(str(act)),
         })
     return out
 
@@ -357,8 +377,13 @@ def measure(
     start, end = f[TIMESTAMP_COL].min(), f[TIMESTAMP_COL].max()
     span_days = float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0
 
-    cases_with_repeat = f.loc[f["_occ"] >= 1, CASE_COL].nunique()
     visits = detect_return_visits(df)
+    routine = detect_routine_repeats(df)
+    repeat_rows = f["_occ"] >= 1
+    cases_with_any_repeat = f.loc[repeat_rows, CASE_COL].nunique()
+    if routine:
+        repeat_rows &= ~f[ACTIVITY_COL].astype(str).isin(routine.activities)
+    cases_with_repeat = f.loc[repeat_rows, CASE_COL].nunique()
 
     cost_by_act: dict[str, float] = {}
     if has_cost:
@@ -378,8 +403,11 @@ def measure(
         },
         "mean_case_duration_seconds": float(durations.mean()) if len(durations) else None,
         "rework_rate_pct": round(100.0 * cases_with_repeat / total_cases, 2) if total_cases else 0.0,
+        "rework_rate_pct_with_routine": (
+            round(100.0 * cases_with_any_repeat / total_cases, 2) if total_cases else 0.0
+        ),
         "waits": _waits(f, min_n, visits),
-        "repeats": _repeats(f, min_n, visits),
+        "repeats": _repeats(f, min_n, visits, routine),
         "deviations": _deviations(f, durations, min_n),
         "automation": automation,
         "work_time_source": work_time_source,
@@ -434,10 +462,12 @@ def price(
     minutes_per_run: float | None = None,
     currency: str = "",
     include_return_visits: bool = False,
+    include_routine_repeats: bool = False,
 ) -> dict:
     """Items with hours and money a year, ranked. Return visits are listed
     under ``return_visits`` and left out of the items unless
-    ``include_return_visits``."""
+    ``include_return_visits``. Steps repeated by design are listed under
+    ``routine_repeats`` and left out unless ``include_routine_repeats``."""
     given = {k: v for k, v in (factors or {}).items() if v is not None}
     fx = {**DEFAULT_FACTORS, **given}
     overridden = {k for k in given if given[k] != DEFAULT_FACTORS[k]}
@@ -577,12 +607,35 @@ def price(
     # Repeated steps.
     rr = fx["rework_reduction"]
     rework_rate = float(base.get("rework_rate_pct") or 0.0)
+    if include_routine_repeats and base.get("rework_rate_pct_with_routine") is not None:
+        rework_rate = float(base["rework_rate_pct_with_routine"])
+    routine_repeats: list[dict] = []
     for r in base.get("repeats", []):
         total_h = r["total_gap_seconds"] / 3600.0
         hours = total_h * annual * rr
         if hours <= 0:
             continue
         share = r["cases"] / total_cases if total_cases else 0.0
+        is_routine = bool(r.get("routine_repeat"))
+        if is_routine:
+            routine_repeats.append({
+                "id": _item_id("rework", r["activity"]),
+                "activity": r["activity"],
+                "label": ROUTINE_REPEAT_LABEL,
+                "why": (
+                    f'"{r["activity"]}" is done again {r["repeats"]:,} times in {r["cases"]:,} cases '
+                    f"({_pct(share)} of cases). "
+                    + (r.get("routine_reason") or "The repeats are spread over the case, like a regular check.")
+                ),
+                "reason": r.get("routine_reason"),
+                "cases_affected": r["cases"],
+                "case_share": share,
+                "repeats": r["repeats"],
+                "hours_per_year": hours,
+                "included": include_routine_repeats,
+            })
+            if not include_routine_repeats:
+                continue
         repeats_year = r["repeats"] * annual * rr
         cost = r.get("mean_logged_cost")
         if cost is not None and cost > 0:
@@ -609,11 +662,17 @@ def price(
             "id": _item_id("rework", r["activity"]),
             "type": "process_fix",
             "kind": "rework",
-            "title": f'Stop "{r["activity"]}" being done again',
+            "routine_repeat": is_routine,
+            "title": (
+                f'"{r["activity"]}" repeated by design (counted as rework because you included it)'
+                if is_routine
+                else f'Stop "{r["activity"]}" being done again'
+            ),
             "why": (
                 f'"{r["activity"]}" is done again {r["repeats"]:,} times in {r["cases"]:,} cases '
                 f"({_pct(share)} of cases). Each repeat comes {fmt_duration(r['avg_gap_seconds'])} "
                 f"after the step before it on average."
+                + (f" {ROUTINE_REPEAT_NOTE}" if is_routine else "")
             ),
             "activity": r["activity"],
             "source_activity": None,
@@ -871,6 +930,16 @@ def price(
                 else "not a queue, so they are left out of the ranking and the totals."
             )
         )
+    if routine_repeats:
+        names = ", ".join(f'"{r["activity"]}"' for r in routine_repeats[:4])
+        notes.append(
+            f"{names} {'is' if len(routine_repeats) == 1 else 'are'} repeated by design, like a regular lab test. "
+            + (
+                "They are counted as rework because you asked for it."
+                if include_routine_repeats
+                else "They are not rework, so they are left out of the ranking, the totals and the rework rate."
+            )
+        )
     if staff_rate is None and delay_rate is None and not has_cost:
         notes.append("No cost rate is set and the log has no cost column, so items show hours only.")
 
@@ -916,6 +985,9 @@ def price(
         "return_visits": return_visits,
         "return_visit_note": RETURN_VISIT_NOTE if return_visits else None,
         "include_return_visits": include_return_visits,
+        "routine_repeats": routine_repeats,
+        "routine_repeat_note": ROUTINE_REPEAT_NOTE if routine_repeats else None,
+        "include_routine_repeats": include_routine_repeats,
     }
 
 

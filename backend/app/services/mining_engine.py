@@ -329,13 +329,13 @@ class MiningEngine:
             df=df, reference_model=reference_model,
         )
 
-    def run_bottleneck_analysis(self, df: pd.DataFrame) -> dict:
+    def run_bottleneck_analysis(self, df: pd.DataFrame, include_return_visits: bool = False) -> dict:
         """
         Run bottleneck analysis to identify slow activities and transitions.
 
         Delegates to BottleneckService.analyze_bottlenecks.
         """
-        return self.bottleneck_service.analyze_bottlenecks(df=df)
+        return self.bottleneck_service.analyze_bottlenecks(df=df, include_return_visits=include_return_visits)
 
     def analyze_queue(self, df: pd.DataFrame) -> dict:
         """
@@ -431,12 +431,13 @@ class MiningEngine:
         """
         return _discovery_views.compare_process(self, df, split_attribute, split_value_a, split_value_b)
 
-    def get_rework(self, df: pd.DataFrame) -> dict:
-        """Detect rework (activity repeated within the same case) and self-loops
+    def get_rework(self, df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
+        """Detect rework (activity repeated within the same case) and self-loops.
+        Steps repeated by design are left out unless ``include_routine_repeats``.
 
         Implementation in app.services.mining.discovery_views.
         """
-        return _discovery_views.get_rework(df)
+        return _discovery_views.get_rework(df, include_routine_repeats=include_routine_repeats)
 
     def get_activity_detail(self, df: pd.DataFrame, activity_name: str) -> dict:
         """Return detailed statistics for a single activity.

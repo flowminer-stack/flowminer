@@ -62,6 +62,11 @@ class ReturnVisit(WaitingTime):
     reason: str | None = Field(default=None, description="Why the gap counts as time between visits")
 
 
+class ReturnVisitActivity(Bottleneck):
+    label: str = Field(..., description="Plain label: time until cases come back, not a queue")
+    reason: str | None = Field(default=None, description="Why the gaps before this activity are time between visits")
+
+
 class DBSMScore(BaseModel):
     activity: str = Field(..., description="Activity name")
     dbsm_score: float = Field(..., description="DBSM composite score 0-100")
@@ -83,6 +88,14 @@ class BottleneckResponse(BaseModel):
         default_factory=list,
         description="Hand-offs that are time between visits. Left out of bottleneck flags and savings.",
     )
+    return_visit_activities: list[ReturnVisitActivity] = Field(
+        default_factory=list,
+        description=(
+            "Activities reached after the case had ended. Left out of 'bottlenecks' unless "
+            "include_return_visits was set, and never flagged or priced."
+        ),
+    )
+    include_return_visits: bool = False
     return_visit_note: str | None = None
     severity_rule: str | None = Field(default=None, description="How many cases each severity needs")
 

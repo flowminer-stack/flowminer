@@ -20,8 +20,9 @@ Definitions:
   in UTC, which is how ingestion stores timestamps.
 - A case breaches the SLA when its duration exceeds ``sla_days``. On the
   overview the default target comes from the log itself (see "SLA target and
-  health band" below). A case has rework when any activity occurs more than
-  once in it.
+  health band" below). Time between visits is not counted in that duration.
+  A case has rework when any activity occurs more than once in it, leaving
+  out steps repeated by design (rule 3 in ``app.services.evidence_rules``).
 - Cost needs a ``cost:total`` column with numeric data.
 
 The code works on integer codes (``pd.factorize``) and ``np.bincount`` instead
@@ -61,6 +62,9 @@ HEALTH_FORMULA = (
 # example, because the target said nothing about the log. The default target
 # is now this log's own typical duration: the 80th percentile of case
 # durations, rounded up to a whole day (or hour, or minute for fast logs).
+# Time between visits (rule 2 in app.services.evidence_rules) is taken out
+# of each case's duration first, for the target and for the breach check,
+# and the label says so.
 # The user can set a target per log, and the Overview's 7/14/30-day switch
 # overrides every log at once. Every summary says which one it used.
 #
@@ -103,15 +107,22 @@ def _target_text(seconds: float) -> str:
     return f"{n} minute{'s' if n != 1 else ''}"
 
 
-def sla_label(seconds: float | None, source: str) -> str | None:
-    """"Target: 9 days (set from this log's typical duration)"."""
+def sla_label(seconds: float | None, source: str, without_return_gaps: bool = False) -> str | None:
+    """"Target: 9 days (set from this log's typical duration)". With
+    ``without_return_gaps`` the label says time between visits is left out
+    of the durations the target is set from and checked against."""
     if seconds is None:
         return None
-    why = {
-        "derived": "set from this log's typical duration",
-        "custom": "set by you for this log",
-        "override": "the Overview setting for every log",
-    }.get(source, source)
+    if source == "derived" and without_return_gaps:
+        why = "set from this log's typical duration without time between visits"
+    else:
+        why = {
+            "derived": "set from this log's typical duration",
+            "custom": "set by you for this log",
+            "override": "the Overview setting for every log",
+        }.get(source, source)
+        if without_return_gaps:
+            why += ", not counting time between visits"
     return f"Target: {_target_text(seconds)} ({why})"
 
 
@@ -504,6 +515,42 @@ class _Log:
         return (self.case_end - self.case_start) / 1e9
 
     @cached_property
+    def return_gap_seconds(self) -> np.ndarray:
+        """Per case, the seconds spent between visits: gaps on hand-offs
+        that start after the case had ended (rule 2 in
+        ``app.services.evidence_rules``, a patient released and coming back)."""
+        from app.services.evidence_rules import detect_return_visits
+
+        out = np.zeros(self.n_cases, dtype=float)
+        if self.n_events < 2:
+            return out
+        visits = detect_return_visits(self.df)
+        if not visits:
+            return out
+        order = np.lexsort((self.ts, self.case_codes))
+        cases = self.case_codes[order]
+        acts = self.act_codes[order].astype(np.int64)
+        ts = self.ts[order]
+        index = {str(label): i for i, label in enumerate(self.act_labels)}
+        wanted = [index[a] * self.n_acts + index[b] for a, b in visits.edges if a in index and b in index]
+        same = cases[:-1] == cases[1:]
+        hop = same & np.isin(acts[:-1] * self.n_acts + acts[1:], wanted)
+        if hop.any():
+            gaps = (ts[1:] - ts[:-1]) / 1e9
+            out += np.bincount(cases[:-1][hop], weights=gaps[hop], minlength=self.n_cases)
+        return out
+
+    @property
+    def has_return_gaps(self) -> bool:
+        return bool(self.n_cases) and bool((self.return_gap_seconds > 0).any())
+
+    @cached_property
+    def sla_duration(self) -> np.ndarray:
+        """Case duration for SLA checks: time between visits is not time the
+        case took, so it is left out."""
+        return np.maximum(self.case_duration - self.return_gap_seconds, 0.0)
+
+    @cached_property
     def case_events(self) -> np.ndarray:
         return np.bincount(self.case_codes, minlength=self.n_cases)
 
@@ -516,8 +563,26 @@ class _Log:
         return pd.Series(key).duplicated().to_numpy()
 
     @cached_property
+    def routine_repeats(self):
+        """Steps repeated by design (rule 3 in ``app.services.evidence_rules``)."""
+        from app.services.evidence_rules import detect_routine_repeats
+
+        return detect_routine_repeats(self.df)
+
+    @cached_property
+    def rework_rows(self) -> np.ndarray:
+        """``repeat_rows`` without steps repeated by design: a regular lab
+        test taken again is monitoring, not rework."""
+        rows = self.repeat_rows
+        routine = self.routine_repeats
+        if not routine or not rows.any():
+            return rows
+        codes = [i for i, label in enumerate(self.act_labels) if str(label) in routine.activities]
+        return rows & ~np.isin(self.act_codes, codes)
+
+    @cached_property
     def case_rework(self) -> np.ndarray:
-        return np.bincount(self.case_codes[self.repeat_rows], minlength=self.n_cases) > 0
+        return np.bincount(self.case_codes[self.rework_rows], minlength=self.n_cases) > 0
 
     @cached_property
     def event_cost(self) -> np.ndarray | None:
@@ -631,7 +696,7 @@ class _Log:
         if metric == "rework_rate":
             return ratio(total(self.case_rework.astype(float)))
         if metric == "sla_breach_rate":
-            return ratio(total((self.case_duration > sla_s).astype(float)))
+            return ratio(total((self.sla_duration > sla_s).astype(float)))
         if metric == "total_cost":
             return [float(v) for v in total(self.case_cost)]
         if metric == "cost_per_case":
@@ -840,7 +905,7 @@ def _rework(log: _Log, p: dict) -> dict:
     }
     if not n:
         return out
-    dup = log.repeat_rows
+    dup = log.rework_rows
     repeats = np.bincount(log.act_codes[dup], minlength=log.n_acts)
     pairs = np.unique(log.case_codes[dup].astype(np.int64) * log.n_acts + log.act_codes[dup])
     cases = np.bincount(pairs % log.n_acts, minlength=log.n_acts)
@@ -1180,7 +1245,9 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         return out
 
     if sla_days is None:
-        sla_s = derive_sla_seconds(log.case_duration) or 86400.0
+        # Time between visits (a patient at home before coming back) is not
+        # time the case took, so the target is set without it.
+        sla_s = derive_sla_seconds(log.sla_duration) or 86400.0
         source = "derived"
     else:
         sla_s = float(sla_days) * 86400
@@ -1214,7 +1281,7 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         health_score=round(health, 1),
         sla_days=round(sla_s / 86400, 4),
         sla_source=source,
-        sla_label=sla_label(sla_s, source),
+        sla_label=sla_label(sla_s, source, log.has_return_gaps),
         sparkline=log.series(starts, log.metric_groups("total_cases", groups, len(starts), sla_s)),
     )
     out["health_band"], out["health_note"] = health_band(out["health_score"], n, sla_rate, rework_rate)

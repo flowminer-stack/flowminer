@@ -127,6 +127,8 @@ class WhatIfBottleneckRequest(BaseModel):
     activity: str
     # 0–100: how much faster we assume this activity becomes
     speedup_pct: float = Field(..., ge=0, le=100)
+    # Time between visits is not a saving. Left at 0 unless asked for.
+    include_return_visits: bool = False
 
 
 class WhatIfBottleneckResponse(BaseModel):
@@ -145,10 +147,17 @@ class WhatIfBottleneckResponse(BaseModel):
     activity_occurrences: int
     cases_affected: int
     cases_total: int
+    return_visit: bool = Field(
+        default=False,
+        description="True when cases reach this activity after they had ended (time between visits). "
+        "The savings are 0 then, unless include_return_visits was set.",
+    )
+    note: str | None = None
 
 
-def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
+def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_visits: bool = False) -> dict:
     from app.services.bottleneck import gaps_before
+    from app.services.evidence_rules import RETURN_VISIT_NOTE, detect_return_visits
 
     if df.empty:
         raise HTTPException(status_code=400, detail="Event log is empty")
@@ -177,6 +186,9 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
     dwell_per_case = gaps.groupby(level=0).sum().reindex(case_times.index, fill_value=0)
     contrib_avg = float(dwell_per_case.mean())
     saving_per_case = contrib_avg * (speedup_pct / 100.0)
+    is_return = activity in detect_return_visits(df).activities
+    if is_return and not include_return_visits:
+        saving_per_case = 0.0
 
     return WhatIfBottleneckResponse(
         original_case_avg_seconds=orig_avg,
@@ -189,6 +201,8 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float) -> dict:
         activity_occurrences=int(len(act_rows)),
         cases_affected=int(act_rows[CASE_COL].nunique()),
         cases_total=cases_total,
+        return_visit=is_return,
+        note=RETURN_VISIT_NOTE if is_return else None,
     ).model_dump()
 
 
@@ -207,9 +221,11 @@ async def whatif_bottleneck(
     case / across the log.
     """
     params = {"activity": body.activity, "speedup_pct": body.speedup_pct}
+    if body.include_return_visits:
+        params["include_return_visits"] = True
     return await _cached_compute(
-        body.event_log_id, "competitive_whatif", params, db, current_user,
-        _whatif, body.activity, body.speedup_pct,
+        body.event_log_id, "competitive_whatif_v2", params, db, current_user,
+        _whatif, body.activity, body.speedup_pct, body.include_return_visits,
     )
 
 
