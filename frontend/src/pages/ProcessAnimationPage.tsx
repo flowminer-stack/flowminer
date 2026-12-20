@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LogSectionHeader } from '@/components/Layout/LogSectionHeader';
 import clsx from 'clsx';
 import { useParams } from 'react-router-dom';
 import { Pause, Play } from 'lucide-react';
@@ -6,9 +7,8 @@ import { format } from 'date-fns';
 import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import { mining as miningApi } from '@/api/client';
 import type { DiscoveryResponse, TimelineResponse } from '@/types';
-import { useEventLogData } from '@/hooks/useProcessMining';
 import { PageLoading, PageError } from '@/components/common/PageStates';
-import { Button, Page, PageHeader, SegmentedControl } from '@/components/ui';
+import { Button, Page, SegmentedControl } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
 import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 import { formatNumber, plural, pluralWord } from '@/utils/format';
@@ -159,7 +159,6 @@ function cssColour(name: string): string {
 
 export default function ProcessAnimationPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const { eventLog } = useEventLogData(eventLogId);
 
   const [discovery, setDiscovery] = useState<DiscoveryResponse | null>(null);
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null);
@@ -369,16 +368,11 @@ export default function ProcessAnimationPage() {
   if (loading) return <PageLoading title="Replay" icon={Play} backTo={eventLogId ? `/process/${eventLogId}` : -1} what="the replay" />;
   if (error) return <PageError title="Replay" icon={Play} backTo={eventLogId ? `/process/${eventLogId}` : -1} message={error} />;
 
-  const logName = eventLog?.name ?? 'Event log';
-  const breadcrumb = [
-    { label: logName, to: `/process/${eventLogId}`, mono: true },
-    { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
-  ];
 
   if (!model) {
     return (
       <Page width="narrow" gap="md">
-        <PageHeader level="sub" breadcrumb={breadcrumb} title="Replay" subtitle="This log has no timed events to replay." />
+        <LogSectionHeader eventLogId={eventLogId ?? ''} title="Replay" subtitle="This log has no timed events to replay." />
       </Page>
     );
   }
@@ -401,9 +395,8 @@ export default function ProcessAnimationPage() {
 
   return (
     <Page width="narrow" gap="md">
-      <PageHeader
-        level="sub"
-        breadcrumb={breadcrumb}
+      <LogSectionHeader
+        eventLogId={eventLogId ?? ''}
         title="Replay"
         subtitle={`Watch cases move through the process over the ${spanText} of the ${timeline?.truncated ? 'replayed events' : 'log'}.`}
         actions={

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import { LogSectionHeader } from '@/components/Layout/LogSectionHeader';
 import { useParams } from 'react-router-dom';
 import { Target, TrendingDown, Sparkles } from 'lucide-react';
-import { Card, CardBody, CardHeader, EmptyState, Page, PageHeader, Pill, SegmentedControl, StatCard } from '@/components/ui';
-import { useActiveContextStore } from '@/components/Layout/useActiveContext';
+import { Card, CardBody, CardHeader, EmptyState, Page, Pill, SegmentedControl, StatCard } from '@/components/ui';
 import DataQualityBanner from '@/components/DataQuality/DataQualityBanner';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import { Markdown } from '@/components/common/Markdown';
@@ -59,7 +59,6 @@ export default function MissionControlPage() {
   const [topCost, setTopCost] = useState<number>(0);
   const [sla, setSla] = useState<SlaSummary | null>(null);
   const [slaDays, setSlaDays] = useState(7);
-  const logName = useActiveContextStore((s) => (s.log && s.log.id === eventLogId ? s.log.name : null));
 
   useEffect(() => {
     if (!eventLogId) return;
@@ -185,7 +184,7 @@ export default function MissionControlPage() {
       .finally(() => setLoading(false));
   }, [eventLogId, slaDays, retryTick]);
 
-  if (loading) return <PageLoading title="Mission control" icon={Target} what="the priority feed" />;
+  if (loading) return <PageLoading title="Priorities" icon={Target} what="the priority feed" />;
 
   if (allFailed) {
     return (
@@ -201,17 +200,12 @@ export default function MissionControlPage() {
 
   const critical = items.filter((i) => i.severity === 'critical').length;
   const warnings = items.filter((i) => i.severity === 'warning').length;
-  const breadcrumb = [
-    { label: logName ?? 'Event log', to: `/process/${eventLogId}`, mono: true },
-    { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
-  ];
 
   return (
     <Page width="narrow">
-      <PageHeader
-        level="sub"
-        breadcrumb={breadcrumb}
-        title="Mission control"
+      <LogSectionHeader
+        eventLogId={eventLogId ?? ''}
+        title="Priorities"
         subtitle="The biggest problems in this log, worst first."
       />
 

@@ -131,7 +131,7 @@ export default function ComparisonPage() {
         subtitle="Split this log by an attribute and see which paths only one group takes."
         actions={
           eventLogId ? (
-            <ButtonLink to={`/compare-logs/${eventLogId}`} icon={<GitCompareArrows size={15} />}>
+            <ButtonLink to={`/compare?mode=logs&a=${eventLogId}`} icon={<GitCompareArrows size={15} />}>
               Compare with another log
             </ButtonLink>
           ) : undefined

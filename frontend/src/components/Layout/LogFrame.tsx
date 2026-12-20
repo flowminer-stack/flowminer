@@ -1,7 +1,7 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { LayoutGrid, Sparkles } from 'lucide-react';
+import { Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { LayoutGrid, MoreHorizontal, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import { useUIStore } from '@/store';
 import { formatDate } from '@/utils/format';
@@ -9,6 +9,9 @@ import { Breadcrumb, type Crumb } from '@/components/ui/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { SectionTabs, type SectionTab } from '@/components/ui/SectionTabs';
 import { usePageHeader } from '@/components/ui/usePageHeader';
+import { useDocumentTitle } from '@/components/ui/documentTitle';
+import { MenuButton } from '@/components/Project/MenuButton';
+import { LOG_PAGES, catalogueHref } from '@/components/AnalysisHub/catalogue';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useActiveContextStore } from './useActiveContext';
@@ -96,8 +99,8 @@ const SUBVIEWS: Partial<Record<LogTabId, { id: LogSubviewId; label: string; to: 
     { id: 'bottlenecks', label: 'Bottlenecks', to: (id) => `/bottlenecks/${id}` },
     { id: 'rework', label: 'Rework', to: (id) => `/rework/${id}` },
     { id: 'root-cause', label: 'Root cause', to: (id) => `/root-cause/${id}` },
-    { id: 'timing', label: 'Timing', to: (id) => `/bottlenecks/${id}?view=timing` },
-    { id: 'automation', label: 'Automation candidates', to: (id) => `/bottlenecks/${id}?view=automation` },
+    { id: 'timing', label: 'Waiting times', to: (id) => `/bottlenecks/${id}?view=timing` },
+    { id: 'automation', label: 'Steps to automate', to: (id) => `/bottlenecks/${id}?view=automation` },
   ],
   cases: [
     { id: 'all-cases', label: 'All cases', to: (id) => `/process/${id}?tab=cases` },
@@ -161,8 +164,22 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
   const ctx = useActiveContextStore();
   const log = ctx.log?.id === logId ? ctx.log : null;
   const project = log && ctx.project?.id === log.project_id ? ctx.project : null;
-  const current = active === undefined ? logTabFor(location.pathname, search).tab : active;
+  const where = logTabFor(location.pathname, search);
+  const current = active === undefined ? where.tab : active;
   const isOcel = log?.log_type === 'ocel';
+  const navigate = useNavigate();
+
+  // Browser tab: the pill or tab name and the log. A page inside the frame
+  // with its own title (an analysis) claims a higher priority.
+  const tabLabel =
+    (where.subview && SUBVIEWS[where.tab]?.find((p) => p.id === where.subview)?.label) ||
+    logTabs(logId).find((t) => t.id === current)?.label;
+  useDocumentTitle([typeof tabLabel === 'string' ? tabLabel : null, log?.name]);
+
+  // Pages about this log that are not tabs: priorities, health, what uses it,
+  // step roles and comparing it with another log. Export and Share sit next
+  // to this menu, tags under the Cases tab.
+  const logPages = LOG_PAGES.filter((p) => p.key !== 'export-log' && p.key !== 'case-tags');
 
   const crumbs: Crumb[] = [{ label: 'Projects', to: '/projects' }];
   if (log) crumbs.push({ label: project?.name ?? 'Project', to: `/projects/${log.project_id}` });
@@ -188,6 +205,21 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {actions}
+          {!isOcel && (
+            <MenuButton
+              label="This log"
+              icon={<MoreHorizontal size={14} aria-hidden />}
+              size="md"
+              heading="About this log"
+              items={logPages.map((p) => ({
+                key: p.key,
+                label: p.name,
+                hint: p.description,
+                icon: <p.icon size={14} aria-hidden />,
+                onSelect: () => navigate(catalogueHref(p, logId)),
+              }))}
+            />
+          )}
           <Button variant="primary" icon={<Sparkles size={14} />} onClick={toggleAiChat} data-tour="ask-ai">
             Ask about this log
           </Button>

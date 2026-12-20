@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { LogSectionHeader } from '@/components/Layout/LogSectionHeader';
 import { useParams, Link } from 'react-router-dom';
 import {
   GitBranch,
@@ -18,7 +19,7 @@ import {
 import clsx from 'clsx';
 import { lineage as lineageApi } from '@/api/lineage';
 import type { EventLogLineage, LineageRef } from '@/types/lineage';
-import { Card, CardHeader, EmptyState, Page, PageHeader, Pill, StatCard } from '@/components/ui';
+import { Card, CardHeader, EmptyState, Page, Pill, StatCard } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import { formatNumber, formatDate } from '@/utils/format';
@@ -120,7 +121,7 @@ export default function LineagePage() {
           meta: `${r.enabled ? 'enabled' : 'disabled'} · fired ${formatNumber(r.trigger_count)}×`,
           muted: !r.enabled,
         })),
-        href: () => '/action-rules',
+        href: () => '/automations',
         impact: 'Automation triggered by this log would stop running.',
       },
       {
@@ -137,7 +138,7 @@ export default function LineagePage() {
         singular: 'pipeline',
         icon: Workflow,
         items: data.etl_pipelines.map((e) => ({ id: e.id, name: e.name })),
-        href: () => '/connectors',
+        href: () => '/settings?tab=connectors',
         impact: 'Imports into this project would have nowhere to write.',
       },
       {
@@ -157,12 +158,12 @@ export default function LineagePage() {
 
   // ─── Loading / error / empty ────────────────────────────────────────────
   if (loading) {
-    return <PageLoading title="Lineage and impact" icon={GitBranch} what="data lineage" />;
+    return <PageLoading title="What uses this log" icon={GitBranch} what="data lineage" />;
   }
 
   if (error) {
     return (
-      <PageError title="Lineage and impact" icon={GitBranch} message={error} onRetry={fetchLineage} />
+      <PageError title="What uses this log" icon={GitBranch} message={error} onRetry={fetchLineage} />
     );
   }
 
@@ -175,17 +176,12 @@ export default function LineagePage() {
   const populatedGroups = groups.filter((g) => g.items.length > 0);
 
   const log = data.event_log;
-  const breadcrumb = [
-    { label: log.name, to: `/process/${log.id ?? eventLogId}`, mono: true },
-    { label: 'All analyses', to: `/process/${log.id ?? eventLogId}?tab=analysis` },
-  ];
 
   return (
     <Page width="narrow">
-      <PageHeader
-        level="sub"
-        breadcrumb={breadcrumb}
-        title="Lineage and impact"
+      <LogSectionHeader
+        eventLogId={eventLogId ?? ''}
+        title="What uses this log"
         subtitle={
           <>
             What depends on this log. Check it before you delete, re-import or remap it.{' '}

@@ -34,7 +34,6 @@ const DashboardsPage = lazy(() => import('@/pages/DashboardsPage'));
 const DashboardViewPage = lazy(() => import('@/pages/DashboardViewPage'));
 const SharedDashboardPage = lazy(() => import('@/pages/SharedDashboardPage'));
 const AlertsPage = lazy(() => import('@/pages/AlertsPage'));
-const ConnectorsPage = lazy(() => import('@/pages/ConnectorsPage'));
 const ProjectDataPage = lazy(() => import('@/pages/ProjectDataPage'));
 const ConnectChooseStep = lazy(() => import('@/components/Connectors/flow/ChooseStep'));
 const ConnectConnectStep = lazy(() => import('@/components/Connectors/flow/ConnectStep'));
@@ -48,17 +47,13 @@ const SocialNetworkPage = lazy(() => import('@/pages/SocialNetworkPage'));
 const ReworkPage = lazy(() => import('@/pages/ReworkPage'));
 const StepRolesPage = lazy(() => import('@/pages/StepRolesPage'));
 const ComparisonPage = lazy(() => import('@/pages/ComparisonPage'));
-const LogComparisonPage = lazy(() => import('@/pages/LogComparisonPage'));
+const ComparePage = lazy(() => import('@/pages/ComparePage'));
 const OCPMPage = lazy(() => import('@/pages/OCPMPage'));
 const SimulationPage = lazy(() => import('@/pages/SimulationPage'));
-const UserManagementPage = lazy(() => import('@/pages/UserManagementPage'));
-const TeamsPage = lazy(() => import('@/pages/TeamsPage'));
 const InitiativesPage = lazy(() => import('@/pages/InitiativesPage'));
 const SustainabilityPage = lazy(() => import('@/pages/SustainabilityPage'));
-const BenchmarkPage = lazy(() => import('@/pages/BenchmarkPage'));
 const EventLogBuilderPage = lazy(() => import('@/pages/EventLogBuilderPage'));
 const ProcessAnimationPage = lazy(() => import('@/pages/ProcessAnimationPage'));
-const AuditLogPage = lazy(() => import('@/pages/AuditLogPage'));
 const TaskMiningPage = lazy(() => import('@/pages/TaskMiningPage'));
 const MissionControlPage = lazy(() => import('@/pages/MissionControlPage'));
 const ProcessGovernancePage = lazy(() => import('@/pages/ProcessGovernancePage'));
@@ -73,7 +68,6 @@ const LineagePage = lazy(() => import('@/pages/LineagePage'));
 const KpisPage = lazy(() => import('@/pages/KpisPage'));
 const JourneyMapPage = lazy(() => import('@/pages/JourneyMapPage'));
 const ScheduledReportsPage = lazy(() => import('@/pages/ScheduledReportsPage'));
-const UsageAdminPage = lazy(() => import('@/pages/UsageAdminPage'));
 
 // ─── Protected Route ─────────────────────────────────────────────────────────
 
@@ -152,6 +146,31 @@ const LazyFallback = (
 function ProcessCityRedirect() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   return <Navigate to={`/process/${eventLogId}?tab=city`} replace />;
+}
+
+/**
+ * Old URLs that moved in the 2026-12 navigation review. Each keeps its query
+ * string, so shared links and scheduled report links still land.
+ */
+function Moved({ to }: { to: string | ((p: Record<string, string | undefined>) => string) }) {
+  const params = useParams();
+  const { search } = useLocation();
+  const target = typeof to === 'function' ? to(params) : to;
+  const [path, own = ''] = target.split('?');
+  const query = new URLSearchParams(own);
+  new URLSearchParams(search).forEach((v, k) => query.set(k, v));
+  const qs = query.toString();
+  return <Navigate to={`${path}${qs ? `?${qs}` : ''}`} replace />;
+}
+
+/** /compare-logs/:id?b=X opens the two logs mode of Compare logs. */
+function CompareLogsRedirect() {
+  const { eventLogId } = useParams<{ eventLogId: string }>();
+  const { search } = useLocation();
+  const query = new URLSearchParams(search);
+  query.set('mode', 'logs');
+  if (eventLogId) query.set('a', eventLogId);
+  return <Navigate to={`/compare?${query.toString()}`} replace />;
 }
 
 // ─── App ─────────────────────────────────────────────────────────────────────
@@ -310,48 +329,56 @@ export default function App() {
               <Route path="/root-cause/:eventLogId" element={<RootCausePage />} />
               <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
               <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
+              {/* Analyses and log pages with their own route. They sit under
+                  the "All analyses" tab (logTabFor's default). */}
+              <Route path="/step-roles/:eventLogId" element={<StepRolesPage />} />
+              <Route path="/drift/:eventLogId" element={<DriftPage />} />
+              <Route path="/dotted-chart/:eventLogId" element={<DottedChartPage />} />
+              <Route path="/social-network/:eventLogId" element={<SocialNetworkPage />} />
+              <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
+              <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
+              <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
+              <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
+              <Route path="/health/:eventLogId" element={<ProcessHealthPage />} />
+              <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
+              <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
+              <Route path="/animation/:eventLogId" element={<ProcessAnimationPage />} />
+              <Route path="/mission-control/:eventLogId" element={<MissionControlPage />} />
+              <Route path="/lineage/:eventLogId" element={<LineagePage />} />
             </Route>
-            <Route path="/step-roles/:eventLogId" element={<StepRolesPage />} />
-            <Route path="/drift/:eventLogId" element={<DriftPage />} />
             <Route path="/dashboards" element={<DashboardsPage />} />
             <Route path="/dashboards/:dashboardId" element={<DashboardViewPage />} />
-            <Route path="/dotted-chart/:eventLogId" element={<DottedChartPage />} />
-            <Route path="/social-network/:eventLogId" element={<SocialNetworkPage />} />
-            <Route path="/comparison/:eventLogId" element={<ComparisonPage />} />
-            <Route path="/compare-logs/:eventLogId" element={<LogComparisonPage />} />
-            <Route path="/simulate/:eventLogId" element={<SimulationPage />} />
+            <Route path="/compare" element={<ComparePage />} />
+            <Route path="/compare/:projectId" element={<ComparePage />} />
             <Route path="/initiatives" element={<InitiativesLanding />} />
             <Route path="/initiatives/:projectId" element={<InitiativesPage />} />
-            <Route path="/sustainability/:eventLogId" element={<SustainabilityPage />} />
-            <Route path="/automation-roi/:eventLogId" element={<AutomationRoiPage />} />
-            <Route path="/health/:eventLogId" element={<ProcessHealthPage />} />
-            <Route path="/causal-map/:eventLogId" element={<CausalMapPage />} />
-            <Route path="/pulse/:eventLogId" element={<ProcessPulsePage />} />
-            <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />
-            <Route path="/benchmark" element={<BenchmarkPage />} />
-            <Route path="/benchmark/:projectId" element={<BenchmarkPage />} />
             <Route path="/builder/:projectId" element={<EventLogBuilderPage />} />
-            <Route path="/animation/:eventLogId" element={<ProcessAnimationPage />} />
             <Route path="/task-mining/:projectId" element={<TaskMiningPage />} />
-            <Route path="/mission-control/:eventLogId" element={<MissionControlPage />} />
             <Route path="/governance" element={<ProcessGovernancePage />} />
-            <Route path="/capability-map" element={<EACapabilityMapPage />} />
+            <Route path="/landscape" element={<EACapabilityMapPage />} />
             <Route path="/ocpm" element={<OCPMPage />} />
             <Route path="/ocpm/:eventLogId" element={<OCPMPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
-            <Route path="/action-rules" element={<ActionRulesPage />} />
-            <Route path="/connectors" element={<ConnectorsPage />} />
+            <Route path="/automations" element={<ActionRulesPage />} />
             <Route path="/templates" element={<TemplatesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/admin/users" element={<AdminRoute><UserManagementPage /></AdminRoute>} />
-            <Route path="/admin/teams" element={<AdminRoute><TeamsPage /></AdminRoute>} />
-            <Route path="/admin/audit" element={<AdminRoute><AuditLogPage /></AdminRoute>} />
-            <Route path="/admin/usage" element={<AdminRoute><UsageAdminPage /></AdminRoute>} />
-            <Route path="/lineage/:eventLogId" element={<LineagePage />} />
             <Route path="/kpis" element={<KpisPage />} />
             <Route path="/kpis/:projectId" element={<KpisPage />} />
             <Route path="/journeys/:projectId" element={<JourneyMapPage />} />
             <Route path="/scheduled-reports/:projectId" element={<ScheduledReportsPage />} />
+
+            {/* Old URLs, kept working */}
+            <Route path="/process-city/:eventLogId" element={<ProcessCityRedirect />} />
+            <Route path="/compare-logs/:eventLogId" element={<CompareLogsRedirect />} />
+            <Route path="/benchmark" element={<Moved to="/compare" />} />
+            <Route path="/benchmark/:projectId" element={<Moved to={(p) => `/compare/${p.projectId}`} />} />
+            <Route path="/action-rules" element={<Moved to="/automations" />} />
+            <Route path="/capability-map" element={<Moved to="/landscape" />} />
+            <Route path="/connectors" element={<Moved to="/settings?tab=connectors" />} />
+            <Route path="/admin/users" element={<AdminRoute><Moved to="/settings?tab=users" /></AdminRoute>} />
+            <Route path="/admin/teams" element={<AdminRoute><Moved to="/settings?tab=teams" /></AdminRoute>} />
+            <Route path="/admin/audit" element={<AdminRoute><Moved to="/settings?tab=audit" /></AdminRoute>} />
+            <Route path="/admin/usage" element={<AdminRoute><Moved to="/settings?tab=usage" /></AdminRoute>} />
           </Route>
 
           {/* Redirect root — demoMode visitors always land in /projects. */}

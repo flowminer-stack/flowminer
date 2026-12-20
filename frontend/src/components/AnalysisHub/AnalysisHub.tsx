@@ -37,6 +37,8 @@ import { Button, ButtonLink, EmptyState, LockNote, useLockProps } from '@/compon
 import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
+import { useDocumentTitle } from '@/components/ui/documentTitle';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import {
   ANALYSIS_CATALOGUE,
   HUB_ANALYSES,
@@ -422,6 +424,8 @@ function AnalysisView({
     );
   }
   const subtitle = subtitleOverride ?? (item.subtitleInModule ? null : item.subtitle ?? item.description);
+  const logName = useActiveContextStore((st) => (st.log?.id === eventLogId ? st.log.name : null));
+  useDocumentTitle([item.label, logName], 2);
   return (
     <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-4 pb-6">
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">

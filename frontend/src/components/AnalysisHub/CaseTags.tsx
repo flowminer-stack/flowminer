@@ -71,7 +71,7 @@ export default function CaseTags({ eventLogId }: Props) {
       <Note>
         Labels on single cases, for example &quot;escalated&quot; or &quot;checked by audit&quot;. Action rules with the
         &quot;Tag case&quot; action add tags here too (see{' '}
-        <Link to="/action-rules" className="font-medium text-accent-strong hover:underline">Action rules</Link>). Tags are
+        <Link to="/automations" className="font-medium text-accent-strong hover:underline">Automations</Link>). Tags are
         notes for people. No analysis or filter reads them yet. FlowMiner doesn&apos;t check that the case ID exists in
         the log.
       </Note>

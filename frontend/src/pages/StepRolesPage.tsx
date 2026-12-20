@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { LogSectionHeader } from '@/components/Layout/LogSectionHeader';
 import { useParams } from 'react-router-dom';
-import { Button, ButtonLink, Card, CardHeader, LockNote, Page, PageHeader, Pill, Select, Table } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, LockNote, Page, Pill, Select, Table } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import { eventLogs } from '@/api/client';
 import { errorMessage } from '@/components/Project/workspaceMetrics';
@@ -36,7 +37,7 @@ export default function StepRolesPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const lock = useWriteLock();
   const addNotification = useUIStore((s) => s.addNotification);
-  const [log, setLog] = useState<EventLog | null>(null);
+  const [, setLog] = useState<EventLog | null>(null);
   const [settings, setSettings] = useState<LogSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -76,15 +77,10 @@ export default function StepRolesPage() {
 
   return (
     <Page width="narrow" gap="md">
-      <PageHeader
-        level="sub"
+      <LogSectionHeader
+        eventLogId={eventLogId ?? ''}
         title="Step roles"
-        subtitle={log ? <>Log settings for <span className="font-mono">{log.name}</span></> : 'Log settings'}
-        breadcrumb={[
-          ...(log ? [{ label: 'Project', to: `/projects/${log.project_id}` }] : []),
-          ...(log && eventLogId ? [{ label: log.name, to: `/process/${eventLogId}`, mono: true }] : []),
-          { label: 'Step roles' },
-        ]}
+        subtitle="Log settings. Mark scheduled steps, moves between units and returns, so rework and waits count them right."
         actions={
           eventLogId && (
             <>
