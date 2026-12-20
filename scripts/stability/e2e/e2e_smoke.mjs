@@ -1,7 +1,7 @@
 // End-to-end smoke test: the client path through the real UI.
 //
 // Registers a user, creates a project, uploads running-example.csv through
-// the project's Upload log button, maps the columns, starts mining, opens the
+// the project's "Add a log" menu, maps the columns, starts mining, opens the
 // process map, and creates and opens a dashboard from the "Process overview"
 // template. Fails on any step that doesn't happen, on any 5xx from /api, and
 // on any error-boundary screen.
@@ -90,8 +90,9 @@ try {
   });
 
   await step(page, 'upload', async () => {
-    // The project header's upload button opens the upload page.
-    await page.getByRole('button', { name: 'Upload log', exact: true }).click();
+    // The project header's "Add a log" menu opens the upload page.
+    await page.getByRole('button', { name: 'Add a log', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Upload a file/ }).click();
     await page.waitForURL(/\/upload\//);
     await page.getByRole('heading', { name: 'Upload a file' }).waitFor();
     await page.locator('input[type=file]').first().setInputFiles(CSV);

@@ -379,9 +379,9 @@ export default function ProjectsPage() {
     <>
       {canWrite ? (
         <MenuButton
-          label="Upload a log"
+          label="Add a log"
           align="right"
-          heading="Upload to which project?"
+          heading="Add a log to which project?"
           items={[
             ...projects.map((p) => ({
               key: p.id,
@@ -393,7 +393,7 @@ export default function ProjectsPage() {
         />
       ) : writeLock ? (
         <Button size="lg" lockReason={writeLock} icon={<Lock size={14} />}>
-          Upload a log
+          Add a log
         </Button>
       ) : null}
       {canWrite ? (
