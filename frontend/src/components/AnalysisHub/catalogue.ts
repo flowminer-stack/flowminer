@@ -425,7 +425,7 @@ export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
 
 /**
  * Pages about one log that are not analyses: a summary, metadata, actions on
- * the log. The log header's "This log" menu lists them, the catalogue links
+ * the log. The log header's "About this log" menu lists them, the catalogue links
  * them at the bottom, and the palette finds them under "This log".
  */
 export const LOG_PAGES: CatalogueEntry[] = [

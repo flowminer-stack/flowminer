@@ -602,6 +602,11 @@ export default function CommandPalette() {
       const nearCommands = closestMatches(q, commands, (c) => ({ label: c.label, keywords: c.keywords }), 2).map(commandRow);
       const rows = [...near, ...nearCommands];
       if (rows.length) out.push({ id: 'closest', label: 'Did you mean', rows });
+      else {
+        // Nothing close either: offer the usual starting points.
+        const starts = allItems.filter((r) => r.item.recommended).map((r) => analysisRow(r.item, r.group, 'start-'));
+        if (starts.length) out.push({ id: 'closest', label: 'Good places to start', rows: starts });
+      }
       out.push({
         id: 'browse-all',
         label: 'Browse',
@@ -959,7 +964,7 @@ export default function CommandPalette() {
           )}
           {!picker && !!trimmed && !searching && !sections.some((sc) => DIRECT_SECTIONS.has(sc.id)) && (
             <p className="px-2.5 py-2 text-[11px] text-fg-muted">
-              Nothing matches "{trimmed}" exactly. Try the suggestions above, browse the catalogue or ask AI.
+              Nothing matches "{trimmed}". Pick a suggestion, browse all analyses or ask AI.
             </p>
           )}
           <p className="sr-only" aria-live="polite">

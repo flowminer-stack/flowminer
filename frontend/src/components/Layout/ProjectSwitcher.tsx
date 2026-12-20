@@ -22,7 +22,7 @@ const PROJECT_LINKS: SwitcherLink[] = PROJECT_TOOLS.map((t) => ({
   to: t.to,
 }));
 
-// The log's map and its pages that are not tabs (the log header's "This log" menu).
+// The log's map and its pages that are not tabs (the log header's "About this log" menu).
 const LOG_LINKS: SwitcherLink[] = [
   { key: 'map', label: 'Process map', icon: GitBranch, to: (id) => `/process/${id}?tab=map` },
   ...LOG_PAGES.filter((p) => p.key !== 'export-log' && p.key !== 'case-tags').map((p) => ({

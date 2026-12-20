@@ -207,10 +207,9 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
           {actions}
           {!isOcel && (
             <MenuButton
-              label="This log"
+              label="About this log"
               icon={<MoreHorizontal size={14} aria-hidden />}
               size="md"
-              heading="About this log"
               items={logPages.map((p) => ({
                 key: p.key,
                 label: p.name,

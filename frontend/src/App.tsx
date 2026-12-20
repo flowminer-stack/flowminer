@@ -4,7 +4,7 @@ import { useAuthStore } from '@/store';
 import Layout from '@/components/Layout/Layout';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorBoundary from '@/components/common/ErrorBoundary';
-import { Button } from '@/components/ui';
+import { Button, useDocumentTitle } from '@/components/ui';
 import { installChunkErrorReload } from '@/utils/chunkReload';
 import { returnPathFrom } from '@/utils/returnPath';
 
@@ -171,6 +171,20 @@ function CompareLogsRedirect() {
   query.set('mode', 'logs');
   if (eventLogId) query.set('a', eventLogId);
   return <Navigate to={`/compare?${query.toString()}`} replace />;
+}
+
+/** The 404 page. Its button goes home, the same place as the logo and /. */
+function NotFound({ onHome }: { onHome: () => void }) {
+  useDocumentTitle(['Page not found']);
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-surface-0">
+      <h1 className="text-5xl font-bold text-fg-ghost">404</h1>
+      <p className="mt-2 text-[14px] text-fg-muted">Page not found</p>
+      <Button variant="primary" className="mt-5" onClick={onHome}>
+        Go to Projects
+      </Button>
+    </div>
+  );
 }
 
 // ─── App ─────────────────────────────────────────────────────────────────────
@@ -396,15 +410,7 @@ export default function App() {
           {/* 404 */}
           <Route
             path="*"
-            element={
-              <div className="flex min-h-screen flex-col items-center justify-center bg-surface-0">
-                <h1 className="text-5xl font-bold text-fg-ghost">404</h1>
-                <p className="mt-2 text-[14px] text-fg-muted">Page not found</p>
-                <Button variant="primary" className="mt-5" onClick={() => navigate('/projects')}>
-                  Go to Projects
-                </Button>
-              </div>
-            }
+            element={<NotFound onHome={() => navigate('/projects')} />}
           />
         </Routes>
       </Suspense>
