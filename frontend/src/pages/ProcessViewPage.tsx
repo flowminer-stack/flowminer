@@ -57,7 +57,7 @@ type MapView = 'map' | 'city' | 'bpmn' | 'happy_path';
 
 const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: 'map', label: 'Map' },
-  { id: 'city', label: 'City' },
+  { id: 'city', label: 'City view' },
   { id: 'bpmn', label: 'BPMN' },
   { id: 'happy_path', label: 'Happy path' },
 ];
