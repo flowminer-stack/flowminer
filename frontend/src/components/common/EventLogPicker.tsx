@@ -8,6 +8,7 @@ import type { DataSourceLog } from '@/types/dashboardData';
 import { useWriteLock } from '@/store/authStore';
 import { LockNote, Pill, useLockProps } from '@/components/ui';
 import { plural } from '@/utils/format';
+import { uploadStamp } from '@/utils/logLabel';
 
 type FlattenKey = string; // `${ocelId}:${objectType}`
 
@@ -84,14 +85,17 @@ function LogRow({
  * (hidden) standard EventLog. Backend + client-side caching mean repeat
  * picks of the same slice are free.
  */
-// Case count, plus the upload date when another log has the same name, so
-// two uploads of one file can be told apart (P2-2).
-function logMeta(log: { name: string; total_cases: number; created_at?: string | null }, all: { name: string }[]): string {
+// Case count, plus the upload date when another log has the same name, and
+// the time when both came the same day, so two uploads of one file can be
+// told apart (P2-2, N9).
+function logMeta(
+  log: { id?: string; name: string; total_cases: number; created_at?: string | null },
+  all: { id?: string; name: string; created_at?: string | null }[],
+): string {
   const cases = plural(log.total_cases, 'case');
-  if (!log.created_at || all.filter((x) => x.name === log.name).length < 2) return cases;
-  const d = new Date(log.created_at.includes('T') ? log.created_at : log.created_at.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return cases;
-  return `${cases} · uploaded ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  if (all.filter((x) => x.name === log.name).length < 2) return cases;
+  const stamp = uploadStamp(log, all);
+  return stamp ? `${cases} · uploaded ${stamp}` : cases;
 }
 
 export default function EventLogPicker({
