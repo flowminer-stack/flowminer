@@ -269,6 +269,12 @@ jobs:
         working-directory: frontend
         run: npm run check:chart-html
 
+      # Every navigable route needs a sidebar row or a Ctrl K entry, and the
+      # palette search has to match on all words (2026-12 IA review).
+      - name: Navigation coverage and unit tests
+        working-directory: frontend
+        run: npm run check:nav-coverage && npx vitest run
+
   docker-images:
     # Builds both images natively on each architecture. The amd64 leg then
     # starts the stack from those images with docker compose and runs the
