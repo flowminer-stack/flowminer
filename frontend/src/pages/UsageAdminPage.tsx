@@ -28,7 +28,7 @@ function formatQuantity(value: number): string {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default function UsageAdminPage() {
+export default function UsageAdminPage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
@@ -86,37 +86,46 @@ export default function UsageAdminPage() {
     ? new Date(summary.since).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : null;
 
-  return (
-    <Page gap="lg">
-      <PageHeader
-        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Usage' }]}
-        title="Usage"
-        subtitle={
-          sinceDate ? (
-            <>
-              AI tokens, connector syncs and mining runs since <span className="font-mono">{sinceDate}</span>.
-            </>
-          ) : (
-            'AI tokens, connector syncs and mining runs on this server.'
-          )
-        }
-        actions={
-          <>
-            <SegmentedControl
-              label="Window"
-              value={String(sinceDays)}
-              onChange={(v) => setSinceDays(Number(v))}
-              options={WINDOW_OPTIONS}
-            />
-            <Button size="lg" onClick={load} disabled={loading} icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />}>
-              Refresh
-            </Button>
-            <Button size="lg" onClick={handleExport} disabled={exporting || loading} icon={<Download size={15} />}>
-              {exporting ? 'Exporting...' : 'Export CSV'}
-            </Button>
-          </>
-        }
+  const btn = embedded ? 'md' : 'lg';
+  const subtitle = sinceDate ? (
+    <>
+      AI tokens, connector syncs and mining runs since <span className="font-mono">{sinceDate}</span>.
+    </>
+  ) : (
+    'AI tokens, connector syncs and mining runs on this server.'
+  );
+  const controls = (
+    <>
+      <SegmentedControl
+        label="Window"
+        value={String(sinceDays)}
+        onChange={(v) => setSinceDays(Number(v))}
+        options={WINDOW_OPTIONS}
       />
+      <Button size={btn} onClick={load} disabled={loading} icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />}>
+        Refresh
+      </Button>
+      <Button size={btn} onClick={handleExport} disabled={exporting || loading} icon={<Download size={15} />}>
+        {exporting ? 'Exporting...' : 'Export CSV'}
+      </Button>
+    </>
+  );
+
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="m-0 text-[14px] text-fg-secondary">{subtitle}</p>
+          <div className="flex flex-wrap items-center gap-2.5">{controls}</div>
+        </div>
+      ) : (
+        <PageHeader
+          breadcrumb={[{ label: 'Settings', to: '/settings?tab=usage' }, { label: 'Usage' }]}
+          title="Usage"
+          subtitle={subtitle}
+          actions={controls}
+        />
+      )}
 
       {loading ? (
         <div className="py-16">
@@ -175,6 +184,8 @@ export default function UsageAdminPage() {
           </Card>
         </>
       )}
-    </Page>
+    </>
   );
+
+  return embedded ? <div className="flex w-full flex-col gap-6">{content}</div> : <Page gap="lg">{content}</Page>;
 }

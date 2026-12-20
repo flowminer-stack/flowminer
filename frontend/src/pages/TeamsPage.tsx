@@ -14,11 +14,11 @@ const ROLES = ['admin', 'analyst', 'viewer'] as const;
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
- * Admin > Teams. A person is in at most one team, and team members open
+ * Settings > Teams. A person is in at most one team, and team members open
  * every project shared with their team. Roles belong to the person, so
  * changing a role here changes it everywhere.
  */
-export default function TeamsPage() {
+export default function TeamsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
   const lock = useWriteLock();
@@ -180,22 +180,31 @@ export default function TeamsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner size="lg" text="Loading teams..." fullPage />;
+  if (loading) return <LoadingSpinner size="lg" text="Loading teams..." fullPage={!embedded} />;
 
   const lockTitle = lock ?? undefined;
 
-  return (
-    <Page gap="lg">
-      <PageHeader
-        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Users', to: '/admin/users' }, { label: 'Teams' }]}
-        title="Teams"
-        subtitle="Members of a team open every project shared with it. A person is in one team at a time."
-        actions={
-          <ButtonLink to="/admin/users" size="lg">
-            Invite someone new
-          </ButtonLink>
-        }
-      />
+  const intro = 'Members of a team open every project shared with it. A person is in one team at a time.';
+
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="m-0 text-[14px] text-fg-secondary">{intro}</p>
+          <ButtonLink to="/settings?tab=users&invite=1">Invite someone new</ButtonLink>
+        </div>
+      ) : (
+        <PageHeader
+          breadcrumb={[{ label: 'Settings', to: '/settings?tab=users' }, { label: 'Users', to: '/settings?tab=users' }, { label: 'Teams' }]}
+          title="Teams"
+          subtitle={intro}
+          actions={
+            <ButtonLink to="/settings?tab=users&invite=1" size="lg">
+              Invite someone new
+            </ButtonLink>
+          }
+        />
+      )}
 
       <div className="flex flex-wrap items-start gap-5">
         <Card className="flex-[1_1_280px]" aria-labelledby="teams-h">
@@ -364,6 +373,8 @@ export default function TeamsPage() {
           />
         )}
       </div>
-    </Page>
+    </>
   );
+
+  return embedded ? <div className="flex w-full flex-col gap-6">{content}</div> : <Page gap="lg">{content}</Page>;
 }

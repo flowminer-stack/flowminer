@@ -41,7 +41,7 @@ const RESOURCE_OPTIONS = [
 
 const ACTION_OPTIONS = ['', 'create', 'update', 'delete'];
 
-export default function AuditLogPage() {
+export default function AuditLogPage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
 
@@ -110,23 +110,41 @@ export default function AuditLogPage() {
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <Page gap="lg">
-      <PageHeader
-        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Audit log' }]}
-        title="Audit log"
-        subtitle="Every change made through the API: who, what and when."
-        actions={
-          <>
-            <Button size="lg" onClick={load} icon={<RefreshCw size={15} />}>
-              Refresh
-            </Button>
-            <Button size="lg" onClick={downloadCsv} disabled={filtered.length === 0} icon={<Download size={15} />}>
-              Export CSV
-            </Button>
-          </>
-        }
-      />
+  const refreshButton = (
+    <Button size={embedded ? 'md' : 'lg'} onClick={load} icon={<RefreshCw size={15} />}>
+      Refresh
+    </Button>
+  );
+  const exportButton = (
+    <Button size={embedded ? 'md' : 'lg'} onClick={downloadCsv} disabled={filtered.length === 0} icon={<Download size={15} />}>
+      Export CSV
+    </Button>
+  );
+  const intro = 'Every change made through the API: who, what and when.';
+
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="m-0 text-[14px] text-fg-secondary">{intro}</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {refreshButton}
+            {exportButton}
+          </div>
+        </div>
+      ) : (
+        <PageHeader
+          breadcrumb={[{ label: 'Settings', to: '/settings?tab=audit' }, { label: 'Audit log' }]}
+          title="Audit log"
+          subtitle={intro}
+          actions={
+            <>
+              {refreshButton}
+              {exportButton}
+            </>
+          }
+        />
+      )}
 
       {summary && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
@@ -226,6 +244,8 @@ export default function AuditLogPage() {
           </Table>
         )}
       </Card>
-    </Page>
+    </>
   );
+
+  return embedded ? <div className="flex w-full flex-col gap-6">{content}</div> : <Page gap="lg">{content}</Page>;
 }
