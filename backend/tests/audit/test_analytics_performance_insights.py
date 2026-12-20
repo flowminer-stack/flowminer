@@ -109,12 +109,16 @@ async def test_insights_no_four_eyes_claim_without_violations(audit):
     assert _by_category(body, "compliance") == []
 
 
-async def test_insights_duration_spread_uses_fastest_variant(audit):
+async def test_insights_duration_spread_uses_the_median_variant(audit):
+    # The spread compares the slowest variant with the median variant, not
+    # the fastest: against a few-minute variant the ratio read "103075.7x"
+    # (UX evaluation 2, N4). Timed variants: 10 days, 1 hour, 40 days.
     df, exp = perf.variant_duration_log()
     lid = await audit.add_log(df, name="vd.csv")
     body = await audit.get(f"/mining/insights/{lid}")
     spread = [i for i in _by_category(body, "duration") if i["title"] == "Large duration spread between variants"]
-    assert spread and spread[0]["metric_value"] == pytest.approx(exp["true_ratio"])
+    assert spread and spread[0]["metric_value"] == pytest.approx(exp["slowest_seconds"] / exp["most_frequent_seconds"])
+    assert "median variant" in spread[0]["description"]
 
 
 async def test_insights_no_drift_claim_from_incomplete_trailing_cases(audit):

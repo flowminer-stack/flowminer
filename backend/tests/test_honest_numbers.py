@@ -104,9 +104,21 @@ def test_classify_edges_rule_table():
 
 def test_bottlenecks_never_flag_a_return_visit():
     res = BottleneckService().analyze_bottlenecks(_clinic())
-    ret = next(b for b in res["bottlenecks"] if b["activity"] == "Return ER")
+    # Left out of the ranking by default and listed on its own.
+    assert all(b["activity"] != "Return ER" for b in res["bottlenecks"])
+    assert res["include_return_visits"] is False
+    [ret] = res["return_visit_activities"]
+    assert ret["activity"] == "Return ER"
+    assert ret["label"] == RETURN_VISIT_LABEL
+    assert "usually ends the case" in ret["reason"]
     assert ret["return_visit"] is True
     assert ret["is_bottleneck"] is False
+    # Included on request, still never flagged.
+    inc = BottleneckService().analyze_bottlenecks(_clinic(), include_return_visits=True)
+    again = next(b for b in inc["bottlenecks"] if b["activity"] == "Return ER")
+    assert again["return_visit"] is True
+    assert again["is_bottleneck"] is False
+    assert inc["include_return_visits"] is True
     wait = next(w for w in res["waiting_times"] if w["source"] == "Release" and w["target"] == "Return ER")
     assert wait["return_visit"] is True
     assert [(r["source"], r["target"]) for r in res["return_visits"]] == [("Release", "Return ER")]
