@@ -11,7 +11,7 @@
 
 /** Routes whose 2nd path segment is a :projectId. */
 export const PROJECT_ID_PARAM_ROUTES = new Set([
-  'kpis', 'journeys', 'scheduled-reports', 'builder', 'benchmark', 'task-mining',
+  'kpis', 'journeys', 'scheduled-reports', 'builder', 'benchmark', 'compare', 'task-mining',
   'initiatives', 'upload', 'projects',
 ]);
 
@@ -20,7 +20,7 @@ export const LOG_ID_PARAM_ROUTES = new Set([
   'process', 'variants', 'bottlenecks', 'drift', 'conformance', 'root-cause',
   'dotted-chart', 'social-network', 'rework', 'comparison', 'simulate',
   'sustainability', 'automation-roi', 'health', 'cases-at-risk', 'causal-map',
-  'pulse', 'process-city', 'animation', 'mission-control', 'lineage', 'ocpm',
+  'pulse', 'process-city', 'animation', 'mission-control', 'lineage', 'ocpm', 'step-roles',
 ]);
 
 /** The 2nd path segment, but only when the 1st segment is in `routes`. */

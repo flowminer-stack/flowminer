@@ -101,3 +101,14 @@ describe('navigation coverage', () => {
     }
   });
 });
+
+describe('active context', () => {
+  it('resolves the log or project on every route that takes one', async () => {
+    const { LOG_ID_PARAM_ROUTES, PROJECT_ID_PARAM_ROUTES } = await import('@/utils/activeLog');
+    const seg = (r: string) => r.split('/').filter(Boolean)[0];
+    const logRoutes = routes.filter((r) => r.endsWith('/:eventLogId') && !isRedirect(r)).map(seg);
+    const projectRoutes = routes.filter((r) => /^\/[a-z-]+\/:projectId$/.test(r) && !isRedirect(r)).map(seg);
+    expect(logRoutes.filter((s) => !LOG_ID_PARAM_ROUTES.has(s))).toEqual([]);
+    expect(projectRoutes.filter((s) => !PROJECT_ID_PARAM_ROUTES.has(s))).toEqual([]);
+  });
+});
