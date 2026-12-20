@@ -6,23 +6,15 @@ import {
   CornerDownLeft,
   FileText,
   FolderKanban,
-  HeartPulse,
-  KeyRound,
   LayoutDashboard,
   Loader2,
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
   Lock,
-  LogOut,
   MessageSquare,
-  Moon,
-  Plug,
   Search,
-  ShieldCheck,
-  Sparkles,
   Star,
-  Sun,
-  Target,
-  User,
-  UserPlus,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -40,26 +32,14 @@ import { getAnalysisHints } from '@/utils/analysisHints';
 import { markOnboardingStep } from '@/utils/onboarding';
 import {
   ANALYSIS_PALETTE_GROUPS,
-  HUB_BY_ID,
   analysisHintKey,
   analysisPath,
   type AnalysisPaletteItem,
 } from '@/components/ProcessMap/AnalysisPalette';
+import { useWriteLock } from '@/store/authStore';
 import { NAV_SECTIONS } from './navConfig';
-
-/** A settings page, admin page or app action the palette finds by name. */
-type Command = {
-  id: string;
-  label: string;
-  detail: string;
-  icon: LucideIcon;
-  /** Extra words people type for it ("invite", "llm", "postgres"). */
-  keywords: string[];
-  adminOnly?: boolean;
-  /** Hidden for viewers and in the demo (needs write access). */
-  writeOnly?: boolean;
-  run: () => void;
-};
+import { closestMatches, rankMatches, scoreMatch, type SearchFields } from './paletteSearch';
+import { buildCommands, type Command } from './paletteCommands';
 
 /* ── Command palette ──────────────────────────────────────────────────────
  * The one search in the app. Layout mounts it once; it opens from the header
@@ -88,17 +68,22 @@ type Row = {
   tone: 'accent' | 'muted';
   blocked?: boolean;
   recommended?: boolean;
+  /** A group header row that opens or folds its group. */
+  expanded?: boolean;
   onSelect: () => void;
 };
 
 type Section = { id: string; label: string; rows: Row[] };
 
-type Picker = { analysis: AnalysisPaletteItem | null; ask: string | null };
+/** What the log picker is choosing a log for. */
+type Picker = { analysis: AnalysisPaletteItem | null; ask: string | null; sla?: boolean; browse?: boolean };
 
 type Load<T> = { status: 'idle' | 'loading' | 'ok' | 'error'; data: T };
 
 const LIMIT = { pages: 5, projects: 5, logs: 6, dashboards: 5, activities: 5, sources: 50 };
 const SEARCH_DEBOUNCE_MS = 200;
+/** Sections that hold real matches, as opposed to suggestions and Ask AI. */
+const DIRECT_SECTIONS = new Set(['analyses', 'pages', 'settings', 'projects', 'logs', 'dashboards', 'activities']);
 
 function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
@@ -113,6 +98,10 @@ function isTypingTarget(t: EventTarget | null): boolean {
 
 function includes(q: string, ...fields: Array<string | null | undefined>): boolean {
   return fields.some((f) => !!f && f.toLowerCase().includes(q));
+}
+
+function itemFields(i: AnalysisPaletteItem): SearchFields {
+  return { label: i.label, term: i.term, keywords: i.keywords, description: i.description };
 }
 
 export default function CommandPalette() {
@@ -134,6 +123,9 @@ export default function CommandPalette() {
   const logout = useAuthStore((s) => s.logout);
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
+  const recentLogs = useUIStore((s) => s.recentLogs);
+  const writeLock = useWriteLock();
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -258,6 +250,7 @@ export default function CommandPalette() {
     setPicker(null);
     setPickedLogId(null);
     setActiveId(null);
+    setExpanded(null);
     setDashboardList({ status: 'idle', data: [] });
     setSources({ status: 'idle', data: [] });
     session.current++;
@@ -393,7 +386,11 @@ export default function CommandPalette() {
 
   const openAnalysis = (item: AnalysisPaletteItem) => {
     if (item.kind === 'project') openProjectTool(item);
-    else if (targetLogId) runAnalysis(item, targetLogId);
+    else if (item.kind === 'ocel') {
+      // Object-centric analyses run on an OCEL log: the one open, else pick one on /ocpm.
+      if (candidateIsOcel && candidateLogId) runAnalysis(item, candidateLogId);
+      else go('/ocpm');
+    } else if (targetLogId) runAnalysis(item, targetLogId);
     else startPicker({ analysis: item, ask: null });
   };
 
@@ -402,8 +399,10 @@ export default function CommandPalette() {
     else startPicker({ analysis: null, ask: q });
   };
 
-  const chooseLog = (logId: string) => {
+  const chooseLog = (logId: string, projectId?: string) => {
     setLastEventLogId(logId);
+    if (picker?.sla) return go(projectId ? `/projects/${projectId}?sla=${logId}` : `/process/${logId}`);
+    if (picker?.browse) return go(`/process/${logId}?tab=analysis`);
     if (picker?.analysis) return runAnalysis(picker.analysis, logId);
     if (picker?.ask) return runAsk(picker.ask, logId);
     setPickedLogId(logId);
@@ -449,7 +448,7 @@ export default function CommandPalette() {
                 detail: `${l.project_name} · ${l.total_cases.toLocaleString()} ${l.total_cases === 1 ? 'case' : 'cases'}`,
                 icon: FileText,
                 tone: 'muted' as const,
-                onSelect: () => chooseLog(l.id),
+                onSelect: () => chooseLog(l.id, l.project_id),
               }))
           : sources.status === 'error'
             ? entities.data
@@ -460,7 +459,7 @@ export default function CommandPalette() {
                   detail: r.parent_name ? `in ${r.parent_name}` : null,
                   icon: FileText,
                   tone: 'muted' as const,
-                  onSelect: () => chooseLog(r.id),
+                  onSelect: () => chooseLog(r.id, r.parent_id ?? undefined),
                 }))
             : [];
       const browse: Row = {
@@ -479,185 +478,146 @@ export default function CommandPalette() {
 
     const out: Section[] = [];
 
-    if (!q) {
-      const isRec = (item: AnalysisPaletteItem) => {
-        const key = analysisHintKey(item);
-        if (hints) return hints.isRecommended(key) && !hints.disabledReason(key);
-        return item.kind === 'hub' && !!HUB_BY_ID[item.id]?.recommended;
-      };
-      const rec = ANALYSIS_PALETTE_GROUPS.flatMap((g) => g.items.filter(isRec).map((i) => analysisRow(i, g.label, 'rec-')));
-      if (rec.length) out.push({ id: 'start', label: 'Start here', rows: rec });
-      for (const g of ANALYSIS_PALETTE_GROUPS) {
-        out.push({ id: `group-${g.label}`, label: g.label, rows: g.items.map((i) => analysisRow(i, g.label, '')) });
-      }
-      return out;
-    }
-
-    // The project a "Connect a system" row points at: the one in the route,
-    // else the one the target log belongs to, else the last one opened.
-    const connectProjectId =
+    // The project commands point at: the one in the route, else the one the
+    // target log belongs to, else the last one opened.
+    const scopeProjectId =
       getActiveProjectId(location.pathname) ?? targetLog?.project_id ?? candidateLog?.project_id ?? lastProjectId;
     // "Change SLA target" opens the target editor on the project page: for the
-    // log in the route on a log page, for each log on a project page. The
-    // target is kept in this browser, so the demo has it too.
-    const slaKeywords = ['sla', 'sla target', 'target', 'deadline', 'breach', 'health score', 'due'];
+    // log in the route on a log page, for each log on a project page, and
+    // through the log picker anywhere else.
     const slaLogs: EventLog[] =
       routeLogId && candidateLog && candidateLog.id === routeLogId && candidateLog.log_type !== 'ocel'
         ? [candidateLog]
         : routeProjectId && projectLogs?.projectId === routeProjectId
           ? projectLogs.logs.filter((l) => l.status === 'ready' && l.log_type !== 'ocel')
           : [];
-    const slaCommands: Command[] = slaLogs.map((l) => ({
-      id: `sla-${l.id}`,
-      label: slaLogs.length > 1 ? `Change SLA target: ${l.name}` : 'Change SLA target',
-      detail: `The target ${l.name}'s health score and "over the target" rate are measured against`,
-      icon: Target,
-      keywords: slaKeywords,
-      run: () => go(`/projects/${l.project_id}?sla=${l.id}`),
-    }));
-    const commands: Command[] = [
-      ...slaCommands,
-      {
-        id: 'profile',
-        label: 'Profile',
-        detail: 'Settings: your name, email and password',
-        icon: User,
-        keywords: ['settings', 'account', 'name', 'email', 'password', 'preferences'],
-        run: () => go('/settings?tab=profile'),
+    const commands = buildCommands({
+      go,
+      goTo,
+      theme,
+      toggleTheme: () => {
+        toggleTheme();
+        closePalette();
       },
-      {
-        id: 'security',
-        label: 'Security',
-        detail: 'Settings: two-step sign-in and API keys',
-        icon: ShieldCheck,
-        keywords: ['settings', 'mfa', '2fa', 'two factor', 'totp', 'password'],
-        run: () => go('/settings?tab=security'),
+      signOut: () => {
+        closePalette();
+        logout();
+        navigate('/login');
       },
-      {
-        id: 'api-keys',
-        label: 'API keys',
-        detail: 'Settings, Security: create and revoke keys for scripts and BI tools',
-        icon: KeyRound,
-        keywords: ['api key', 'token', 'access token', 'settings'],
-        run: () => goTo('/settings?tab=security', 'keys-h'),
-      },
-      {
-        id: 'connectors-settings',
-        label: 'Connected systems',
-        detail: 'Settings: every connector across your projects',
-        icon: Plug,
-        keywords: ['connectors', 'integrations', 'sources', 'connect database', 'database', 'settings'],
-        run: () => go('/settings?tab=connectors'),
-      },
-      ...(connectProjectId
-        ? [
-            {
-              id: 'connect-system',
-              label: 'Connect a system',
-              detail: 'Pull an event log from a database, SAP, Jira, Salesforce and more into this project',
-              icon: Plug,
-              keywords: ['connect database', 'database', 'postgres', 'postgresql', 'mysql', 'sql server', 'sap', 'jira', 'import', 'connector', 'integration'],
-              writeOnly: true,
-              run: () => go(`/projects/${connectProjectId}/connect`),
-            } satisfies Command,
-          ]
-        : []),
-      {
-        id: 'invite',
-        label: 'Invite a user',
-        detail: 'Admin: send someone an invitation link',
-        icon: UserPlus,
-        keywords: ['invite', 'add user', 'new user', 'add member', 'add people'],
-        adminOnly: true,
-        writeOnly: true,
-        run: () => go('/admin/users?invite=1'),
-      },
-      {
-        id: 'registration',
-        label: 'Open sign-up',
-        detail: 'Admin: let people create their own account, or keep it invitation only',
-        icon: UserPlus,
-        keywords: ['registration', 'sign up', 'signup', 'self sign-up', 'invitation only'],
-        adminOnly: true,
-        run: () => goTo('/admin/users', 'sign-up'),
-      },
-      {
-        id: 'ai-provider',
-        label: 'AI provider',
-        detail: 'Settings: the model and key behind Ask AI',
-        icon: Sparkles,
-        keywords: ['llm', 'openrouter', 'openai', 'model', 'ai key', 'ask ai settings'],
-        adminOnly: true,
-        run: () => go('/settings?tab=ai'),
-      },
-      {
-        id: 'health',
-        label: 'System health',
-        detail: 'Settings: database, workers and storage on this server',
-        icon: HeartPulse,
-        keywords: ['status', 'server', 'workers', 'celery', 'redis', 'database', 'version'],
-        adminOnly: true,
-        run: () => go('/settings?tab=health'),
-      },
-      {
-        id: 'theme',
-        label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
-        detail: 'Change how FlowMiner looks on this device',
-        icon: theme === 'dark' ? Sun : Moon,
-        keywords: ['theme', 'dark mode', 'light mode', 'appearance', 'colors'],
-        run: () => {
-          toggleTheme();
-          closePalette();
-        },
-      },
-      {
-        id: 'sign-out',
-        label: 'Sign out',
-        detail: 'End your session on this device',
-        icon: LogOut,
-        keywords: ['log out', 'logout', 'sign off', 'exit'],
-        run: () => {
-          closePalette();
-          logout();
-          navigate('/login');
-        },
-      },
-    ];
-    const commandRows: Row[] = commands
-      .filter((c) => (!c.adminOnly || isAdmin) && (!c.writeOnly || canWrite))
-      .filter((c) => includes(q, c.label, c.detail, ...c.keywords))
-      .map((c) => ({
+      projectId: scopeProjectId,
+      slaLogs,
+      pickSlaLog: () => startPicker({ analysis: null, ask: null, sla: true }),
+    }).filter((c) => !c.adminOnly || isAdmin);
+    const commandRow = (c: Command): Row => {
+      const locked = c.writeOnly && !canWrite ? writeLock ?? 'Needs write access' : null;
+      return {
         id: `command-${c.id}`,
         label: c.label,
-        detail: c.detail,
+        detail: locked ?? c.detail,
         icon: c.icon,
         tone: 'muted' as const,
-        onSelect: c.run,
-      }));
+        blocked: !!locked,
+        // A locked action stays visible with its reason, and does nothing.
+        onSelect: locked ? () => {} : c.run,
+      };
+    };
 
-    const pages: Row[] = NAV_SECTIONS.flatMap((s) =>
-      s.items
-        .filter((i) => !i.adminOnly || isAdmin)
-        .filter((i) => includes(q, i.label, i.hint, ...(i.keywords ?? [])))
-        .map((i) => ({
-          id: `page-${i.path}`,
-          label: i.label,
-          detail: i.hint ?? null,
-          meta: s.label,
-          icon: i.icon,
-          tone: 'muted' as const,
-          onSelect: () => go(i.path),
-        })),
-    ).slice(0, LIMIT.pages);
-    if (pages.length) out.push({ id: 'pages', label: 'Go to', rows: pages });
-    if (commandRows.length) out.push({ id: 'settings', label: 'Settings and actions', rows: commandRows });
-
-    const analyses = ANALYSIS_PALETTE_GROUPS.flatMap((g) =>
-      g.items
-        .filter((i) => includes(q, i.label, i.description, ...(i.keywords ?? [])))
-        .map((i) => analysisRow(i, g.label, '')),
+    const navPages = NAV_SECTIONS.flatMap((s) =>
+      s.items.filter((i) => !i.adminOnly || isAdmin).map((i) => ({ item: i, section: s.label })),
     );
-    if (analyses.length) out.push({ id: 'analyses', label: 'Analyses', rows: analyses });
+    const pageRow = ({ item: i, section }: (typeof navPages)[number]): Row => ({
+      id: `page-${i.path}`,
+      label: i.label,
+      detail: i.hint ?? null,
+      meta: section,
+      icon: i.icon,
+      tone: 'muted' as const,
+      onSelect: () => go(i.path),
+    });
+
+    const allItems = ANALYSIS_PALETTE_GROUPS.flatMap((g) => g.items.map((item) => ({ item, group: g.label })));
+
+    if (!q) {
+      // Empty palette: where you were, where you can go, a few good starts,
+      // then every analysis group folded to one row.
+      const recent = recentLogs.slice(0, 3).map<Row>((l) => ({
+        id: `recent-${l.id}`,
+        label: l.name,
+        detail: l.ocel ? 'Object-centric log' : 'Event log',
+        icon: FileText,
+        tone: 'muted',
+        onSelect: () => go(l.ocel ? `/ocpm/${l.id}` : `/process/${l.id}`),
+      }));
+      if (recent.length) out.push({ id: 'recent', label: 'Recent logs', rows: recent });
+      out.push({ id: 'pages', label: 'Go to', rows: navPages.filter((p) => p.section !== 'Settings').map(pageRow) });
+      const isRec = (item: AnalysisPaletteItem) => {
+        if (item.kind !== 'log') return false;
+        const key = analysisHintKey(item);
+        if (hints) return hints.isRecommended(key) && !hints.disabledReason(key);
+        return !!item.recommended;
+      };
+      const rec = allItems.filter((r) => isRec(r.item)).map((r) => analysisRow(r.item, r.group, 'rec-'));
+      if (rec.length) out.push({ id: 'start', label: 'Start here', rows: rec });
+      const browse: Row[] = [];
+      for (const g of ANALYSIS_PALETTE_GROUPS) {
+        const open = expanded === g.label;
+        browse.push({
+          id: `group-${g.label}`,
+          label: g.label,
+          detail: `${g.items.length} ${g.items.length === 1 ? 'item' : 'items'}`,
+          icon: open ? ChevronDown : ChevronRight,
+          tone: 'muted',
+          expanded: open,
+          onSelect: () => setExpanded(open ? null : g.label),
+        });
+        if (open) browse.push(...g.items.map((i) => analysisRow(i, g.label, 'open-')));
+      }
+      out.push({ id: 'browse-groups', label: 'Analyses and tools', rows: browse });
+      return out;
+    }
+
+    const pages = rankMatches(q, navPages, (p) => ({ label: p.item.label, keywords: p.item.keywords, description: p.item.hint }))
+      .slice(0, LIMIT.pages)
+      .map(pageRow);
+    const commandRows = rankMatches(q, commands, (c) => ({ label: c.label, keywords: c.keywords, description: c.detail })).map(commandRow);
+    const analyses = rankMatches(q, allItems, (r) => itemFields(r.item)).map((r) => analysisRow(r.item, r.group, ''));
+
+    // The best kind of match goes first: an exact page or action name beats a
+    // keyword hit on an analysis.
+    const best = (rows: Row[]) => (rows.length ? scoreMatch(q, { label: rows[0].label }) ?? 0 : -1);
+    const ordered = [
+      { id: 'analyses', label: 'Analyses', rows: analyses },
+      { id: 'pages', label: 'Go to', rows: pages },
+      { id: 'settings', label: 'Settings and actions', rows: commandRows },
+    ]
+      .filter((sct) => sct.rows.length > 0)
+      .sort((x, y) => best(y.rows) - best(x.rows));
+    out.push(...ordered);
+
+    // Nothing in the app's own lists: suggest the nearest ones and the catalogue.
+    if (!pages.length && !commandRows.length && !analyses.length) {
+      const near = closestMatches(q, allItems, (r) => itemFields(r.item), 4).map((r) =>
+        analysisRow(r.item, r.group, 'near-'),
+      );
+      const nearCommands = closestMatches(q, commands, (c) => ({ label: c.label, keywords: c.keywords }), 2).map(commandRow);
+      const rows = [...near, ...nearCommands];
+      if (rows.length) out.push({ id: 'closest', label: 'Did you mean', rows });
+      out.push({
+        id: 'browse-all',
+        label: 'Browse',
+        rows: [
+          {
+            id: 'browse-catalogue',
+            label: 'Browse all analyses',
+            detail: targetLog ? `The catalogue for ${targetLog.name}, grouped by question` : 'Pick a log, then see every analysis grouped by question',
+            icon: LayoutGrid,
+            tone: 'muted',
+            onSelect: () =>
+              targetLogId ? go(`/process/${targetLogId}?tab=analysis`) : startPicker({ analysis: null, ask: null, browse: true }),
+          },
+        ],
+      });
+    }
 
     const byType = (type: SearchResult['type']) => entities.data.filter((r) => r.type === type);
     const projects = byType('project').slice(0, LIMIT.projects).map<Row>((r) => ({
@@ -726,9 +686,24 @@ export default function CommandPalette() {
     return out;
     // The row callbacks read the latest state through closures rebuilt here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin, canWrite, theme, projectLogs]);
+  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin, canWrite, theme, projectLogs, recentLogs, expanded, writeLock]);
 
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
+
+  // Count a search that settled with no real match (count only, no text), so
+  // the next review of search has numbers. Not in the demo, whose server
+  // takes no writes.
+  const demoMode = useAuthStore((s) => s.demoMode);
+  const noMatch = !!trimmed && !picker && entities.status === 'ok' && !sections.some((sc) => DIRECT_SECTIONS.has(sc.id));
+  const counted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!noMatch || demoMode || counted.current === trimmed) return;
+    const handle = setTimeout(() => {
+      counted.current = trimmed;
+      searchApi.countNoResults().catch(() => {});
+    }, 1500);
+    return () => clearTimeout(handle);
+  }, [noMatch, demoMode, trimmed]);
   const foundIdx = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
   const activeIdx = rows.length ? (foundIdx >= 0 ? foundIdx : 0) : -1;
   const optionId = (i: number) => `${baseId}-opt-${i}`;
@@ -982,9 +957,9 @@ export default function CommandPalette() {
               No event logs yet. Upload one from a project first.
             </p>
           )}
-          {!picker && !!trimmed && !searching && rows.length <= 1 && (
+          {!picker && !!trimmed && !searching && !sections.some((sc) => DIRECT_SECTIONS.has(sc.id)) && (
             <p className="px-2.5 py-2 text-[11px] text-fg-muted">
-              Nothing else matches "{trimmed}".
+              Nothing matches "{trimmed}" exactly. Try the suggestions above, browse the catalogue or ask AI.
             </p>
           )}
           <p className="sr-only" aria-live="polite">
