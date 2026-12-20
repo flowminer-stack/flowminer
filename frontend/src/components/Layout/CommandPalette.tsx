@@ -20,6 +20,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Target,
   User,
   UserPlus,
   X,
@@ -191,6 +192,24 @@ export default function CommandPalette() {
   const targetLogId = fallbackBroken || candidateIsOcel ? null : candidateLogId;
   const targetLog = candidateLog && candidateLog.id === targetLogId ? candidateLog : null;
   const hints = useMemo(() => (targetLog ? getAnalysisHints(targetLog) : null), [targetLog]);
+
+  // On a project page, the project's logs: each gets a "Change SLA target"
+  // command (N11).
+  const routeProjectId = routeSegment === 'projects' ? getActiveProjectId(location.pathname) : null;
+  const [projectLogs, setProjectLogs] = useState<{ projectId: string; logs: EventLog[] } | null>(null);
+  useEffect(() => {
+    if (!open || !routeProjectId || projectLogs?.projectId === routeProjectId) return;
+    let cancelled = false;
+    eventLogsApi
+      .list(routeProjectId)
+      .then((logs) => {
+        if (!cancelled) setProjectLogs({ projectId: routeProjectId, logs });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, routeProjectId, projectLogs]);
 
   // Forget a remembered OCEL log (stored before this check existed, or
   // opened on a standard-log route).
@@ -478,7 +497,26 @@ export default function CommandPalette() {
     // else the one the target log belongs to, else the last one opened.
     const connectProjectId =
       getActiveProjectId(location.pathname) ?? targetLog?.project_id ?? candidateLog?.project_id ?? lastProjectId;
+    // "Change SLA target" opens the target editor on the project page: for the
+    // log in the route on a log page, for each log on a project page. The
+    // target is kept in this browser, so the demo has it too.
+    const slaKeywords = ['sla', 'sla target', 'target', 'deadline', 'breach', 'health score', 'due'];
+    const slaLogs: EventLog[] =
+      routeLogId && candidateLog && candidateLog.id === routeLogId && candidateLog.log_type !== 'ocel'
+        ? [candidateLog]
+        : routeProjectId && projectLogs?.projectId === routeProjectId
+          ? projectLogs.logs.filter((l) => l.status === 'ready' && l.log_type !== 'ocel')
+          : [];
+    const slaCommands: Command[] = slaLogs.map((l) => ({
+      id: `sla-${l.id}`,
+      label: slaLogs.length > 1 ? `Change SLA target: ${l.name}` : 'Change SLA target',
+      detail: `The target ${l.name}'s health score and "over the target" rate are measured against`,
+      icon: Target,
+      keywords: slaKeywords,
+      run: () => go(`/projects/${l.project_id}?sla=${l.id}`),
+    }));
     const commands: Command[] = [
+      ...slaCommands,
       {
         id: 'profile',
         label: 'Profile',
@@ -688,7 +726,7 @@ export default function CommandPalette() {
     return out;
     // The row callbacks read the latest state through closures rebuilt here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin, canWrite, theme]);
+  }, [q, trimmed, picker, sources, entities, dashboardList, hints, targetLogId, targetLog, candidateLog, lastProjectId, location.pathname, isAdmin, canWrite, theme, projectLogs]);
 
   const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const foundIdx = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
