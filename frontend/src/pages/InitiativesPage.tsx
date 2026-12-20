@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Plus, Trash2, RefreshCw, ArrowRight } from 'lucide-react';
 import clsx from 'clsx';
 import { formatDistanceToNow } from 'date-fns';
-import { initiatives as initiativesApi } from '@/api/client';
+import { initiatives as initiativesApi, projects as projectsApi } from '@/api/client';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import Modal from '@/components/common/Modal';
+import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import { useProjectsStore, useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import { confirmDialog } from '@/components/common/ConfirmDialog';
-import { Button, Card, Page, PageHeader, Pill, StatBar, StatCard, Table, LockNote, num } from '@/components/ui';
+import { Button, Card, Page, PageHeader, Pill, Select, StatBar, StatCard, Table, LockNote, num } from '@/components/ui';
 import {
   RankedListDetail,
   RankedListCard,
@@ -26,6 +28,8 @@ import { apiErrorMessage } from '@/utils/apiError';
 
 interface Initiative {
   id: string;
+  /** Set on every row so the all-projects list can name the project. */
+  project_id?: string;
   name: string;
   description: string | null;
   metric: string;
@@ -58,6 +62,23 @@ interface Summary {
 export type { InitiativePrefill };
 
 // ─── Formatting ──────────────────────────────────────────────────────────────
+
+interface ProjectRef {
+  id: string;
+  name: string;
+}
+
+/** The summary cards for a list, worked out here when the API summary is not used. */
+function summarize(list: Initiative[]): Summary {
+  const active = list.filter((i) => i.status === 'active');
+  return {
+    total_initiatives: list.length,
+    active: active.length,
+    achieved: list.filter((i) => i.status === 'achieved').length,
+    avg_progress: active.length ? active.reduce((a, i) => a + (i.progress || 0), 0) / active.length : 0,
+    total_realized_savings: list.reduce((a, i) => a + (i.realized_savings || 0), 0),
+  };
+}
 
 function parseServerDate(iso: string): Date {
   return new Date(iso.includes('T') ? iso : iso.replace(' ', 'T'));
@@ -278,6 +299,10 @@ function InitiativesEmpty({ lock, onCreate }: { lock: string | null; onCreate: (
 
 // ─── Page ───────────────────────────────────────────────────────────────────
 
+/**
+ * /initiatives/:projectId lists one project's initiatives. /initiatives
+ * (no project) lists them across every project, with a project filter.
+ */
 export default function InitiativesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -296,28 +321,73 @@ export default function InitiativesPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [prefill, setPrefill] = useState<InitiativePrefill | null>(null);
 
+  // All-projects view. An empty filter means every project.
+  const [filterId, setFilterId] = useState<string>(searchParams.get('project') ?? '');
+  const [projectList, setProjectList] = useState<ProjectRef[] | null>(null);
+  const [pickingProject, setPickingProject] = useState(false);
+  const [pickedProjectId, setPickedProjectId] = useState('');
+  const loadSeq = useRef(0);
+
+  const allMode = !projectId;
+  const scopeId = projectId ?? filterId;
+
   useEffect(() => {
     if (projects.length === 0) fetchProjects();
   }, [projects.length, fetchProjects]);
 
+  useEffect(() => {
+    if (!allMode) return;
+    let live = true;
+    projectsApi
+      .list()
+      .then((list) => {
+        if (live) setProjectList(list as ProjectRef[]);
+      })
+      .catch(() => {
+        if (live) {
+          setProjectList([]);
+          addNotification({ type: 'error', title: "Couldn't load projects" });
+        }
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allMode]);
+
   const load = async () => {
-    if (!projectId) return;
+    const seq = ++loadSeq.current;
+    if (allMode && !projectList) return;
     setLoading(true);
     try {
-      const [list, sum] = await Promise.all([initiativesApi.list(projectId), initiativesApi.summary(projectId)]);
-      setItems(list as Initiative[]);
-      setSummary(sum as Summary);
+      if (scopeId) {
+        const list = ((await initiativesApi.list(scopeId)) as Initiative[]).map((i) => ({ ...i, project_id: scopeId }));
+        if (seq !== loadSeq.current) return;
+        setItems(list);
+        setSummary(projectId ? ((await initiativesApi.summary(scopeId)) as Summary) : summarize(list));
+      } else {
+        const results = await Promise.allSettled((projectList ?? []).map((p) => initiativesApi.list(p.id)));
+        if (seq !== loadSeq.current) return;
+        if ((projectList ?? []).length > 0 && results.every((r) => r.status === 'rejected')) throw new Error('all failed');
+        const list = results.flatMap((r, idx) =>
+          r.status === 'fulfilled'
+            ? (r.value as Initiative[]).map((i) => ({ ...i, project_id: (projectList ?? [])[idx].id }))
+            : [],
+        );
+        setItems(list);
+        setSummary(summarize(list));
+      }
     } catch {
-      addNotification({ type: 'error', title: "Couldn't load initiatives" });
+      if (seq === loadSeq.current) addNotification({ type: 'error', title: "Couldn't load initiatives" });
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [projectId, filterId, projectList]);
 
   // ?initiative=<id> (the link after saving one from an analysis page)
   // selects it.
@@ -342,8 +412,7 @@ export default function InitiativesPage() {
   useEffect(() => {
     const p = (location.state as { prefill?: InitiativePrefill } | null)?.prefill;
     if (!p) return;
-    setPrefill(p);
-    if (!lock) setShowCreate(true);
+    startCreate(p);
     navigate(location.pathname + location.search, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
@@ -383,13 +452,29 @@ export default function InitiativesPage() {
     }
   };
 
-  const openCreate = () => {
+  // Creating needs a project. With one in view it is used, else the user picks.
+  const startCreate = (withPrefill: InitiativePrefill | null) => {
     if (lock) return;
-    setPrefill(null);
-    setShowCreate(true);
+    setPrefill(withPrefill);
+    if (scopeId) {
+      setPickedProjectId(scopeId);
+      setShowCreate(true);
+      return;
+    }
+    const choices = projectList ?? projects;
+    if (choices.length === 1) {
+      setPickedProjectId(choices[0].id);
+      setShowCreate(true);
+      return;
+    }
+    setPickedProjectId(choices[0]?.id ?? '');
+    setPickingProject(true);
   };
 
+  const openCreate = () => startCreate(null);
+
   const project = projects.find((p) => p.id === projectId);
+  const projectNames = new Map((projectList ?? projects).map((p) => [p.id, p.name]));
 
   if (loading && items.length === 0) return <LoadingSpinner size="lg" text="Loading initiatives…" fullPage />;
 
@@ -406,10 +491,14 @@ export default function InitiativesPage() {
   return (
     <Page width="default" gap="md">
       <PageHeader
-        breadcrumb={[
-          { label: 'Projects', to: '/projects' },
-          ...(project ? [{ label: project.name, to: `/projects/${project.id}` }] : []),
-        ]}
+        breadcrumb={
+          projectId
+            ? [
+                { label: 'Projects', to: '/projects' },
+                ...(project ? [{ label: project.name, to: `/projects/${project.id}` }] : []),
+              ]
+            : undefined
+        }
         title="Initiatives"
         subtitle={subtitle}
         actions={
@@ -421,6 +510,27 @@ export default function InitiativesPage() {
         }
       />
       <LockNote reason={lock} />
+      {projectId && <ProjectSubnav projectId={projectId} active="initiatives" className="" />}
+
+      {allMode && (projectList?.length ?? 0) > 1 && (
+        <div className="flex items-center gap-2">
+          <label htmlFor="initiatives-project" className="text-[13px] text-fg-secondary">
+            Project
+          </label>
+          <Select
+            id="initiatives-project"
+            aria-label="Project"
+            className="min-w-[220px]"
+            value={filterId}
+            onChange={(e) => {
+              setFilterId(e.target.value);
+              setSelectedId(null);
+            }}
+            placeholder="All projects"
+            options={(projectList ?? []).map((p) => ({ value: p.id, label: p.name }))}
+          />
+        </div>
+      )}
 
       {!hasItems ? (
         <InitiativesEmpty lock={lock} onCreate={openCreate} />
@@ -450,6 +560,7 @@ export default function InitiativesPage() {
                   <thead>
                     <tr>
                       <th scope="col">Initiative</th>
+                      {allMode && !filterId && <th scope="col">Project</th>}
                       <th scope="col" className="text-right">Baseline</th>
                       <th scope="col" className="text-right">Target</th>
                       <th scope="col" className="text-right">Now</th>
@@ -472,6 +583,11 @@ export default function InitiativesPage() {
                               </span>
                             </RowSelectButton>
                           </th>
+                          {allMode && !filterId && (
+                            <td className="max-w-[160px] truncate text-fg-secondary">
+                              {(i.project_id && projectNames.get(i.project_id)) || ''}
+                            </td>
+                          )}
                           <td className={num}>{formatMetric(i, i.baseline_value)}</td>
                           <td className={num}>{formatMetric(i, i.target_value)}</td>
                           <td className={clsx(num, i.current_value == null && 'text-fg-muted')}>
@@ -509,11 +625,41 @@ export default function InitiativesPage() {
         </>
       )}
 
-      {projectId && (
+      <Modal
+        isOpen={pickingProject}
+        onClose={() => setPickingProject(false)}
+        title="Which project is it for?"
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setPickingProject(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!pickedProjectId}
+              onClick={() => {
+                setPickingProject(false);
+                setShowCreate(true);
+              }}
+            >
+              Continue
+            </Button>
+          </>
+        }
+      >
+        <Select
+          label="Project"
+          value={pickedProjectId}
+          onChange={(e) => setPickedProjectId(e.target.value)}
+          options={(projectList ?? projects).map((p) => ({ value: p.id, label: p.name }))}
+          help="An initiative belongs to one project and measures against one of its logs."
+        />
+      </Modal>
+
+      {pickedProjectId && (
         <InitiativeDialog
           open={showCreate}
           onClose={() => setShowCreate(false)}
-          projectId={projectId}
+          projectId={pickedProjectId}
           prefill={prefill}
           stayInPlace={false}
           onCreated={(init) => {

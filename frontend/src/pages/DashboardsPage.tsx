@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { shareState } from '@/components/Dashboard/SharePopover';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Globe2, LayoutDashboard, Link2, Plus, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { dashboards as dashboardsApi } from '@/api/client';
@@ -80,6 +80,16 @@ export default function DashboardsPage() {
   const pick = (t: DashboardTemplate | null | 'picker') => {
     if (!lock) setCreateWith(t);
   };
+  // ?new=1 (Ctrl K "New dashboard") opens the template picker.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    searchParams.delete('new');
+    setSearchParams(searchParams, { replace: true });
+    if (!lock) pick('picker');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
 
   const gallery = (
     <TemplateGallery
