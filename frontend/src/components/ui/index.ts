@@ -24,6 +24,7 @@ export { FilterBar, AddFilterButton } from './FilterBar';
 export type { FilterBarStat, FilterBarProps } from './FilterBar';
 export { Page } from './Page';
 export { usePageHeader } from './usePageHeader';
+export { useDocumentTitle, formatDocumentTitle } from './documentTitle';
 export { Field, Input, Select, Textarea, controlClasses } from './Field';
 export type { FieldProps, InputProps, SelectProps, SelectOption, TextareaProps, ControlSize } from './Field';
 export { Dialog, Drawer } from './Dialog';
