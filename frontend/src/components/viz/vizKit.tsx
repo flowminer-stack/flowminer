@@ -1,7 +1,6 @@
 import { type ReactNode } from 'react';
 import clsx from 'clsx';
-import { PageHeader } from '@/components/ui';
-import { useActiveContextStore } from '@/components/Layout/useActiveContext';
+import { LogSectionHeader } from '@/components/Layout/LogSectionHeader';
 
 // Shared pieces for the time and relationship views (timelines, calendar,
 // workload, drift, timing variability, eventually-follows, clusters). They
@@ -147,19 +146,9 @@ export function VizPageHeader({
   subtitle: ReactNode;
   actions?: ReactNode;
 }) {
-  const log = useActiveContextStore((s) => (s.log?.id === eventLogId ? s.log : null));
-  return (
-    <PageHeader
-      level="sub"
-      title={title}
-      subtitle={subtitle}
-      actions={actions}
-      breadcrumb={[
-        { label: log?.name ?? 'Event log', to: `/process/${eventLogId}`, mono: true },
-        { label: 'All analyses', to: `/process/${eventLogId}?tab=analysis` },
-      ]}
-    />
-  );
+  // These pages render inside the log frame, which shows the breadcrumb, the
+  // log name and the tabs.
+  return <LogSectionHeader eventLogId={eventLogId} title={title} subtitle={subtitle} actions={actions} />;
 }
 
 /** Right-aligned control row: a 13px label and its control. */
