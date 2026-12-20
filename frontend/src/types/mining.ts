@@ -229,6 +229,14 @@ export interface Bottleneck {
   severity: 'low' | 'medium' | 'high' | 'critical';
   /** Fewer gaps than min_events_to_rate: listed, but not rated. */
   too_few_events?: boolean;
+  /** Reached after the case had ended (time between visits). Never flagged. */
+  return_visit?: boolean;
+}
+
+/** A step reached after the case had ended, listed apart from the ranking. */
+export interface ReturnVisitActivity extends Bottleneck {
+  label: string;
+  reason?: string | null;
 }
 
 export interface WaitingTime {
@@ -238,6 +246,8 @@ export interface WaitingTime {
   median_waiting: number;
   max_waiting: number;
   frequency: number;
+  /** The gap starts after the case had ended: time between visits, not a queue. */
+  return_visit?: boolean;
 }
 
 export interface DBSMScore {
@@ -254,6 +264,10 @@ export interface BottleneckResponse {
   waiting_times: WaitingTime[];
   dbsm_scores?: DBSMScore[];
   min_events_to_rate?: number | null;
+  /** Steps reached after the case had ended: not in `bottlenecks` by default. */
+  return_visit_activities?: ReturnVisitActivity[];
+  include_return_visits?: boolean;
+  return_visit_note?: string | null;
 }
 
 export interface ConformanceResponse {
@@ -301,6 +315,8 @@ export interface Deviation {
   /** Null for methods that report variants or activity pairs. */
   case_id: string | null;
   deviation_type: string;
+  /** Plain label for deviation_type, for example "Step not in the model". */
+  deviation_label?: string;
   expected: string | null;
   actual: string | null;
   activity: string | null;

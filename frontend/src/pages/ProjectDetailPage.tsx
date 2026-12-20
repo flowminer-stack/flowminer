@@ -24,6 +24,7 @@ import SlaTargetControl from '@/components/Project/SlaTargetControl';
 import {
   findingPath,
   findingTag,
+  findingCounts,
   isPerformanceFinding,
   rankFindings,
   useLogInsights,
@@ -537,7 +538,10 @@ function LogBlock({
   const openPath = isOcel ? `/ocpm/${log.id}` : `/process/${log.id}`;
   const findings = insights[log.id];
   const ranked = Array.isArray(findings) ? rankFindings(findings) : [];
-  const perfCount = ranked.filter(isPerformanceFinding).length;
+  // The same counts as the log page: the API sends them with the findings.
+  const counts = Array.isArray(findings) ? findingCounts(log.id) : undefined;
+  const perfCount = counts ? counts.performance : ranked.filter(isPerformanceFinding).length;
+  const totalFindings = counts ? counts.findings : Array.isArray(findings) ? findings.length : ranked.length;
   const band = metrics ? logBand(metrics) : null;
 
   const meta = [
@@ -625,7 +629,7 @@ function LogBlock({
                 to={`/bottlenecks/${log.id}`}
                 badge={
                   perfCount > 0 ? (
-                    <Pill tone="critical" shape="count" aria-label={`${plural(perfCount, 'finding')}`}>
+                    <Pill tone="critical" shape="count" aria-label={`${plural(perfCount, 'bottleneck')}`}>
                       {perfCount}
                     </Pill>
                   ) : undefined
@@ -641,7 +645,7 @@ function LogBlock({
         )}
       </Card>
 
-      {ready && !isOcel && <Findings log={log} state={findings} ranked={ranked} />}
+      {ready && !isOcel && <Findings log={log} state={findings} ranked={ranked} total={totalFindings} />}
     </>
   );
 }
@@ -683,14 +687,17 @@ function Findings({
   log,
   state,
   ranked,
+  total,
 }: {
   log: EventLog;
   state: FindingsState[string] | undefined;
   ranked: ReturnType<typeof rankFindings>;
+  /** Every finding in the log, notes included, as the log page counts them. */
+  total: number;
 }) {
   const headingId = `fd-${log.id}`;
   const shown = ranked.slice(0, 3);
-  const more = ranked.length - shown.length;
+  const more = total - shown.length;
   return (
     <Card aria-labelledby={headingId} className="px-5 pb-1.5 pt-4">
       <div className="mb-1 flex items-baseline justify-between gap-3">
@@ -702,7 +709,7 @@ function Findings({
             to={`/process/${log.id}?tab=analysis`}
             className="shrink-0 text-[13px] font-medium text-fg hover:text-accent-strong"
           >
-            All {ranked.length} →
+            All {total} →
           </Link>
         )}
       </div>

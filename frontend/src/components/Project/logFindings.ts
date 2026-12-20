@@ -3,11 +3,18 @@
 // project page share them.
 import { useEffect, useState } from 'react';
 import { mining } from '@/api/client';
-import type { Insight } from '@/types';
+import type { Insight, InsightCounts } from '@/types';
 import type { PillTone } from '@/components/ui';
 
 const cache = new Map<string, Insight[]>();
+const countCache = new Map<string, InsightCounts>();
 const pending = new Map<string, Promise<Insight[]>>();
+
+/** The counts the API sent with a log's findings, the same numbers the log
+ *  page shows. Undefined until the findings have loaded. */
+export function findingCounts(logId: string): InsightCounts | undefined {
+  return countCache.get(logId);
+}
 
 function fetchInsights(logId: string): Promise<Insight[]> {
   const hit = cache.get(logId);
@@ -17,6 +24,7 @@ function fetchInsights(logId: string): Promise<Insight[]> {
     p = mining
       .getInsights(logId)
       .then((r) => {
+        if (r.counts) countCache.set(logId, r.counts);
         cache.set(logId, r.insights);
         return r.insights;
       })
@@ -70,6 +78,7 @@ export function findingPath(logId: string, f: Insight): string {
     case 'duration':
       return `/bottlenecks/${logId}`;
     case 'rework':
+    case 'routine_repeat':
       return `/rework/${logId}`;
     case 'variant':
       return `/variants/${logId}`;
@@ -85,6 +94,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   waiting_time: 'Waiting',
   return_visit: 'Between visits',
   rework: 'Rework',
+  routine_repeat: 'By design',
   variant: 'Variants',
   duration: 'Duration',
   timing_anomaly: 'Timing',

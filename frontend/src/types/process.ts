@@ -166,6 +166,13 @@ export interface ActivityRework {
   total_cases: number;
   rework_rate: number;
   avg_repetitions: number;
+  /** Repeated by design (a regular measurement or check), not rework. */
+  routine_repeat?: boolean;
+}
+
+export interface RoutineRepeat extends ActivityRework {
+  label: string;
+  reason?: string | null;
 }
 
 export interface ReworkResponse {
@@ -174,6 +181,12 @@ export interface ReworkResponse {
   cases_with_rework: number;
   total_cases: number;
   self_loops: Array<{ activity: string; count: number }>;
+  /** Steps repeated by design: out of the rate and `activities` unless included. */
+  routine_repeats?: RoutineRepeat[];
+  routine_repeat_label?: string | null;
+  routine_repeat_note?: string | null;
+  include_routine_repeats?: boolean;
+  overall_rework_rate_with_routine?: number | null;
 }
 
 // ─── Activity Detail ─────────────────────────────────────────────────────────

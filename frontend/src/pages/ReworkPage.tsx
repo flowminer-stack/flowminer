@@ -14,6 +14,8 @@ import { Button, EmptyState, LockNote, Pill, SegmentedControl, Table, buttonClas
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import {
+  Callout,
+  calloutButtonClass,
   DetailActions,
   DetailHeader,
   DetailInset,
@@ -89,7 +91,9 @@ export default function ReworkPage() {
   // The filter chips scope this page (A-007); the cache key includes them.
   const filters = useActiveProcessFilter(eventLogId);
   const fKey = filterKey(filters);
-  const cacheKey = fKey ? `rework::${fKey}` : 'rework';
+  // Steps repeated by design (regular lab tests) are left out unless counted.
+  const [includeRoutine, setIncludeRoutine] = useState(false);
+  const cacheKey = (fKey ? `rework::${fKey}` : 'rework') + (includeRoutine ? '::routine' : '');
 
   const cached = eventLogId ? getCached<ReworkResponse>(eventLogId, cacheKey) : null;
   const [data, setData] = useState<ReworkResponse | null>(cached);
@@ -120,7 +124,7 @@ export default function ReworkPage() {
     setLoading(true);
     setError(null);
     mining
-      .getRework(eventLogId, filters)
+      .getRework(eventLogId, filters, includeRoutine)
       .then((d) => {
         setCached(eventLogId, cacheKey, d);
         setData(d);
@@ -231,6 +235,29 @@ export default function ReworkPage() {
   if (error) return <ErrorState message={error} onRetry={retry} />;
   if (!data) return null;
 
+  const routine = data.routine_repeats ?? [];
+  const routineNote = routine.length > 0 && (
+    <Callout
+      action={
+        <button
+          type="button"
+          className={calloutButtonClass()}
+          aria-pressed={includeRoutine}
+          onClick={() => setIncludeRoutine((v) => !v)}
+        >
+          {includeRoutine ? 'Leave them out' : 'Count them as rework'}
+        </button>
+      }
+    >
+      <span className="block font-medium">{data.routine_repeat_label ?? 'Repeated by design, like regular lab tests'}</span>
+      <span className="block">
+        {includeRoutine
+          ? `${routine.map((r) => r.activity).join(', ')} happen several times in most cases, spread over the case. They are counted as rework below because you included them.`
+          : `${routine.map((r) => r.activity).join(', ')} happen several times in most cases, spread over the case, like a measurement taken at intervals. They are not counted as rework. With them, ${pct(data.overall_rework_rate_with_routine ?? data.overall_rework_rate)} of cases would repeat a step.`}
+      </span>
+    </Callout>
+  );
+
   const top = rows.slice(0, 2);
   const rateOf = (a: ActivityRework) => (a.total_cases ? (a.cases_with_rework / a.total_cases) * 100 : a.rework_rate);
 
@@ -238,11 +265,16 @@ export default function ReworkPage() {
     <div className="flex flex-col gap-3.5">
       {trackDialog}
       <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
+      {routineNote}
       {rows.length === 0 ? (
         <EmptyState
           icon={Repeat}
           title="No step repeats within a case"
-          description="Every activity runs at most once per case, so there is no rework to look at."
+          description={
+            routine.length > 0
+              ? 'The only steps that repeat are repeated by design, so there is no rework to look at.'
+              : 'Every activity runs at most once per case, so there is no rework to look at.'
+          }
         />
       ) : (
         <RankedListDetail
@@ -318,8 +350,8 @@ export default function ReworkPage() {
                         <td className={`${num} !py-1.5 text-fg-secondary`}>{r.avg_repetitions.toFixed(2)}</td>
                         <td className={`${num} !py-1.5 text-fg-secondary`}>{r.total_occurrences.toLocaleString()}</td>
                         <td className="!py-1.5">
-                          <Pill shape="tag" tone={isExp ? 'success' : 'accent'}>
-                            {isExp ? 'Expected' : 'Rework'}
+                          <Pill shape="tag" tone={isExp ? 'success' : r.routine_repeat ? 'info' : 'accent'}>
+                            {isExp ? 'Expected' : r.routine_repeat ? 'By design' : 'Rework'}
                           </Pill>
                         </td>
                       </tr>

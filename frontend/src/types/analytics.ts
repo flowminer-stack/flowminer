@@ -145,9 +145,23 @@ export interface Insight {
   sample_label?: string | null;
 }
 
+/** One set of counts for every page that shows them. */
+export interface InsightCounts {
+  /** Every finding, info notes included. */
+  findings: number;
+  /** Critical plus warning. */
+  needs_attention: number;
+  critical: number;
+  warning: number;
+  info: number;
+  /** Flagged bottleneck activities, the same number as the Performance tab's badge. */
+  performance: number;
+}
+
 export interface InsightsResponse {
   insights: Insight[];
   summary: string;
+  counts?: InsightCounts | null;
 }
 
 // ─── Concept Drift ────────────────────────────────────────────────────────────
