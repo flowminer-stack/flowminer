@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Bump when measure() changes what it returns.
-CACHE_KIND = "blueprint_v3"
+CACHE_KIND = "blueprint_v4"
 
 
 def _measure(df, event_log_id: UUID, risk_kinds: list[str]) -> dict:

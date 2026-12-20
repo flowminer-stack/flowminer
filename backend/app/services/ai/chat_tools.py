@@ -44,7 +44,7 @@ import pandas as pd
 from app.services.ai import chat_render as R
 from app.services.ai import chat_sources as S
 from app.services.mining_engine import mining_engine
-from app.services.cache_versions import BOTTLENECKS_CACHE_KEY
+from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, REWORK_CACHE_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -281,7 +281,10 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     ]
     most = max(acts, key=lambda b: (_num(b.get("avg_duration")) or 0) * int(b.get("frequency") or 0), default=None)
     waits = sorted(result.get("waiting_times") or [], key=lambda w: -(_num(w.get("avg_waiting")) or 0))
-    waits = [w for w in waits if int(w.get("frequency") or 0) >= min_events][:5]
+    waits = [
+        w for w in waits
+        if int(w.get("frequency") or 0) >= min_events and w.get("step_role") not in ("routine", "transfer")
+    ][:5]
     transitions = [
         {"from": str(w.get("source")), "to": str(w.get("target")), "avg_wait": human(w.get("avg_waiting")),
          "median_wait": human(w.get("median_waiting")), "times": int(w.get("frequency") or 0),
@@ -305,6 +308,16 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
 
         notes.append("Rows with time_between_visits: " + RETURN_VISIT_NOTE
                      + " Never call that gap a bottleneck or a saving.")
+    routine_steps = [str(b.get("activity")) for b in result.get("routine_activities") or []]
+    transfer_steps = [str(b.get("activity")) for b in result.get("transfer_activities") or []]
+    if routine_steps:
+        data["scheduled_or_routine_steps"] = routine_steps
+        notes.append(f"The waits before {', '.join(routine_steps)} are left out: they are scheduled or routine "
+                     "steps, so the wait is the schedule, not a queue. Don't call them bottlenecks.")
+    if transfer_steps:
+        data["moves_between_units"] = transfer_steps
+        notes.append(f"The waits before {', '.join(transfer_steps)} are left out: the team marked them as moves "
+                     "between units, not delays. Don't call them bottlenecks.")
     rows = [{"activity": r["activity"], "avg_wait_seconds": r["avg_wait_seconds"]} for r in data_rows]
     links = {r["activity"]: S.href("bottlenecks", ctx.log_id, activity=r["activity"]) for r in data_rows}
     render = R.chart("bar", "Average wait before each step", rows, "activity", "avg_wait_seconds",
@@ -328,7 +341,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
 def _rework(ctx: ToolContext, args: dict) -> dict:
     df, pf, scope = _filtered(ctx, args.get("filters"))
     top_n = max(1, min(int(args.get("top_n") or 5), 10))
-    r = _cached(ctx, "rework_v2", mining_engine.get_rework, df, pf)
+    r = _cached(ctx, REWORK_CACHE_KEY, mining_engine.get_rework, df, pf)
     acts = sorted(r.get("activities") or [], key=lambda a: -(a.get("cases_with_rework") or 0))
     acts = [a for a in acts if (a.get("cases_with_rework") or 0) > 0][:top_n]
     data_rows = [
@@ -350,6 +363,13 @@ def _rework(ctx: ToolContext, args: dict) -> dict:
         notes.append(
             f"{', '.join(routine)} repeat by design (a regular measurement or check), so they are left out of "
             "the rework figures. Say so, and don't call them rework."
+        )
+    transfers = [str(a.get("activity")) for a in r.get("transfers") or []]
+    if transfers:
+        data["moves_between_units"] = transfers
+        notes.append(
+            f"{', '.join(transfers)} are moves between units (set by the team in the log's step roles), so "
+            "repeating them is not rework. They are left out of the rework figures."
         )
     rows = [{"activity": d["activity"], "case_pct": d["case_pct"]} for d in data_rows]
     links = {d["activity"]: S.href("rework", ctx.log_id, activity=d["activity"]) for d in data_rows}

@@ -329,13 +329,24 @@ class MiningEngine:
             df=df, reference_model=reference_model,
         )
 
-    def run_bottleneck_analysis(self, df: pd.DataFrame, include_return_visits: bool = False) -> dict:
+    def run_bottleneck_analysis(
+        self,
+        df: pd.DataFrame,
+        include_return_visits: bool = False,
+        include_routine: bool = False,
+        include_transfers: bool = False,
+    ) -> dict:
         """
         Run bottleneck analysis to identify slow activities and transitions.
 
         Delegates to BottleneckService.analyze_bottlenecks.
         """
-        return self.bottleneck_service.analyze_bottlenecks(df=df, include_return_visits=include_return_visits)
+        return self.bottleneck_service.analyze_bottlenecks(
+            df=df,
+            include_return_visits=include_return_visits,
+            include_routine=include_routine,
+            include_transfers=include_transfers,
+        )
 
     def analyze_queue(self, df: pd.DataFrame) -> dict:
         """

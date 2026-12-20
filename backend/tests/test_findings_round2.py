@@ -308,7 +308,7 @@ def test_label_is_unchanged_without_return_visits():
 
 def test_custom_target_says_time_between_visits_is_not_counted():
     s = compute_log_summary(_clinic(), sla_days=2, sla_source="custom")
-    assert s["sla_label"] == "Target: 2 days (set by you for this log, not counting time between visits)"
+    assert s["sla_label"] == "Target: 2 days (set for this log, not counting time between visits)"
 
 
 # ─── 5. Variant findings ────────────────────────────────────────────────────

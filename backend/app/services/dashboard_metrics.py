@@ -107,7 +107,9 @@ def _target_text(seconds: float) -> str:
     return f"{n} minute{'s' if n != 1 else ''}"
 
 
-def sla_label(seconds: float | None, source: str, without_return_gaps: bool = False) -> str | None:
+def sla_label(
+    seconds: float | None, source: str, without_return_gaps: bool = False, set_by: str | None = None,
+) -> str | None:
     """"Target: 9 days (set from this log's typical duration)". With
     ``without_return_gaps`` the label says time between visits is left out
     of the durations the target is set from and checked against."""
@@ -118,7 +120,7 @@ def sla_label(seconds: float | None, source: str, without_return_gaps: bool = Fa
     else:
         why = {
             "derived": "set from this log's typical duration",
-            "custom": "set by you for this log",
+            "custom": f"set by {set_by}" if set_by else "set for this log",
             "override": "the Overview setting for every log",
         }.get(source, source)
         if without_return_gaps:
@@ -574,10 +576,13 @@ class _Log:
         """``repeat_rows`` without steps repeated by design: a regular lab
         test taken again is monitoring, not rework."""
         rows = self.repeat_rows
-        routine = self.routine_repeats
-        if not routine or not rows.any():
+        from app.services.evidence_rules import detect_transfers
+
+        # Moves between units (step role "transfer") are not rework either.
+        excluded = set(self.routine_repeats.activities) | detect_transfers(self.df)
+        if not excluded or not rows.any():
             return rows
-        codes = [i for i, label in enumerate(self.act_labels) if str(label) in routine.activities]
+        codes = [i for i, label in enumerate(self.act_labels) if str(label) in excluded]
         return rows & ~np.isin(self.act_codes, codes)
 
     @cached_property
@@ -1197,7 +1202,9 @@ def _compute(log: _Log, kind: str, p: dict, reference_model: dict | None) -> dic
     return _process_map(log, p)
 
 
-def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_source: str | None = None) -> dict:
+def compute_log_summary(
+    df: pd.DataFrame, *, sla_days: float | None = None, sla_source: str | None = None, sla_set_by: str | None = None,
+) -> dict:
     """Per-log health numbers for ``GET /overview/metrics``.
 
     ``sla_days`` None uses this log's own target (``derive_sla_seconds``);
@@ -1239,6 +1246,7 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         "sla_days": None,
         "sla_source": None,
         "sla_label": None,
+        "sla_set_by": None,
         "sparkline": [],
     }
     if n == 0:
@@ -1281,7 +1289,8 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         health_score=round(health, 1),
         sla_days=round(sla_s / 86400, 4),
         sla_source=source,
-        sla_label=sla_label(sla_s, source, log.has_return_gaps),
+        sla_label=sla_label(sla_s, source, log.has_return_gaps, set_by=sla_set_by if source == "custom" else None),
+        sla_set_by=sla_set_by if source == "custom" else None,
         sparkline=log.series(starts, log.metric_groups("total_cases", groups, len(starts), sla_s)),
     )
     out["health_band"], out["health_note"] = health_band(out["health_score"], n, sla_rate, rework_rate)

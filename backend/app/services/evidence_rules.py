@@ -68,6 +68,20 @@ Three rules live here.
    design, like regular lab tests", with a way to count them. A loop such as
    "Reinitiate request" stays rework: it is in half the cases at most and
    the cases that have it rarely do it twice.
+
+4. Step roles (``resolve_step_roles``).
+
+   Every activity has a role: "work" (the default), "routine" (rule 3),
+   "return" (rule 2, the target of time between visits) or "transfer" (a
+   move between units, set only by a person). A person can override the
+   rules per log in the log's settings; the overrides travel with the frame
+   in ``df.attrs[STEP_ROLES_ATTR]``, which the loader sets.
+
+   * "routine" and "transfer" steps are not rework, and the wait before
+     them is not ranked as a bottleneck. They are listed on their own as
+     "Scheduled or routine steps" and "Moves between units, not delays".
+   * "return" makes every hand-off into the step time between visits.
+   * "work" forces normal treatment even when a rule says otherwise.
 """
 
 from __future__ import annotations
@@ -209,10 +223,14 @@ def classify_edges(
     return out
 
 
-def detect_return_visits(df: pd.DataFrame) -> ReturnVisits:
-    """Find the return-visit hand-offs in a log (rule 2 above)."""
+def detect_return_visits(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> ReturnVisits:
+    """Find the return-visit hand-offs in a log (rule 2 above). Step roles
+    set by a person (``overrides``, else the frame's ``STEP_ROLES_ATTR``)
+    win over the rule: "return" flags every hand-off into the step, any
+    other role clears it. Pass ``{}`` for the rule alone."""
     if df is None or df.empty or len(df) < 2:
         return ReturnVisits()
+    ov = role_overrides(df, overrides)
     f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     case = f[CASE_COL].to_numpy()
     act = f[ACTIVITY_COL].astype(str).to_numpy()
@@ -236,6 +254,12 @@ def detect_return_visits(df: pd.DataFrame) -> ReturnVisits:
     edge_n = edges["g"].size()
 
     reasons = classify_edges(edge_median, end_share, global_median)
+    for (s, t) in list(reasons):
+        if ov.get(t) in ("work", "routine", "transfer"):
+            del reasons[(s, t)]
+    for (s, t) in edge_median:
+        if ov.get(t) == "return" and (s, t) not in reasons:
+            reasons[(s, t)] = PERSON_RETURN_REASON.format(activity=t)
     flagged = set(reasons)
 
     # An activity is a return activity when most of its incoming gaps come
@@ -250,6 +274,8 @@ def detect_return_visits(df: pd.DataFrame) -> ReturnVisits:
         for t, n in through.items():
             if n * 2 > int(incoming.get(t, 0)):
                 activities.add(t)
+    targets = {t for (_s, t) in flagged}
+    activities |= {a for a, r in ov.items() if r == "return" and a in targets}
     return ReturnVisits(edges=flagged, activities=activities, reasons=reasons)
 
 
@@ -274,6 +300,8 @@ class RoutineRepeats:
     # Per activity: case share, median count in the cases that have it,
     # share of repeats with other steps in between, and a plain reason.
     stats: dict[str, dict] = field(default_factory=dict)
+    # Activities a person marked as routine in the log's settings.
+    marked: set[str] = field(default_factory=set)
 
     def __contains__(self, activity: object) -> bool:
         return str(activity) in self.activities
@@ -283,6 +311,8 @@ class RoutineRepeats:
 
     def reason(self, activity: str) -> str | None:
         st = self.stats.get(str(activity))
+        if str(activity) in self.marked:
+            return PERSON_ROUTINE_REASON
         if not st or str(activity) not in self.activities:
             return None
         if st.get("with_routine_share", 0.0) >= ROUTINE_MIN_SPREAD:
@@ -308,10 +338,13 @@ def classify_routine(stats: dict[str, dict]) -> set[str]:
     }
 
 
-def detect_routine_repeats(df: pd.DataFrame) -> RoutineRepeats:
-    """Find the activities that repeat by design (rule 3 above)."""
+def detect_routine_repeats(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> RoutineRepeats:
+    """Find the activities that repeat by design (rule 3 above). Step roles
+    set by a person win: "routine" adds the step, any other role removes
+    it. Pass ``{}`` for the rule alone."""
     if df is None or df.empty:
         return RoutineRepeats()
+    ov = role_overrides(df, overrides)
     f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     case = f[CASE_COL].to_numpy()
     act = f[ACTIVITY_COL].astype(str).to_numpy()
@@ -341,7 +374,7 @@ def detect_routine_repeats(df: pd.DataFrame) -> RoutineRepeats:
             "spread_share": max(0.0, spread),
             "repeats": int(n_rep),
         }
-    routine = classify_routine(stats)
+    routine = classify_routine(stats) - {a for a, r in ov.items() if r != "routine"}
 
     # Steps taken at the same moment as a routine repeat (a lab panel).
     if routine:
@@ -357,6 +390,119 @@ def detect_routine_repeats(df: pd.DataFrame) -> RoutineRepeats:
                 continue
             together = sum(1 for i in rows if (case[i], ts[i]) in moments) / rows.size
             st["with_routine_share"] = together
-            if together >= ROUTINE_MIN_SPREAD:
+            if together >= ROUTINE_MIN_SPREAD and a not in ov:
                 routine.add(a)
-    return RoutineRepeats(activities=routine, stats=stats)
+    present = set(pd.unique(act))
+    marked = {a for a, r in ov.items() if r == "routine" and a in present}
+    return RoutineRepeats(activities=routine | marked, stats=stats, marked=marked)
+
+
+# ─── Rule 4: step roles ─────────────────────────────────────────────────────
+
+STEP_ROLES = ("work", "routine", "transfer", "return")
+STEP_ROLES_ATTR = "flowminer_step_roles"
+
+PERSON_RETURN_REASON = 'Marked as a return by a person: the gap before "{activity}" is time between visits.'
+PERSON_ROUTINE_REASON = "Marked as routine by a person in this log's step roles."
+PERSON_TRANSFER_REASON = "Marked as a move between units by a person in this log's step roles."
+
+ROUTINE_WAIT_LABEL = "Scheduled or routine steps"
+ROUTINE_WAIT_NOTE = (
+    "These steps happen on a schedule, like a lab test taken at intervals. The time before them is the "
+    "schedule, not a queue, so it is not ranked as a bottleneck unless you include it."
+)
+TRANSFER_LABEL = "Moves between units, not delays"
+TRANSFER_REWORK_LABEL = "Moves between units, not rework"
+TRANSFER_NOTE = (
+    "Someone marked these steps as a move between units. Moving a case again is not rework, and the time "
+    "before a move is not ranked as a bottleneck unless you include it."
+)
+
+
+def role_overrides(df: pd.DataFrame | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
+    """The step roles a person set: ``overrides`` when given, else the
+    frame's ``STEP_ROLES_ATTR`` (set by the loader from the log's settings)."""
+    if overrides is None:
+        overrides = (getattr(df, "attrs", None) or {}).get(STEP_ROLES_ATTR) or {}
+    return {str(a): str(r) for a, r in overrides.items() if r in STEP_ROLES}
+
+
+def detect_transfers(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> set[str]:
+    """Activities a person marked as a move between units. No rule sets this
+    role: whether a step is a transfer depends on how the organisation works."""
+    ov = role_overrides(df, overrides)
+    wanted = {a for a, r in ov.items() if r == "transfer"}
+    if not wanted or df is None or df.empty:
+        return set()
+    return wanted & set(df[ACTIVITY_COL].astype(str).unique())
+
+
+@dataclass
+class StepRoleSets:
+    """The roles in effect for one frame, rules and overrides together."""
+
+    visits: ReturnVisits
+    routine: RoutineRepeats
+    transfers: set[str]
+
+    def role(self, activity: str) -> str:
+        a = str(activity)
+        if a in self.visits.activities:
+            return "return"
+        if a in self.transfers:
+            return "transfer"
+        if a in self.routine.activities:
+            return "routine"
+        return "work"
+
+    def reason(self, activity: str) -> str | None:
+        role = self.role(activity)
+        if role == "transfer":
+            return PERSON_TRANSFER_REASON
+        if role == "routine":
+            return self.routine.reason(activity)
+        if role == "return":
+            for (_s, t), why in self.visits.reasons.items():
+                if t == str(activity):
+                    return why
+        return None
+
+    @property
+    def not_queues(self) -> dict[str, str]:
+        """Activities whose incoming wait is not ranked: activity to role."""
+        out = {a: "routine" for a in self.routine.activities}
+        out.update({a: "transfer" for a in self.transfers})
+        out.update({a: "return" for a in self.visits.activities})
+        return out
+
+
+def step_role_sets(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> StepRoleSets:
+    return StepRoleSets(
+        visits=detect_return_visits(df, overrides),
+        routine=detect_routine_repeats(df, overrides),
+        transfers=detect_transfers(df, overrides),
+    )
+
+
+def resolve_step_roles(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> list[dict]:
+    """One row per activity for the Step roles panel: the role in effect,
+    where it comes from ("person", "rule" or "default"), the role and reason
+    the rules alone give, and how often the step occurs."""
+    if df is None or df.empty:
+        return []
+    ov = role_overrides(df, overrides)
+    rule = step_role_sets(df, {})
+    counts = df[ACTIVITY_COL].astype(str).value_counts()
+    rows = []
+    for activity, n in counts.items():
+        rule_role = rule.role(activity)
+        role = ov.get(activity, rule_role)
+        rows.append({
+            "activity": activity,
+            "role": role,
+            "source": "person" if activity in ov else ("rule" if rule_role != "work" else "default"),
+            "rule_role": rule_role,
+            "rule_reason": rule.reason(activity),
+            "events": int(n),
+        })
+    return rows

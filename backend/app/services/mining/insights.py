@@ -41,7 +41,11 @@ def _vcount(v: dict) -> int:
 
 def _rework_case_ids(df: pd.DataFrame, rework_result: dict | None) -> set:
     """Cases that repeat a step, leaving out steps repeated by design."""
-    routine = {str(a['activity']) for a in (rework_result or {}).get('routine_repeats') or []}
+    routine = {
+        str(a['activity'])
+        for key in ('routine_repeats', 'transfers')
+        for a in (rework_result or {}).get(key) or []
+    }
     counts = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name='cnt')
     counts = counts[(counts['cnt'] > 1) & ~counts[ACTIVITY_COL].astype(str).isin(routine)]
     return set(counts[CASE_COL].unique())
@@ -138,7 +142,10 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             worst = max(critical, key=lambda b: b.get('avg_duration', 0))
             avg_dur = worst['avg_duration']
             dur_str = _fmt_dur(avg_dur)
-            median_all = sorted([b['avg_duration'] for b in bottlenecks if not b.get('return_visit')])
+            median_all = sorted([
+                b['avg_duration'] for b in bottlenecks
+                if not b.get('return_visit') and b.get('step_role', 'work') == 'work'
+            ])
             median_val = median_all[len(median_all) // 2] if median_all else avg_dur
             half_saved = avg_dur * 0.5
 
@@ -178,7 +185,12 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             all_waits = bottleneck_result.get('waiting_times', [])
             # Time between visits is not a queue: leave it out here and
             # report it on its own below.
-            waiting_times = [w for w in all_waits if not w.get('return_visit')]
+            # Waits before scheduled steps and moves between units (the
+            # log's step roles) are not queues either.
+            waiting_times = [
+                w for w in all_waits
+                if not w.get('return_visit') and w.get('step_role', 'work') == 'work'
+            ]
             returns = [w for w in all_waits if w.get('return_visit')]
             if returns:
                 top_return = max(returns, key=lambda w: w['avg_waiting'] * int(w.get('frequency') or 1))

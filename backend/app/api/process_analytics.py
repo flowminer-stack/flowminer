@@ -152,12 +152,17 @@ class WhatIfBottleneckResponse(BaseModel):
         description="True when cases reach this activity after they had ended (time between visits). "
         "The savings are 0 then, unless include_return_visits was set.",
     )
+    step_role: str = Field(
+        default="work",
+        description="The activity's step role. The savings are 0 for return, routine and transfer steps "
+        "unless include_return_visits was set.",
+    )
     note: str | None = None
 
 
 def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_visits: bool = False) -> dict:
     from app.services.bottleneck import gaps_before
-    from app.services.evidence_rules import RETURN_VISIT_NOTE, detect_return_visits
+    from app.services.evidence_rules import RETURN_VISIT_NOTE, ROUTINE_WAIT_NOTE, TRANSFER_NOTE, step_role_sets
 
     if df.empty:
         raise HTTPException(status_code=400, detail="Event log is empty")
@@ -186,9 +191,14 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_
     dwell_per_case = gaps.groupby(level=0).sum().reindex(case_times.index, fill_value=0)
     contrib_avg = float(dwell_per_case.mean())
     saving_per_case = contrib_avg * (speedup_pct / 100.0)
-    is_return = activity in detect_return_visits(df).activities
-    if is_return and not include_return_visits:
+    # The wait before a return visit, a scheduled step or a move between
+    # units (the log's step roles) is not a queue, so speeding it up saves
+    # nothing unless asked for.
+    role = step_role_sets(df).role(activity)
+    is_return = role == "return"
+    if role != "work" and not include_return_visits:
         saving_per_case = 0.0
+    note = {"return": RETURN_VISIT_NOTE, "routine": ROUTINE_WAIT_NOTE, "transfer": TRANSFER_NOTE}.get(role)
 
     return WhatIfBottleneckResponse(
         original_case_avg_seconds=orig_avg,
@@ -202,7 +212,8 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_
         cases_affected=int(act_rows[CASE_COL].nunique()),
         cases_total=cases_total,
         return_visit=is_return,
-        note=RETURN_VISIT_NOTE if is_return else None,
+        step_role=role,
+        note=note,
     ).model_dump()
 
 
@@ -224,7 +235,7 @@ async def whatif_bottleneck(
     if body.include_return_visits:
         params["include_return_visits"] = True
     return await _cached_compute(
-        body.event_log_id, "competitive_whatif_v2", params, db, current_user,
+        body.event_log_id, "competitive_whatif_v3", params, db, current_user,
         _whatif, body.activity, body.speedup_pct, body.include_return_visits,
     )
 

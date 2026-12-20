@@ -31,6 +31,7 @@ from app.models.event_log import EventLog, EventLogStatus
 from app.models.initiative import Initiative
 from app.models.project import Project
 from app.models.user import User, UserRole
+from app.services import log_settings
 from app.services.dashboard_metrics import (
     HEALTH_FORMULA,
     MIN_PERIOD_CASES,
@@ -295,7 +296,7 @@ def _parse_log_sla(values) -> dict[str, float]:
 
 
 SLA_RULE = (
-    "Each log is measured against its own target: the one you set for it, or else the 80th percentile of "
+    "Each log is measured against its own target: the one someone on the team set for it, or else the 80th percentile of "
     "its case durations, rounded up. The 7, 14 and 30 day switch on the Overview replaces every target at once."
 )
 
@@ -351,20 +352,28 @@ async def get_overview_metrics(
     failed: list[dict] = []
     custom = {} if sla_days is not None else _parse_log_sla(log_sla)
     for log in logs[:OVERVIEW_METRICS_MAX_LOGS]:
+        set_by = None
+        saved = log_settings.sla_target_of(log.settings)
         if sla_days is not None:
             target, source = float(sla_days), "override"
+        elif saved is not None:
+            target, source = saved, "custom"
+            set_by = log_settings.sla_set_by(log.settings)
         elif str(log.id) in custom:
+            # Older browsers sent targets kept in localStorage.
             target, source = custom[str(log.id)], "custom"
         else:
             target, source = None, "derived"
-        cache_params = {"sla_days": target, "sla_source": source}
+        cache_params = {"sla_days": target, "sla_source": source, "sla_set_by": set_by}
         # Scope cached summaries by role, like every mining result.
         _current_user_ctx.set(current_user)
-        summary = _get_cached(log.id, "overview:summary:v2", cache_params)
+        summary = _get_cached(log.id, "overview:summary:v3", cache_params)
         if summary is None:
             try:
                 _event_log, df = await _load_event_log_and_df(log.id, db, current_user)
-                summary = await _run_in_thread(compute_log_summary, df, sla_days=target, sla_source=source)
+                summary = await _run_in_thread(
+                    compute_log_summary, df, sla_days=target, sla_source=source, sla_set_by=set_by,
+                )
             except Exception as exc:  # noqa: BLE001 - one bad log must not fail the page
                 if not isinstance(exc, HTTPException):
                     logger.warning("overview metrics failed for log %s: %s", log.id, exc)
@@ -372,7 +381,7 @@ async def get_overview_metrics(
                     {"event_log_id": str(log.id), "name": log.name, "reason": _skip_reason(exc)}
                 )
                 continue
-            _set_cached(log.id, "overview:summary:v2", summary, cache_params)
+            _set_cached(log.id, "overview:summary:v3", summary, cache_params)
         project = proj_by_id.get(log.project_id)
         entries.append({
             "event_log_id": str(log.id),
@@ -400,6 +409,7 @@ async def get_overview_metrics(
             "sla_days": summary.get("sla_days"),
             "sla_source": summary.get("sla_source"),
             "sla_label": summary.get("sla_label"),
+            "sla_set_by": summary.get("sla_set_by"),
             "sparkline": summary["sparkline"],
         })
 

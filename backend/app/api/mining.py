@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, INSIGHTS_CACHE_KEY
+from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, INSIGHTS_CACHE_KEY, REWORK_CACHE_KEY
 from app.database import get_db
 from app.models import EventLog, User
 import pandas as pd
@@ -323,6 +323,14 @@ async def get_bottlenecks(
             "They are never flagged either way."
         ),
     ),
+    include_routine: bool = Query(
+        False,
+        description="Keep the waits before scheduled or routine steps (step role 'routine') in the ranking, unflagged.",
+    ),
+    include_transfers: bool = Query(
+        False,
+        description="Keep the waits before moves between units (step role 'transfer') in the ranking, unflagged.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -330,10 +338,21 @@ async def get_bottlenecks(
 
     Time between visits (a patient released and later coming back) is not a
     queue: by default it is left out of the ranking and listed under
-    ``return_visit_activities``, the same rule as Blueprint.
+    ``return_visit_activities``, the same rule as Blueprint. The waits
+    before routine steps and moves between units (the log's step roles) are
+    left out the same way and listed under ``routine_activities`` and
+    ``transfer_activities``.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    params = {"include_return_visits": True} if include_return_visits else None
+    params = {
+        k: True
+        for k, on in (
+            ("include_return_visits", include_return_visits),
+            ("include_routine", include_routine),
+            ("include_transfers", include_transfers),
+        )
+        if on
+    } or None
     cache_params = _filter_cache_params(filters, params)
     cached = _get_cached(event_log_id, BOTTLENECKS_CACHE_KEY, cache_params)
     if cached is not None:
@@ -343,7 +362,7 @@ async def get_bottlenecks(
 
     try:
         result = await _run_in_thread(
-            mining_engine.run_bottleneck_analysis, df, include_return_visits,
+            mining_engine.run_bottleneck_analysis, df, include_return_visits, include_routine, include_transfers,
         )
     except Exception as e:
         logger.error(f"Bottleneck analysis failed: {e}", exc_info=True)
@@ -1375,7 +1394,7 @@ async def get_rework(
     cache_params = _filter_cache_params(
         filters, {"include_routine_repeats": True} if include_routine_repeats else None,
     )
-    cached = _get_cached(event_log_id, "rework_v2", cache_params)
+    cached = _get_cached(event_log_id, REWORK_CACHE_KEY, cache_params)
     if cached is not None:
         return ReworkResponse(**cached)
 
@@ -1390,7 +1409,7 @@ async def get_rework(
             detail=f"Rework detection failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "rework_v2", result, cache_params)
+    _set_cached(event_log_id, REWORK_CACHE_KEY, result, cache_params)
     return ReworkResponse(**result)
 
 

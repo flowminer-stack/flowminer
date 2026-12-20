@@ -75,8 +75,12 @@ from app.services.evidence_rules import (
     ROUTINE_REPEAT_NOTE,
     ReturnVisits,
     RoutineRepeats,
-    detect_return_visits,
-    detect_routine_repeats,
+    PERSON_TRANSFER_REASON,
+    ROUTINE_WAIT_LABEL,
+    ROUTINE_WAIT_NOTE,
+    TRANSFER_LABEL,
+    TRANSFER_NOTE,
+    step_role_sets,
     max_severity,
     sample_label,
 )
@@ -195,7 +199,9 @@ def _ordered_frame(df: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
-def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> list[dict]:
+def _waits(
+    f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None, not_queue: dict[str, str] | None = None,
+) -> list[dict]:
     """Hand-offs A -> B where B happens for the first time in the case.
     Waits before a repeat belong to the rework items, so the two never
     count the same time twice. Return visits (``visits``) are kept apart
@@ -214,10 +220,13 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
     })
     table = table[(table["n"] >= min_n) & (table["total"] > 0)]
     visits = visits or ReturnVisits()
+    not_queue = {a: r for a, r in (not_queue or {}).items() if r in ("routine", "transfer")}
     is_return = np.array([visits.is_edge(str(a), str(b)) for a, b in table.index], dtype=bool)
+    is_sched = np.array([str(b) in not_queue for _a, b in table.index], dtype=bool) & ~is_return
     keep = pd.concat([
-        table[~is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[~is_return & ~is_sched].sort_values("total", ascending=False).head(MAX_PER_KIND),
         table[is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[is_sched].sort_values("total", ascending=False).head(MAX_PER_KIND),
     ])
     return [
         {
@@ -230,6 +239,9 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
             "cases": int(row.cases),
             "return_visit": visits.is_edge(str(src), str(tgt)),
             "return_reason": visits.reasons.get((str(src), str(tgt))),
+            "step_role": (
+                "return" if visits.is_edge(str(src), str(tgt)) else not_queue.get(str(tgt), "work")
+            ),
         }
         for (src, tgt), row in keep.iterrows()
     ]
@@ -278,7 +290,8 @@ def _repeats(
             "cases": int(row.cases),
             "mean_logged_cost": mean_cost,
             "routine_repeat": str(act) in routine,
-            "routine_reason": routine.reason(str(act)),
+            "routine_reason": routine.reason(str(act))
+            or (PERSON_TRANSFER_REASON if str(act) in routine and str(act) not in routine.stats else None),
         })
     return out
 
@@ -377,8 +390,15 @@ def measure(
     start, end = f[TIMESTAMP_COL].min(), f[TIMESTAMP_COL].max()
     span_days = float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0
 
-    visits = detect_return_visits(df)
-    routine = detect_routine_repeats(df)
+    roles = step_role_sets(df)
+    visits = roles.visits
+    # Moves between units are not rework either (rule 4); Blueprint keeps
+    # them with the routine repeats.
+    routine = RoutineRepeats(
+        activities=roles.routine.activities | roles.transfers,
+        stats={a: st for a, st in roles.routine.stats.items() if a not in roles.transfers},
+        marked=roles.routine.marked,
+    )
     repeat_rows = f["_occ"] >= 1
     cases_with_any_repeat = f.loc[repeat_rows, CASE_COL].nunique()
     if routine:
@@ -406,7 +426,7 @@ def measure(
         "rework_rate_pct_with_routine": (
             round(100.0 * cases_with_any_repeat / total_cases, 2) if total_cases else 0.0
         ),
-        "waits": _waits(f, min_n, visits),
+        "waits": _waits(f, min_n, visits, roles.not_queues),
         "repeats": _repeats(f, min_n, visits, routine),
         "deviations": _deviations(f, durations, min_n),
         "automation": automation,
@@ -520,6 +540,7 @@ def price(
     # Waits between two steps. Time between visits is listed on its own.
     wr = fx["wait_reduction"]
     return_visits: list[dict] = []
+    scheduled_waits: list[dict] = []
     for w in base.get("waits", []):
         total_h = w["total_wait_seconds"] / 3600.0
         hours = total_h * annual * wr
@@ -527,6 +548,28 @@ def price(
             continue
         share = w["cases"] / total_cases if total_cases else 0.0
         is_return = bool(w.get("return_visit"))
+        sched_role = w.get("step_role") if w.get("step_role") in ("routine", "transfer") else None
+        if sched_role and not is_return:
+            scheduled_waits.append({
+                "id": _item_id("wait", w["source"], w["target"]),
+                "source_activity": w["source"],
+                "activity": w["target"],
+                "step_role": sched_role,
+                "label": ROUTINE_WAIT_LABEL if sched_role == "routine" else TRANSFER_LABEL,
+                "why": (
+                    f'{w["cases"]:,} cases wait {fmt_duration(w["avg_wait_seconds"])} on average before '
+                    f'"{w["target"]}" after "{w["source"]}".'
+                ),
+                "reason": ROUTINE_WAIT_NOTE if sched_role == "routine" else TRANSFER_NOTE,
+                "cases_affected": w["cases"],
+                "case_share": share,
+                "avg_gap_seconds": w["avg_wait_seconds"],
+                "median_gap_seconds": w["median_wait_seconds"],
+                "hours_per_year": hours,
+                "included": include_routine_repeats,
+            })
+            if not include_routine_repeats:
+                continue
         if is_return:
             return_visits.append({
                 "id": _item_id("wait", w["source"], w["target"]),
@@ -987,6 +1030,7 @@ def price(
         "include_return_visits": include_return_visits,
         "routine_repeats": routine_repeats,
         "routine_repeat_note": ROUTINE_REPEAT_NOTE if routine_repeats else None,
+        "scheduled_waits": scheduled_waits,
         "include_routine_repeats": include_routine_repeats,
     }
 
