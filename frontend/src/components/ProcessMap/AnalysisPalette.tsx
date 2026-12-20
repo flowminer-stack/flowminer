@@ -1,4 +1,5 @@
 import {
+  Tags,
   BarChart3,
   GitBranch,
   AlertTriangle,
@@ -136,6 +137,7 @@ export const ANALYSIS_PALETTE_GROUPS: PaletteGroup[] = [
     items: [
       page('bottlenecks', 'Bottlenecks', 'Slowest activities and queues', AlertTriangle, ['slow', 'queue', 'wait', 'delay', 'stuck']),
       page('rework', 'Rework', 'Repeated activities per case', Repeat, ['loops', 'repeat', 'ping-pong', 'redo']),
+      page('step-roles', 'Step roles', 'Mark scheduled steps, moves between units and returns', Tags, ['step roles', 'roles', 'routine', 'transfer', 'not rework', 'log settings']),
       page('root-cause', 'Root cause', 'Attributes driving slow cases', Search, ['why', 'drivers', 'correlation', 'factors']),
       hub('performance-dfg'),
       hub('temporal-profile'),

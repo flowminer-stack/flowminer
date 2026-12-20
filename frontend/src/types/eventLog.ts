@@ -22,6 +22,36 @@ export interface EventLog {
   created_at: string;
   /** False for an upload whose columns were never mapped (left at "Build the event log"). */
   is_built?: boolean;
+  /** Settings someone on the team saved for this log. */
+  settings?: Record<string, unknown> | null;
+}
+
+/** What a step is, for rework and bottlenecks. */
+export type StepRole = 'work' | 'routine' | 'transfer' | 'return';
+
+export interface StepRoleRow {
+  activity: string;
+  role: StepRole;
+  /** "person": set in the step roles; "rule": a FlowMiner rule; "default": plain work. */
+  source: 'person' | 'rule' | 'default';
+  rule_role: StepRole;
+  rule_reason: string | null;
+  events: number;
+  set_by: string | null;
+}
+
+export interface LogSettings {
+  event_log_id: string;
+  sla_target_days: number | null;
+  sla_target_set_by: string | null;
+  activity_roles: Record<string, StepRole>;
+  step_roles: StepRoleRow[];
+}
+
+export interface LogSettingsUpdate {
+  sla_target_days?: number | null;
+  /** null puts the step back on the rule's role. */
+  activity_roles?: Record<string, StepRole | null>;
 }
 
 export interface ColumnMapping {

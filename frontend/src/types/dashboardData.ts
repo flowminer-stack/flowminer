@@ -249,6 +249,8 @@ export interface OverviewLogMetrics {
   sla_source?: 'derived' | 'custom' | 'override' | null;
   /** "Target: 9 days (set from this log's typical duration)". */
   sla_label?: string | null;
+  /** Who saved the log's target, when sla_source is "custom". */
+  sla_set_by?: string | null;
   sparkline: SeriesPoint[];
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Info } from 'lucide-react';
 import clsx from 'clsx';
 import { slowWaitChip, useActiveProcessFilter, useFilterStore } from '@/store/filterStore';
@@ -16,17 +16,19 @@ import { Button, ButtonLink, Card, CardHeader, EmptyState, LockNote, Pill, Table
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { mining } from '@/api/client';
 import { formatDuration, plural } from '@/utils/format';
-import type { Bottleneck } from '@/types';
+import type { Bottleneck, ReturnVisitActivity } from '@/types';
 import { useWriteLock } from '@/store/authStore';
 import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
 import { bottleneckPrefill } from '@/components/Value/prefills';
 
-type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low' | 'between';
+type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low' | 'between' | 'routine' | 'transfer';
 
 const TOP = 10;
 
 function flagOf(b: Bottleneck): Flag {
   if (b.return_visit) return 'between';
+  if (b.step_role === 'routine') return 'routine';
+  if (b.step_role === 'transfer') return 'transfer';
   if (b.too_few_events) return 'few';
   if (!b.is_bottleneck) return 'low';
   if (b.severity === 'critical') return 'critical';
@@ -42,6 +44,8 @@ const FLAG_LABEL: Record<Flag, string> = {
   few: 'Few waits measured',
   low: 'Low',
   between: 'Between visits',
+  routine: 'Scheduled step',
+  transfer: 'Move between units',
 };
 
 const FLAG_BAR: Record<Flag, string> = {
@@ -51,14 +55,77 @@ const FLAG_BAR: Record<Flag, string> = {
   few: 'bg-fg-faint/60',
   low: 'bg-line-strong',
   between: 'bg-info/40',
+  routine: 'bg-info/40',
+  transfer: 'bg-info/40',
 };
+
+/** A step whose wait is not a queue: the schedule, or a move between units. */
+function isNotQueue(b: Bottleneck): boolean {
+  return !!b.return_visit || b.step_role === 'routine' || b.step_role === 'transfer';
+}
+
+// Why the wait before a step is not ranked, in the selected-step panel.
+const NOT_QUEUE_TEXT: Record<'between' | 'routine' | 'transfer', { title: string; body: string }> = {
+  between: {
+    title: 'Time until cases come back, not a queue',
+    body: 'Cases reach this step after they had ended, so the wait before it is time between visits. Shortening it would mean cases come back sooner, which is not a saving.',
+  },
+  routine: {
+    title: 'Scheduled or routine step',
+    body: 'This step happens on a schedule, like a lab test taken at intervals. The wait before it is the schedule, not a queue, so it is not ranked as a bottleneck.',
+  },
+  transfer: {
+    title: 'Move between units, not a delay',
+    body: 'Someone on the team marked this step as a move between units. The time before it is not ranked as a bottleneck.',
+  },
+};
+
+/** Routine steps or moves between units, listed apart from the ranking with a way to include them. */
+function NotQueueCallout({
+  title,
+  items,
+  included,
+  onToggle,
+  why,
+}: {
+  title: string;
+  items: ReturnVisitActivity[];
+  included: boolean;
+  onToggle: () => void;
+  why: string;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <Callout
+      className="m-4 mt-0"
+      action={
+        <button type="button" className={calloutButtonClass()} aria-pressed={included} onClick={onToggle}>
+          {included ? 'Leave them out' : 'Include them in the ranking'}
+        </button>
+      }
+    >
+      <span className="block font-medium">{title}</span>
+      <span className="block">
+        {why} {included ? 'They are in the list because you included them, and they are never flagged.' : 'They are not in the list above.'}
+      </span>
+      <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
+        {items.map((r) => (
+          <li key={r.activity}>
+            <span className="font-medium">{r.activity}</span>, waited {formatDuration(r.avg_duration)} on average,{' '}
+            {plural(r.frequency, 'time')}.
+          </li>
+        ))}
+      </ul>
+    </Callout>
+  );
+}
 
 // The design's flag chip: 11px semibold, 5px corners, 2px by 7px padding.
 const CHIP = 'px-[7px] py-0.5 leading-[14px]';
 
 function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
-  const label = FLAG_LABEL[flag] + (long && flag !== 'few' && flag !== 'low' && flag !== 'between' ? ' bottleneck' : '');
-  if (flag === 'between') return <Pill tone="info" shape="tag" className={CHIP}>{label}</Pill>;
+  const label = FLAG_LABEL[flag] + (long && (flag === 'critical' || flag === 'high' || flag === 'medium') ? ' bottleneck' : '');
+  if (flag === 'between' || flag === 'routine' || flag === 'transfer') return <Pill tone="info" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'critical') return <Pill tone="critical" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'few')
@@ -90,6 +157,10 @@ export default function BottlenecksPage() {
   const [showAll, setShowAll] = useState(false);
   // Time between visits stays out of the ranking unless asked for, as in Blueprint.
   const [includeReturns, setIncludeReturns] = useState(false);
+  // Waits before scheduled steps and moves between units (the log's step
+  // roles) stay out too, each with its own toggle.
+  const [includeRoutine, setIncludeRoutine] = useState(false);
+  const [includeTransfers, setIncludeTransfers] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -103,16 +174,27 @@ export default function BottlenecksPage() {
   }, [searchParams]);
 
   const returnVisits = useMemo(() => bottlenecks?.return_visit_activities ?? [], [bottlenecks]);
+  const routineSteps = useMemo(() => bottlenecks?.routine_activities ?? [], [bottlenecks]);
+  const transferSteps = useMemo(() => bottlenecks?.transfer_activities ?? [], [bottlenecks]);
   const rows = useMemo(
     () =>
-      [...(bottlenecks?.bottlenecks ?? []), ...(includeReturns ? returnVisits : [])].sort(
-        (a, b) => b.avg_duration - a.avg_duration,
-      ),
-    [bottlenecks, includeReturns, returnVisits],
+      [
+        ...(bottlenecks?.bottlenecks ?? []),
+        ...(includeReturns ? returnVisits : []),
+        ...(includeRoutine ? routineSteps : []),
+        ...(includeTransfers ? transferSteps : []),
+      ].sort((a, b) => b.avg_duration - a.avg_duration),
+    [bottlenecks, includeReturns, returnVisits, includeRoutine, routineSteps, includeTransfers, transferSteps],
   );
   const waitingTimes = useMemo(
-    () => (bottlenecks?.waiting_times ?? []).filter((w) => includeReturns || !w.return_visit),
-    [bottlenecks, includeReturns],
+    () =>
+      (bottlenecks?.waiting_times ?? []).filter(
+        (w) =>
+          (includeReturns || !w.return_visit) &&
+          (includeRoutine || w.step_role !== 'routine') &&
+          (includeTransfers || w.step_role !== 'transfer'),
+      ),
+    [bottlenecks, includeReturns, includeRoutine, includeTransfers],
   );
   const flagged = rows.filter((b) => b.is_bottleneck && !b.too_few_events).length;
   const maxAvg = rows[0]?.avg_duration || 1;
@@ -125,8 +207,8 @@ export default function BottlenecksPage() {
   // bottleneck, then the slowest real wait, never time between visits.
   const current =
     rows.find((b) => b.activity === selected) ??
-    rows.find((b) => b.is_bottleneck && !b.too_few_events && !b.return_visit) ??
-    rows.find((b) => !b.return_visit) ??
+    rows.find((b) => b.is_bottleneck && !b.too_few_events && !isNotQueue(b)) ??
+    rows.find((b) => !isNotQueue(b)) ??
     rows[0];
   // Keep a deep-linked row visible even when it is below the top ten.
   const currentIndex = current ? rows.indexOf(current) : -1;
@@ -304,6 +386,8 @@ export default function BottlenecksPage() {
                             title={
                               flag === 'between'
                                 ? 'Reached after the case had ended. Time between visits is never flagged.'
+                                : flag === 'routine' || flag === 'transfer'
+                                ? 'The wait before this step is not a queue, so it is never flagged.'
                                 : flag === 'few'
                                 ? `Only ${b.frequency} measured ${b.frequency === 1 ? 'time' : 'times'}. Activities need ${minRuns} or more to be rated.`
                                 : 'Rated by the average wait against all rated activities: critical above the 95th percentile, high above the 90th, medium above the 75th.'
@@ -365,6 +449,35 @@ export default function BottlenecksPage() {
                 </ul>
               </Callout>
             )}
+            {!bottlenecksLoading && (
+              <>
+                <NotQueueCallout
+                  title={routineSteps[0]?.label ?? 'Scheduled or routine steps'}
+                  items={routineSteps}
+                  included={includeRoutine}
+                  onToggle={() => setIncludeRoutine((v) => !v)}
+                  why="These steps happen on a schedule, like a lab test taken at intervals. The wait before them is the schedule, not a queue."
+                />
+                <NotQueueCallout
+                  title={transferSteps[0]?.label ?? 'Moves between units, not delays'}
+                  items={transferSteps}
+                  included={includeTransfers}
+                  onToggle={() => setIncludeTransfers((v) => !v)}
+                  why="Someone on the team marked these steps as moves between units."
+                />
+                {eventLogId && (
+                  <p className="m-4 mt-0 text-[12px] text-fg-muted">
+                    <Link
+                      to={`/step-roles/${eventLogId}`}
+                      className="font-medium text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
+                    >
+                      Not a delay? Set step roles
+                    </Link>{' '}
+                    to mark scheduled steps and moves between units.
+                  </p>
+                )}
+              </>
+            )}
           </section>
 
           {/* Selected activity */}
@@ -385,11 +498,12 @@ export default function BottlenecksPage() {
                 </span>
               </div>
 
-              {current.return_visit ? (
+              {isNotQueue(current) ? (
                 <div className="rounded-[10px] bg-surface-0 p-3.5 text-[13px] leading-[1.5] text-fg-secondary">
-                  <span className="block font-semibold text-fg">Time until cases come back, not a queue</span>
-                  Cases reach this step after they had ended, so the wait before it is time between visits.
-                  Shortening it would mean cases come back sooner, which is not a saving.
+                  <span className="block font-semibold text-fg">
+                    {NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer'].title}
+                  </span>
+                  {NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer'].body}
                 </div>
               ) : (
                 <WhatIfBox
@@ -417,7 +531,7 @@ export default function BottlenecksPage() {
               </div>
 
               <div className="flex flex-col gap-2">
-                {!current.return_visit && (
+                {!isNotQueue(current) && (
                   <>
                     <Button
                       variant="primary"

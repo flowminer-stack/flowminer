@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input } from '@/components/ui';
+import { Button, Input, LockNote } from '@/components/ui';
+import { eventLogs } from '@/api/client';
+import { useWriteLock } from '@/store/authStore';
+import { useUIStore } from '@/store';
 import type { OverviewLogMetrics } from '@/types/dashboardData';
-import { readLogTargets, writeLogTarget } from './workspaceMetrics';
+import { errorMessage, readLogTargets, refreshWorkspaceMetrics, writeLogTarget } from './workspaceMetrics';
 
-// The SLA target behind a log's health score, with a way to change it.
-// FlowMiner has no per-log settings on the server, so a target set here is
-// kept in this browser and sent with each metrics request.
+// The SLA target behind a log's health score, with a way to change it. The
+// target is saved in the log's settings, so everyone on the project sees the
+// same one. Targets this browser kept before that are offered once.
 
 export default function SlaTargetControl({
   logId,
@@ -17,44 +20,89 @@ export default function SlaTargetControl({
   /** Open the editor once the metrics arrive (Ctrl K "Change SLA target"). */
   openOnLoad?: boolean;
 }) {
+  const lock = useWriteLock();
+  const addNotification = useUIStore((s) => s.addNotification);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const custom = readLogTargets()[logId];
+  const [busy, setBusy] = useState(false);
+  const [local, setLocal] = useState<number | undefined>(() => readLogTargets()[logId]);
   const rootRef = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
+  const custom = metrics?.sla_source === 'custom';
   const canEdit = !!metrics?.sla_label && metrics.sla_source !== 'override';
   useEffect(() => {
     if (!openOnLoad || opened.current || !canEdit || !metrics) return;
     opened.current = true;
-    setDraft(String(readLogTargets()[logId] ?? metrics.sla_days ?? ''));
+    setDraft(String(metrics.sla_days ?? ''));
     setEditing(true);
     rootRef.current?.scrollIntoView({ block: 'center' });
-  }, [openOnLoad, canEdit, metrics, logId]);
+  }, [openOnLoad, canEdit, metrics]);
 
   if (!metrics?.sla_label) return null;
 
   const days = Number(draft);
   const invalid = draft.trim() !== '' && (!Number.isFinite(days) || days <= 0 || days > 3650);
 
+  const saveTarget = async (value: number | null, done?: string) => {
+    setBusy(true);
+    try {
+      await eventLogs.updateSettings(logId, { sla_target_days: value });
+      refreshWorkspaceMetrics();
+      setEditing(false);
+      if (done) addNotification({ type: 'success', title: done });
+      return true;
+    } catch (e) {
+      addNotification({ type: 'error', title: errorMessage(e, 'Could not save the target') });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const forgetLocal = () => {
+    writeLogTarget(logId, null);
+    setLocal(undefined);
+  };
+
   const start = () => {
-    setDraft(String(custom ?? metrics.sla_days ?? ''));
+    setDraft(String(metrics.sla_days ?? ''));
     setEditing(true);
   };
   const save = () => {
-    if (invalid || draft.trim() === '') return;
-    writeLogTarget(logId, days);
-    setEditing(false);
+    if (invalid || draft.trim() === '' || lock) return;
+    void saveTarget(days, 'Target saved for everyone on this project');
   };
-  const reset = () => {
-    writeLogTarget(logId, null);
-    setEditing(false);
-  };
+
+  // A target this browser kept before targets were shared: offer it once.
+  const offer = local !== undefined && !custom && metrics.sla_source !== 'override' && (
+    <div className="flex basis-full flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2">
+      <span className="text-fg">
+        This browser has a target of {local} {local === 1 ? 'day' : 'days'} for this log from before targets were
+        shared. Save this target for everyone?
+      </span>
+      <Button
+        size="sm"
+        variant="primary"
+        lockReason={lock}
+        disabled={busy}
+        onClick={async () => {
+          if (await saveTarget(local, 'Target saved for everyone on this project')) forgetLocal();
+        }}
+      >
+        Save for everyone
+      </Button>
+      <Button size="sm" variant="ghost" onClick={forgetLocal}>
+        Discard it
+      </Button>
+    </div>
+  );
 
   return (
     <div
       ref={rootRef}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-divider px-5 py-2.5 text-[12px] text-fg-secondary"
     >
+      {offer}
       {editing ? (
         <form
           className="flex flex-wrap items-end gap-2"
@@ -77,18 +125,31 @@ export default function SlaTargetControl({
             className="w-[140px]"
             autoFocus
           />
-          <Button type="submit" size="sm" variant="primary" disabled={invalid || draft.trim() === ''}>
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            lockReason={lock}
+            disabled={invalid || draft.trim() === '' || busy}
+          >
             Save target
           </Button>
-          {custom !== undefined && (
-            <Button type="button" size="sm" onClick={reset}>
+          {custom && (
+            <Button
+              type="button"
+              size="sm"
+              lockReason={lock}
+              disabled={busy}
+              onClick={() => void saveTarget(null, "Back to the log's typical duration")}
+            >
               Use the typical duration
             </Button>
           )}
           <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
             Cancel
           </Button>
-          <span className="basis-full text-fg-muted">Saved in this browser only.</span>
+          <span className="basis-full text-fg-muted">Saved for everyone on this project.</span>
+          <LockNote reason={lock} className="basis-full" />
         </form>
       ) : (
         <>

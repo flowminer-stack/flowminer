@@ -108,8 +108,9 @@ export function writeSlaDays(days: number | null) {
   }
 }
 
-// Per-log targets. FlowMiner has no per-log settings on the server, so they
-// live in this browser, keyed by log id.
+// Per-log targets used to live in this browser, keyed by log id. They are
+// saved on the server now (the log's settings); these helpers only read the
+// old ones so the project page can offer to save them for everyone once.
 const LOG_TARGETS_KEY = 'flowminer-log-sla-targets';
 const LOG_TARGETS_EVENT = 'flowminer-log-sla-targets';
 
@@ -127,7 +128,13 @@ export function readLogTargets(): Record<string, number> {
   }
 }
 
-/** Set (days) or clear (null) the target for one log. */
+/** Ask every metrics hook to load again, for example after a target changed. */
+export function refreshWorkspaceMetrics() {
+  cache.clear();
+  window.dispatchEvent(new Event(LOG_TARGETS_EVENT));
+}
+
+/** Set (days) or clear (null) the old browser-only target for one log. */
 export function writeLogTarget(logId: string, days: number | null) {
   const next = readLogTargets();
   if (days === null) delete next[logId];
@@ -154,23 +161,18 @@ export interface WorkspaceMetrics {
   reload: () => void;
 }
 
-function requestKey(slaDays: number | null, targets: Record<string, number>): string {
-  if (slaDays !== null) return `all:${slaDays}`;
-  return `log:${Object.entries(targets)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, d]) => `${id}=${d}`)
-    .join(',')}`;
+function requestKey(slaDays: number | null): string {
+  return slaDays !== null ? `all:${slaDays}` : 'log';
 }
 
 /**
  * Per-log health metrics. `slaDays` null measures each log against its own
- * target (set per log in this browser, else derived from the log). Pass
+ * target (saved in the log's settings, else derived from the log). Pass
  * `enabled = false` to hold the request (for example until the page knows
  * there are logs at all).
  */
 export function useWorkspaceMetrics(slaDays: number | null, enabled = true): WorkspaceMetrics {
-  const [targets, setTargets] = useState<Record<string, number>>(readLogTargets);
-  const key = requestKey(slaDays, targets);
+  const key = requestKey(slaDays);
   const cached = cache.get(key);
   const [metrics, setMetrics] = useState<OverviewMetricsResponse | null>(cached?.data ?? null);
   const [loading, setLoading] = useState(false);
@@ -179,14 +181,8 @@ export function useWorkspaceMetrics(slaDays: number | null, enabled = true): Wor
   // overwrite a newer 30-day one.
   const request = useRef(0);
 
-  useEffect(() => {
-    const onChange = () => setTargets(readLogTargets());
-    window.addEventListener(LOG_TARGETS_EVENT, onChange);
-    return () => window.removeEventListener(LOG_TARGETS_EVENT, onChange);
-  }, []);
-
-  const load = useCallback((days: number | null, t: Record<string, number>, force: boolean) => {
-    const k = requestKey(days, t);
+  const load = useCallback((days: number | null, force: boolean) => {
+    const k = requestKey(days);
     const hit = cache.get(k);
     if (!force && hit && Date.now() - hit.at < CACHE_MS) {
       request.current++;
@@ -199,7 +195,7 @@ export function useWorkspaceMetrics(slaDays: number | null, enabled = true): Wor
     setLoading(true);
     setError(null);
     overviewMetrics
-      .get(days, t)
+      .get(days)
       .then((res) => {
         cache.set(k, { at: Date.now(), data: res });
         if (id !== request.current) return;
@@ -215,9 +211,16 @@ export function useWorkspaceMetrics(slaDays: number | null, enabled = true): Wor
   }, []);
 
   useEffect(() => {
-    if (enabled) load(slaDays, targets, false);
-    // targets are folded into key.
-  }, [enabled, key, load]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (enabled) load(slaDays, false);
+  }, [enabled, slaDays, load]);
+
+  useEffect(() => {
+    const onChange = () => {
+      if (enabled) load(slaDays, true);
+    };
+    window.addEventListener(LOG_TARGETS_EVENT, onChange);
+    return () => window.removeEventListener(LOG_TARGETS_EVENT, onChange);
+  }, [enabled, slaDays, load]);
 
   useEffect(
     () => () => {
@@ -226,6 +229,6 @@ export function useWorkspaceMetrics(slaDays: number | null, enabled = true): Wor
     [],
   );
 
-  const reload = useCallback(() => load(slaDays, targets, true), [load, slaDays, targets]);
+  const reload = useCallback(() => load(slaDays, true), [load, slaDays]);
   return { metrics, loading, error, reload };
 }

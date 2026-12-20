@@ -258,6 +258,29 @@ export default function ReworkPage() {
     </Callout>
   );
 
+  const transfers = data.transfers ?? [];
+  const transferNote = transfers.length > 0 && (
+    <Callout>
+      <span className="block font-medium">{data.transfer_label ?? 'Moves between units, not rework'}</span>
+      <span className="block">
+        {includeRoutine
+          ? `${transfers.map((r) => r.activity).join(', ')} are moves between units, set in this log's step roles. They are counted as rework below because you included them.`
+          : `${transfers.map((r) => r.activity).join(', ')} are moves between units, set in this log's step roles. Moving a case again is not rework, so they are left out.`}
+      </span>
+    </Callout>
+  );
+  const rolesLink = eventLogId && (
+    <p className="m-0 text-[12px] text-fg-muted">
+      <Link
+        to={`/step-roles/${eventLogId}`}
+        className="font-medium text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
+      >
+        Not rework? Set step roles
+      </Link>{' '}
+      to mark scheduled steps, moves between units and returns.
+    </p>
+  );
+
   const top = rows.slice(0, 2);
   const rateOf = (a: ActivityRework) => (a.total_cases ? (a.cases_with_rework / a.total_cases) * 100 : a.rework_rate);
 
@@ -266,13 +289,15 @@ export default function ReworkPage() {
       {trackDialog}
       <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
       {routineNote}
+      {transferNote}
+      {rolesLink}
       {rows.length === 0 ? (
         <EmptyState
           icon={Repeat}
           title="No step repeats within a case"
           description={
-            routine.length > 0
-              ? 'The only steps that repeat are repeated by design, so there is no rework to look at.'
+            routine.length > 0 || transfers.length > 0
+              ? 'The only steps that repeat are repeated by design or are moves between units, so there is no rework to look at.'
               : 'Every activity runs at most once per case, so there is no rework to look at.'
           }
         />

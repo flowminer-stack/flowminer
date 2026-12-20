@@ -46,6 +46,7 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const DottedChartPage = lazy(() => import('@/pages/DottedChartPage'));
 const SocialNetworkPage = lazy(() => import('@/pages/SocialNetworkPage'));
 const ReworkPage = lazy(() => import('@/pages/ReworkPage'));
+const StepRolesPage = lazy(() => import('@/pages/StepRolesPage'));
 const ComparisonPage = lazy(() => import('@/pages/ComparisonPage'));
 const LogComparisonPage = lazy(() => import('@/pages/LogComparisonPage'));
 const OCPMPage = lazy(() => import('@/pages/OCPMPage'));
@@ -310,6 +311,7 @@ export default function App() {
               <Route path="/conformance/:eventLogId" element={<ConformancePage />} />
               <Route path="/cases-at-risk/:eventLogId" element={<CasesAtRiskPage />} />
             </Route>
+            <Route path="/step-roles/:eventLogId" element={<StepRolesPage />} />
             <Route path="/drift/:eventLogId" element={<DriftPage />} />
             <Route path="/dashboards" element={<DashboardsPage />} />
             <Route path="/dashboards/:dashboardId" element={<DashboardViewPage />} />
