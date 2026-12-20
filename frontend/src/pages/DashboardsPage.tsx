@@ -6,6 +6,7 @@ import { format } from 'date-fns';
 import { dashboards as dashboardsApi } from '@/api/client';
 import { dashboardData } from '@/api/dashboardData';
 import type { Dashboard } from '@/types';
+import { plural } from '@/utils/format';
 import type { DashboardTemplate } from '@/types/dashboardData';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import TemplateGallery, { LayoutThumb } from '@/components/Dashboard/TemplateGallery';
@@ -138,10 +139,12 @@ export default function DashboardsPage() {
           </section>
         </>
       ) : (
-        <ul className="m-0 grid list-none gap-3.5 p-0 sm:grid-cols-2 lg:grid-cols-3">
+        // grid-cols-1 sizes the phone column to the screen; an implicit
+        // column grows to the widest card's content and runs off the side.
+        <ul className="m-0 grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2 lg:grid-cols-3">
           {dashboardList.map((d) => (
-            <li key={d.id} className="relative">
-              <article className="group flex h-full flex-col gap-3 rounded-xl border border-line bg-surface-2 p-3.5 transition-colors hover:border-line-strong">
+            <li key={d.id} className="relative min-w-0">
+              <article className="group flex h-full min-w-0 flex-col gap-3 rounded-xl border border-line bg-surface-2 p-3.5 transition-colors hover:border-line-strong">
                 {d.widgets.length > 0 ? (
                   <LayoutThumb widgets={d.widgets} />
                 ) : (
@@ -181,7 +184,7 @@ export default function DashboardsPage() {
                     )}
                   </span>
                   <span className="shrink-0 font-mono">
-                    {d.widgets.length} widget{d.widgets.length === 1 ? '' : 's'}
+                    {plural(d.widgets.length, 'widget')}
                   </span>
                   <span className="ml-auto shrink-0 font-mono">{format(new Date(d.updated_at), 'd MMM')}</span>
                   <Button
