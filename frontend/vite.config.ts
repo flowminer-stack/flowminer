@@ -1,3 +1,4 @@
+/// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
@@ -41,5 +42,10 @@ export default defineConfig({
       },
     },
     chunkSizeWarningLimit: 800,
+  },
+  test: {
+    // Pure module tests (navigation, search). No DOM needed.
+    environment: 'node',
+    include: ['src/**/*.test.ts'],
   },
 });
