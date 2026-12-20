@@ -43,6 +43,7 @@ SELF_SERVICE = {
     "POST /api/v1/auth/sso/callback", "POST /api/v1/auth/mfa/enroll", "POST /api/v1/auth/mfa/verify",
     "POST /api/v1/auth/mfa/disable", "POST /api/v1/auth/forgot-password",
     "POST /api/v1/auth/reset-password", "POST /api/v1/auth/send-verification",
+    "POST /api/v1/search/no-results",
     "POST /api/v1/auth/verify-email", "POST /api/v1/api-keys", "DELETE /api/v1/api-keys/{key_id}",
 }
 
