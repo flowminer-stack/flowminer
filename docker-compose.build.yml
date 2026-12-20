@@ -1,7 +1,7 @@
 # Build override: tags images built from this checkout as
 # ghcr.io/flowminer-stack/...:${FLOWMINER_VERSION:-local}.
 #
-# docker-compose.yml names its images ghcr.io/flowminer-stack/flowminer-*:v0.3.1
+# docker-compose.yml names its images ghcr.io/flowminer-stack/flowminer-*:v0.4.0
 # and keeps a `build:` stanza for each. Built with that file alone, a local build
 # takes the release tag and overwrites the release image you pulled on this host.
 # With this file added, the build gets its own tag and the pulled image stays.

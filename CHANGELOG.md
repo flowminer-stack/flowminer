@@ -9,6 +9,67 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-20
+
+The redesign finished on every page, a much better Ask AI, a working
+object-centric view, and two rounds of UX fixes from a structured evaluation
+(health score 61 to 79, then every round-two finding fixed). Both reports are
+in `docs/audits/`.
+
+### Upgrade notes
+
+- **Migration.** One migration runs on upgrade. It adds an expiry to public
+  dashboard links. Links shared before it keep working with no expiry.
+- **Recalculation.** Bottlenecks, findings, rework, Blueprint and the what-if
+  results are computed once more after the upgrade, because the rules below
+  changed what they count.
+- **Health targets.** Each log's default SLA target now comes from its own
+  typical case duration (80th percentile, not counting time between visits)
+  instead of a flat 7 days. The Overview switch still overrides it.
+
+### Added
+
+- **Ask AI** answers from tools that compute on the log, with charts built
+  from tool data, source chips that open the evidence, follow-up questions,
+  an "All logs" mode with a scope picker, and live progress while it works.
+- **OPerA timing** for object-centric logs, computed by FlowMiner itself
+  (waiting, sojourn, synchronization, pooling, lagging and flow time).
+- **Demo welcome** and a demo-only tour.
+- **Show these cases** on a bottleneck, and **Change SLA target** in Ctrl K.
+- **Settings > Connectors** lists every connected system.
+- **Public dashboard links** expire (30 days by default) and can be revoked.
+
+### Changed
+
+- **Every page uses the new design.** New form, dialog and drawer components;
+  every chart uses the shared ECharts wrapper; a check in CI stops the old
+  look from coming back. Recharts is removed.
+- **Object-centric map** zooms, pans and fits, with a layered layout,
+  per-type colours and a detail control. Activity coverage and the object
+  graph are redrawn; the state attribute is a picker.
+- **Honest numbers.** Time until a case comes back (a patient returning, a
+  ticket reopened) is no longer counted as a waiting-time saving. Activities
+  repeated by design, like routine lab tests, are no longer rework.
+  "Critical" needs at least 20 cases and 2% of the log.
+- **Track as initiative** measures the same thing it was created from, and
+  opens in place from every page that offers it.
+- After building a log you land on its process map.
+- Locked actions explain why to keyboard, touch and screen reader users.
+- Ctrl K finds settings and admin actions; nav labels match page titles;
+  analyses have plain names.
+
+### Fixed
+
+- Reference model uploads failed for every file.
+- The object-centric map couldn't zoom out, pan or fit.
+- Connected components counted events as objects.
+- "846 of 846 variants" and a 103,075x ratio in the Sepsis findings.
+- The project page and the log page disagreed on findings and badges.
+- An abandoned upload left a 0-case log with the same name.
+- The map could open zoomed onto one step after building a log.
+- Overview and Projects counted logs differently.
+- Static logs raised conformance drift alarms.
+
 ## [0.3.1] — 2026-12-17
 
 Polish for the public demo and the pages the 0.3.0 redesign didn't cover.
@@ -357,7 +418,8 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/flowminer-stack/flowminer/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/flowminer-stack/flowminer/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/flowminer-stack/flowminer/compare/v0.1.1...v0.2.0
