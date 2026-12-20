@@ -12,6 +12,7 @@ import { usePageHeader } from '@/components/ui/usePageHeader';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useActiveContextStore } from './useActiveContext';
+import { useFilterStore } from '@/store/filterStore';
 
 /** The log tabs, in the redesign's order. */
 export type LogTabId = 'map' | 'variants' | 'performance' | 'conformance' | 'cases' | 'analyses';
@@ -212,8 +213,12 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
   const location = useLocation();
   const [search] = useSearchParams();
   const slot = useHeaderSlot();
-  if (!eventLogId) return <Outlet />;
   const { tab, subview } = logTabFor(location.pathname, search);
+  // Chips scoped to one tab (see FilterChip.scope) go when you leave it.
+  useEffect(() => {
+    if (eventLogId) useFilterStore.getState().dropScopedChips(tab);
+  }, [eventLogId, tab]);
+  if (!eventLogId) return <Outlet />;
   const pills = SUBVIEWS[tab];
 
   return (

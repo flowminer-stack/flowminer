@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useFilterStore } from '@/store/filterStore';
+import { logTabFor } from '@/components/Layout/LogFrame';
 
 // Two-way sync between the filter store and the URL `?filters=...`
 // query parameter, giving us "saved views as shareable URLs" (UiPath)
@@ -27,13 +28,20 @@ export function useFilterUrlSync(eventLogId?: string | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventLogId]);
 
-  // Push chip changes back to the URL.
+  // Push chip changes back to the URL. A chip scoped to another tab (see
+  // FilterChip.scope) stays out of this page's URL, so Back or a reload
+  // doesn't bring it here.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (chips.length === 0) {
+    const { tab } = logTabFor(window.location.pathname, params);
+    const here = chips.filter((c) => !c.scope || c.scope === tab);
+    if (here.length === 0) {
       params.delete('filters');
-    } else {
+    } else if (here.length === chips.length) {
       params.set('filters', encodeURIComponent(serialise()));
+    } else {
+      const { eventLogId: logId } = useFilterStore.getState();
+      params.set('filters', encodeURIComponent(JSON.stringify({ eventLogId: logId, chips: here, disabled })));
     }
     const qs = params.toString();
     // No bare "?" when there is nothing to put after it.

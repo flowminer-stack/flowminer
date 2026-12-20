@@ -264,6 +264,7 @@ export default function LogScopeBar({
               className="min-w-0 truncate"
             >
               {c.label}
+              {c.scope === 'cases' && <span className="ml-1 text-[12px] text-fg-muted">· Cases only</span>}
             </button>
             <button
               type="button"

@@ -47,6 +47,12 @@ export interface FilterChip {
   // Free-form payload the backend readers know how to unpack. We keep
   // it typed as `unknown` here and push all validation to the caller.
   payload: Record<string, unknown>;
+  // A chip that belongs to one log tab. "Show these cases" on the
+  // bottlenecks page opens Cases with a chip scoped to it, and the chip
+  // goes when you leave Cases, so it can't quietly change the numbers on
+  // the page you came from (N10). Chips added in the scope bar have no
+  // scope and apply everywhere.
+  scope?: 'cases';
 }
 
 export interface FilterState {
@@ -63,6 +69,8 @@ interface FilterActions {
   removeChip: (id: string) => void;
   toggleChip: (id: string) => void;
   clearChips: () => void;
+  // Remove the chips scoped to a tab other than ``tab``.
+  dropScopedChips: (tab: string) => void;
   // Serialise to JSON for export / URL / AI-context injection.
   serialise: () => string;
   // Replace the whole chip list from a serialised blob.
@@ -383,6 +391,18 @@ export const useFilterStore = create<FilterState & FilterActions>((set, get) => 
   },
 
   clearChips: () => set({ chips: [], disabled: {} }),
+
+  dropScopedChips: (tab) => {
+    const { chips } = get();
+    if (!chips.some((c) => c.scope && c.scope !== tab)) return;
+    set((state) => {
+      const kept = state.chips.filter((c) => !c.scope || c.scope === tab);
+      const disabled = Object.fromEntries(
+        Object.entries(state.disabled).filter(([id]) => kept.some((c) => c.id === id)),
+      );
+      return { chips: kept, disabled };
+    });
+  },
 
   serialise: () => {
     const { chips, disabled, eventLogId } = get();

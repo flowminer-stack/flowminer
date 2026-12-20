@@ -148,7 +148,9 @@ export default function BottlenecksPage() {
   const addChip = useFilterStore((s) => s.addChip);
   const showSlowCases = (b: Bottleneck) => {
     if (!eventLogId) return;
-    addChip(slowWaitChip(b.activity, b.median_duration, 'the median'));
+    // Scoped to Cases: it goes when you leave, so this page's numbers stay
+    // on the whole log when you come back.
+    addChip({ ...slowWaitChip(b.activity, b.median_duration, 'the median'), scope: 'cases' });
     navigate(`/process/${eventLogId}?tab=cases`);
   };
 
@@ -375,7 +377,8 @@ export default function BottlenecksPage() {
                   Show these cases
                 </Button>
                 <span className="-mt-1 text-center text-[12px] text-fg-muted">
-                  Opens the cases that waited over {formatDuration(current.median_duration)}, the median, as a filter you can remove.
+                  Opens Cases with the ones that waited over {formatDuration(current.median_duration)}, the median. The
+                  filter stays on Cases and clears when you leave.
                 </span>
                 <div className="flex gap-2">
                   <ButtonLink
