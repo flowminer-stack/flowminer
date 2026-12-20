@@ -494,8 +494,15 @@ function frameGraph(cy: Core) {
   if (cy.width() < 120 || cy.height() < 120) return;
   cy.fit(undefined, 40);
   if (cy.zoom() > FIT_CEILING) {
+    // Centre it across but start at the top, where the process starts. The
+    // map can run below the fold on a short screen, and a small graph
+    // centred in the middle of the canvas then sits half out of sight.
     cy.zoom(FIT_CEILING);
-    cy.center();
+    const bb = cy.elements().boundingBox();
+    cy.pan({
+      x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * FIT_CEILING,
+      y: 40 - bb.y1 * FIT_CEILING,
+    });
     return;
   }
   if (cy.zoom() < FIT_FLOOR) {
@@ -586,6 +593,17 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   // A focus request waits here until the node exists and its layout is done.
   const pendingFocusRef = useRef<string | null>(null);
   const layoutRunningRef = useRef(false);
+  // The layout that is running now. A new element pass stops it first: two
+  // animated layouts on the same nodes froze the graph half-way, all steps
+  // piled near one point (N1, the first map after a build).
+  const layoutRef = useRef<cytoscape.Layouts | null>(null);
+  // A fit was asked for but its layout was cut short by a newer pass, so the
+  // next layout must fit instead.
+  const fitPendingRef = useRef(false);
+  // The canvas stays hidden until the first layout is done and framed, so a
+  // cold load never shows unplaced, overlapping steps (N6).
+  const [framed, setFramed] = useState(false);
+  const framedRef = useRef(false);
   const centerPending = useCallback((cy: Core) => {
     const id = pendingFocusRef.current;
     if (!id) return;
@@ -598,9 +616,21 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   }, []);
 
   const runLayout = useCallback(
-    (cy: Core, fit: boolean) => {
+    (cy: Core, fitAsked: boolean) => {
+      // Stop the layout still running from the previous pass before the new
+      // one starts, and carry its fit over if it never got to frame.
+      if (layoutRef.current) {
+        const prev = layoutRef.current;
+        layoutRef.current = null;
+        prev.stop();
+      }
+      // Until the user moves the camera, every new layout frames the whole graph.
+      const fit = fitAsked || fitPendingRef.current || !userMovedRef.current;
+      fitPendingRef.current = fit;
       const baseOpts = {
-        animate: true,
+        // The first layout runs while the canvas is hidden: no animation, so
+        // it is placed and framed in one go.
+        animate: framedRef.current,
         animationDuration: 250,
         animationEasing: 'ease-out',
         // Caller decides whether to re-fit. Filter/slider changes pass
@@ -627,7 +657,11 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           opts = { ...baseOpts, name: 'dagre', rankDir: layoutDirection, nodeSep: 44, rankSep: 36, edgeSep: 20 };
           break;
       }
-      cy.one('layoutstop', () => {
+      const layout = cy.layout(opts);
+      layout.one('layoutstop', () => {
+        // A newer pass stopped this layout; that pass frames the graph.
+        if (layoutRef.current !== layout) return;
+        layoutRef.current = null;
         layoutRunningRef.current = false;
         // Paths that run back up the map (rework, returns) curve out to the
         // side instead of folding into elbows over the forward paths.
@@ -699,10 +733,16 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           // A fresh layout is framed again, and the user has not moved it yet.
           userMovedRef.current = false;
         }
+        fitPendingRef.current = false;
+        if (!framedRef.current && cy.nodes().nonempty()) {
+          framedRef.current = true;
+          setFramed(true);
+        }
         centerPending(cy);
       });
+      layoutRef.current = layout;
       layoutRunningRef.current = true;
-      cy.layout(opts).run();
+      layout.run();
     },
     [layoutDirection, layoutName, centerPending],
   );
@@ -812,6 +852,8 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     cy.on('zoom', onZoom);
 
     return () => {
+      try { layoutRef.current?.stop(); } catch { /* noop */ }
+      layoutRef.current = null;
       window.removeEventListener('resize', handleResize);
       clearTimeout(reframeTimer);
       sizeWatcher?.disconnect();
@@ -864,6 +906,13 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     const cy = cyRef.current;
     if (!cy || !isReady) return;
 
+    // Stop the running layout before its nodes are swapped out, so its
+    // animations don't keep moving elements that no longer exist.
+    if (layoutRef.current) {
+      const running = layoutRef.current;
+      layoutRef.current = null;
+      running.stop();
+    }
     // Re-added steps start where they were, so a mode or detail change
     // eases into the new layout instead of flying out from one point.
     const prev = new Map<string, { x: number; y: number }>();
@@ -1106,8 +1155,23 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     [handleZoomIn, handleZoomOut, handleFit],
   );
 
+  const placing = nodes.length > 0 && !framed;
   return (
-    <div className="relative h-full min-h-0 w-full overflow-hidden">
+    <div
+      className="relative h-full min-h-0 w-full overflow-hidden"
+      aria-busy={placing}
+      data-map-ready={placing ? 'false' : 'true'}
+    >
+      {/* Until the first layout is placed and framed the canvas is hidden,
+          and this stands in for it. */}
+      {placing && (
+        <div className="absolute inset-0 z-[5] flex items-center justify-center" role="status">
+          <div className="flex items-center gap-2 text-[13px] text-fg-muted">
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-line border-t-fg-muted" aria-hidden />
+            Laying out the map…
+          </div>
+        </div>
+      )}
       {/* Floating controls, bottom-right */}
       <div className="absolute bottom-3 right-3 z-10 flex items-center gap-px rounded-lg border border-line bg-surface-2 p-0.5 shadow-sm">
         {!hideZoomControls && (
@@ -1185,7 +1249,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 py-1.5 text-[11px] text-fg-muted">
           <MessageSquare size={11} className="text-accent-strong" aria-hidden />
           <span>
-            {annotations.length} annotation{annotations.length !== 1 ? 's' : ''}
+            {annotations.length} {pluralWord(annotations.length, 'annotation')}
           </span>
         </div>
       )}
@@ -1215,8 +1279,8 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         } and ${visibleEdgeCount} ${
           visibleEdgeCount === 1 ? 'transition' : 'transitions'
         }. Arrow keys pan, plus and minus zoom, 0 fits the whole map. On touch devices, pinch to zoom and drag to pan.`}
-        className="h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-        style={{ touchAction: 'none' }}
+        className="h-full w-full transition-opacity duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none"
+        style={{ touchAction: 'none', opacity: placing ? 0 : 1 }}
       />
 
       <p className="sr-only" aria-live="polite">
