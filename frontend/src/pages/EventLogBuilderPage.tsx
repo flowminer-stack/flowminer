@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import {
   Upload,
   Plus,
@@ -568,7 +569,7 @@ export default function EventLogBuilderPage() {
     <Page gap="md">
       <PageHeader
         breadcrumb={breadcrumb}
-        title="Event log builder"
+        title="Log builder"
         subtitle="Turn wide tables with a timestamp column per step into a standard or object-centric (OCEL) event log."
         actions={
           primary ? (
@@ -578,6 +579,7 @@ export default function EventLogBuilderPage() {
           ) : undefined
         }
       />
+      {projectId && <ProjectSubnav projectId={projectId} active="builder" className="" />}
 
       {!primary ? (
         <SetupFirst

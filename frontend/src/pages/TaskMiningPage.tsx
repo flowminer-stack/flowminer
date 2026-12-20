@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { logOptionLabel } from '@/utils/logLabel';
 import { useParams } from 'react-router-dom';
+import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import { Cpu, Link2, Play, Video } from 'lucide-react';
 import {
   taskMining as taskMiningApi,
@@ -177,6 +178,7 @@ export default function TaskMiningPage() {
           </Button>
         }
       />
+      {projectId && <ProjectSubnav projectId={projectId} active="task-mining" className="" />}
 
       <Card aria-labelledby="rec-h">
         <CardHeader
