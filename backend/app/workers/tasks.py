@@ -1503,18 +1503,8 @@ def backup_database():
 _OPEN_TASK_STATUSES = ("open", "in_progress", "snoozed")
 
 
-DRIFT_TASK_SOURCE = "conformance_drift"
-
-
-def _is_job_drift_task(task) -> bool:
-    """A drift task the nightly job made. The job marks its tasks with
-    context.source; a person (created_by) or an action rule (source_rule_id)
-    never made one of these, so the job may refresh or close it."""
-    return (
-        (task.context or {}).get("source") == DRIFT_TASK_SOURCE
-        and task.created_by is None
-        and task.source_rule_id is None
-    )
+from app.services.drift import DRIFT_TASK_SOURCE  # noqa: E402
+from app.services.drift import is_job_drift_task as _is_job_drift_task  # noqa: E402
 
 
 @celery_app.task(name="app.workers.tasks.check_conformance_drift")
@@ -1536,7 +1526,7 @@ def check_conformance_drift():
     """
     from app.models import EventLog, EventLogStatus
     from app.models.task import Task
-    from app.services.drift import drift_task_decision, drift_task_description
+    from app.services.drift import drift_task_decision, drift_task_description, refresh_drift_task
     from app.services.mining_engine import mining_engine
 
     session = _get_sync_session()
@@ -1591,13 +1581,7 @@ def check_conformance_drift():
                 # looser run raised. Leave in-progress ones to the person
                 # working on them.
                 for t in job_tasks:
-                    if t.status in ("open", "snoozed"):
-                        t.status = "closed"
-                        t.resolved_at = datetime.now(timezone.utc)
-                        t.context = {
-                            **(t.context or {}),
-                            "closed_by_job": "The latest drift check found no change big enough to report.",
-                        }
+                    if refresh_drift_task(t, None) == "closed":
                         closed += 1
                 continue
 
@@ -1615,11 +1599,7 @@ def check_conformance_drift():
                 # Refresh with tonight's numbers. Only move the priority if
                 # nobody changed it since the job set it (tasks from before
                 # auto_priority existed were always "high").
-                last_auto = (existing.context or {}).get("auto_priority", "high")
-                if existing.priority == last_auto:
-                    existing.priority = decision["priority"]
-                existing.description = description
-                existing.context = {**(existing.context or {}), **context}
+                refresh_drift_task(existing, decision, context)
                 continue
             session.add(
                 Task(

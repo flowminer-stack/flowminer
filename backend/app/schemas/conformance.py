@@ -5,7 +5,7 @@ Pydantic schemas for conformance checking, root-cause and stochastic-conformance
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 # --- Conformance Checking ---
@@ -40,6 +40,13 @@ class Deviation(BaseModel):
     )
     cost: float | None = Field(default=None, description="Alignment cost of the case, where reported")
     count: int | None = Field(default=None, description="Cases on this path (jsd deviations)")
+
+    @computed_field(description='Plain label for deviation_type, for example "Step not in the model"')
+    @property
+    def deviation_label(self) -> str:
+        from app.services.humanize import deviation_label
+
+        return deviation_label(self.deviation_type)
 
 
 class ConformanceResponse(BaseModel):
