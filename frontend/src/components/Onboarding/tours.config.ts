@@ -85,7 +85,7 @@ export const TOURS: Tour[] = [
       {
         selector: '[data-tour="filter-chip-bar"]',
         title: 'Filter chips drive everything',
-        body: 'Click a node on the map, right-click for scoped filters, or type a filter expression. Every analysis tab re-scopes automatically.',
+        body: 'Select a step on the map to see its details and scope to its cases, or add a filter from the scope bar. Every tab then shows only those cases.',
       },
       {
         selector: '[data-tour="ask-ai"]',
