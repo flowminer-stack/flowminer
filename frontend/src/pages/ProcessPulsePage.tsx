@@ -367,9 +367,9 @@ export default function ProcessPulsePage() {
   }, []);
 
   const backTo = eventLogId ? `/process/${eventLogId}` : -1;
-  if (loading) return <PageLoading title="Live process pulse" icon={Radio} backTo={backTo} what="the process map" />;
+  if (loading) return <PageLoading title="Live view" icon={Radio} backTo={backTo} what="the process map" />;
   if (error) {
-    return <PageError title="Live process pulse" icon={Radio} backTo={backTo} message={error} onRetry={() => void refetch()} />;
+    return <PageError title="Live view" icon={Radio} backTo={backTo} message={error} onRetry={() => void refetch()} />;
   }
 
   const empty = !discovery || discovery.nodes.length === 0;
@@ -378,7 +378,7 @@ export default function ProcessPulsePage() {
     <Page width="wide" gap="md">
       <VizPageHeader
         eventLogId={eventLogId ?? ''}
-        title="Live process pulse"
+        title="Live view"
         subtitle="Cases move along the map as dots, more on the busier paths. Each activity is coloured by how slow it is next to the others."
       />
       <FilterScopeNotice eventLogId={eventLogId} className="mt-0" />

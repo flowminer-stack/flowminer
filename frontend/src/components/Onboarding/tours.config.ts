@@ -64,7 +64,7 @@ export const TOURS: Tour[] = [
       {
         selector: 'aside nav a[href="/overview"]',
         title: 'Overview shows what needs attention',
-        body: 'A summary across your projects, with Mission control, the task inbox and AI-written briefings one click away.',
+        body: 'A summary across your projects, with log priorities, the task inbox and AI-written briefings one click away.',
       },
       {
         selector: 'aside nav a[href="/inbox"]',

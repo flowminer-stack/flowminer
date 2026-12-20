@@ -79,7 +79,8 @@ export default function DriftPage() {
   const header = (
     <VizPageHeader
       eventLogId={eventLogId}
-      title="Concept drift"
+      title="Process changes over time"
+      term="Concept drift"
       subtitle={`Did the process change over time? Each point compares one ${win === 'auto' ? 'window' : one}'s paths with the ${win === 'auto' ? 'window' : one} before.`}
       actions={
         <VizControl label="Window">

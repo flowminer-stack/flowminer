@@ -138,17 +138,20 @@ export function logTimeScale(lo: number, hi: number) {
 export function VizPageHeader({
   eventLogId,
   title,
+  term,
   subtitle,
   actions,
 }: {
   eventLogId: string;
   title: string;
+  /** Technical name, shown small. */
+  term?: string;
   subtitle: ReactNode;
   actions?: ReactNode;
 }) {
   // These pages render inside the log frame, which shows the breadcrumb, the
   // log name and the tabs.
-  return <LogSectionHeader eventLogId={eventLogId} title={title} subtitle={subtitle} actions={actions} />;
+  return <LogSectionHeader eventLogId={eventLogId} title={title} term={term} subtitle={subtitle} actions={actions} />;
 }
 
 /** Right-aligned control row: a 13px label and its control. */

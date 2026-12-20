@@ -289,11 +289,11 @@ export default function SocialNetworkPage() {
   }, [data, accent, nodeBg, nodeBorder, nodeText, edgeColor, edgeTextBg, edgeTextColor, highlightBg]);
 
   if (loading) {
-    return <PageLoading title="Resource handover network" icon={Users} what="the resource network" />;
+    return <PageLoading title="Handover network" icon={Users} what="the resource network" />;
   }
 
   if (error) {
-    return <PageError title="Resource handover network" icon={Users} message={error} onRetry={retry} />;
+    return <PageError title="Handover network" icon={Users} message={error} onRetry={retry} />;
   }
 
   const hasNoResources = !loading && !error && data && data.nodes.length === 0;
@@ -305,7 +305,7 @@ export default function SocialNetworkPage() {
     <Page width="wide" gap="md">
       <VizPageHeader
         eventLogId={eventLogId ?? ''}
-        title="Resource handover network"
+        title="Handover network"
         subtitle={
           data ? (
             <>

@@ -555,7 +555,7 @@ export default function JourneyMapPage() {
     <Page gap="md">
       <PageHeader
         breadcrumb={project ? [{ label: 'Projects', to: '/projects' }, { label: project.name, to: `/projects/${project.id}` }] : undefined}
-        title="Journey maps"
+        title="Journeys"
         subtitle="Map a customer or employee journey stage by stage, with touchpoints and how each stage feels."
         actions={newJourneyButton}
       />

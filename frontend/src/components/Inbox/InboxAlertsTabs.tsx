@@ -1,7 +1,7 @@
 import { SectionTabs } from '@/components/ui';
 
 /**
- * The two views behind the sidebar's "Inbox & alerts": tasks to act on, and
+ * The two views behind the sidebar's "Inbox": tasks to act on, and
  * the alert rules that raise them. Shown under the page header of both.
  */
 export function InboxAlertsTabs({ active }: { active: 'inbox' | 'alerts' }) {
