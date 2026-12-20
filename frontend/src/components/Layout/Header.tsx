@@ -29,7 +29,7 @@ export default function Header() {
       >
         <Menu size={18} aria-hidden />
       </button>
-      <Link to="/overview" className="flex min-h-10 items-center gap-2 text-fg">
+      <Link to="/projects" className="flex min-h-10 items-center gap-2 text-fg">
         <Logo size={22} />
         <span className="text-[15px] font-semibold tracking-[-0.01em]">FlowMiner</span>
       </Link>

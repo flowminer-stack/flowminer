@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { X, Search, Sparkles, LogOut, Moon, Sun } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { X, Search, Sparkles, LogOut, Moon, Sun, UserRound } from 'lucide-react';
+import { templates as templatesApi } from '@/api/templates';
+import { governance as governanceApi } from '@/api/governance';
 import clsx from 'clsx';
 import { useAuthStore, useProjectsStore, useUIStore } from '@/store';
 import { DESKTOP_QUERY } from '@/store/uiStore';
@@ -51,6 +53,13 @@ export default function Sidebar() {
   const fetchProjects = useProjectsStore((s) => s.fetchProjects);
 
   const context = useActiveContext();
+  const libraryInUse = useProcessLibraryInUse(user?.role === 'admin');
+  // Admins always see the Process library; others once it holds something,
+  // or while they are on one of its pages.
+  const showLibrary =
+    user?.role === 'admin' ||
+    libraryInUse ||
+    navItems('library', false).some((i) => isNavItemCurrent(location.pathname, i));
   const closeRef = useRef<HTMLButtonElement>(null);
   const isAdmin = user?.role === 'admin';
 
@@ -93,7 +102,8 @@ export default function Sidebar() {
     const current = isNavItemCurrent(location.pathname, item);
     const count = item.count === 'projects' && projects.length > 0 ? projects.length : null;
     return (
-      <NavLink
+      // A plain Link: NavLink drops aria-current on rows lit by alsoActiveOn.
+      <Link
         key={item.path}
         to={item.path}
         onClick={closeOnPhone}
@@ -109,7 +119,7 @@ export default function Sidebar() {
             <span className="sr-only"> projects</span>
           </span>
         )}
-      </NavLink>
+      </Link>
     );
   };
 
@@ -137,7 +147,7 @@ export default function Sidebar() {
         <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-3 py-4 [&>*]:shrink-0">
           {/* Brand */}
           <div className="flex items-center gap-2.5 px-2 py-0.5">
-            <Link to="/overview" onClick={closeOnPhone} className="flex min-w-0 items-center gap-2.5 text-fg">
+            <Link to="/projects" onClick={closeOnPhone} className="flex min-w-0 items-center gap-2.5 text-fg">
               <Logo />
               <span className="text-[16px] font-semibold tracking-[-0.01em]">FlowMiner</span>
             </Link>
@@ -179,12 +189,21 @@ export default function Sidebar() {
             {navItems('workspace', isAdmin).map((item) => renderItem(item, 'h-9', true))}
           </nav>
 
-          <nav aria-labelledby="sidebar-improve" className="flex flex-col gap-0.5">
-            <span id="sidebar-improve" className={GROUP_LABEL}>
-              Improve
+          <nav aria-labelledby="sidebar-track" className="flex flex-col gap-0.5">
+            <span id="sidebar-track" className={GROUP_LABEL}>
+              Track and act
             </span>
-            {navItems('improve', isAdmin).map((item) => renderItem(item, 'h-[34px]', false))}
+            {navItems('track', isAdmin).map((item) => renderItem(item, 'h-[34px]', false))}
           </nav>
+
+          {showLibrary && (
+            <nav aria-labelledby="sidebar-library" className="flex flex-col gap-0.5">
+              <span id="sidebar-library" className={GROUP_LABEL}>
+                Process library
+              </span>
+              {navItems('library', isAdmin).map((item) => renderItem(item, 'h-[34px]', false))}
+            </nav>
+          )}
 
           <nav aria-labelledby="sidebar-recent" className="flex flex-col gap-0.5">
             <span id="sidebar-recent" className={GROUP_LABEL}>
@@ -234,7 +253,6 @@ export default function Sidebar() {
             name={user?.full_name ?? 'Signed in'}
             email={user?.email}
             role={user?.role}
-            isAdmin={isAdmin}
             theme={theme}
             onToggleTheme={toggleTheme}
             onNavigate={closeOnPhone}
@@ -250,15 +268,14 @@ export default function Sidebar() {
 }
 
 /**
- * The user row at the bottom of the sidebar. It opens a small menu with the
- * pages that have no sidebar row (alerts, connectors, admin), the theme
- * switch and sign out.
+ * The user row at the bottom of the sidebar. Its menu holds the profile, the
+ * theme switch and sign out, nothing else. Every page has a sidebar
+ * row, a Settings tab or a Ctrl K entry instead.
  */
 function AccountMenu({
   name,
   email,
   role,
-  isAdmin,
   theme,
   onToggleTheme,
   onNavigate,
@@ -267,7 +284,6 @@ function AccountMenu({
   name: string;
   email?: string;
   role?: string;
-  isAdmin: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onNavigate: () => void;
@@ -345,7 +361,6 @@ function AccountMenu({
   // Close when the route changes (a link in the menu was followed).
   useEffect(() => setOpen(false), [location.pathname]);
 
-  const more = navItems('more', isAdmin);
   const roleLabel = role ? role.charAt(0).toUpperCase() + role.slice(1) : '';
 
   return (
@@ -355,7 +370,7 @@ function AccountMenu({
           ref={menuRef}
           id={menuId}
           role="menu"
-          aria-label={`Account and more pages, signed in as ${name}`}
+          aria-label={`Your account, signed in as ${name}`}
           onKeyDown={onMenuKeyDown}
           className="absolute bottom-full left-0 right-0 z-50 mb-2 animate-fade-in rounded-lg border border-line bg-surface-2 p-1 shadow-popover"
         >
@@ -363,28 +378,17 @@ function AccountMenu({
             <p className="truncate text-[13px] font-medium text-fg">{name}</p>
             {email && <p className="truncate text-[12px] text-fg-muted">{email}</p>}
           </div>
-          <div role="group" aria-label="More pages" className="flex flex-col py-1">
-            {more.map((item) => {
-              const current = isNavItemCurrent(location.pathname, item);
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  role="menuitem"
-                  tabIndex={-1}
-                  onClick={onNavigate}
-                  title={item.hint}
-                  aria-current={current ? 'page' : undefined}
-                  className={clsx(
-                    'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
-                    current ? 'bg-tint font-medium text-fg' : 'text-fg-secondary hover:bg-surface-3 hover:text-fg',
-                  )}
-                >
-                  <item.icon size={14} aria-hidden className="shrink-0" />
-                  {item.label}
-                </NavLink>
-              );
-            })}
+          <div role="group" aria-label="Account" className="flex flex-col py-1">
+            <Link
+              to="/settings?tab=profile"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={onNavigate}
+              className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-fg-secondary transition-colors hover:bg-surface-3 hover:text-fg"
+            >
+              <UserRound size={14} aria-hidden className="shrink-0" />
+              Profile
+            </Link>
           </div>
           <div role="group" className="flex flex-col border-t border-line-divider pt-1">
             <button
@@ -418,7 +422,7 @@ function AccountMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Account and more pages, signed in as ${name}`}
+        aria-label={`Your account, signed in as ${name}`}
         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-3"
       >
         <span
@@ -434,4 +438,28 @@ function AccountMenu({
       </button>
     </div>
   );
+}
+
+const LIBRARY_KEY = 'flowminer-process-library-in-use';
+
+/**
+ * True once the install's process library holds a template or a governed
+ * process. Checked once per browser session, and skipped for admins (who
+ * always see the group).
+ */
+function useProcessLibraryInUse(skip: boolean): boolean {
+  const [inUse, setInUse] = useState(() => sessionStorage.getItem(LIBRARY_KEY) === '1');
+  useEffect(() => {
+    if (skip || sessionStorage.getItem(LIBRARY_KEY) !== null) return;
+    let live = true;
+    Promise.allSettled([templatesApi.list(), governanceApi.listEntries()]).then((res) => {
+      const used = res.some((r) => r.status === 'fulfilled' && r.value.length > 0);
+      sessionStorage.setItem(LIBRARY_KEY, used ? '1' : '0');
+      if (live) setInUse(used);
+    });
+    return () => {
+      live = false;
+    };
+  }, [skip]);
+  return inUse;
 }
