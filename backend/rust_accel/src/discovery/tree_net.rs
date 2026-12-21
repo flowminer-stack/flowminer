@@ -54,7 +54,7 @@ pub(crate) fn tree_from_py(obj: &Bound<'_, PyAny>, labels: &mut Vec<String>) -> 
 }
 
 #[derive(Default)]
-struct Builder {
+pub(crate) struct Builder {
     places: Vec<String>,
     place_alive: Vec<bool>,
     prod: Vec<Vec<usize>>, // place -> transitions producing into it
@@ -72,7 +72,7 @@ impl Builder {
         self.counter += 1;
         self.counter
     }
-    fn place(&mut self, name: Option<&str>) -> usize {
+    pub(crate) fn place(&mut self, name: Option<&str>) -> usize {
         let n = self.next();
         self.places.push(match name {
             Some(s) => s.to_string(),
@@ -83,6 +83,14 @@ impl Builder {
         self.cons.push(Vec::new());
         self.places.len() - 1
     }
+    pub(crate) fn trans_named(&mut self, name: String, label: Option<String>) -> usize {
+        self.t_name.push(name);
+        self.t_label.push(label);
+        self.t_in.push(Vec::new());
+        self.t_out.push(Vec::new());
+        self.t_alive.push(true);
+        self.t_name.len() - 1
+    }
     fn trans(&mut self, prefix: &str, label: Option<String>) -> usize {
         let n = self.next();
         self.t_name.push(format!("{prefix}_{n}"));
@@ -92,13 +100,13 @@ impl Builder {
         self.t_alive.push(true);
         self.t_name.len() - 1
     }
-    fn pt(&mut self, p: usize, t: usize) {
+    pub(crate) fn pt(&mut self, p: usize, t: usize) {
         if !self.t_in[t].contains(&p) {
             self.t_in[t].push(p);
             self.cons[p].push(t);
         }
     }
-    fn tp(&mut self, t: usize, p: usize) {
+    pub(crate) fn tp(&mut self, t: usize, p: usize) {
         if !self.t_out[t].contains(&p) {
             self.t_out[t].push(p);
             self.prod[p].push(t);
@@ -203,6 +211,18 @@ impl Builder {
         self.place_alive[p] = false;
     }
 
+    /// Fold pass-through silent steps until none is left. pm4py applies
+    /// the same two rules after its tree and BPMN conversions.
+    pub(crate) fn reduce(&mut self) {
+        loop {
+            let e = self.reduce_entry();
+            let x = self.reduce_exit();
+            if !e && !x {
+                break;
+            }
+        }
+    }
+
     /// A silent step whose only input place is filled by exactly one other
     /// step and read only by this one: the producer outputs directly.
     fn reduce_entry(&mut self) -> bool {
@@ -257,7 +277,7 @@ impl Builder {
         changed
     }
 
-    fn finish(self, source: usize, sink: usize) -> Net {
+    pub(crate) fn finish(self, source: usize, sink: usize) -> Net {
         let mut idx = vec![usize::MAX; self.places.len()];
         let mut net = Net::default();
         for (p, name) in self.places.iter().enumerate() {
@@ -346,13 +366,7 @@ pub(crate) fn tree_to_net(tree: &Tree, labels: &[String]) -> Net {
         sink
     };
     b.add(tree, labels, p_in, p_out);
-    loop {
-        let e = b.reduce_entry();
-        let x = b.reduce_exit();
-        if !e && !x {
-            break;
-        }
-    }
+    b.reduce();
     b.finish(source, sink)
 }
 
