@@ -31,7 +31,7 @@ from app.workers import tasks
 
 
 def _result(jsd_series, case_counts=None, drift_at=None, jsd=None):
-    case_counts = case_counts or [50] * (len(jsd_series) + 1)
+    case_counts = case_counts or [250] * (len(jsd_series) + 1)
     drifts = []
     if drift_at is not None:
         drifts.append({"window_index": drift_at, "jsd": jsd if jsd is not None else jsd_series[drift_at - 1],
@@ -52,7 +52,7 @@ def test_clear_change_on_enough_data_opens_a_medium_task():
     assert decision is not None
     assert decision["priority"] == "medium"
     assert decision["jsd"] == 0.3
-    assert decision["cases_before"] == 50 and decision["cases_after"] == 50
+    assert decision["cases_before"] == 250 and decision["cases_after"] == 250
 
 
 def test_large_change_is_high_priority():
@@ -73,7 +73,7 @@ def test_small_windows_never_raise_one():
 
 def test_drift_next_to_a_small_window_is_ignored():
     # Window 3 has 5 cases, so the 0.6 jump into it is chance.
-    result = _result([0.04, 0.05, 0.6, 0.06, 0.05], case_counts=[50, 50, 50, 5, 50, 50], drift_at=3)
+    result = _result([0.04, 0.05, 0.6, 0.06, 0.05], case_counts=[250, 250, 250, 5, 250, 250], drift_at=3)
     assert drift_task_decision(result) is None
 
 
@@ -108,7 +108,7 @@ def test_description_is_plain():
     assert "0.51" in text
     assert "how much the mix of paths changed, on a scale of 0 to 1" in text
     assert "4 March 2024" in text
-    assert "50 cases" in text
+    assert "250 cases" in text
 
 
 # ─── The job: create, refresh, clean up ─────────────────────────────────────
