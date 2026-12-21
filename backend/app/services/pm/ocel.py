@@ -163,19 +163,35 @@ def _last_occurrence(ids: pd.Series) -> np.ndarray:
 
 
 def _from_raw(raw: dict) -> OCEL:
-    """Build an OCEL from the column dict the Rust parsers return."""
+    """Build an OCEL from the column dict the Rust parsers return.
+
+    The parsers know events and objects by row, so the clean-up that
+    :func:`_finish` does by comparing id strings (which relation points at a
+    known object, which pair is repeated, which events have relations) is
+    done here on row numbers. On a log of millions of relations that is the
+    difference between hashing every id several times and a few integer
+    passes.
+    """
     ev_types = {n: t for s, n, t in raw["attr_types"] if s == "event"}
     ob_types = {n: t for s, n, t in raw["attr_types"] if s == "object"}
 
     n_ev = len(raw["ev_id"])
-    events = pd.DataFrame({EID: pd.Series(raw["ev_id"], dtype=object), TS: raw["ev_time"], ACT: raw["ev_type"]})
+    # An empty column given as a list is float64 in pandas, and the frames
+    # of an empty log have always looked like that.
+    events = pd.DataFrame({
+        EID: pd.Series(raw["ev_id"], dtype=object),
+        TS: raw["ev_time"] if n_ev else [],
+        ACT: raw["ev_type"] if n_ev else [],
+    })
     ev_idx = np.asarray(raw["ev_attr_idx"], dtype=np.int64)
     events = pd.concat([events, _wide(ev_idx, raw["ev_attr_name"], raw["ev_attr_val"], n_ev, ev_types)], axis=1)
-    ev_keep = _last_occurrence(events[EID])
+    # A repeated id replaces the earlier entry: the last row of an id counts.
+    ev_keep = np.asarray(raw["ev_keep"], dtype=bool)
 
     n_ob = len(raw["ob_id"])
-    objects = pd.DataFrame({OID: pd.Series(raw["ob_id"], dtype=object), OTYPE: raw["ob_type"]})
-    ob_keep = _last_occurrence(objects[OID])
+    ob_type = pd.Series(raw["ob_type"], dtype=object).to_numpy()
+    objects = pd.DataFrame({OID: pd.Series(raw["ob_id"], dtype=object), OTYPE: ob_type if n_ob else []})
+    ob_keep = np.asarray(raw["ob_keep"], dtype=bool)
 
     # Object attributes: the first value of each (object, attribute) is the
     # object's own value; later ones are changes.
@@ -195,15 +211,16 @@ def _from_raw(raw: dict) -> OCEL:
         [objects, _wide(first["i"].to_numpy(), first["name"].tolist(), first["v"].tolist(), n_ob, ob_types)],
         axis=1,
     )
-    changes = None
+    changes, change_ob = None, None
     if len(changed):
         ch = changed.reset_index(drop=True)
+        change_ob = ch["i"].to_numpy()
         wide = _wide(np.arange(len(ch)), ch["name"].tolist(), ch["v"].tolist(), len(ch), ob_types)
         changes = pd.concat(
             [
                 pd.DataFrame({
-                    OID: objects[OID].to_numpy()[ch["i"].to_numpy()],
-                    OTYPE: objects[OTYPE].to_numpy()[ch["i"].to_numpy()],
+                    OID: objects[OID].to_numpy()[change_ob],
+                    OTYPE: ob_type[change_ob],
                     TS: _to_utc(ch["time"]).array,
                     FIELD: ch["name"].to_numpy(),
                 }),
@@ -211,14 +228,6 @@ def _from_raw(raw: dict) -> OCEL:
             ],
             axis=1,
         )
-
-    rel_ev = np.asarray(raw["rel_ev"], dtype=np.int64)
-    rel = pd.DataFrame({
-        EID: events[EID].to_numpy()[rel_ev] if n_ev else pd.Series([], dtype=object),
-        OID: pd.Series(raw["rel_oid"], dtype=object),
-        QUAL: pd.Series(raw["rel_q"], dtype=object),
-    })
-    rel = rel[ev_keep[rel_ev]] if len(rel) else rel
 
     o2o_src = np.asarray(raw["o2o_src"], dtype=np.int64)
     o2o = pd.DataFrame({
@@ -228,9 +237,53 @@ def _from_raw(raw: dict) -> OCEL:
     })
     o2o = o2o[ob_keep[o2o_src]] if len(o2o) else o2o
 
+    # Relations as (event row, object row): of a kept event, to a known
+    # object, and the last one of every pair.
+    rel_ev = np.asarray(raw["rel_ev"], dtype=np.int64)
+    rel_ob = np.asarray(raw["rel_ob"], dtype=np.int64)
+    rows = np.flatnonzero(ev_keep[rel_ev] & (rel_ob >= 0)) if len(rel_ev) else np.zeros(0, dtype=np.int64)
+    pair = rel_ev[rows] * max(n_ob, 1) + rel_ob[rows]
+    rows = rows[~pd.Series(pair).duplicated(keep="last").to_numpy()]
+    rel_ev, rel_ob = rel_ev[rows], rel_ob[rows]
+
+    # Events and objects without any relation are dropped, as pm4py does.
+    ev_used = np.zeros(n_ev, dtype=bool)
+    ev_used[rel_ev] = True
+    ob_used = np.zeros(n_ob, dtype=bool)
+    ob_used[rel_ob] = True
+
     events = events[ev_keep].copy()
     events[TS] = _to_utc(events[TS])
-    return _finish(events, objects[ob_keep], rel, o2o, changes, raw.get("globals") or {})
+    ev_rows = np.flatnonzero(ev_keep)
+    with_rel = ev_used[ev_rows]
+    events, ev_rows = events[with_rel].reset_index(drop=True), ev_rows[with_rel]
+    events = events.sort_values(TS, kind="mergesort")
+    # Position of every original event row in the sorted frame.
+    pos = np.full(n_ev, -1, dtype=np.int64)
+    pos[ev_rows[events.index.to_numpy()]] = np.arange(len(events))
+    events = events.reset_index(drop=True)
+
+    # Relations keep their file order within a timestamp: that order decides
+    # which of two simultaneous events comes first in an object's lifecycle.
+    p = pos[rel_ev]
+    by_time = pd.Series(events[TS].array[p]).sort_values(kind="mergesort").index.to_numpy()
+    p, rows, rel_ob = p[by_time], rows[by_time], rel_ob[by_time]
+    rel = pd.DataFrame({
+        EID: events[EID].to_numpy()[p],
+        ACT: events[ACT].to_numpy()[p],
+        TS: events[TS].array[p],
+        OID: pd.Series(raw["rel_oid"], dtype=object).to_numpy()[rows],
+        OTYPE: ob_type[rel_ob] if n_ob else np.zeros(0),  # float64, like the empty objects table
+        QUAL: pd.Series(raw["rel_q"], dtype=object).to_numpy()[rows],
+    })
+    objects = objects[ob_keep & ob_used].reset_index(drop=True)
+    if changes is not None:
+        changes = changes[ob_used[change_ob]]
+        changes = changes.sort_values(TS, kind="mergesort").reset_index(drop=True)
+    return OCEL(
+        events=events, objects=objects, relations=rel, globals=raw.get("globals") or {},
+        parameters={"encoding": "utf-8"}, o2o=o2o.reset_index(drop=True), e2e=None, object_changes=changes,
+    )
 
 
 def _finish(events, objects, rel, o2o, changes, globals_, e2e=None) -> OCEL:

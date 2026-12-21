@@ -254,6 +254,31 @@ impl Raw {
         use numpy::IntoPyArray;
         let d = PyDict::new(py);
         let n = self.strs.len();
+        // Ids are symbols here, so what the Python side used to find by
+        // comparing id strings is a table lookup: the last row of every
+        // event and object id (a repeated id replaces the earlier entry)
+        // and the object row each relation points at (-1: no such object).
+        let last_rows = |ids: &[u32]| {
+            let mut last = vec![u32::MAX; n];
+            for (row, &id) in ids.iter().enumerate() {
+                last[id as usize] = row as u32;
+            }
+            last
+        };
+        let ev_last = last_rows(&self.ev_id.0);
+        let ob_last = last_rows(&self.ob_id.0);
+        let ev_keep: Vec<bool> = self.ev_id.0.iter().enumerate().map(|(r, &id)| ev_last[id as usize] == r as u32).collect();
+        let ob_keep: Vec<bool> = self.ob_id.0.iter().enumerate().map(|(r, &id)| ob_last[id as usize] == r as u32).collect();
+        let rel_ob: Vec<i64> = self
+            .rel_oid
+            .0
+            .iter()
+            .map(|&id| if ob_last[id as usize] == u32::MAX { -1 } else { ob_last[id as usize] as i64 })
+            .collect();
+        drop((ev_last, ob_last));
+        d.set_item("ev_keep", ev_keep.into_pyarray(py))?;
+        d.set_item("ob_keep", ob_keep.into_pyarray(py))?;
+        d.set_item("rel_ob", rel_ob.into_pyarray(py))?;
         let mut s = PyStrings { py, strs: self.strs, made: (0..n).map(|_| None).collect() };
         d.set_item("ev_id", s.column(self.ev_id))?;
         d.set_item("ev_type", s.column(self.ev_type))?;
