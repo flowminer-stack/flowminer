@@ -34,6 +34,7 @@ use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rayon::prelude::*;
 
 use crate::discovery::log::traces;
 use crate::net::{Net, Transition};
@@ -200,11 +201,13 @@ pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String]) -> Net {
     let (start, end) = (0usize, k + 1);
     let mut places: Vec<(Vec<bool>, Vec<bool>)> = Vec::new();
     let mut seen: HashSet<(Vec<bool>, Vec<bool>)> = HashSet::new();
-    for &(a, b) in &m.causal {
-        if let Some(p) = find_place(&m, a, b) {
-            if seen.insert(p.clone()) {
-                places.push(p);
-            }
+    // One independent integer program per causal pair: solved on all
+    // cores, kept in the order of the pairs.
+    let found: Vec<Option<(Vec<bool>, Vec<bool>)>> =
+        m.causal.par_iter().map(|&(a, b)| find_place(&m, a, b)).collect();
+    for p in found.into_iter().flatten() {
+        if seen.insert(p.clone()) {
+            places.push(p);
         }
     }
     // Places: discovered ones, then source and sink.

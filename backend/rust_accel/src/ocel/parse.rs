@@ -107,18 +107,22 @@ impl<'py> Interner<'py> {
         p
     }
 
-    /// A list of shared strings; the column is freed as it is read.
-    fn list(&mut self, col: Vec<String>) -> PyResult<Bound<'py, PyList>> {
-        let items: Vec<Bound<'py, PyString>> = col.into_iter().map(|s| self.get(s)).collect();
-        PyList::new(self.py, items)
+    /// A column of shared strings as an object array, which pandas takes
+    /// as it is (a list would be copied into one). The column is freed as
+    /// it is read.
+    fn list(&mut self, col: Vec<String>) -> PyResult<Bound<'py, PyAny>> {
+        let items: Vec<PyObject> = col.into_iter().map(|s| self.get(s).into_any().unbind()).collect();
+        Ok(object_array(self.py, items))
     }
 
     /// Ids are mostly unique, so they skip the table.
-    fn unique_list(&self, col: Vec<String>) -> PyResult<Bound<'py, PyList>> {
-        PyList::new(self.py, col)
+    fn unique_list(&self, col: Vec<String>) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.py;
+        let items: Vec<PyObject> = col.into_iter().map(|s| PyString::new(py, &s).into_any().unbind()).collect();
+        Ok(object_array(py, items))
     }
 
-    fn vals(&mut self, col: Vec<Val>) -> PyResult<Bound<'py, PyList>> {
+    fn vals(&mut self, col: Vec<Val>) -> PyResult<Bound<'py, PyAny>> {
         let py = self.py;
         let items: Vec<PyObject> = col
             .into_iter()
@@ -127,8 +131,12 @@ impl<'py> Interner<'py> {
                 other => other.to_py(py),
             })
             .collect();
-        PyList::new(py, items)
+        Ok(object_array(py, items))
     }
+}
+
+fn object_array<'py>(py: Python<'py>, items: Vec<PyObject>) -> Bound<'py, PyAny> {
+    numpy::PyArray1::from_owned_object_array(py, numpy::ndarray::Array1::from_vec(items)).into_any()
 }
 
 impl Raw {
@@ -155,7 +163,7 @@ impl Raw {
                 None => py.None(),
             })
             .collect();
-        d.set_item("ob_attr_time", PyList::new(py, times)?)?;
+        d.set_item("ob_attr_time", object_array(py, times))?;
         d.set_item("ob_attr_change", self.ob_attr_change.into_pyarray(py))?;
         d.set_item("rel_ev", self.rel_ev.into_pyarray(py))?;
         d.set_item("rel_oid", s.list(self.rel_oid)?)?;

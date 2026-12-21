@@ -128,19 +128,32 @@ def _typed(col: pd.Series, typ: str | None) -> pd.Series:
     return col.infer_objects()
 
 
-def _wide(owner: np.ndarray, names: list, values: list, n: int, types: dict) -> pd.DataFrame:
+def _wide(owner: np.ndarray, names, values, n: int, types: dict) -> pd.DataFrame:
     """Long (owner, name, value) rows to one column per name, ``n`` rows.
-    A later value for the same owner and name replaces an earlier one."""
+    A later value for the same owner and name replaces an earlier one.
+    Columns come in the order their names first appear."""
     if not len(names):
         return pd.DataFrame(index=range(n))
-    long = pd.DataFrame({"i": owner, "name": names, "v": pd.Series(values, dtype=object)})
-    long = long.drop_duplicates(["i", "name"], keep="last")
-    order = list(pd.unique(long["name"]))
-    wide = long.pivot(index="i", columns="name", values="v").reindex(index=range(n), columns=order)
-    wide.columns.name = None
-    for c in wide.columns:
-        wide[c] = _typed(wide[c], types.get(c))
-    return wide.reset_index(drop=True)
+    owner = np.asarray(owner, dtype=np.int64)
+    vals = pd.Series(values, dtype=object).to_numpy()
+    codes, uniques = pd.factorize(pd.Series(names, dtype=object).to_numpy())
+    # The last row of every (owner, name) pair is the one that counts.
+    keep = ~pd.Series(owner * len(uniques) + codes).duplicated(keep="last").to_numpy()
+    keep &= (owner >= 0) & (owner < n)
+    rows = np.flatnonzero(keep)
+    kept_codes = codes[rows]
+    # Rows grouped by name, in row order within a name.
+    rows = rows[np.argsort(kept_codes, kind="stable")]
+    ends = np.cumsum(np.bincount(kept_codes, minlength=len(uniques)))
+    data = {}
+    for c in pd.unique(kept_codes).tolist():
+        group = rows[(ends[c - 1] if c else 0):ends[c]]
+        col = np.empty(n, dtype=object)
+        col[:] = np.nan
+        col[owner[group]] = vals[group]
+        name = uniques[c]
+        data[name] = _typed(pd.Series(col, dtype=object), types.get(name))
+    return pd.DataFrame(data, index=pd.RangeIndex(n))
 
 
 def _last_occurrence(ids: pd.Series) -> np.ndarray:
