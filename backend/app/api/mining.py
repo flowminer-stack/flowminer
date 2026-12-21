@@ -1171,65 +1171,16 @@ async def export_bpmn(
     event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
-        import tempfile
+        from app.services.pm import bpmn as pm_bpmn
+        from app.services.pm.discovery import discover_petri_net_inductive
 
-        import pm4py
-        from pm4py.objects.bpmn.exporter import exporter as bpmn_exporter
-        from app.services.rust_accel import discover_inductive_net as _rs_inductive_net
+        def _export(frame):
+            net, im, fm = discover_petri_net_inductive(frame)
+            # The layout is computed natively and sizes tasks to fit labels,
+            # so the XML opens laid out in bpmn.io-style tools.
+            return pm_bpmn.to_xml(pm_bpmn.layout(pm_bpmn.convert_to_bpmn(net, im, fm)))
 
-        # Prefer the Rust Inductive Miner (verified byte-identical net to pm4py,
-        # ~65x faster on large logs). The pm4py path took ~40s on BPIC2019,
-        # which is why this endpoint appeared to hang. Falls back to pm4py.
-        rs_net = _rs_inductive_net(df)
-        if rs_net is not None:
-            net, im, fm = rs_net
-        else:
-            net, im, fm = pm4py.discover_petri_net_inductive(
-                df.copy(deep=False),  # pm4py may add columns; not to the shared frame
-                case_id_key="case:concept:name",
-                activity_key="concept:name",
-                timestamp_key="time:timestamp",
-            )
-        bpmn_model = pm4py.convert_to_bpmn(net, im, fm)
-
-        # Apply graphviz layout so shapes get proper x/y coordinates
-        from pm4py.objects.bpmn.layout import layouter as bpmn_layouter
-        bpmn_model = bpmn_layouter.apply(bpmn_model)
-
-        tmp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".bpmn", delete=False) as tmp:
-                tmp_path = tmp.name
-            bpmn_exporter.apply(bpmn_model, tmp_path)
-            with open(tmp_path, "r") as f:
-                bpmn_xml = f.read()
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-
-        # Fix pm4py's tiny shapes — enlarge task bounds so labels fit inside
-        import re
-        def _enlarge_bounds(match: re.Match) -> str:
-            h = float(match.group(1))
-            w = float(match.group(2))
-            x = float(match.group(3))
-            y = float(match.group(4))
-            # Only enlarge task shapes (not gateways/events which are small)
-            if w <= 60 and h <= 40:
-                new_w = max(w, 120)
-                new_h = max(h, 60)
-                # Recenter: shift x,y so the center stays the same
-                x -= (new_w - w) / 2
-                y -= (new_h - h) / 2
-                w = new_w
-                h = new_h
-            return f'height="{h}" width="{w}" x="{x}" y="{y}"'
-
-        bpmn_xml = re.sub(
-            r'height="([\d.]+)"\s+width="([\d.]+)"\s+x="([\-\d.]+)"\s+y="([\-\d.]+)"',
-            _enlarge_bounds,
-            bpmn_xml,
-        )
+        bpmn_xml = await _run_in_thread(_export, df)
 
     except Exception as e:
         logger.error(f"BPMN export failed: {e}", exc_info=True)

@@ -14,12 +14,12 @@ Uploads are untrusted XML:
 - They are parsed by lxml with entity resolution, DTD loading and network
   access turned off, and a document that declares a DOCTYPE or an entity is
   refused before parsing. No entity expansion or external fetch can happen.
-- PNML is read here and never by pm4py: pm4py's PNML importer runs ``eval``
-  on data guards (pm4py issue #579). Guards and tool-specific data are
-  ignored; arc weights and markings above 1 are refused.
-- BPMN is parsed here, and only the parsed tree goes to pm4py's BPMN
-  importer and converter, after removing the data stores, data objects and
-  associations pm4py crashes on (pm4py issue #578).
+- PNML is read here and never by a library importer: pm4py's PNML importer
+  runs ``eval`` on data guards (pm4py issue #579). Guards and tool-specific
+  data are ignored; arc weights and markings above 1 are refused.
+- BPMN is parsed here, and only the parsed tree goes to the BPMN reader and
+  converter in ``app.services.pm.bpmn``. Data stores, data objects and
+  associations are removed first; they carry no control flow.
 - Size and element counts are capped (``MAX_MODEL_BYTES``, ``MAX_NODES``,
   ``MAX_ARCS``), so a parse or a conversion can't run away.
 """
@@ -53,8 +53,8 @@ MODEL_CHOICES = ("auto", "reference", "discovered")
 _FORBIDDEN_XML = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
 _WS = re.compile(r"\s+")
 
-# BPMN elements pm4py's importer can't handle (issue #578) and that carry no
-# control flow. They are dropped before the tree reaches pm4py.
+# BPMN elements that carry no control flow (pm4py's importer also crashed on
+# some of them, pm4py issue #578). They are dropped before conversion.
 _BPMN_DROP = {
     "dataStoreReference",
     "dataStore",
@@ -326,8 +326,9 @@ def _finish_model(places, transitions, arcs, initial, final) -> dict:
 
 
 def import_bpmn(data: bytes) -> dict:
-    """A BPMN 2.0 process as the stored model dict, through pm4py's BPMN to
-    Petri net conversion. Only one process (pool) is supported."""
+    """A BPMN 2.0 process as the stored model dict, through the BPMN to
+    Petri net conversion in ``app.services.pm.bpmn`` (the same net as
+    pm4py's). Only one process (pool) is supported."""
     root = _parse_xml(data)
     if _local(root.tag) != "definitions":
         raise ModelImportError("This is not a BPMN 2.0 file: its root element is not <definitions>.")
@@ -349,15 +350,16 @@ def import_bpmn(data: bytes) -> dict:
             if parent is not None:
                 parent.remove(el)
 
-    import pm4py
-    from pm4py.objects.bpmn.importer.variants.lxml import import_xml_tree_from_root
+    from app.services.pm import bpmn as pm_bpmn
 
     try:
-        graph = import_xml_tree_from_root(root)
-        net, im, fm = pm4py.convert_to_petri_net(graph)
+        graph = pm_bpmn.from_xml_root(root)
+        if not graph.count("start") or not graph.count("end") or not graph.flows:
+            raise ValueError("no start event, end event or sequence flow")
+        net, im, fm = pm_bpmn.convert_to_petri_net(graph)
     except ModelImportError:
         raise
-    except Exception as e:  # noqa: BLE001 — pm4py raises anything on odd models
+    except Exception as e:  # noqa: BLE001 — odd models fail in many ways
         logger.info("BPMN conversion failed: %s", e, exc_info=True)
         raise ModelImportError(
             "The BPMN model could not be converted to a Petri net. Check that every task is "
@@ -367,7 +369,7 @@ def import_bpmn(data: bytes) -> dict:
 
 
 def net_to_model(net, im, fm) -> dict:
-    """A pm4py Petri net as the stored model dict."""
+    """A Petri net as the stored model dict."""
     places: dict[str, dict] = {}
     transitions: dict[str, dict] = {}
     ids: dict[int, str] = {}
