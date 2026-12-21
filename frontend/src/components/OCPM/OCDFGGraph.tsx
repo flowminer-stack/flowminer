@@ -65,8 +65,8 @@ export default function OCDFGGraph({
         style: {
           'label': 'data(label)',
           'text-wrap': 'wrap',
-          'text-max-width': '84px',
-          'font-size': '11px',
+          'text-max-width': '92px',
+          'font-size': '12px',
           'font-family': 'Geist, system-ui, sans-serif',
           'font-weight': 500,
           'background-color': colors.nodeBg,
