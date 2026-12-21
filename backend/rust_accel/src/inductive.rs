@@ -6,6 +6,7 @@
 //! frequencies are irrelevant for IM, only IMf filters on them); projections
 //! preserve variant frequencies. Returns a process tree which the Python side
 //! turns into a pm4py ProcessTree for `structurally_language_equal` comparison.
+//! The cut detection itself is in `discovery/cuts.rs`.
 //!
 //! NOT wired into the discovery service — this is a standalone, verified port.
 
@@ -13,6 +14,9 @@ use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+pub(crate) use crate::discovery::cuts::{concurrency_cut, loop_cut, strict_sequence_cut, xor_cut};
+use crate::discovery::cuts::{dense_has_cut, Bits, Dense};
 
 pub(crate) type Variant = Vec<u32>;
 pub(crate) type Uvcl = FxHashMap<Variant, u64>;
@@ -60,118 +64,7 @@ pub(crate) fn build_dfg(uvcl: &Uvcl) -> Dfg {
     Dfg { edges, start, end, vertices }
 }
 
-// ── union-find over a vertex list ────────────────────────────────────
-
-struct UnionFind {
-    parent: FxHashMap<u32, u32>,
-}
-impl UnionFind {
-    fn new(verts: &[u32]) -> Self {
-        UnionFind { parent: verts.iter().map(|&v| (v, v)).collect() }
-    }
-    fn find(&mut self, x: u32) -> u32 {
-        let mut root = x;
-        while self.parent[&root] != root {
-            root = self.parent[&root];
-        }
-        let mut cur = x;
-        while cur != root {
-            let next = self.parent[&cur];
-            self.parent.insert(cur, root);
-            cur = next;
-        }
-        root
-    }
-    fn union(&mut self, a: u32, b: u32) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra != rb {
-            self.parent.insert(ra, rb);
-        }
-    }
-}
-
-/// Connected components of the graph over `verts` where an edge exists iff
-/// `merge(a, b)` is true. Each component is a sorted set; components are
-/// ordered by their minimum element (deterministic).
-fn components<F: Fn(u32, u32) -> bool>(verts: &[u32], merge: F) -> Vec<FxHashSet<u32>> {
-    let mut uf = UnionFind::new(verts);
-    for i in 0..verts.len() {
-        for j in (i + 1)..verts.len() {
-            if merge(verts[i], verts[j]) {
-                uf.union(verts[i], verts[j]);
-            }
-        }
-    }
-    let mut by_root: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
-    for &v in verts {
-        let r = uf.find(v);
-        by_root.entry(r).or_default().insert(v);
-    }
-    let mut groups: Vec<FxHashSet<u32>> = by_root.into_values().collect();
-    groups.sort_by_key(|g| *g.iter().min().unwrap());
-    groups
-}
-
-// ── transitive reachability (nx ancestors/descendants, excluding self) ─
-
-fn transitive(dfg: &Dfg) -> (FxHashMap<u32, FxHashSet<u32>>, FxHashMap<u32, FxHashSet<u32>>) {
-    let mut succ: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-    let mut pred: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-    for &v in &dfg.vertices {
-        succ.entry(v).or_default();
-        pred.entry(v).or_default();
-    }
-    for &(a, b) in &dfg.edges {
-        succ.get_mut(&a).unwrap().push(b);
-        pred.get_mut(&b).unwrap().push(a);
-    }
-    let reach = |adj: &FxHashMap<u32, Vec<u32>>, src: u32| -> FxHashSet<u32> {
-        let mut seen = FxHashSet::default();
-        let mut stack = adj[&src].clone();
-        while let Some(x) = stack.pop() {
-            if seen.insert(x) {
-                for &n in &adj[&x] {
-                    if !seen.contains(&n) {
-                        stack.push(n);
-                    }
-                }
-            }
-        }
-        seen.remove(&src); // nx excludes the source node itself
-        seen
-    };
-    let mut post = FxHashMap::default();
-    let mut pre = FxHashMap::default();
-    for &v in &dfg.vertices {
-        post.insert(v, reach(&succ, v));
-        pre.insert(v, reach(&pred, v));
-    }
-    (pre, post)
-}
-
 // ── XOR cut ──────────────────────────────────────────────────────────
-
-pub(crate) fn xor_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
-    let mut undirected: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-    for &v in &dfg.vertices {
-        undirected.entry(v).or_default();
-    }
-    for &(a, b) in &dfg.edges {
-        undirected.get_mut(&a).unwrap().push(b);
-        undirected.get_mut(&b).unwrap().push(a);
-    }
-    let groups = components(&dfg.vertices, |a, b| {
-        // adjacency check is cheap enough via the edge set both directions
-        dfg.edges.contains(&(a, b)) || dfg.edges.contains(&(b, a))
-    });
-    let _ = undirected;
-    if groups.len() > 1 {
-        Some(groups)
-    } else {
-        None
-    }
-}
 
 pub(crate) fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
@@ -194,112 +87,6 @@ pub(crate) fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
 }
 
 // ── Sequence cut (strict) ────────────────────────────────────────────
-
-fn sequence_base_groups(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
-    if dfg.vertices.is_empty() {
-        return None;
-    }
-    let (pre, post) = transitive(dfg);
-    // merge a,b iff mutually reachable OR mutually unreachable
-    let groups = components(&dfg.vertices, |a, b| {
-        let ab = post[&a].contains(&b);
-        let ba = post[&b].contains(&a);
-        (ab && ba) || (!ab && !ba)
-    });
-    // sort by reachability key = |pre[rep]| + |V| - |post[rep]|, rep = min id
-    let n = dfg.vertices.len();
-    let mut order: Vec<FxHashSet<u32>> = groups;
-    order.sort_by_key(|g| {
-        let rep = *g.iter().min().unwrap();
-        let key = pre[&rep].len() as i64 + (n as i64 - post[&rep].len() as i64);
-        (key, rep)
-    });
-    if order.len() > 1 {
-        Some(order)
-    } else {
-        None
-    }
-}
-
-pub(crate) fn strict_sequence_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
-    let c0 = sequence_base_groups(dfg)?;
-    let mut c: Vec<FxHashSet<u32>> = c0;
-    let n = c.len();
-    let big = i64::MAX / 4;
-    let mut mf: Vec<i64> = (0..n)
-        .map(|i| if c[i].iter().any(|a| dfg.start.contains(a)) { -big } else { big })
-        .collect();
-    let mut mt: Vec<i64> = (0..n)
-        .map(|i| if c[i].iter().any(|a| dfg.end.contains(a)) { big } else { -big })
-        .collect();
-    // cmap: activity -> group index
-    let mut cmap: FxHashMap<u32, usize> = FxHashMap::default();
-    for (i, g) in c.iter().enumerate() {
-        for &a in g {
-            cmap.insert(a, i);
-        }
-    }
-    for &(a, b) in &dfg.edges {
-        let cb = cmap[&b];
-        let ca = cmap[&a] as i64;
-        if ca < mf[cb] {
-            mf[cb] = ca;
-        }
-        let cb2 = cmap[&b] as i64;
-        let ca2 = cmap[&a];
-        if cb2 > mt[ca2] {
-            mt[ca2] = cb2;
-        }
-    }
-
-    let skippable = |p: usize, c: &Vec<FxHashSet<u32>>| -> bool {
-        for i in 0..p {
-            for j in (p + 1)..c.len() {
-                for &a in &c[i] {
-                    for &b in &c[j] {
-                        if dfg.edges.contains(&(a, b)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        for j in (p + 1)..c.len() {
-            if c[j].iter().any(|a| dfg.start.contains(a)) {
-                return true;
-            }
-        }
-        for i in 0..p {
-            if c[i].iter().any(|a| dfg.end.contains(a)) {
-                return true;
-            }
-        }
-        false
-    };
-
-    for p in 0..n {
-        if skippable(p, &c) {
-            let mut q: i64 = p as i64 - 1;
-            while q >= 0 && mt[q as usize] <= p as i64 {
-                let taken = std::mem::take(&mut c[q as usize]);
-                c[p].extend(taken);
-                q -= 1;
-            }
-            let mut q2: usize = p + 1;
-            while q2 < n && mf[q2] >= p as i64 {
-                let taken = std::mem::take(&mut c[q2]);
-                c[p].extend(taken);
-                q2 += 1;
-            }
-        }
-    }
-    let out: Vec<FxHashSet<u32>> = c.into_iter().filter(|g| !g.is_empty()).collect();
-    if out.len() > 1 {
-        Some(out)
-    } else {
-        None
-    }
-}
 
 fn find_split_point(t: &[u32], group: &FxHashSet<u32>, start: usize, ignore: &FxHashSet<u32>) -> usize {
     let mut least_cost = 0i64;
@@ -346,42 +133,6 @@ pub(crate) fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uv
 
 // ── Concurrency (parallel) cut ───────────────────────────────────────
 
-pub(crate) fn concurrency_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
-    if dfg.vertices.is_empty() {
-        return None;
-    }
-    // merge a,b iff NOT bidirectionally connected
-    let mut groups = components(&dfg.vertices, |a, b| {
-        !(dfg.edges.contains(&(a, b)) && dfg.edges.contains(&(b, a)))
-    });
-    // sort by size ascending (ties keep min-id order from `components`)
-    groups.sort_by_key(|g| g.len());
-    // merge groups lacking BOTH a start and an end activity into a neighbour
-    let mut i = 0usize;
-    while i < groups.len() && groups.len() > 1 {
-        let has_start = groups[i].iter().any(|a| dfg.start.contains(a));
-        let has_end = groups[i].iter().any(|a| dfg.end.contains(a));
-        if has_start && has_end {
-            i += 1;
-            continue;
-        }
-        let group = std::mem::take(&mut groups[i]);
-        groups.remove(i);
-        if i == 0 {
-            let g0: Vec<u32> = group.into_iter().collect();
-            groups[0].extend(g0);
-        } else {
-            let gi: Vec<u32> = group.into_iter().collect();
-            groups[i - 1].extend(gi);
-        }
-    }
-    if groups.len() > 1 {
-        Some(groups)
-    } else {
-        None
-    }
-}
-
 pub(crate) fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
     for (t, &c) in uvcl {
@@ -394,144 +145,6 @@ pub(crate) fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec
 }
 
 // ── Loop cut (this pm4py build: exactly [do, merged-redo]) ───────────
-
-fn find_group(groups: &[FxHashSet<u32>], a: u32) -> Option<usize> {
-    groups.iter().position(|g| g.contains(&a))
-}
-
-fn merge_to_front(groups: &mut Vec<FxHashSet<u32>>, ia: usize, ib: usize) {
-    let mut union = FxHashSet::default();
-    for &x in &groups[ia] {
-        union.insert(x);
-    }
-    for &x in &groups[ib] {
-        union.insert(x);
-    }
-    let mut new_groups: Vec<FxHashSet<u32>> = vec![union];
-    for (k, g) in groups.drain(..).enumerate() {
-        if k != ia && k != ib {
-            new_groups.push(g);
-        }
-    }
-    *groups = new_groups;
-}
-
-pub(crate) fn loop_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
-    if dfg.edges.is_empty() {
-        return None;
-    }
-    let boundary: FxHashSet<u32> = dfg.start.union(&dfg.end).cloned().collect();
-    let mut groups: Vec<FxHashSet<u32>> = vec![boundary.clone()];
-
-    // connected components after removing boundary nodes and their edges
-    let inner_verts: Vec<u32> = dfg.vertices.iter().cloned().filter(|v| !boundary.contains(v)).collect();
-    let inner_edges: FxHashSet<(u32, u32)> = dfg
-        .edges
-        .iter()
-        .cloned()
-        .filter(|(a, b)| !boundary.contains(a) && !boundary.contains(b))
-        .collect();
-    let cc = components(&inner_verts, |a, b| {
-        inner_edges.contains(&(a, b)) || inner_edges.contains(&(b, a))
-    });
-    for c in cc {
-        groups.push(c);
-    }
-
-    let start = &dfg.start;
-    let end = &dfg.end;
-
-    // _exclude_sets_non_reachable_from_start
-    let mut sd: Vec<u32> = start.difference(end).cloned().collect();
-    sd.sort_unstable();
-    let mut edges_sorted: Vec<(u32, u32)> = dfg.edges.iter().cloned().collect();
-    edges_sorted.sort_unstable();
-    for a in sd {
-        for &(x, b) in &edges_sorted {
-            if x == a {
-                if let (Some(ia), Some(ib)) = (find_group(&groups, a), find_group(&groups, b)) {
-                    merge_to_front(&mut groups, ia, ib);
-                }
-            }
-        }
-    }
-    // _exclude_sets_no_reachable_from_end
-    let mut ed: Vec<u32> = end.difference(start).cloned().collect();
-    ed.sort_unstable();
-    for b in ed {
-        for &(a, x) in &edges_sorted {
-            if x == b {
-                if let (Some(ia), Some(ib)) = (find_group(&groups, a), find_group(&groups, b)) {
-                    merge_to_front(&mut groups, ia, ib);
-                }
-            }
-        }
-    }
-    // _check_start_completeness
-    let mut i = 1usize;
-    while i < groups.len() {
-        let mut merge = false;
-        'outer: for &a in &groups[i] {
-            for &(x, b) in &dfg.edges {
-                if x == a && start.contains(&b) {
-                    for &s in start {
-                        if !dfg.edges.contains(&(a, s)) {
-                            merge = true;
-                            break 'outer;
-                        }
-                    }
-                }
-            }
-        }
-        if merge {
-            let g = std::mem::take(&mut groups[i]);
-            for x in g {
-                groups[0].insert(x);
-            }
-            groups.remove(i);
-            continue;
-        }
-        i += 1;
-    }
-    // _check_end_completeness
-    let mut i = 1usize;
-    while i < groups.len() {
-        let mut merge = false;
-        'outer2: for &a in &groups[i] {
-            for &(b, x) in &dfg.edges {
-                if x == a && end.contains(&b) {
-                    for &e in end {
-                        if !dfg.edges.contains(&(e, a)) {
-                            merge = true;
-                            break 'outer2;
-                        }
-                    }
-                }
-            }
-        }
-        if merge {
-            let g = std::mem::take(&mut groups[i]);
-            for x in g {
-                groups[0].insert(x);
-            }
-            groups.remove(i);
-            continue;
-        }
-        i += 1;
-    }
-
-    let nonempty: Vec<FxHashSet<u32>> = groups.into_iter().filter(|g| !g.is_empty()).collect();
-    if nonempty.len() <= 1 {
-        return None;
-    }
-    let mut redo = FxHashSet::default();
-    for g in &nonempty[1..] {
-        for &x in g {
-            redo.insert(x);
-        }
-    }
-    Some(vec![nonempty[0].clone(), redo])
-}
 
 pub(crate) fn loop_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let do_set = &groups[0];
@@ -616,10 +229,13 @@ pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
     // and joins the neighbours of each run of `a`s. One pass collects the
     // joins for all activities, so each candidate's graph is built without
     // projecting the log (same graph as `build_dfg` on the projection).
-    let full = build_dfg(uvcl);
-    let mut bridge: FxHashSet<(u32, u32, u32)> = FxHashSet::default();
-    let mut lead: FxHashSet<(u32, u32)> = FxHashSet::default();
-    let mut trail: FxHashSet<(u32, u32)> = FxHashSet::default();
+    let full = Dense::from_dfg(&build_dfg(uvcl));
+    let n = full.n;
+    let idx = |a: u32| full.ids.binary_search(&a).unwrap();
+    // per removed activity: joined edges, new start and new end activities
+    let mut bridge: Vec<FxHashSet<(usize, usize)>> = vec![FxHashSet::default(); n];
+    let mut lead: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); n];
+    let mut trail: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); n];
     for t in uvcl.keys() {
         let mut i = 0;
         while i < t.len() {
@@ -628,42 +244,45 @@ pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
             while j < t.len() && t[j] == a {
                 j += 1;
             }
-            match (i.checked_sub(1).map(|k| t[k]), t.get(j).copied()) {
+            let ai = idx(a);
+            match (i.checked_sub(1).map(|k| idx(t[k])), t.get(j).map(|&y| idx(y))) {
                 (Some(x), Some(y)) => {
-                    bridge.insert((a, x, y));
+                    bridge[ai].insert((x, y));
                 }
                 (None, Some(y)) => {
-                    lead.insert((a, y));
+                    lead[ai].insert(y);
                 }
                 (Some(x), None) => {
-                    trail.insert((a, x));
+                    trail[ai].insert(x);
                 }
                 (None, None) => {}
             }
             i = j;
         }
     }
-    for a in alphabet_sorted(uvcl) {
-        let mut edges: FxHashSet<(u32, u32)> =
-            full.edges.iter().copied().filter(|&(x, y)| x != a && y != a).collect();
-        edges.extend(bridge.iter().filter(|b| b.0 == a).map(|b| (b.1, b.2)));
-        let mut start: FxHashSet<u32> = full.start.iter().copied().filter(|&x| x != a).collect();
-        start.extend(lead.iter().filter(|l| l.0 == a).map(|l| l.1));
-        let mut end: FxHashSet<u32> = full.end.iter().copied().filter(|&x| x != a).collect();
-        end.extend(trail.iter().filter(|l| l.0 == a).map(|l| l.1));
-        let vertices: Vec<u32> = full.vertices.iter().copied().filter(|&x| x != a).collect();
-        if dfg_has_cut(&Dfg { edges, start, end, vertices }) {
-            return Some(a);
+    let edges = &full.edges;
+    for a in 0..n {
+        // index of each remaining activity once `a` is gone
+        let re = |x: usize| if x < a { x } else { x - 1 };
+        let ids: Vec<u32> = full.ids.iter().enumerate().filter(|&(i, _)| i != a).map(|(_, &v)| v).collect();
+        let es = edges
+            .iter()
+            .filter(|&&(x, y)| x != a && y != a)
+            .chain(bridge[a].iter())
+            .map(|&(x, y)| (re(x), re(y)));
+        let mut start = Bits::new(n - 1);
+        for x in full.start.ones().filter(|&x| x != a).chain(lead[a].iter().copied()) {
+            start.set(re(x));
+        }
+        let mut end = Bits::new(n - 1);
+        for x in full.end.ones().filter(|&x| x != a).chain(trail[a].iter().copied()) {
+            end.set(re(x));
+        }
+        if dense_has_cut(&Dense::new(ids, es, start, end)) {
+            return Some(full.ids[a]);
         }
     }
     None
-}
-
-fn dfg_has_cut(dfg: &Dfg) -> bool {
-    xor_cut(dfg).is_some()
-        || strict_sequence_cut(dfg).is_some()
-        || concurrency_cut(dfg).is_some()
-        || loop_cut(dfg).is_some()
 }
 
 /// projected log when splitting at end->start (strict) or any-start boundaries.
