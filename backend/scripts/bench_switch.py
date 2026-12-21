@@ -15,9 +15,10 @@ Results append to docs/perf/pm4py-removal/bench.jsonl (one JSON object per
 run, the raw log). --report renders docs/perf/pm4py-removal/report.md from the
 latest before and after result of every (task, log) pair.
 
-Use --only / --logs to rerun a subset. --timeout caps a single run (default
-30 min); a run that hits it is recorded as "timeout", one that crashes or is
-killed as "error" with the exit status.
+Use --only / --logs to rerun a subset, --resume to skip pairs already
+measured. --timeout caps a single run (default 3 min); a run that hits it is
+killed, recorded as given up, and not retried. One that crashes is recorded
+as "error" with the exit status.
 """
 
 from __future__ import annotations
@@ -181,7 +182,8 @@ def run_one(py: str, tree: Path, spec: dict, timeout: int) -> dict:
             [py, "-c", CHILD, json.dumps(spec)], cwd=tree, capture_output=True, text=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "wall_s": time.perf_counter() - t0}
+        # Gave up: the run is killed and recorded, not retried.
+        return {"status": "timeout", "limit_s": timeout, "wall_s": time.perf_counter() - t0}
     lines = [l for l in proc.stdout.splitlines() if l.startswith("{")]
     if proc.returncode == 0 and lines:
         return json.loads(lines[-1])
@@ -190,7 +192,19 @@ def run_one(py: str, tree: Path, spec: dict, timeout: int) -> dict:
             "wall_s": time.perf_counter() - t0}
 
 
-def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeout: int) -> None:
+def _done(side: str) -> set:
+    if not JSONL.exists():
+        return set()
+    out = set()
+    for line in JSONL.read_text().splitlines():
+        r = json.loads(line)
+        if r["side"] == side:
+            out.add((r["task"], r["log"]))
+    return out
+
+
+def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeout: int,
+          resume: bool = False) -> None:
     py = _python_for(tree)
     rev = _git_rev(tree)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -209,6 +223,9 @@ def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeou
                                      "code": t.get(side, t["code"])}))
     if only:
         jobs = [j for j in jobs if any(j[0] == o or j[0].startswith(o + ".") for o in only)]
+    if resume:
+        done = _done(side)
+        jobs = [j for j in jobs if (j[0], j[1]) not in done]
     for task, log, spec in jobs:
         print(f"[{side}] {task} on {log} ... ", end="", flush=True)
         res = run_one(py, tree, spec, timeout)
@@ -225,6 +242,8 @@ def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeou
 def _fmt(r: dict | None, key: str, unit: str) -> str:
     if r is None:
         return "not run"
+    if r["status"] == "timeout":
+        return f"gave up >{r.get('limit_s', '?')}s"
     if r["status"] != "ok":
         return r["status"]
     v = r[key]
@@ -270,11 +289,17 @@ def report() -> None:
             f"| {_fmt(b, 'peak_rss_mb', 'MB')} | {_fmt(a, 'peak_rss_mb', 'MB')} | {_ratio(b, a, 'peak_rss_mb')} "
             f"| {f'{load:.0f} MB' if load else ''} |"
         )
-    errors = [r for r in latest.values() if r["status"] in ("error", "timeout")]
+    gave_up = [r for r in latest.values() if r["status"] == "timeout"]
+    if gave_up:
+        out += ["", "## Runs given up", "",
+                "Each run has a time limit (3 min by default). These hit it, were killed and are not retried.", ""]
+        for r in sorted(gave_up, key=lambda r: (r["task"], r["log"], r["side"])):
+            out.append(f"- {r['side']}: {r['task']} on {r['log']}, gave up after {r.get('limit_s', '?')}s")
+    errors = [r for r in latest.values() if r["status"] == "error"]
     if errors:
-        out += ["", "## Failed or timed-out runs", ""]
+        out += ["", "## Failed runs", ""]
         for r in errors:
-            out.append(f"- {r['side']} {r['task']} on {r['log']} ({r['rev']}): {r['status']} {r.get('error', '')}")
+            out.append(f"- {r['side']} {r['task']} on {r['log']} ({r['rev']}): exit {r.get('returncode')} {r.get('error', '')}")
     revs = sorted({(r["side"], r["rev"]) for r in latest.values()})
     out += ["", "Revisions: " + ", ".join(f"{s} {rev}" for s, rev in revs), ""]
     REPORT.write_text("\n".join(out))
@@ -287,7 +312,9 @@ def main() -> None:
     ap.add_argument("--tree", type=Path, help="backend directory of the checkout to measure")
     ap.add_argument("--only", nargs="*", help="task names or prefixes, e.g. discovery conformance.alignment")
     ap.add_argument("--logs", nargs="*", default=LOGS + list(OCEL_LOGS))
-    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--timeout", type=int, default=180,
+                    help="seconds before a run is given up and recorded as such (default 3 min)")
+    ap.add_argument("--resume", action="store_true", help="skip (task, log) pairs this side already has a result for")
     ap.add_argument("--report", action="store_true")
     a = ap.parse_args()
     if a.report:
@@ -295,7 +322,7 @@ def main() -> None:
         return
     if not a.side or not a.tree:
         ap.error("--side and --tree are required unless --report")
-    bench(a.side, a.tree.resolve(), a.only, a.logs, a.timeout)
+    bench(a.side, a.tree.resolve(), a.only, a.logs, a.timeout, a.resume)
 
 
 if __name__ == "__main__":
