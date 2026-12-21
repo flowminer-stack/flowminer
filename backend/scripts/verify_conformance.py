@@ -40,6 +40,14 @@ STEPS = [
     "footprints", "playout", "app_token_replay", "app_alignment",
 ]
 NOISE = 0.2
+# Cases in the "align_sample" parity step: pm4py can't align all of
+# bpic2019 in its time, so it also gets a slice it can finish.
+SAMPLE_CASES = 5000
+
+
+def sample(df):
+    keep = set(sorted(df["case:concept:name"].unique())[:SAMPLE_CASES])
+    return df[df["case:concept:name"].isin(keep)]
 
 
 def load(name: str):
@@ -155,7 +163,9 @@ def _pm_job(step: str, out_path: str) -> None:
         res = pm4py.precision_token_based_replay(df, net, im, fm, **KEYS)
     elif step == "generalization":
         res = pm4py.generalization_tbr(df, net, im, fm, **KEYS)
-    elif step == "align":
+    elif step in ("align", "align_sample"):
+        if step == "align_sample":
+            df = sample(df)
         log = pm4py.convert_to_event_log(df, case_id_key=KEYS["case_id_key"])
         aligned = pm4py.conformance_diagnostics_alignments(log, net, im, fm, max_align_time_trace=30, max_align_time=600)
         res = [None if a is None else a["cost"] for a in aligned]
@@ -183,7 +193,9 @@ def _ours(step: str, df, net, im, fm):
         return C.precision_token_based_replay(df, net, im, fm)
     if step == "generalization":
         return C.generalization_tbr(df, net, im, fm)
-    if step == "align":
+    if step in ("align", "align_sample"):
+        if step == "align_sample":
+            df = sample(df)
         return [None if a is None else a["cost"] for a in C.conformance_diagnostics_alignments(df, net, im, fm, 30, 600)]
     if step == "footprints":
         return [r["is_footprints_fit"] for r in C.footprints_conformance(df, net, im, fm)[0]]
@@ -193,7 +205,7 @@ def _ours(step: str, df, net, im, fm):
 def _compare(step: str, theirs, ours) -> str:
     if isinstance(theirs, float):
         return f"pm4py {theirs:.6f} ours {ours:.6f} diff {ours - theirs:+.6f}"
-    if step == "align":
+    if step.startswith("align"):
         both = [(a, b) for a, b in zip(theirs, ours) if a is not None and b is not None]
         same = sum(a == b for a, b in both)
         return (f"pm4py aligned {sum(a is not None for a in theirs)}, ours {sum(b is not None for b in ours)} "
@@ -234,7 +246,7 @@ def main() -> None:
     s.add_argument("--logs", default=",".join(STRESS_LOGS))
     s.add_argument("--steps", default=",".join(STEPS))
     p = sub.add_parser("parity")
-    p.add_argument("--steps", default="tbr,precision,generalization,footprints,align")
+    p.add_argument("--steps", default="tbr,precision,generalization,footprints,align_sample,align")
     p.add_argument("--timeout", type=float, default=180.0)
     st = sub.add_parser("step")
     st.add_argument("log")

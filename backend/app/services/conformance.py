@@ -21,8 +21,8 @@ ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
 # Methods cheap enough to run while a request waits. Token replay is bounded
-# (Rust accelerated, sampled precision on huge logs), footprints is structural
-# and JSD samples a fixed number of model traces.
+# (about a second on BPIC 2019 with precision and generalization), footprints
+# is structural and JSD samples a fixed number of model traces.
 INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
 
 # Alignment is exact, but its cost grows with the number of distinct
