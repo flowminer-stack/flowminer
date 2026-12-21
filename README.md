@@ -269,7 +269,8 @@ tool, code style, testing — see [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 - FastAPI 0.135 + uvicorn
 - SQLAlchemy 2 (async) + Alembic migrations
-- pm4py for process mining primitives
+- A Rust extension (`backend/rust_accel`, PyO3) for the process mining
+  algorithms: discovery, conformance, OCEL, XES
 - Celery + Redis for background work
 - Fernet-based symmetric encryption for secrets at rest
 - Pluggable LLM layer (anthropic / openai / openrouter / ollama /
@@ -309,8 +310,9 @@ the cache → React SPA renders results.
 
 FlowMiner's own code is MIT. See [`LICENSE`](./LICENSE).
 
-FlowMiner depends on [pm4py](https://github.com/process-intelligence-solutions/pm4py),
-which is AGPL-3.0, and the Docker images include it. Running FlowMiner for
-your own team is fine. If you change it and offer it to others over a
-network, or ship it inside your own product, the AGPL applies to that
-combined work.
+The Docker images don't include [pm4py](https://github.com/process-intelligence-solutions/pm4py)
+(AGPL-3.0). The test suite installs it from `backend/requirements-dev.txt`
+and checks FlowMiner's own algorithms against it.
+
+Third-party Rust crates in the extension whose licenses ask for attribution
+are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
