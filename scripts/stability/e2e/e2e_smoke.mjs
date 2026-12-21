@@ -95,8 +95,8 @@ try {
     await page.getByRole('menuitem', { name: /^Upload a file/ }).click();
     await page.waitForURL(/\/upload\//);
     await page.getByRole('heading', { name: 'Upload a file' }).waitFor();
+    // Picking a file starts the upload; there is no separate button.
     await page.locator('input[type=file]').first().setInputFiles(CSV);
-    await page.getByRole('button', { name: 'Upload File' }).click();
     await page.getByRole('heading', { name: 'Tell us what each column means' }).waitFor();
   });
 
