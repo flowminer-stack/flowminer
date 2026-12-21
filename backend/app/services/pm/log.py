@@ -14,6 +14,8 @@ import pandas as pd
 
 import flowminer_accel as _rs
 
+from app.services.pm import encoding
+
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
@@ -171,9 +173,18 @@ def _encode(df: pd.DataFrame) -> dict:
     An event without a case id or an activity can't be placed in a trace
     and is left out (its code would be -1, which the native functions use
     as an index). ``rows`` is the mask of the rows kept, None for all."""
+    return encoding.memo(df, "log", lambda: _encode_frame(df))
+
+
+def _encode_frame(df: pd.DataFrame) -> dict:
+    ts = _ts_ns(df[TIMESTAMP_COL])
+    cc = encoding.column_codes(df, CASE_COL)
+    ac = encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:  # plain str columns, coded in Rust
+        return {"case_codes": cc.sorted_codes, "act_codes": ac.sorted_codes,
+                "act_labels": ac.sorted_uniques.tolist(), "ts_ns": ts, "rows": None}
     case_codes, _ = _codes(df[CASE_COL])
     act_codes, act_labels = _codes(df[ACTIVITY_COL])
-    ts = _ts_ns(df[TIMESTAMP_COL])
     rows = None
     if len(case_codes) and (case_codes.min() < 0 or act_codes.min() < 0):
         rows = (case_codes >= 0) & (act_codes >= 0)

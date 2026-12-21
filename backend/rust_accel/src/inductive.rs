@@ -413,11 +413,7 @@ fn apply(uvcl: &Uvcl) -> Tree {
 
 pub(crate) fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
     let n = cases.len();
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let (a, b) = (a as usize, b as usize);
-        cases[a].cmp(&cases[b]).then_with(|| ts[a].cmp(&ts[b])).then_with(|| a.cmp(&b))
-    });
+    let order = crate::discovery::log::order(cases, ts);
     let mut uvcl: Uvcl = FxHashMap::default();
     let mut cur: Variant = Vec::new();
     let mut prev_case: i32 = if n > 0 { cases[order[0] as usize] } else { 0 };

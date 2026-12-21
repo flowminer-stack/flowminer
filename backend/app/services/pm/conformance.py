@@ -23,6 +23,7 @@ import flowminer_accel as _rs
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding
 from app.services.pm.objects import Marking, PetriNet, net_to_rust, tree_to_nested
 
 CASE_COL = "case:concept:name"
@@ -55,9 +56,19 @@ def encode_log(
     timestamps last), as integer codes. Works on codes and one stable
     sort, so a log of millions of events costs little more than its
     columns."""
+    return encoding.memo(
+        df, ("conformance", case_col, activity_col, timestamp_col),
+        lambda: _encode_log(df, case_col, activity_col, timestamp_col),
+    )
+
+
+def _encode_log(df: pd.DataFrame, case_col: str, activity_col: str, timestamp_col: str) -> EncodedLog:
     n = len(df)
     if not n:
         return EncodedLog(np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32), [], [])
+    fast = _encode_log_native(df, case_col, activity_col, timestamp_col)
+    if fast is not None:
+        return fast
     try:
         case_codes, case_uniques = pd.factorize(df[case_col], sort=True)
     except TypeError:  # mixed case-id types
@@ -90,6 +101,29 @@ def encode_log(
     offsets = np.concatenate([[0], starts, [n]]).astype(np.int64)
     case_ids = case_uniques[cc[offsets[:-1]]].tolist()
     return EncodedLog(offsets, codes, labels, case_ids)
+
+
+def _encode_log_native(df, case_col, activity_col, timestamp_col) -> EncodedLog | None:
+    """:func:`encode_log` for case and activity columns of plain str,
+    coded and ordered in Rust. None when a column is anything else."""
+    has_ts = timestamp_col in df.columns
+    if has_ts and not pd.api.types.is_datetime64_any_dtype(df[timestamp_col]):
+        return None
+    cc = encoding.column_codes(df, case_col)
+    ac = encoding.column_codes(df, activity_col) if cc is not None else None
+    if ac is None:
+        return None
+    if has_ts:
+        ts = df[timestamp_col]
+        t = ts.to_numpy(dtype="datetime64[ns]").view(np.int64)
+        missing = ts.isna().to_numpy()
+        if missing.any():
+            t = t.copy()
+            t[missing] = np.iinfo(np.int64).max
+    else:
+        t = np.zeros(len(df), dtype=np.int64)
+    offsets, codes, case_of = _rs.log_case_order(cc.sorted_codes, ac.codes, np.ascontiguousarray(t))
+    return EncodedLog(offsets, codes, ac.uniques.tolist(), cc.sorted_uniques[case_of].tolist())
 
 
 def _args(df, net, im, fm):

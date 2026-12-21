@@ -17,6 +17,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
+
 logger = logging.getLogger(__name__)
 
 CASE_COL = "case:concept:name"
@@ -50,11 +52,10 @@ def _encode(df: pd.DataFrame) -> dict:
     frame rows that were kept, for callers that pass further columns; it is
     None when every row was kept.
     """
-    case_cat = df[CASE_COL].astype("category")
-    act_cat = df[ACTIVITY_COL].astype("category")
-    case_codes = case_cat.cat.codes.values.astype(np.int32)
-    act_codes = act_cat.cat.codes.values.astype(np.int32)
+    return _enc.memo(df, "rust_accel", lambda: _encode_frame(df))
 
+
+def _encode_frame(df: pd.DataFrame) -> dict:
     # Normalise timestamps to nanoseconds regardless of pandas version.
     # pandas ≥ 2.0 may use datetime64[us] → .astype(int64) gives µs.
     raw_ts = df[TIMESTAMP_COL].astype(np.int64).values
@@ -64,6 +65,24 @@ def _encode(df: pd.DataFrame) -> dict:
     elif "ms" in dtype_str:
         raw_ts = raw_ts * 1_000_000
     # else: already nanoseconds (pandas < 2.0 default)
+
+    # Columns of plain str are coded in Rust, with the numbering of a
+    # category (sorted values) and nothing missing.
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        return {
+            "case_codes": cc.sorted_codes,
+            "act_codes": ac.sorted_codes,
+            "act_labels": ac.sorted_uniques.tolist(),
+            "ts_ns": raw_ts,
+            "rows": None,
+        }
+
+    case_cat = df[CASE_COL].astype("category")
+    act_cat = df[ACTIVITY_COL].astype("category")
+    case_codes = case_cat.cat.codes.values.astype(np.int32)
+    act_codes = act_cat.cat.codes.values.astype(np.int32)
 
     rows = None
     if len(case_codes) and (case_codes.min() < 0 or act_codes.min() < 0):

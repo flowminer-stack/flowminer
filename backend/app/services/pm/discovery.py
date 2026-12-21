@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import flowminer_accel as _rs
 
+from app.services.pm import encoding
 from app.services.pm.objects import (
     Marking,
     Operator,
@@ -35,6 +36,23 @@ def _encode(df: pd.DataFrame) -> dict:
     group events, so they are numbered in order of appearance (factorize
     without sorting is several times faster than a category on millions of
     case ids)."""
+    return encoding.memo(df, "discovery", lambda: _encode_frame(df))
+
+
+def _encode_frame(df: pd.DataFrame) -> dict:
+    ts = df[TIMESTAMP_COL]
+    if not pd.api.types.is_datetime64_any_dtype(ts):
+        ts = pd.to_datetime(ts, utc=True, format="mixed")
+    # Columns of plain str have nothing missing and are coded in Rust.
+    cc = encoding.column_codes(df, CASE_COL)
+    ac = encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None and not ts.isna().any():
+        return {
+            "case_codes": cc.codes,
+            "act_codes": ac.sorted_codes,
+            "act_labels": ac.sorted_uniques.tolist(),
+            "ts_ns": ts.dt.as_unit("ns").astype("int64").to_numpy(np.int64),
+        }
     cols = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]]
     if cols.isna().any(axis=None):  # an event without case, activity or time can't be placed
         df = df[cols.notna().all(axis=1)]
@@ -194,6 +212,16 @@ def discover_petri_net_heuristics(
 def _boundary_activities(df: pd.DataFrame, which: str) -> dict[str, int]:
     if df.empty:
         return {}
+    cc = encoding.column_codes(df, CASE_COL)
+    ac = encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        # The first (or last) row of every case, cases in order of appearance.
+        if which == "first":
+            rows = cc.first
+        else:
+            rows = np.empty(len(cc), dtype=np.int64)
+            rows[cc.codes] = np.arange(len(cc.codes), dtype=np.int64)  # the last write per case stays
+        return encoding.tally(ac.codes[rows], ac.uniques)
     firsts = getattr(df.groupby(CASE_COL, sort=False)[ACTIVITY_COL], which)()
     counts = firsts.value_counts(sort=False)
     return {str(a): int(n) for a, n in counts.items()}

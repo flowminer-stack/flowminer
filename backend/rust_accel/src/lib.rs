@@ -22,19 +22,9 @@ mod misc;
 
 // ── helpers ──────────────────────────────────────────────────────────
 
-/// Build a (case, timestamp, row-index) stable sort order.
+/// Row indices in (case, timestamp, row) order.
 fn build_order(cases: &[i32], ts: &[i64]) -> Vec<u32> {
-    let n = cases.len();
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let a = a as usize;
-        let b = b as usize;
-        cases[a]
-            .cmp(&cases[b])
-            .then_with(|| ts[a].cmp(&ts[b]))
-            .then_with(|| a.cmp(&b))
-    });
-    order
+    discovery::log::order(cases, ts)
 }
 
 /// Number of distinct cases, given rows in case order.

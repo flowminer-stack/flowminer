@@ -19,6 +19,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding
+
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
@@ -65,6 +67,20 @@ def discover_tree(df: pd.DataFrame, noise_threshold: float = 0.2, max_cases: int
     """Return (ProcessTree, sampled case count or None)."""
     from app.services.pm.discovery import discover_process_tree_inductive
 
+    cc = encoding.column_codes(df, CASE_COL)
+    if (
+        cc is not None
+        and encoding.column_codes(df, ACTIVITY_COL) is not None
+        and not df[TIMESTAMP_COL].isna().any()
+    ):
+        # Case and activity are plain str and nothing is missing: the frame
+        # needs no cleaning, and its codes are already there.
+        sampled = None
+        if noise_threshold > 0 and len(cc) > max_cases:
+            keep = np.random.default_rng(0).choice(cc.uniques, max_cases, replace=False)
+            df, sampled = df[df[CASE_COL].isin(set(keep))], max_cases
+        return discover_process_tree_inductive(df, float(max(noise_threshold, 0.0))), sampled
+
     frame = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].dropna().copy()
     frame[CASE_COL] = frame[CASE_COL].astype(str)
     frame[ACTIVITY_COL] = frame[ACTIVITY_COL].astype(str)
@@ -76,13 +92,16 @@ def discover_tree(df: pd.DataFrame, noise_threshold: float = 0.2, max_cases: int
 
 
 def process_tree_result(df: pd.DataFrame, noise_threshold: float = 0.2) -> dict:
-    tree, sampled = discover_tree(df, noise_threshold)
+    with encoding.shared(df):
+        tree, sampled = discover_tree(df, noise_threshold)
+        cc = encoding.column_codes(df, CASE_COL)
+        total = len(cc) if cc is not None else int(df[CASE_COL].nunique())
     return {
         "algorithm": "inductive",
         "noise_threshold": float(noise_threshold),
         "tree": tree_to_json(tree),
         "sampled_cases": sampled,
-        "total_cases": int(df[CASE_COL].nunique()),
+        "total_cases": total,
     }
 
 

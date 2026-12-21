@@ -27,6 +27,7 @@ dependencies = [
  "microlp",
  "numpy",
  "pyo3",
+ "pyo3-build-config",
  "quick-xml",
  "rustc-hash",
  "serde",

@@ -10,6 +10,7 @@ from collections import defaultdict
 import pandas as pd
 
 from app.services.pm import conformance as pmc
+from app.services.pm import encoding
 from app.services.pm.discovery import discover_petri_net_inductive, discover_process_tree_inductive
 from app.services.pm.objects import Marking, PetriNet, add_arc_from_to
 from app.services.rust_accel import analyze_variants as _rs_variants
@@ -182,6 +183,11 @@ class ConformanceService:
             logger.warning("Unknown conformance method %s, falling back to token_replay", method)
             method = "token_replay"
 
+        # One encoding of the log for discovery, replay and the rest.
+        with encoding.shared(df):
+            return self._check_conformance(df, reference_model, method, align_time_s)
+
+    def _check_conformance(self, df, reference_model, method, align_time_s) -> dict:
         try:
             if method == "footprints" and reference_model is None:
                 # A discovered model is an Inductive Miner tree, and its
@@ -684,6 +690,10 @@ class ConformanceService:
                 "model_traces_sampled": 0,
             }
 
+        with encoding.shared(df):
+            return self._stochastic_conformance(df, reference_model)
+
+    def _stochastic_conformance(self, df: pd.DataFrame, reference_model: dict = None) -> dict:
         # ------------------------------------------------------------------
         # Step 1 — Discover or accept a reference Petri net.
         # ------------------------------------------------------------------

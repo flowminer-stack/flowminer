@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from app.services.pm import discovery as pm_discovery
+from app.services.pm import encoding
 from app.services.rust_accel import (
     compute_activity_durations as _rs_activity_durations,
     compute_edge_durations as _rs_edge_durations,
@@ -209,6 +210,20 @@ def _concurrent_transitions(net, initial_marking, block_structured: bool) -> tup
     return conc, "reachable markings"
 
 
+def _activity_counts(df: pd.DataFrame) -> dict:
+    """Events per activity. The callers sort the keys themselves."""
+    ac = encoding.column_codes(df, ACTIVITY_COL)
+    if ac is None:
+        return df[ACTIVITY_COL].value_counts().to_dict()
+    counts = np.bincount(ac.codes, minlength=len(ac)).tolist()
+    return dict(zip(ac.uniques.tolist(), counts))
+
+
+def _case_count(df: pd.DataFrame) -> int:
+    cc = encoding.column_codes(df, CASE_COL)
+    return len(cc) if cc is not None else int(df[CASE_COL].nunique())
+
+
 class DiscoveryService:
 
     def _compute_activity_durations(self, df: pd.DataFrame) -> dict:
@@ -331,7 +346,7 @@ class DiscoveryService:
 
         try:
             dfg, start_activities, end_activities = _rs_discover_dfg(df)
-            activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+            activity_counts = _activity_counts(df)
             activity_durations = self._compute_activity_durations(df)
             edge_durations = self._compute_edge_durations(df)
             p25, p75 = self._edge_percentiles(edge_durations)
@@ -340,7 +355,7 @@ class DiscoveryService:
             edges = self._build_edges(dfg, edge_durations, p25, p75)
 
             statistics = {
-                "total_cases": int(df[CASE_COL].nunique()),
+                "total_cases": _case_count(df),
                 "total_events": len(df),
                 "total_activities": len(activity_counts),
                 "total_edges": len(edges),
@@ -518,7 +533,7 @@ class DiscoveryService:
             logger.error(f"DFG build failed in split_miner_v2: {e}", exc_info=True)
             raise
 
-        activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+        activity_counts = _activity_counts(df)
         activity_durations = self._compute_activity_durations(df)
         edge_durations = self._compute_edge_durations(df)
         p25, p75 = self._edge_percentiles(edge_durations)
@@ -589,7 +604,7 @@ class DiscoveryService:
         nodes = [n for n in nodes if n["id"] in used_nodes]
 
         statistics = {
-            "total_cases": int(df[CASE_COL].nunique()),
+            "total_cases": _case_count(df),
             "total_events": len(df),
             "total_activities": len({n["id"] for n in nodes}),
             "total_edges": len(edges),
@@ -669,7 +684,9 @@ class DiscoveryService:
         if algorithm not in dispatchers:
             raise ValueError(f"Unknown algorithm: '{algorithm}'. Supported: {list(dispatchers.keys())}")
 
-        return dispatchers[algorithm](df)
+        # One encoding of the log for every step of the request.
+        with encoding.shared(df):
+            return dispatchers[algorithm](df)
 
     def _petri_net_to_dict(
         self, net, initial_marking, final_marking, df: pd.DataFrame, block_structured: bool = False,
@@ -687,7 +704,7 @@ class DiscoveryService:
         Pairs the model allows but the log never contains are not drawn;
         ``statistics.model_only_edges`` lists them.
         """
-        activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+        activity_counts = _activity_counts(df)
         activity_durations = self._compute_activity_durations(df)
         edge_durations = self._compute_edge_durations(df)
         start_acts, end_acts = self._get_start_end_activities(df)
@@ -784,7 +801,7 @@ class DiscoveryService:
         edges = self._build_edges(filtered_dfg, edge_durations, p25, p75, relations=relation)
 
         statistics = {
-            "total_cases": int(df[CASE_COL].nunique()),
+            "total_cases": _case_count(df),
             "total_events": len(df),
             "total_activities": len(model_activity_counts),
             "total_edges": len(edges),
