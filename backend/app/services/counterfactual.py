@@ -166,7 +166,7 @@ def _score(
 
 
 def _net_to_reference_dict(net, initial_marking, final_marking) -> dict:
-    """Serialize a pm4py Petri net to the dict form ``check_conformance`` accepts.
+    """Serialize a Petri net to the dict form ``check_conformance`` accepts.
 
     Produces exactly the structure consumed by
     ``ConformanceService._reference_model_to_petri_net`` (places, transitions,
@@ -197,15 +197,9 @@ def _discover_filtered_model(df: pd.DataFrame, noise_threshold: float) -> dict:
     the model it mines, so scoring the log's own cases against it always
     gave fitness 1.0 and the counterfactual never suggested an edit (A-311).
     """
-    import pm4py
+    from app.services.pm.discovery import discover_petri_net_inductive
 
-    net, im, fm = pm4py.discover_petri_net_inductive(
-        df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
-        noise_threshold=noise_threshold,
-        case_id_key=CASE_COL,
-        activity_key=ACTIVITY_COL,
-        timestamp_key=TIMESTAMP_COL,
-    )
+    net, im, fm = discover_petri_net_inductive(df, noise_threshold=noise_threshold)
     return _net_to_reference_dict(net, im, fm)
 
 
@@ -255,7 +249,7 @@ def generate_counterfactual(
 
     # Discover the reference model ONCE, up front, and reuse it for every
     # candidate. Previously each _fitness call passed reference_model=None,
-    # which made check_conformance re-run pm4py.discover_petri_net_inductive
+    # which made check_conformance re-run the Inductive Miner
     # for every one of the ~population_size * generations candidates — and,
     # because discovery ran on the candidate's own one-case synthetic frame,
     # it trivially fit itself (fitness ≡ 1.0). Discovering once from the FULL

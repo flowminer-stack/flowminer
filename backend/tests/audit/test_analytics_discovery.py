@@ -425,18 +425,17 @@ async def test_temporal_profile_constant_gap_has_zero_stdev(audit):
 
 
 @pytest.mark.asyncio
-async def test_export_bpmn_contains_every_activity(audit, monkeypatch):
-    """Graphviz lays the model out. The venv has no `dot` binary (the Docker
-    image does), so the layout step is replaced by a no-op here."""
-    from pm4py.objects.bpmn.layout import layouter
-
-    monkeypatch.setattr(layouter, "apply", lambda model, *a, **k: model)
+async def test_export_bpmn_contains_every_activity(audit):
+    """The export is laid out natively (no graphviz), so every node has a
+    diagram shape and every flow an edge."""
     log_id = await audit.add_running_example()
     body = await audit.get(f"/mining/export-bpmn/{log_id}")
     xml = body["bpmn_xml"]
     assert body["algorithm"] == "inductive"
     for act in ref.activity_counts(running_example_df()):
         assert f'name="{act}"' in xml, act
+    assert xml.count("<bpmndi:BPMNShape ") == xml.count("<bpmn:task ") + xml.count("Gateway ") + xml.count("Event ")
+    assert xml.count("<bpmndi:BPMNEdge ") == xml.count("<bpmn:sequenceFlow ")
 
 
 @pytest.mark.asyncio
