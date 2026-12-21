@@ -116,8 +116,14 @@ impl Ocel {
                         "object_codeath" => self.last(au) == Some(e) && self.last(bu) == Some(e),
                         // b starts its lifecycle in an event where a already lived.
                         "object_descendants" => self.first(bu) == Some(e) && self.first(au) != Some(e),
-                        // a ends its lifecycle in the event that starts b.
-                        _ => self.last(au) == Some(e) && self.first(bu) == Some(e),
+                        // a ends its lifecycle in the event that starts b. Two
+                        // objects that both begin and end in this one event
+                        // don't inherit from each other.
+                        _ => {
+                            self.last(au) == Some(e)
+                                && self.first(bu) == Some(e)
+                                && !(self.first(au) == Some(e) && self.last(bu) == Some(e))
+                        }
                     };
                     if !keep {
                         continue;

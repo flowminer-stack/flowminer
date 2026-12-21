@@ -256,17 +256,13 @@ def _finish(events, objects, rel, o2o, changes, globals_, e2e=None) -> OCEL:
 
 def read_ocel_json(path: str) -> OCEL:
     """Read OCEL 2.0 JSON or OCEL 1.0 JSON (jsonocel)."""
-    with open(path, "rb") as f:
-        data = f.read()
-    return _from_raw(_rs.ocel_parse_json(data))
+    return _from_raw(_rs.ocel_parse_json(os.fspath(path)))
 
 
 def read_ocel_xml(path: str) -> OCEL:
     """Read OCEL 2.0 XML or OCEL 1.0 XML (xmlocel). DTDs and external
     entities are never processed."""
-    with open(path, "rb") as f:
-        data = f.read()
-    return _from_raw(_rs.ocel_parse_xml(data))
+    return _from_raw(_rs.ocel_parse_xml(os.fspath(path)))
 
 
 def _quote(name: str) -> str:
@@ -670,7 +666,7 @@ def discover_objects_graph(ocel: OCEL, graph_type: str = "object_interaction") -
     * ``object_descendants``: (a, b) when b's lifecycle starts in an event
       of a that is not a's first.
     * ``object_inheritance``: (a, b) when a's lifecycle ends in the event
-      that starts b's.
+      that starts b's, unless both objects live only in that event.
 
     The symmetric graphs list each pair once, smaller id first.
     """
@@ -730,12 +726,12 @@ def extract_ocel_features(ocel: OCEL, obj_type: str) -> pd.DataFrame:
 def discover_oc_petri_net(ocel: OCEL) -> dict:
     """Object-centric Petri net: per object type, the Inductive Miner net
     of the flattened log. Returns ``{"petri_nets": {type: (net, im, fm)},
-    "object_types": set, "activities": set}``; types are in order of first
-    appearance in the relations."""
+    "object_types": set, "activities": set}``; types are in the order of
+    ``ocel_get_object_types``."""
     from app.services.pm.discovery import discover_petri_net_inductive
 
     nets = {}
-    for ot in pd.unique(ocel.relations[OTYPE].dropna()):
+    for ot in object_types(ocel):
         flat = ocel_flattening(ocel, ot)
         if flat.empty:
             continue

@@ -11,7 +11,7 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyString};
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::Value;
@@ -85,29 +85,85 @@ pub struct Raw {
     pub globals: Option<Value>,
 }
 
+/// Python strings with repeats shared: attribute names, types, qualifiers
+/// and many values repeat across hundreds of thousands of rows, and one
+/// Python str per row would dominate the memory of a big log.
+struct Interner<'py> {
+    py: Python<'py>,
+    seen: rustc_hash::FxHashMap<String, Bound<'py, PyString>>,
+}
+
+impl<'py> Interner<'py> {
+    fn new(py: Python<'py>) -> Self {
+        Interner { py, seen: Default::default() }
+    }
+
+    fn get(&mut self, s: String) -> Bound<'py, PyString> {
+        if let Some(p) = self.seen.get(&s) {
+            return p.clone();
+        }
+        let p = PyString::new(self.py, &s);
+        self.seen.insert(s, p.clone());
+        p
+    }
+
+    /// A list of shared strings; the column is freed as it is read.
+    fn list(&mut self, col: Vec<String>) -> PyResult<Bound<'py, PyList>> {
+        let items: Vec<Bound<'py, PyString>> = col.into_iter().map(|s| self.get(s)).collect();
+        PyList::new(self.py, items)
+    }
+
+    /// Ids are mostly unique, so they skip the table.
+    fn unique_list(&self, col: Vec<String>) -> PyResult<Bound<'py, PyList>> {
+        PyList::new(self.py, col)
+    }
+
+    fn vals(&mut self, col: Vec<Val>) -> PyResult<Bound<'py, PyList>> {
+        let py = self.py;
+        let items: Vec<PyObject> = col
+            .into_iter()
+            .map(|v| match v {
+                Val::Str(s) => self.get(s).into_any().unbind(),
+                other => other.to_py(py),
+            })
+            .collect();
+        PyList::new(py, items)
+    }
+}
+
 impl Raw {
-    pub fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    pub fn into_py(self, py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+        use numpy::IntoPyArray;
         let d = PyDict::new(py);
-        d.set_item("ev_id", &self.ev_id)?;
-        d.set_item("ev_type", &self.ev_type)?;
-        d.set_item("ev_time", &self.ev_time)?;
-        d.set_item("ev_attr_idx", &self.ev_attr_idx)?;
-        d.set_item("ev_attr_name", &self.ev_attr_name)?;
-        d.set_item("ev_attr_val", vals_to_py(py, &self.ev_attr_val)?)?;
-        d.set_item("ob_id", &self.ob_id)?;
-        d.set_item("ob_type", &self.ob_type)?;
-        d.set_item("ob_attr_idx", &self.ob_attr_idx)?;
-        d.set_item("ob_attr_name", &self.ob_attr_name)?;
-        d.set_item("ob_attr_val", vals_to_py(py, &self.ob_attr_val)?)?;
-        d.set_item("ob_attr_time", &self.ob_attr_time)?;
-        d.set_item("ob_attr_change", &self.ob_attr_change)?;
-        d.set_item("rel_ev", &self.rel_ev)?;
-        d.set_item("rel_oid", &self.rel_oid)?;
-        d.set_item("rel_q", &self.rel_q)?;
-        d.set_item("o2o_src", &self.o2o_src)?;
-        d.set_item("o2o_tgt", &self.o2o_tgt)?;
-        d.set_item("o2o_q", &self.o2o_q)?;
-        d.set_item("attr_types", &self.attr_types)?;
+        let mut s = Interner::new(py);
+        d.set_item("ev_id", s.unique_list(self.ev_id)?)?;
+        d.set_item("ev_type", s.list(self.ev_type)?)?;
+        d.set_item("ev_time", s.list(self.ev_time)?)?;
+        d.set_item("ev_attr_idx", self.ev_attr_idx.into_pyarray(py))?;
+        d.set_item("ev_attr_name", s.list(self.ev_attr_name)?)?;
+        d.set_item("ev_attr_val", s.vals(self.ev_attr_val)?)?;
+        d.set_item("ob_id", s.unique_list(self.ob_id)?)?;
+        d.set_item("ob_type", s.list(self.ob_type)?)?;
+        d.set_item("ob_attr_idx", self.ob_attr_idx.into_pyarray(py))?;
+        d.set_item("ob_attr_name", s.list(self.ob_attr_name)?)?;
+        d.set_item("ob_attr_val", s.vals(self.ob_attr_val)?)?;
+        let times: Vec<PyObject> = self
+            .ob_attr_time
+            .into_iter()
+            .map(|t| match t {
+                Some(t) => s.get(t).into_any().unbind(),
+                None => py.None(),
+            })
+            .collect();
+        d.set_item("ob_attr_time", PyList::new(py, times)?)?;
+        d.set_item("ob_attr_change", self.ob_attr_change.into_pyarray(py))?;
+        d.set_item("rel_ev", self.rel_ev.into_pyarray(py))?;
+        d.set_item("rel_oid", s.list(self.rel_oid)?)?;
+        d.set_item("rel_q", s.list(self.rel_q)?)?;
+        d.set_item("o2o_src", self.o2o_src.into_pyarray(py))?;
+        d.set_item("o2o_tgt", s.list(self.o2o_tgt)?)?;
+        d.set_item("o2o_q", s.list(self.o2o_q)?)?;
+        d.set_item("attr_types", self.attr_types)?;
         d.set_item("version", self.version)?;
         let g = PyDict::new(py);
         if let Some(Value::Object(m)) = &self.globals {
@@ -118,10 +174,6 @@ impl Raw {
         d.set_item("globals", g)?;
         Ok(d)
     }
-}
-
-fn vals_to_py<'py>(py: Python<'py>, vals: &[Val]) -> PyResult<Bound<'py, PyList>> {
-    PyList::new(py, vals.iter().map(|v| v.to_py(py)))
 }
 
 fn json_to_py(py: Python<'_>, v: &Value) -> PyResult<PyObject> {
@@ -719,14 +771,21 @@ fn v1_value(
     }
 }
 
-#[pyfunction]
-pub fn ocel_parse_json<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict>> {
-    let raw = py.allow_threads(|| parse_json(data)).map_err(PyValueError::new_err)?;
-    raw.to_py(py)
+/// Read and parse a file; the file's bytes are freed before the Python
+/// objects are built, so a big log doesn't hold both at once.
+fn parse_file(path: &str, parse: fn(&[u8]) -> Result<Raw, String>) -> Result<Raw, String> {
+    let data = std::fs::read(path).map_err(|e| format!("could not read the file: {e}"))?;
+    parse(&data)
 }
 
 #[pyfunction]
-pub fn ocel_parse_xml<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict>> {
-    let raw = py.allow_threads(|| parse_xml(data)).map_err(PyValueError::new_err)?;
-    raw.to_py(py)
+pub fn ocel_parse_json<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDict>> {
+    let raw = py.allow_threads(|| parse_file(path, parse_json)).map_err(PyValueError::new_err)?;
+    raw.into_py(py)
+}
+
+#[pyfunction]
+pub fn ocel_parse_xml<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDict>> {
+    let raw = py.allow_threads(|| parse_file(path, parse_xml)).map_err(PyValueError::new_err)?;
+    raw.into_py(py)
 }
