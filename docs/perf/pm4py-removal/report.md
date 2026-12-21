@@ -8,17 +8,26 @@ The ratio columns are before divided by after, so higher means the switch helped
 
 | task | log | wall before | wall after | speedup | CPU before | CPU after | CPU% before | CPU% after | peak RSS before | peak RSS after | memory ratio | RSS after load |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| conformance.alignment | bpic2019 | gave up >180s | not run |  | gave up >180s | not run |  |  | gave up >180s | not run |  |  |
-| conformance.alignment | bpic2019x4 | gave up >180s | not run |  | gave up >180s | not run |  |  | gave up >180s | not run |  |  |
-| conformance.alignment | running-example | 0.02 s | not run |  | 0.02 s | not run | 99% |  | 208 MB | not run |  | 205 MB |
-| conformance.alignment | sepsis | gave up >180s | not run |  | gave up >180s | not run |  |  | gave up >180s | not run |  |  |
-| conformance.footprints | bpic2019 | gave up >180s | not run |  | gave up >180s | not run |  |  | gave up >180s | not run |  |  |
-| conformance.footprints | running-example | 0.00 s | not run |  | 0.00 s | not run | 98% |  | 205 MB | not run |  | 205 MB |
-| conformance.footprints | sepsis | 44.72 s | not run |  | 44.70 s | not run | 100% |  | 502 MB | not run |  | 263 MB |
-| conformance.token_replay | bpic2019 | 9.06 s | not run |  | 9.05 s | not run | 100% |  | 966 MB | not run |  | 537 MB |
-| conformance.token_replay | bpic2019x4 | 31.31 s | not run |  | 31.27 s | not run | 100% |  | 2984 MB | not run |  | 1357 MB |
-| conformance.token_replay | running-example | 0.00 s | not run |  | 0.00 s | not run | 100% |  | 205 MB | not run |  | 205 MB |
-| conformance.token_replay | sepsis | 0.13 s | not run |  | 0.13 s | not run | 100% |  | 270 MB | not run |  | 257 MB |
+| conformance.alignment | bpic2018 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
+| conformance.alignment | bpic2019 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
+| conformance.alignment | bpic2019x4 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
+| conformance.alignment | running-example | 0.02 s | 0.00 s | 10.7x | 0.02 s | 0.00 s | 99% | 118% | 208 MB | 126 MB | 1.6x | 125 MB |
+| conformance.alignment | sepsis | gave up >180s | 14.98 s |  | gave up >180s | 119 s |  | 794% | gave up >180s | 256 MB |  | 182 MB |
+| conformance.alignment_inline | bpic2018 | gave up >180s | 6.12 s |  | gave up >180s | 41.13 s |  | 672% | gave up >180s | 683 MB |  | 394 MB |
+| conformance.alignment_inline | bpic2019 | 104 s | 5.77 s | 18.0x | 103 s | 40.59 s | 100% | 703% | 1804 MB | 715 MB | 2.5x | 476 MB |
+| conformance.alignment_inline | bpic2019x4 | 136 s | 7.80 s | 17.4x | 136 s | 42.57 s | 100% | 546% | 6319 MB | 1677 MB | 3.8x | 1296 MB |
+| conformance.alignment_inline | running-example | 0.02 s | 0.00 s | 8.9x | 0.02 s | 0.00 s | 99% | 117% | 207 MB | 126 MB | 1.6x | 125 MB |
+| conformance.alignment_inline | sepsis | 7.47 s | 5.01 s | 1.5x | 7.47 s | 39.88 s | 100% | 796% | 335 MB | 248 MB | 1.4x | 176 MB |
+| conformance.footprints | bpic2018 | 152 s | 1.23 s | 123.2x | 152 s | 1.23 s | 100% | 100% | 2217 MB | 597 MB | 3.7x | 402 MB |
+| conformance.footprints | bpic2019 | gave up >180s | 0.95 s |  | gave up >180s | 0.95 s |  | 100% | gave up >180s | 618 MB |  | 450 MB |
+| conformance.footprints | bpic2019x4 | gave up >180s | 3.69 s |  | gave up >180s | 3.68 s |  | 100% | gave up >180s | 1589 MB |  | 1208 MB |
+| conformance.footprints | running-example | 0.00 s | 0.00 s | 2.4x | 0.00 s | 0.00 s | 98% | 100% | 205 MB | 125 MB | 1.6x | 126 MB |
+| conformance.footprints | sepsis | 44.72 s | 0.01 s | 3715.0x | 44.70 s | 0.01 s | 100% | 100% | 502 MB | 189 MB | 2.7x | 186 MB |
+| conformance.token_replay | bpic2018 | 7.12 s | 6.63 s | 1.1x | 7.11 s | 6.62 s | 100% | 100% | 746 MB | 1179 MB | 0.6x | 396 MB |
+| conformance.token_replay | bpic2019 | 9.06 s | 4.60 s | 2.0x | 9.05 s | 4.60 s | 100% | 100% | 966 MB | 671 MB | 1.4x | 472 MB |
+| conformance.token_replay | bpic2019x4 | 31.31 s | 8.75 s | 3.6x | 31.27 s | 8.75 s | 100% | 100% | 2984 MB | 1948 MB | 1.5x | 1304 MB |
+| conformance.token_replay | running-example | 0.00 s | 0.00 s | 2.2x | 0.00 s | 0.00 s | 100% | 100% | 205 MB | 126 MB | 1.6x | 125 MB |
+| conformance.token_replay | sepsis | 0.13 s | 0.11 s | 1.1x | 0.13 s | 0.11 s | 100% | 100% | 270 MB | 186 MB | 1.4x | 184 MB |
 | discovery.alpha | bpic2018 | 4.37 s | 1.61 s | 2.7x | 4.37 s | 1.61 s | 100% | 100% | 1015 MB | 568 MB | 1.8x | 401 MB |
 | discovery.alpha | bpic2019 | 2.34 s | 1.48 s | 1.6x | 2.33 s | 1.48 s | 100% | 100% | 905 MB | 577 MB | 1.6x | 462 MB |
 | discovery.alpha | bpic2019x4 | 12.64 s | 6.63 s | 1.9x | 12.59 s | 6.61 s | 100% | 100% | 2552 MB | 1618 MB | 1.6x | 1238 MB |
@@ -59,9 +68,15 @@ The ratio columns are before divided by after, so higher means the switch helped
 
 Each run has a time limit (3 min by default). These hit it, were killed and are not retried.
 
+- after: conformance.alignment on bpic2018, gave up after 180s
+- before: conformance.alignment on bpic2018, gave up after 180s
+- after: conformance.alignment on bpic2019, gave up after 180s
 - before: conformance.alignment on bpic2019, gave up after 180s
+- after: conformance.alignment on bpic2019x4, gave up after 180s
 - before: conformance.alignment on bpic2019x4, gave up after 180s
 - before: conformance.alignment on sepsis, gave up after 180s
+- before: conformance.alignment_inline on bpic2018, gave up after 180s
 - before: conformance.footprints on bpic2019, gave up after 180s
+- before: conformance.footprints on bpic2019x4, gave up after 180s
 
-Revisions: after 4073049, before eb0e5ee
+Revisions: after 4073049, after 7515635, after d1a9ca9, before eb0e5ee
