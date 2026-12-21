@@ -14,13 +14,6 @@ from app.services.ingestion import (
     COST_COL,
 )
 from app.services.rust_accel import (
-    discover_performance_dfg as _rs_perf_dfg,
-    compute_efg as _rs_efg,
-    compute_temporal_profile as _rs_temporal,
-    compute_sna as _rs_sna,
-    compute_case_overlap as _rs_case_overlap,
-    compute_rework as _rs_rework,
-    compute_edge_stats as _rs_edge_stats,
     compute_handover_network as _rs_handover_network,
 )
 
@@ -115,7 +108,7 @@ def _drop_self_handovers(result: dict) -> dict:
     person (alice -> alice) as a handover. ``get_social_network`` does not,
     so the two views disagreed on which pairs were handovers. Work that stays
     with one person is not handed over, so the diagonal is cleared here, on
-    both the Rust and the pm4py path. The other cells keep pm4py's meaning:
+    both the Rust and the pandas path. The other cells keep pm4py's meaning:
     the share of all consecutive steps in which work passed from the row
     resource to the column resource.
     """

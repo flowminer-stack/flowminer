@@ -12,7 +12,6 @@ import pandas as pd
 
 from app.services.pm import discovery as pm_discovery
 from app.services.rust_accel import (
-    RUST_AVAILABLE,
     compute_activity_durations as _rs_activity_durations,
     compute_edge_durations as _rs_edge_durations,
     discover_dfg as _rs_discover_dfg,

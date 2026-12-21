@@ -63,12 +63,22 @@ SRC = {
     "bpic2019": ("bpic2019_p2p.csv.gz", "case_id", "activity", "timestamp"),
 }
 if name == "bpic2018":
-    # XES: parsed with the Rust reader both sides already ship.
+    # XES: parsed with the Rust reader. Older builds have parse_xes; from the
+    # pm4py removal on, only xes_read (app.services.pm.log) is left.
+    import numpy as np
     import flowminer_accel as rs
     with gzip.open(TL / "bpic2018" / "BPI_Challenge_2018.xes.gz", "rb") as f:
-        res = rs.parse_xes(f.read())
-    df = pd.DataFrame({"case:concept:name": res["case_ids"], "concept:name": res["activities"],
-                       "time:timestamp": pd.to_datetime(res["timestamps"], utc=True, format="mixed")})
+        raw = f.read()
+    if hasattr(rs, "parse_xes"):
+        res = rs.parse_xes(raw)
+        df = pd.DataFrame({"case:concept:name": res["case_ids"], "concept:name": res["activities"],
+                           "time:timestamp": pd.to_datetime(res["timestamps"], utc=True, format="mixed")})
+    else:
+        cols = {c["name"]: c["data"] for c in rs.xes_read(raw)["columns"]}
+        ts = pd.to_datetime(np.asarray(cols["time:timestamp"], dtype="int64"), utc=True)
+        df = pd.DataFrame({"case:concept:name": cols["case:concept:name"],
+                           "concept:name": cols["concept:name"], "time:timestamp": ts})
+        df = df.dropna(subset=["case:concept:name", "concept:name", "time:timestamp"])
     df = df.sort_values(["case:concept:name", "time:timestamp"], kind="mergesort").reset_index(drop=True)
     df.to_parquet(out); sys.exit(0)
 base = "bpic2019" if name == "bpic2019x4" else name

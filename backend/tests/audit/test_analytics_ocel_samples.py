@@ -30,7 +30,7 @@ IDS = ["order_management", "container_logistics"]
 
 
 def _flat_reference(ocel, object_type):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     flat = pm4py.ocel_flattening(ocel, object_type)
     return flat.sort_values(["case:concept:name", "time:timestamp"], kind="stable")
@@ -39,7 +39,7 @@ def _flat_reference(ocel, object_type):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 async def test_summary_matches_pm4py(audit, ocel_upload_dir, path):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     up = await upload_ocel(audit, path)
     s = await audit.get(f"/ocel/{up['id']}/summary")
@@ -54,7 +54,7 @@ async def test_summary_matches_pm4py(audit, ocel_upload_dir, path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 async def test_ocdfg_matches_pm4py(audit, ocel_upload_dir, path):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     up = await upload_ocel(audit, path)
     g = await audit.get(f"/ocel/{up['id']}/discover")
@@ -79,7 +79,7 @@ async def test_ocdfg_matches_pm4py(audit, ocel_upload_dir, path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", SAMPLES, ids=IDS)
 async def test_object_lifecycle_matches_pm4py(audit, ocel_upload_dir, path):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     up = await upload_ocel(audit, path)
     body = await audit.get(f"/ocel/{up['id']}/object-lifecycle")

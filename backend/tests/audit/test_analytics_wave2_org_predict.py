@@ -74,7 +74,7 @@ def test_four_eyes_without_resource_column():
 
 
 def test_sna_handover_keeps_pm4py_shares_off_the_diagonal():
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     from app.services.mining.org_mining import get_sna
 

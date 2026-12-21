@@ -1,8 +1,8 @@
 """Run engine functions on the Rust accelerator and on the Python fallback.
 
-Production images ship ``flowminer_accel`` (the Rust crate in
-``backend/rust_accel``). Source installs without the wheel, and the plain CI
-job, run the Python fallbacks. Both must return the same answer. This module
+The backend requires ``flowminer_accel`` (the Rust crate in
+``backend/rust_accel``), but many callers keep a pure-pandas path, which is
+the oracle here. Both must return the same answer. This module
 holds the logs, the functions and the comparison that ``test_rust_parity.py``
 uses, and it runs on its own as a script for a wider report (it adds sepsis,
 which is too slow on the Python path for every CI run):

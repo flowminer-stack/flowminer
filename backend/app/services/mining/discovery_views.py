@@ -16,9 +16,6 @@ from app.services.ingestion import (
 from app.services.rust_accel import (
     discover_performance_dfg as _rs_perf_dfg,
     compute_efg as _rs_efg,
-    compute_temporal_profile as _rs_temporal,
-    compute_sna as _rs_sna,
-    compute_case_overlap as _rs_case_overlap,
     compute_rework as _rs_rework,
     compute_edge_stats as _rs_edge_stats,
 )

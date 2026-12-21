@@ -12,7 +12,7 @@ EX = ROOT.parent / "docs" / "examples"
 CASE, ACT, TS = "case:concept:name", "concept:name", "time:timestamp"
 
 import pm4py
-import app.services.rust_accel as ra
+from app.services.pm.discovery import discover_petri_net_inductive
 from app.services.discovery import DiscoveryService
 from app.services.conformance import ConformanceService
 
@@ -56,8 +56,7 @@ def main():
     for fname, c, a, t, gz in LOGS:
         df = load(fname, c, a, t, gz)
 
-        ra.RUST_AVAILABLE = True
-        t0 = time.perf_counter(); rs = ra.discover_inductive_net(df); rt = time.perf_counter() - t0
+        t0 = time.perf_counter(); rs = discover_petri_net_inductive(df); rt = time.perf_counter() - t0
         t0 = time.perf_counter()
         pm = pm4py.discover_petri_net_inductive(df, case_id_key=CASE, activity_key=ACT, timestamp_key=TS)
         pt = time.perf_counter() - t0

@@ -241,7 +241,7 @@ def test_alignment_labels_each_case_with_its_own_id():
     """pm4py orders traces by case id, not by first appearance in the frame.
     Deviations used to be labelled in frame order, so they named the wrong
     cases."""
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     from app.services.conformance import ConformanceService
     from app.services.ingestion import ACTIVITY_COL, CASE_COL, TIMESTAMP_COL

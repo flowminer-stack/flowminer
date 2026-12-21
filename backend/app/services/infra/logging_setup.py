@@ -133,7 +133,7 @@ def configure_logging() -> None:
     )
 
     # Pipe stdlib logging through structlog so anything that uses plain
-    # ``logging.getLogger(...).info(...)`` (pm4py, uvicorn, celery, etc.)
+    # ``logging.getLogger(...).info(...)`` (uvicorn, celery, etc.)
     # ends up in the same JSON stream.
     formatter = structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=shared_processors,

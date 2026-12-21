@@ -7,8 +7,9 @@ parameter, sampling of large logs, and that another user's log is refused.
 
 from __future__ import annotations
 
-import pm4py
 import pytest
+
+pm4py = pytest.importorskip("pm4py")
 
 from tests.audit.analytics_discovery_helpers import pm4py_frame
 from tests.audit.analytics_support import running_example_df
