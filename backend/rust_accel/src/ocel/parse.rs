@@ -54,123 +54,226 @@ impl Val {
     }
 }
 
+// ── interned strings ─────────────────────────────────────────────────
+//
+// Attribute names, types, qualifiers, object ids in relations and many
+// values repeat across hundreds of thousands of rows. A String per row was
+// most of the parsers' time (allocating, then hashing and freeing each one
+// when the Python strs were made) and most of their memory. Every string
+// column instead holds indices into one table of distinct strings, filled
+// while the file is read: a repeated string costs a hash lookup and no
+// allocation, and becomes one Python str shared by all its rows.
+
+#[derive(Default)]
+struct Symbols {
+    strs: Vec<Box<str>>,
+    /// Keys point into `strs`: a Box's text stays put when the Vec grows,
+    /// and the map is dropped with (or emptied before) the Vec.
+    ids: rustc_hash::FxHashMap<&'static str, u32>,
+}
+
+impl Symbols {
+    fn id(&mut self, s: &str) -> u32 {
+        if let Some(&id) = self.ids.get(s) {
+            return id;
+        }
+        let id = self.strs.len() as u32;
+        let b: Box<str> = s.into();
+        let key: &'static str = unsafe { &*(&*b as *const str) };
+        self.strs.push(b);
+        self.ids.insert(key, id);
+        id
+    }
+
+    fn take(&mut self) -> Vec<Box<str>> {
+        self.ids = Default::default();
+        std::mem::take(&mut self.strs)
+    }
+}
+
+thread_local! {
+    /// The table of the parse running on this thread.
+    static SYMBOLS: std::cell::RefCell<Symbols> = std::cell::RefCell::new(Symbols::default());
+}
+
+fn sym(s: &str) -> u32 {
+    SYMBOLS.with(|t| t.borrow_mut().id(s))
+}
+
+/// A string column as symbol ids.
+#[derive(Default)]
+pub struct SymCol(Vec<u32>);
+
+impl SymCol {
+    fn push(&mut self, s: impl AsRef<str>) {
+        self.0.push(sym(s.as_ref()));
+    }
+    fn push_sym(&mut self, s: Sym) {
+        self.0.push(s.0);
+    }
+    fn set(&mut self, i: usize, s: &str) {
+        self.0[i] = sym(s);
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// An attribute value with its text, if it is text, as a symbol.
+#[derive(Clone, Copy)]
+pub enum Cell {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(u32),
+}
+
+#[derive(Default)]
+pub struct ValCol(Vec<Cell>);
+
+impl ValCol {
+    fn push(&mut self, v: Val) {
+        self.0.push(match v {
+            Val::Null => Cell::Null,
+            Val::Bool(b) => Cell::Bool(b),
+            Val::Int(i) => Cell::Int(i),
+            Val::Float(f) => Cell::Float(f),
+            Val::Str(s) => Cell::Text(sym(&s)),
+        });
+    }
+    fn push_cell(&mut self, c: Cell) {
+        self.0.push(c);
+    }
+}
+
+const NO_SYM: u32 = u32::MAX;
+
+/// Optional strings; a missing one is `NO_SYM`.
+#[derive(Default)]
+pub struct OptSymCol(Vec<u32>);
+
+impl OptSymCol {
+    fn push(&mut self, s: Option<String>) {
+        self.0.push(s.map_or(NO_SYM, |s| sym(&s)));
+    }
+    fn push_sym(&mut self, s: Option<Sym>) {
+        self.0.push(s.map_or(NO_SYM, |s| s.0));
+    }
+}
+
 /// The file flattened into columns. Event and object attribute values are
 /// long tables (owner index, name, value); relations point at events by
 /// position and at objects by id.
 #[derive(Default)]
 pub struct Raw {
-    pub ev_id: Vec<String>,
-    pub ev_type: Vec<String>,
-    pub ev_time: Vec<String>,
+    pub ev_id: SymCol,
+    pub ev_type: SymCol,
+    pub ev_time: SymCol,
     pub ev_attr_idx: Vec<i64>,
-    pub ev_attr_name: Vec<String>,
-    pub ev_attr_val: Vec<Val>,
-    pub ob_id: Vec<String>,
-    pub ob_type: Vec<String>,
+    pub ev_attr_name: SymCol,
+    pub ev_attr_val: ValCol,
+    pub ob_id: SymCol,
+    pub ob_type: SymCol,
     pub ob_attr_idx: Vec<i64>,
-    pub ob_attr_name: Vec<String>,
-    pub ob_attr_val: Vec<Val>,
-    pub ob_attr_time: Vec<Option<String>>,
+    pub ob_attr_name: SymCol,
+    pub ob_attr_val: ValCol,
+    pub ob_attr_time: OptSymCol,
     /// True for values that are explicitly changes (never the initial value).
     pub ob_attr_change: Vec<bool>,
     pub rel_ev: Vec<i64>,
-    pub rel_oid: Vec<String>,
-    pub rel_q: Vec<String>,
+    pub rel_oid: SymCol,
+    pub rel_q: SymCol,
     pub o2o_src: Vec<i64>,
-    pub o2o_tgt: Vec<String>,
-    pub o2o_q: Vec<String>,
+    pub o2o_tgt: SymCol,
+    pub o2o_q: SymCol,
     /// (scope, attribute name, declared type); scope is "event" or "object".
     pub attr_types: Vec<(String, String, String)>,
     pub version: &'static str,
     pub globals: Option<Value>,
-}
-
-/// Python strings with repeats shared: attribute names, types, qualifiers
-/// and many values repeat across hundreds of thousands of rows, and one
-/// Python str per row would dominate the memory of a big log.
-struct Interner<'py> {
-    py: Python<'py>,
-    seen: rustc_hash::FxHashMap<String, Bound<'py, PyString>>,
-}
-
-impl<'py> Interner<'py> {
-    fn new(py: Python<'py>) -> Self {
-        Interner { py, seen: Default::default() }
-    }
-
-    fn get(&mut self, s: String) -> Bound<'py, PyString> {
-        if let Some(p) = self.seen.get(&s) {
-            return p.clone();
-        }
-        let p = PyString::new(self.py, &s);
-        self.seen.insert(s, p.clone());
-        p
-    }
-
-    /// A column of shared strings as an object array, which pandas takes
-    /// as it is (a list would be copied into one). The column is freed as
-    /// it is read.
-    fn list(&mut self, col: Vec<String>) -> PyResult<Bound<'py, PyAny>> {
-        let items: Vec<PyObject> = col.into_iter().map(|s| self.get(s).into_any().unbind()).collect();
-        Ok(object_array(self.py, items))
-    }
-
-    /// Ids are mostly unique, so they skip the table.
-    fn unique_list(&self, col: Vec<String>) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.py;
-        let items: Vec<PyObject> = col.into_iter().map(|s| PyString::new(py, &s).into_any().unbind()).collect();
-        Ok(object_array(py, items))
-    }
-
-    fn vals(&mut self, col: Vec<Val>) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.py;
-        let items: Vec<PyObject> = col
-            .into_iter()
-            .map(|v| match v {
-                Val::Str(s) => self.get(s).into_any().unbind(),
-                other => other.to_py(py),
-            })
-            .collect();
-        Ok(object_array(py, items))
-    }
+    /// The distinct strings the symbol ids of the columns stand for.
+    pub strs: Vec<Box<str>>,
 }
 
 fn object_array<'py>(py: Python<'py>, items: Vec<PyObject>) -> Bound<'py, PyAny> {
     numpy::PyArray1::from_owned_object_array(py, numpy::ndarray::Array1::from_vec(items)).into_any()
 }
 
+/// One Python str per distinct string, made the first time a row needs it.
+struct PyStrings<'py> {
+    py: Python<'py>,
+    strs: Vec<Box<str>>,
+    made: Vec<Option<PyObject>>,
+}
+
+impl<'py> PyStrings<'py> {
+    fn get(&mut self, id: u32) -> PyObject {
+        let py = self.py;
+        let strs = &self.strs;
+        self.made[id as usize]
+            .get_or_insert_with(|| PyString::new(py, &strs[id as usize]).into_any().unbind())
+            .clone_ref(py)
+    }
+
+    /// A column as an object array, which pandas takes as it is (a list
+    /// would be copied into one).
+    fn column(&mut self, col: SymCol) -> Bound<'py, PyAny> {
+        let items: Vec<PyObject> = col.0.into_iter().map(|id| self.get(id)).collect();
+        object_array(self.py, items)
+    }
+
+    fn optional(&mut self, col: OptSymCol) -> Bound<'py, PyAny> {
+        let py = self.py;
+        let items: Vec<PyObject> =
+            col.0.into_iter().map(|id| if id == NO_SYM { py.None() } else { self.get(id) }).collect();
+        object_array(py, items)
+    }
+
+    fn values(&mut self, col: ValCol) -> Bound<'py, PyAny> {
+        let py = self.py;
+        let items: Vec<PyObject> = col
+            .0
+            .into_iter()
+            .map(|c| match c {
+                Cell::Text(id) => self.get(id),
+                Cell::Null => Val::Null.to_py(py),
+                Cell::Bool(b) => Val::Bool(b).to_py(py),
+                Cell::Int(i) => Val::Int(i).to_py(py),
+                Cell::Float(f) => Val::Float(f).to_py(py),
+            })
+            .collect();
+        object_array(py, items)
+    }
+}
+
 impl Raw {
     pub fn into_py(self, py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         use numpy::IntoPyArray;
         let d = PyDict::new(py);
-        let mut s = Interner::new(py);
-        d.set_item("ev_id", s.unique_list(self.ev_id)?)?;
-        d.set_item("ev_type", s.list(self.ev_type)?)?;
-        d.set_item("ev_time", s.list(self.ev_time)?)?;
+        let n = self.strs.len();
+        let mut s = PyStrings { py, strs: self.strs, made: (0..n).map(|_| None).collect() };
+        d.set_item("ev_id", s.column(self.ev_id))?;
+        d.set_item("ev_type", s.column(self.ev_type))?;
+        d.set_item("ev_time", s.column(self.ev_time))?;
         d.set_item("ev_attr_idx", self.ev_attr_idx.into_pyarray(py))?;
-        d.set_item("ev_attr_name", s.list(self.ev_attr_name)?)?;
-        d.set_item("ev_attr_val", s.vals(self.ev_attr_val)?)?;
-        d.set_item("ob_id", s.unique_list(self.ob_id)?)?;
-        d.set_item("ob_type", s.list(self.ob_type)?)?;
+        d.set_item("ev_attr_name", s.column(self.ev_attr_name))?;
+        d.set_item("ev_attr_val", s.values(self.ev_attr_val))?;
+        d.set_item("ob_id", s.column(self.ob_id))?;
+        d.set_item("ob_type", s.column(self.ob_type))?;
         d.set_item("ob_attr_idx", self.ob_attr_idx.into_pyarray(py))?;
-        d.set_item("ob_attr_name", s.list(self.ob_attr_name)?)?;
-        d.set_item("ob_attr_val", s.vals(self.ob_attr_val)?)?;
-        let times: Vec<PyObject> = self
-            .ob_attr_time
-            .into_iter()
-            .map(|t| match t {
-                Some(t) => s.get(t).into_any().unbind(),
-                None => py.None(),
-            })
-            .collect();
-        d.set_item("ob_attr_time", object_array(py, times))?;
+        d.set_item("ob_attr_name", s.column(self.ob_attr_name))?;
+        d.set_item("ob_attr_val", s.values(self.ob_attr_val))?;
+        d.set_item("ob_attr_time", s.optional(self.ob_attr_time))?;
         d.set_item("ob_attr_change", self.ob_attr_change.into_pyarray(py))?;
         d.set_item("rel_ev", self.rel_ev.into_pyarray(py))?;
-        d.set_item("rel_oid", s.list(self.rel_oid)?)?;
-        d.set_item("rel_q", s.list(self.rel_q)?)?;
+        d.set_item("rel_oid", s.column(self.rel_oid))?;
+        d.set_item("rel_q", s.column(self.rel_q))?;
         d.set_item("o2o_src", self.o2o_src.into_pyarray(py))?;
-        d.set_item("o2o_tgt", s.list(self.o2o_tgt)?)?;
-        d.set_item("o2o_q", s.list(self.o2o_q)?)?;
+        d.set_item("o2o_tgt", s.column(self.o2o_tgt))?;
+        d.set_item("o2o_q", s.column(self.o2o_q))?;
         d.set_item("attr_types", self.attr_types)?;
         d.set_item("version", self.version)?;
         let g = PyDict::new(py);
@@ -230,6 +333,136 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
     }
 }
 
+/// A string of the file as a symbol: what `de_id` reads (a string, or a
+/// number or other value as its JSON text, null as ""), interned without
+/// making a String when it is a plain string.
+#[derive(Clone, Copy)]
+pub struct Sym(u32);
+
+struct SymVisitor;
+
+impl<'de> Visitor<'de> for SymVisitor {
+    type Value = Sym;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Sym, E> {
+        Ok(Sym(sym(v)))
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Sym, E> {
+        Ok(Sym(sym("")))
+    }
+    fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Sym, E> {
+        Ok(Sym(sym(&Value::from(v).to_string())))
+    }
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Sym, E> {
+        Ok(Sym(sym(&Value::from(v).to_string())))
+    }
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Sym, E> {
+        Ok(Sym(sym(&Value::from(v).to_string())))
+    }
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Sym, E> {
+        Ok(Sym(sym(&Value::from(v).to_string())))
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, a: A) -> Result<Sym, A::Error> {
+        let v = Value::deserialize(serde::de::value::SeqAccessDeserializer::new(a))?;
+        Ok(Sym(sym(&v.to_string())))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<Sym, A::Error> {
+        let v = Value::deserialize(serde::de::value::MapAccessDeserializer::new(a))?;
+        Ok(Sym(sym(&v.to_string())))
+    }
+}
+
+impl<'de> Deserialize<'de> for Sym {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(SymVisitor)
+    }
+}
+
+/// A string that must be a string (or null, read as missing).
+struct StrictSym(Option<Sym>);
+
+impl<'de> Deserialize<'de> for StrictSym {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StrictSym;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<StrictSym, E> {
+                Ok(StrictSym(Some(Sym(sym(v)))))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<StrictSym, E> {
+                Ok(StrictSym(None))
+            }
+            fn visit_none<E: serde::de::Error>(self) -> Result<StrictSym, E> {
+                Ok(StrictSym(None))
+            }
+            fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<StrictSym, D2::Error> {
+                d.deserialize_str(V)
+            }
+        }
+        d.deserialize_option(V)
+    }
+}
+
+/// An attribute value as `Val::from_json` reads it, text interned.
+struct CellDe(Cell);
+
+impl Default for CellDe {
+    fn default() -> Self {
+        CellDe(Cell::Null)
+    }
+}
+
+impl<'de> Deserialize<'de> for CellDe {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CellDe;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<CellDe, E> {
+                Ok(CellDe(Cell::Text(sym(v))))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<CellDe, E> {
+                Ok(CellDe(Cell::Null))
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<CellDe, E> {
+                Ok(CellDe(Cell::Bool(v)))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<CellDe, E> {
+                Ok(CellDe(Cell::Int(v)))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<CellDe, E> {
+                Ok(CellDe(match i64::try_from(v) {
+                    Ok(i) => Cell::Int(i),
+                    Err(_) => Cell::Float(v as f64),
+                }))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<CellDe, E> {
+                Ok(CellDe(Cell::Float(v)))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, a: A) -> Result<CellDe, A::Error> {
+                let v = Value::deserialize(serde::de::value::SeqAccessDeserializer::new(a))?;
+                Ok(CellDe(Cell::Text(sym(&v.to_string()))))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<CellDe, A::Error> {
+                let v = Value::deserialize(serde::de::value::MapAccessDeserializer::new(a))?;
+                Ok(CellDe(Cell::Text(sym(&v.to_string()))))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+fn empty_sym() -> Sym {
+    Sym(sym(""))
+}
+
 /// Ids are strings in the standard, but some exporters write numbers.
 fn de_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(match Value::deserialize(d)? {
@@ -259,28 +492,25 @@ struct TypeDecl {
 
 #[derive(Deserialize)]
 struct Rel2 {
-    #[serde(rename = "objectId", deserialize_with = "de_id")]
-    object_id: String,
-    #[serde(default, deserialize_with = "de_opt_str")]
-    qualifier: String,
+    #[serde(rename = "objectId")]
+    object_id: Sym,
+    #[serde(default = "empty_sym")]
+    qualifier: Sym,
 }
 
 #[derive(Deserialize)]
 struct EvAttr2 {
-    #[serde(deserialize_with = "de_id")]
-    name: String,
+    name: Sym,
     #[serde(default)]
-    value: Value,
+    value: CellDe,
 }
 
 #[derive(Deserialize)]
 struct Ev2 {
-    #[serde(deserialize_with = "de_id")]
-    id: String,
-    #[serde(rename = "type", deserialize_with = "de_id")]
-    typ: String,
-    #[serde(deserialize_with = "de_id")]
-    time: String,
+    id: Sym,
+    #[serde(rename = "type")]
+    typ: Sym,
+    time: Sym,
     #[serde(default)]
     attributes: Option<Vec<EvAttr2>>,
     #[serde(default)]
@@ -289,20 +519,18 @@ struct Ev2 {
 
 #[derive(Deserialize)]
 struct ObAttr2 {
-    #[serde(deserialize_with = "de_id")]
-    name: String,
+    name: Sym,
     #[serde(default)]
-    value: Value,
+    value: CellDe,
     #[serde(default)]
-    time: Option<String>,
+    time: Option<StrictSym>,
 }
 
 #[derive(Deserialize)]
 struct Ob2 {
-    #[serde(deserialize_with = "de_id")]
-    id: String,
-    #[serde(rename = "type", deserialize_with = "de_id")]
-    typ: String,
+    id: Sym,
+    #[serde(rename = "type")]
+    typ: Sym,
     #[serde(default)]
     attributes: Option<Vec<ObAttr2>>,
     #[serde(default)]
@@ -390,34 +618,34 @@ pub fn parse_json(bytes: &[u8]) -> Result<Raw, String> {
             }
         }
         for (i, ob) in root.objects.unwrap_or_default().into_iter().enumerate() {
-            raw.ob_id.push(ob.id);
-            raw.ob_type.push(ob.typ);
+            raw.ob_id.push_sym(ob.id);
+            raw.ob_type.push_sym(ob.typ);
             for a in ob.attributes.unwrap_or_default() {
                 raw.ob_attr_idx.push(i as i64);
-                raw.ob_attr_name.push(a.name);
-                raw.ob_attr_val.push(Val::from_json(a.value));
-                raw.ob_attr_time.push(a.time);
+                raw.ob_attr_name.push_sym(a.name);
+                raw.ob_attr_val.push_cell(a.value.0);
+                raw.ob_attr_time.push_sym(a.time.and_then(|t| t.0));
                 raw.ob_attr_change.push(false);
             }
             for r in ob.relationships.unwrap_or_default() {
                 raw.o2o_src.push(i as i64);
-                raw.o2o_tgt.push(r.object_id);
-                raw.o2o_q.push(r.qualifier);
+                raw.o2o_tgt.push_sym(r.object_id);
+                raw.o2o_q.push_sym(r.qualifier);
             }
         }
         for (i, ev) in root.events.unwrap_or_default().into_iter().enumerate() {
-            raw.ev_id.push(ev.id);
-            raw.ev_type.push(ev.typ);
-            raw.ev_time.push(ev.time);
+            raw.ev_id.push_sym(ev.id);
+            raw.ev_type.push_sym(ev.typ);
+            raw.ev_time.push_sym(ev.time);
             for a in ev.attributes.unwrap_or_default() {
                 raw.ev_attr_idx.push(i as i64);
-                raw.ev_attr_name.push(a.name);
-                raw.ev_attr_val.push(Val::from_json(a.value));
+                raw.ev_attr_name.push_sym(a.name);
+                raw.ev_attr_val.push_cell(a.value.0);
             }
             for r in ev.relationships.unwrap_or_default() {
                 raw.rel_ev.push(i as i64);
-                raw.rel_oid.push(r.object_id);
-                raw.rel_q.push(r.qualifier);
+                raw.rel_oid.push_sym(r.object_id);
+                raw.rel_q.push_sym(r.qualifier);
             }
         }
         return Ok(raw);
@@ -464,14 +692,14 @@ pub fn parse_json(bytes: &[u8]) -> Result<Raw, String> {
     }
     if let Some(changes) = root.object_changes1 {
         // Later entries for the same id replace earlier ones, so the last wins.
-        let pos: rustc_hash::FxHashMap<&str, usize> =
-            raw.ob_id.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+        let pos: rustc_hash::FxHashMap<u32, usize> =
+            raw.ob_id.0.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         let mut add = Vec::new();
         for mut ch in changes {
             let oid = ch.get("ocel:oid").map(value_id).unwrap_or_default();
             let field = ch.get("ocel:field").map(value_id).unwrap_or_default();
             let time = ch.get("ocel:timestamp").map(value_id);
-            let Some(&i) = pos.get(oid.as_str()) else { continue };
+            let Some(&i) = pos.get(&sym(&oid)) else { continue };
             let v = ch.remove(&field).unwrap_or(Value::Null);
             add.push((i, field, v, time));
         }
@@ -734,9 +962,9 @@ fn v1_value(
     if parent == "event" && n >= 2 && stack[n - 2] == "events" {
         let i = raw.ev_id.len() - 1;
         match bare(key) {
-            "id" => raw.ev_id[i] = value.to_string(),
-            "activity" => raw.ev_type[i] = value.to_string(),
-            "timestamp" => raw.ev_time[i] = value.to_string(),
+            "id" => raw.ev_id.set(i, value),
+            "activity" => raw.ev_type.set(i, value),
+            "timestamp" => raw.ev_time.set(i, value),
             _ => {}
         }
         return;
@@ -744,8 +972,8 @@ fn v1_value(
     if parent == "object" && n >= 2 && stack[n - 2] == "objects" {
         let i = raw.ob_id.len() - 1;
         match bare(key) {
-            "id" => raw.ob_id[i] = value.to_string(),
-            "type" => raw.ob_type[i] = value.to_string(),
+            "id" => raw.ob_id.set(i, value),
+            "type" => raw.ob_type.set(i, value),
             _ => {}
         }
         return;
@@ -788,7 +1016,13 @@ fn v1_value(
 /// objects are built, so a big log doesn't hold both at once.
 fn parse_file(path: &str, parse: fn(&[u8]) -> Result<Raw, String>) -> Result<Raw, String> {
     let data = std::fs::read(path).map_err(|e| format!("could not read the file: {e}"))?;
-    parse(&data)
+    SYMBOLS.with(|t| t.borrow_mut().take());
+    let parsed = parse(&data);
+    let strs = SYMBOLS.with(|t| t.borrow_mut().take());
+    parsed.map(|mut raw| {
+        raw.strs = strs;
+        raw
+    })
 }
 
 #[pyfunction]
