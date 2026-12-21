@@ -218,17 +218,11 @@ class ConformanceService:
         replayed_traces = pmc.token_based_replay(df, net, im, fm)
         fitness = pmc.fitness_from_replay(replayed_traces)["average_trace_fitness"]
 
-        # Precision + generalization are secondary quality scores, so on very
-        # large logs they are estimated on a representative whole-case
-        # sample (~120k events), within ~1-2% of the exact value. Fitness
-        # above stays exact on the full log.
-        pg_df = df
-        if len(df) > 200_000:
-            case_ids = df[CASE_COL].drop_duplicates()
-            frac = min(1.0, 120_000 / len(df))
-            keep = set(case_ids.sample(frac=frac, random_state=0)) if frac < 1.0 else set(case_ids)
-            pg_df = df[df[CASE_COL].isin(keep)]
-        pg_log = pmc.encode_log(pg_df)
+        # Precision and generalization run on the whole log: both take well
+        # under a second on BPIC 2019 (1.6M events). They used to be
+        # estimated on a 120k-event sample, which on BPIC 2019 read 0.274
+        # against an exact 0.351 for precision.
+        pg_log = pmc.encode_log(df)
 
         precision = generalization = None
         try:
