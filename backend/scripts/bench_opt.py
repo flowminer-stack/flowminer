@@ -215,6 +215,7 @@ def main() -> None:
     ap.add_argument("--python", default=None, help="interpreter (default: the tree's venv, else this one)")
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--logs", nargs="*")
+    ap.add_argument("--rev", help="commit recorded with the runs (default: the tree's HEAD)")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--repeat", type=int, default=1, help="runs per pair; every run is recorded")
     a = ap.parse_args()
@@ -249,7 +250,7 @@ def main() -> None:
             except subprocess.TimeoutExpired:
                 res = {"status": "timeout", "limit_s": a.timeout, "wall_s": time.perf_counter() - t0}
             rec = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "label": a.label,
-                   "rev": bs._git_rev(tree), "task": task, "log": log, **res}
+                   "rev": a.rev or bs._git_rev(tree), "task": task, "log": log, **res}
             with OUT.open("a") as f:
                 f.write(json.dumps(rec) + "\n")
             if res["status"] == "ok":

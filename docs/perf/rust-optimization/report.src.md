@@ -4,8 +4,6 @@ Branch `feat/rust-core-opt`. This file is regenerated after every round by
 `python backend/scripts/bench_opt.py --render` from `report.src.md` (the prose) and
 `runs.jsonl` (every measurement, one JSON object per run).
 
-**Status, 2026-12-22 early morning:** round 1 is done and verified. The "before" pass over all tasks has run; the "now" pass is running, so tables show "not run" in the now columns until it finishes and this file is rendered again. The prose of each section already carries the main before and after figures.
-
 ## How the numbers are measured
 
 Each number is one task on one log in a fresh Python process, one process at a time
@@ -120,7 +118,7 @@ Reading an OCEL turned the long (owner, attribute, value) rows into one column p
 attribute with `drop_duplicates` and `pivot`, half of the Python side of a read. That is
 now a grouping by attribute code and one assignment per column.
 
-{{table before now only=advanced.ilp,ocel.read}}
+{{table before now only=advanced.ilp}}
 
 ### 7. Cluster and feature summaries (`6095fc8`)
 
@@ -129,6 +127,27 @@ and `get_features` tested every cell of the feature table on its own. Both work 
 columns now. What is left of clustering is mostly scikit-learn's KMeans.
 
 {{table before now only=advanced.cluster,advanced.features,advanced.correlation}}
+
+### 8. Concurrency check of Alpha and Heuristics maps in Rust (`29e76da`)
+
+The process map of an Alpha or Heuristics net marks activities that can run in parallel. It
+finds them by walking up to 2,000 reachable markings, which was Python with Counters and
+frozensets and took 0.1 to 0.3 s of a request that now takes 0.2 s otherwise. The same
+search in Rust gives the same relation. Measured in the next full pass; the table of
+section 1 shows `discovery.alpha` and `discovery.heuristic` before this change.
+
+### 9. OCEL strings interned while parsing
+
+The OCEL parsers made a String for every attribute name, type, qualifier, object id and
+text value of every row, then hashed and freed each one when the Python strs were built.
+Every string column now holds indices into one table of distinct strings that is filled
+as the file is read. A repeated string costs a hash lookup and no allocation, and becomes
+one Python str shared by all its rows (the object ids of the relations share the strs of
+the objects table). 403 generated JSON documents with odd values (numbers as ids, null
+qualifiers, nested values, wrong types that must be refused) give the same result or the
+same refusal as before.
+
+{{table before now only=ocel.read}}
 
 ## Tried and dropped
 
@@ -167,9 +186,7 @@ event into the last case's row; they skip it now.
 
 Open costs, biggest first, as of the last round:
 
-- OCEL reading: the parsers allocate a String per row and per attribute name; interning
-  while deserializing would remove most of the Rust time and memory.
+- OCEL reading of the 1.5 GB Age of Empires log: 12.8 s and 3.3 GB.
+- XES reading and writing of BPIC 2018: 10.5 s and 7.5 s.
 - Alignment: the search outside the LP (state storage, solution vectors per node).
-- Discovery on Alpha and Heuristics nets: the concurrency check over reachable markings is
-  Python.
-- XES reading is now bound by the XML tokenizer.
+- ILP miner on BPIC 2018: 4.2 s.
