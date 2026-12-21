@@ -958,20 +958,19 @@ async def _seed_flattened(db: AsyncSession, user: User, logs: _Logs) -> None:
     page finds these through GET /ocel/{id}/flattened."""
     if not logs.has(OCEL):
         return
-    import pm4py
-
     from app.api.ocel import _get_ocel_or_404, flattened_log_name, save_flattened_log
+    from app.services.pm import ocel as pm_ocel
 
     parent = logs.logs[OCEL]
     have = {r[0] for r in (await db.execute(
         select(EventLog.name).where(EventLog.project_id == parent.project_id, EventLog.hidden.is_(True))
     )).all()}
     ocel_obj = None
-    for object_type in sorted(pm4py.ocel_get_object_types(_get_ocel_or_404(str(parent.id)))):
+    for object_type in sorted(pm_ocel.ocel_get_object_types(_get_ocel_or_404(str(parent.id)))):
         if flattened_log_name(parent.name, object_type) in have:
             continue
         ocel_obj = ocel_obj or _get_ocel_or_404(str(parent.id))
-        flat_df = pm4py.ocel_flattening(ocel_obj, object_type)
+        flat_df = pm_ocel.ocel_flattening(ocel_obj, object_type)
         if flat_df is not None and not flat_df.empty:
             await save_flattened_log(db, parent, object_type, flat_df)
 

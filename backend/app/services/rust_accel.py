@@ -708,43 +708,19 @@ def discover_inductive_tree(df: pd.DataFrame):
 
 
 def discover_inductive_net(df: pd.DataFrame):
-    """Inductive-Miner Petri net via the Rust IM, or ``None`` if unavailable.
+    """Inductive-Miner Petri net (IM, noise threshold 0), or ``None`` if the
+    extension is unavailable.
 
-    Builds the IM process tree in Rust, then runs pm4py's OWN
-    ``fold`` → ``tree_sort`` → ``convert_to_petri_net`` pipeline (the exact
-    steps ``pm4py.discover_petri_net_inductive`` performs after discovering the
-    tree). Because the Rust tree is byte-identical to pm4py's, the resulting
-    ``(net, initial_marking, final_marking)`` matches pm4py's — only the
-    (43s → 0.45s on BPIC2019) tree-discovery step is replaced. IM semantics
-    only (noise_threshold == 0); callers keep pm4py for the IMf path.
+    Built by ``app.services.pm.discovery``: the Rust IM tree, folded and
+    sorted like pm4py's, then the Rust tree-to-net conversion. The net is
+    isomorphic to ``pm4py.discover_petri_net_inductive`` (see
+    ``tests/pm_parity/test_discovery.py``).
     """
     if not RUST_AVAILABLE:
         return None
-    raw = discover_inductive_tree(df)
-    if raw is None:
-        return None
-    import pm4py
-    from pm4py.objects.process_tree.obj import Operator, ProcessTree
-    from pm4py.objects.process_tree.utils.generic import fold, tree_sort
+    from app.services.pm.discovery import discover_petri_net_inductive
 
-    ops = {"->": Operator.SEQUENCE, "X": Operator.XOR, "+": Operator.PARALLEL, "*": Operator.LOOP}
-
-    def _build(node):
-        if node is None:
-            return ProcessTree()  # tau / silent
-        if isinstance(node, str):
-            return ProcessTree(label=node)
-        sym, children = node
-        t = ProcessTree(operator=ops[sym])
-        for c in children:
-            ch = _build(c)
-            ch.parent = t
-            t.children.append(ch)
-        return t
-
-    tree = fold(_build(raw))
-    tree_sort(tree)
-    return pm4py.convert_to_petri_net(tree)
+    return discover_petri_net_inductive(df)
 
 
 def parse_xes(file_path: str) -> pd.DataFrame | None:

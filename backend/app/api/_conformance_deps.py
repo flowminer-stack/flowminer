@@ -9,7 +9,7 @@ the reference model stored with the log, else one discovered from the log.
 Token replay, footprints and JSD are bounded and run in a request. ``auto``
 aligns a log that is small enough to finish in a few seconds (with a hard
 time budget) and uses token replay otherwise. Alignment of a larger log can
-take many minutes, and pm4py holds the GIL while it runs, so a request never
+take many minutes, so a request never
 does it: it returns the result of the background job
 (``POST /mining/conformance/{id}/alignment``) or answers 409.
 """

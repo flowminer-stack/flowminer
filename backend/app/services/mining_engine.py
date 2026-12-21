@@ -264,16 +264,16 @@ class MiningEngine:
         Run conformance checking against a reference model.
 
         Args:
-            df: Event log DataFrame (pm4py column names).
+            df: Event log DataFrame (standard column names).
             reference_model: Optional pre-discovered model. If absent, one
                 is discovered from the log using the Inductive Miner.
             method: Conformance method — one of:
                 - "token_replay" (default): classic Petri-net token replay
-                - "alignment": alignment-based conformance via pm4py
+                - "alignment": optimal-alignment conformance
                   (more accurate on skipped activities / invisible
                   transitions; strictly more expensive)
-                - "decomposed": accepted as a name for alignment; pm4py
-                  2.7.22.4 has no decomposed aligner (A-110)
+                - "decomposed": accepted as a name for alignment; there
+                  is no decomposed aligner (A-110)
                 - "footprints": footprint-based conformance (cheapest,
                   structural-only)
                 - "auto": alignment when the log is small enough to align in a
@@ -657,7 +657,7 @@ class MiningEngine:
         Delegates to DriftDetector.detect_drifts.
 
         Args:
-            df:          Event log DataFrame (pm4py column names).
+            df:          Event log DataFrame (standard column names).
             window:      "auto", "day", "week", "month", "quarter", or "<N>cases".
             sensitivity: JSD threshold above which a transition is a drift.
 

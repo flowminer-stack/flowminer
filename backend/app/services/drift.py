@@ -24,7 +24,7 @@ from scipy.spatial.distance import jensenshannon
 
 logger = logging.getLogger(__name__)
 
-# Standard pm4py column names (match discovery.py / conformance.py)
+# Standard column names (match discovery.py / conformance.py)
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
@@ -91,7 +91,7 @@ class DriftDetector:
         of consecutive windows.
 
         Args:
-            df:          Event log DataFrame with standard pm4py column names.
+            df:          Event log DataFrame with the standard column names.
             window:      Window granularity.  Accepted values:
                            "auto"   — pick day/week/month/quarter so the log yields
                                       8-30 windows, or as close to that as

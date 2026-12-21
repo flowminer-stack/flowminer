@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# In-memory store: ocel_id -> pm4py OCEL object
+# In-memory store: ocel_id -> OCEL object (app.services.pm.ocel.OCEL)
 # Bounded to avoid unbounded memory growth (OCEL objects can be large).
 # ---------------------------------------------------------------------------
 class _BoundedOcelStore:
@@ -92,10 +92,10 @@ def _get_ocel_load_lock(ocel_id: str) -> _threading.Lock:
             _ocel_load_locks[ocel_id] = lock
         return lock
 
-# Allowed OCEL file extensions and the pm4py reader to use
+# Allowed OCEL file extensions
 _OCEL_EXTENSIONS = {".jsonocel", ".xmlocel", ".sqlite", ".json", ".xml"}
 
-# Bounds for a SQLite OCEL, checked before pm4py opens it (X-024).
+# Bounds for a SQLite OCEL, checked before the reader opens it (X-024).
 SQLITE_OCEL_TIME_LIMIT_SECONDS = 30.0
 SQLITE_OCEL_MAX_ROWS = 50_000_000
 _SQLITE_MAX_VALUE_BYTES = 16 * 1024 * 1024
@@ -106,8 +106,8 @@ def _check_sqlite_ocel(file_path: str) -> None:
 
     A SQLite file is a program as much as data: a view over a recursive CTE
     never finishes ``SELECT * FROM event``, and a generated column can build
-    a 1 GB value per row. pm4py reads whatever it is given, and SQLite can't
-    be interrupted from another thread or by a signal. So before pm4py opens
+    a 1 GB value per row. A reader takes whatever it is given, and SQLite can't
+    be interrupted from another thread or by a signal. So before the reader opens
     the file, this check opens it read-only and:
 
       * refuses files over ``MAX_UPLOAD_SIZE``;
@@ -187,21 +187,15 @@ def _check_sqlite_ocel(file_path: str) -> None:
 
 def _read_ocel(file_path: str):
     """
-    Read an OCEL file from disk using the appropriate pm4py reader based on
-    its extension.  Raises ValueError for unsupported extensions or files
-    that no available reader can parse.
+    Read an OCEL file from disk with the reader for its extension
+    (``app.services.pm.ocel``). JSON covers OCEL 2.0 and the OCEL 1.0
+    ``jsonocel`` layout, XML covers OCEL 2.0 and ``xmlocel``, and SQLite
+    covers OCEL 2.0 and the older EVENTS/OBJECTS/RELATIONS layout.
 
-    Reader selection is deliberately defensive about the pm4py API surface,
-    which has drifted across releases (e.g. ``read_ocel2`` / ``read_ocel2_json``
-    only exist on 2.7+, while the legacy ``read_ocel_json`` is the OCEL 1.0
-    reader and *raises* on OCEL 2.0 input). We resolve each candidate via
-    ``getattr`` so a missing/renamed function is simply skipped instead of
-    raising ``AttributeError`` and bubbling up as a hard "OCEL not found" —
-    which is exactly how a pm4py downgrade silently broke OCEL reading before.
-    We try OCEL 2.0 readers first (the format the product ships), then fall
-    back to the format-specific OCEL 1.0 readers, then the generic reader.
+    Raises ValueError for unsupported extensions or files the reader can't
+    parse, never anything else, so callers can map it to a clean 4xx.
     """
-    import pm4py
+    from app.services.pm import ocel as pm_ocel
 
     ext = os.path.splitext(file_path)[1].lower()
     if ext not in _OCEL_EXTENSIONS:
@@ -210,39 +204,48 @@ def _read_ocel(file_path: str):
             f"Supported: {', '.join(sorted(_OCEL_EXTENSIONS))}"
         )
 
-    # Ordered list of candidate reader names by extension. OCEL 2.0 first
-    # (what we ship), then OCEL 1.0 / generic fallbacks. Names that don't
-    # exist on the installed pm4py are skipped via getattr below.
-    if ext == ".sqlite":
-        _check_sqlite_ocel(file_path)
-        candidates = ["read_ocel2_sqlite", "read_ocel2", "read_ocel_sqlite", "read_ocel"]
-    elif ext in (".xml", ".xmlocel"):
-        candidates = ["read_ocel2_xml", "read_ocel2", "read_ocel_xml", "read_ocel"]
-    else:  # .json / .jsonocel
-        candidates = ["read_ocel2_json", "read_ocel2", "read_ocel_json", "read_ocel"]
+    try:
+        if ext == ".sqlite":
+            _check_sqlite_ocel(file_path)
+            return _read_sqlite_ocel(file_path)
+        if ext in (".xml", ".xmlocel"):
+            return pm_ocel.read_ocel_xml(file_path)
+        return pm_ocel.read_ocel_json(file_path)
+    except ValueError as e:
+        if ext == ".sqlite":
+            # The SQLite check and reader word their errors for the user.
+            raise
+        raise ValueError(f"Could not read OCEL file '{os.path.basename(file_path)}': {e}") from e
+    except Exception as e:
+        logger.debug("OCEL read failed for %s: %s", os.path.basename(file_path), e)
+        raise ValueError(
+            f"Could not read OCEL file '{os.path.basename(file_path)}': "
+            f"the file may be corrupted or in an unsupported format ({e})."
+        ) from e
 
-    last_err: Exception | None = None
-    for name in candidates:
-        reader = getattr(pm4py, name, None)
-        if reader is None:
-            continue
-        try:
-            ocel_obj = reader(file_path)
-        except Exception as e:  # wrong-format reader for this file — try next
-            last_err = e
-            logger.debug("pm4py.%s failed for %s: %s", name, os.path.basename(file_path), e)
-            continue
-        # Some readers return None on a format mismatch instead of raising.
-        if ocel_obj is not None:
-            return ocel_obj
-        logger.debug("pm4py.%s returned None for %s", name, os.path.basename(file_path))
 
-    raise ValueError(
-        f"Could not read OCEL file '{os.path.basename(file_path)}': "
-        "no available pm4py reader could parse it (the file may be corrupted, "
-        "in an unsupported format, or pm4py may be too old for OCEL 2.0). "
-        f"Last error: {last_err}"
-    )
+def _read_sqlite_ocel(file_path: str):
+    """Read a SQLite OCEL that passed ``_check_sqlite_ocel``.
+
+    Opens it read-only with the same 16 MB cap on any single value, so the
+    reader only ever sees the stored rows the check counted.
+    """
+    import sqlite3
+    from urllib.parse import quote
+
+    from app.services.pm import ocel as pm_ocel
+
+    try:
+        con = sqlite3.connect(f"file:{quote(os.path.abspath(file_path))}?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        raise ValueError("The file is not a SQLite database FlowMiner can open.") from e
+    try:
+        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _SQLITE_MAX_VALUE_BYTES)
+        return pm_ocel.read_ocel_sqlite(file_path, con=con)
+    except sqlite3.Error as e:
+        raise ValueError(f"The SQLite OCEL file could not be read: {e}") from e
+    finally:
+        con.close()
 
 
 def _ocel_counts(ocel) -> tuple[int, int]:
@@ -251,8 +254,8 @@ def _ocel_counts(ocel) -> tuple[int, int]:
     Uses O(1) attribute reads (``ocel.events`` / ``ocel.objects`` are already
     materialised DataFrames on the OCEL object) instead of the previous approach
     of calling ``ocel.get_extended_table()`` (builds a full denormalised
-    events×objects join) and ``pm4py.ocel_objects_summary()`` (runs a groupby
-    aggregation) just to get row counts.
+    events×objects join) and ``ocel_objects_summary()`` (a per-object pass)
+    just to get row counts.
     """
     try:
         event_count = len(ocel.events)
@@ -274,16 +277,9 @@ _ocel_owners: dict[str, UUID] = {}
 
 
 def write_ocel_to_disk(ocel, output_path: str) -> str:
-    """Persist a pm4py OCEL object to ``output_path`` as OCEL 2.0 JSON.
+    """Persist an OCEL object to ``output_path`` as OCEL 2.0 JSON.
+    Returns ``output_path`` for chaining."""
+    from app.services.pm import ocel as pm_ocel
 
-    Mirrors the writer-resolution used in the OPerA path (``write_ocel2_json``
-    first, fall back to the legacy ``write_ocel_json``) so a downgraded pm4py
-    still produces a readable file. Returns ``output_path`` for chaining.
-    """
-    import pm4py
-
-    writer = getattr(pm4py, "write_ocel2_json", None) or getattr(pm4py, "write_ocel_json", None)
-    if writer is None:  # pragma: no cover - pinned pm4py always has these
-        raise ValueError("Installed pm4py exposes no OCEL JSON writer")
-    writer(ocel, output_path)
+    pm_ocel.write_ocel2_json(ocel, output_path)
     return output_path

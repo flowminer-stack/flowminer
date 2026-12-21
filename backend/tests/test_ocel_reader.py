@@ -16,8 +16,8 @@ These tests pin the two invariants that prevent a recurrence:
   * ``_read_ocel`` raises a clean ``ValueError`` (never ``AttributeError``) when
     no reader can parse a file — i.e. the reader chain degrades gracefully.
 
-If pm4py is ever downgraded below OCEL-2.0 support, the first test fails loudly
-instead of the demo silently 404-ing.
+The reader is now FlowMiner's own (``app.services.pm.ocel``), so pm4py drift
+no longer applies, but the two invariants still hold.
 """
 
 from pathlib import Path
@@ -39,24 +39,25 @@ def test_reads_shipped_ocel2_example():
     This is exactly the file the demo OCPM page loads; if pm4py can't read it,
     every OCPM request 404s.
     """
-    import pm4py
+    from app.services.pm.ocel import ocel_get_object_types
 
     ocel = _read_ocel(str(_EXAMPLE_OCEL))
     assert ocel is not None
 
-    object_types = list(pm4py.ocel_get_object_types(ocel))
+    object_types = list(ocel_get_object_types(ocel))
     assert len(object_types) > 0, "OCEL 2.0 reader produced no object types"
 
     # Sanity-check the headline counts the demo surfaces are non-trivial.
-    assert len(ocel.get_extended_table()) > 0
+    assert len(ocel.events) > 0
+    assert len(ocel.get_extended_table()) == len(ocel.events)
 
 
 def test_unreadable_file_raises_valueerror_not_attributeerror(tmp_path):
     """A file no reader can parse must raise a clean ValueError.
 
-    The original bug let an ``AttributeError`` from a missing pm4py function
-    escape; the hardened reader must catch reader failures and surface a
-    domain error instead.
+    The original bug let an ``AttributeError`` from a missing reader function
+    escape; the reader must catch parse failures and surface a domain error
+    instead.
     """
     junk = tmp_path / "not-really.jsonocel"
     junk.write_text("{ this is not valid ocel json ")

@@ -2,4 +2,816 @@
 writers, flattening, OC-DFG, OC Petri nets, objects graph, features.
 
 Owner: OCEL track. Rust side lives in ``rust_accel/src/ocel/``.
+
+Formats follow the OCEL 2.0 specification (ocel-standard.org) and the older
+OCEL 1.0 JSON/XML layouts. The algorithms follow van der Aalst and Berti,
+"Discovering object-centric Petri nets" (2020). Results are checked against
+pm4py 2.7.22.4 in ``tests/pm_parity/test_ocel.py``; the few places that
+differ on purpose are noted there and below.
+
+Frames use pm4py's column names, so code that read a pm4py OCEL reads this
+one the same way:
+
+* ``events``: ``ocel:eid``, ``ocel:timestamp``, ``ocel:activity`` and one
+  column per event attribute, sorted by timestamp.
+* ``objects``: ``ocel:oid``, ``ocel:type`` and the first value of every
+  object attribute.
+* ``relations``: ``ocel:eid``, ``ocel:activity``, ``ocel:timestamp``,
+  ``ocel:oid``, ``ocel:type``, ``ocel:qualifier``.
+* ``o2o``: ``ocel:oid``, ``ocel:oid_2``, ``ocel:qualifier``.
+* ``e2e``: ``ocel:eid``, ``ocel:eid_2``, ``ocel:qualifier``.
+* ``object_changes``: ``ocel:oid``, ``ocel:type``, ``ocel:timestamp``,
+  ``ocel:field`` and the changed value under the attribute's own column.
 """
+
+from __future__ import annotations
+
+import os
+
+import flowminer_accel as _rs
+import numpy as np
+import pandas as pd
+
+EID = "ocel:eid"
+EID_2 = "ocel:eid_2"
+ACT = "ocel:activity"
+TS = "ocel:timestamp"
+OID = "ocel:oid"
+OID_2 = "ocel:oid_2"
+OTYPE = "ocel:type"
+QUAL = "ocel:qualifier"
+FIELD = "ocel:field"
+
+_NUMERIC_TYPES = {"float", "double", "integer", "int", "long", "number"}
+_TIME_TYPES = {"time", "date", "datetime", "timestamp"}
+
+
+class OCEL:
+    """An object-centric event log as a set of pandas frames."""
+
+    def __init__(
+        self,
+        events: pd.DataFrame | None = None,
+        objects: pd.DataFrame | None = None,
+        relations: pd.DataFrame | None = None,
+        globals: dict | None = None,  # noqa: A002 - pm4py's keyword
+        parameters: dict | None = None,
+        o2o: pd.DataFrame | None = None,
+        e2e: pd.DataFrame | None = None,
+        object_changes: pd.DataFrame | None = None,
+    ):
+        self.event_id_column = EID
+        self.object_id_column = OID
+        self.object_type_column = OTYPE
+        self.event_activity = ACT
+        self.event_timestamp = TS
+        self.qualifier = QUAL
+        self.changed_field = FIELD
+        self.events = events if events is not None else pd.DataFrame(columns=[EID, TS, ACT])
+        self.objects = objects if objects is not None else pd.DataFrame(columns=[OID, OTYPE])
+        self.relations = (
+            relations if relations is not None else pd.DataFrame(columns=[EID, ACT, TS, OID, OTYPE, QUAL])
+        )
+        self.o2o = o2o if o2o is not None else pd.DataFrame(columns=[OID, OID_2, QUAL])
+        self.e2e = e2e if e2e is not None else pd.DataFrame(columns=[EID, EID_2, QUAL])
+        self.object_changes = (
+            object_changes if object_changes is not None else pd.DataFrame(columns=[OID, OTYPE, TS, FIELD])
+        )
+        self.globals = dict(globals or {})
+        self.parameters = dict(parameters or {})
+
+    def get_extended_table(self) -> pd.DataFrame:
+        """One row per event, plus a column ``ocel:type:<type>`` per object
+        type holding the list of related object ids."""
+        out = self.events.copy()
+        rel = self.relations
+        if len(rel):
+            lists = rel.groupby([EID, OTYPE], sort=False)[OID].agg(list).unstack(OTYPE)
+            lists.columns = [f"ocel:type:{c}" for c in lists.columns]
+            out = out.merge(lists, left_on=EID, right_index=True, how="left")
+        return out
+
+    def __repr__(self) -> str:
+        return (
+            f"OCEL({len(self.events)} events, {len(self.objects)} objects, "
+            f"{len(self.relations)} relations)"
+        )
+
+
+# ── reading ──────────────────────────────────────────────────────────
+
+
+def _to_utc(values) -> pd.Series:
+    """ISO 8601 text (or datetimes) to ``datetime64[ns, UTC]``. Offsets are
+    applied; text without an offset is read as UTC."""
+    s = pd.Series(values, dtype=object) if not isinstance(values, pd.Series) else values
+    try:
+        out = pd.to_datetime(s, utc=True, format="ISO8601")
+    except (ValueError, TypeError):
+        out = pd.to_datetime(s, utc=True, format="mixed")
+    return out.astype("datetime64[ns, UTC]")
+
+
+def _typed(col: pd.Series, typ: str | None) -> pd.Series:
+    """Apply an attribute's declared OCEL type to a column of raw values."""
+    typ = (typ or "").lower()
+    if typ in _TIME_TYPES:
+        return pd.to_datetime(col, utc=True, errors="coerce", format="ISO8601").astype("datetime64[ns, UTC]")
+    if typ in _NUMERIC_TYPES:
+        return pd.to_numeric(col, errors="coerce")
+    if typ == "boolean":
+        lowered = col.map(lambda v: v.strip().lower() if isinstance(v, str) else v)
+        return lowered.replace({"true": True, "false": False}).infer_objects()
+    # Exporters write a missing string value as the text "null".
+    if col.dtype == object:
+        col = col.mask(col == "null", None)
+    return col.infer_objects()
+
+
+def _wide(owner: np.ndarray, names: list, values: list, n: int, types: dict) -> pd.DataFrame:
+    """Long (owner, name, value) rows to one column per name, ``n`` rows.
+    A later value for the same owner and name replaces an earlier one."""
+    if not len(names):
+        return pd.DataFrame(index=range(n))
+    long = pd.DataFrame({"i": owner, "name": names, "v": pd.Series(values, dtype=object)})
+    long = long.drop_duplicates(["i", "name"], keep="last")
+    order = list(pd.unique(long["name"]))
+    wide = long.pivot(index="i", columns="name", values="v").reindex(index=range(n), columns=order)
+    wide.columns.name = None
+    for c in wide.columns:
+        wide[c] = _typed(wide[c], types.get(c))
+    return wide.reset_index(drop=True)
+
+
+def _last_occurrence(ids: pd.Series) -> np.ndarray:
+    """Mask of the rows that are the last with their id (later entries
+    replace earlier ones with the same id)."""
+    return ~ids.duplicated(keep="last").to_numpy()
+
+
+def _from_raw(raw: dict) -> OCEL:
+    """Build an OCEL from the column dict the Rust parsers return."""
+    ev_types = {n: t for s, n, t in raw["attr_types"] if s == "event"}
+    ob_types = {n: t for s, n, t in raw["attr_types"] if s == "object"}
+
+    n_ev = len(raw["ev_id"])
+    events = pd.DataFrame({EID: pd.Series(raw["ev_id"], dtype=object), TS: raw["ev_time"], ACT: raw["ev_type"]})
+    ev_idx = np.asarray(raw["ev_attr_idx"], dtype=np.int64)
+    events = pd.concat([events, _wide(ev_idx, raw["ev_attr_name"], raw["ev_attr_val"], n_ev, ev_types)], axis=1)
+    ev_keep = _last_occurrence(events[EID])
+
+    n_ob = len(raw["ob_id"])
+    objects = pd.DataFrame({OID: pd.Series(raw["ob_id"], dtype=object), OTYPE: raw["ob_type"]})
+    ob_keep = _last_occurrence(objects[OID])
+
+    # Object attributes: the first value of each (object, attribute) is the
+    # object's own value; later ones are changes.
+    oa = pd.DataFrame({
+        "i": np.asarray(raw["ob_attr_idx"], dtype=np.int64),
+        "name": pd.Series(raw["ob_attr_name"], dtype=object),
+        "v": pd.Series(raw["ob_attr_val"], dtype=object),
+        "time": pd.Series(raw["ob_attr_time"], dtype=object),
+        "change": np.asarray(raw["ob_attr_change"], dtype=bool),
+    })
+    oa = oa[ob_keep[oa["i"].to_numpy()]] if len(oa) else oa
+    later = oa["time"].notna().to_numpy() & (
+        oa["change"].to_numpy() | oa.duplicated(["i", "name"], keep="first").to_numpy()
+    )
+    first, changed = oa[~later], oa[later]
+    objects = pd.concat(
+        [objects, _wide(first["i"].to_numpy(), first["name"].tolist(), first["v"].tolist(), n_ob, ob_types)],
+        axis=1,
+    )
+    changes = None
+    if len(changed):
+        ch = changed.reset_index(drop=True)
+        wide = _wide(np.arange(len(ch)), ch["name"].tolist(), ch["v"].tolist(), len(ch), ob_types)
+        changes = pd.concat(
+            [
+                pd.DataFrame({
+                    OID: objects[OID].to_numpy()[ch["i"].to_numpy()],
+                    OTYPE: objects[OTYPE].to_numpy()[ch["i"].to_numpy()],
+                    TS: _to_utc(ch["time"]).array,
+                    FIELD: ch["name"].to_numpy(),
+                }),
+                wide,
+            ],
+            axis=1,
+        )
+
+    rel_ev = np.asarray(raw["rel_ev"], dtype=np.int64)
+    rel = pd.DataFrame({
+        EID: events[EID].to_numpy()[rel_ev] if n_ev else pd.Series([], dtype=object),
+        OID: pd.Series(raw["rel_oid"], dtype=object),
+        QUAL: pd.Series(raw["rel_q"], dtype=object),
+    })
+    rel = rel[ev_keep[rel_ev]] if len(rel) else rel
+
+    o2o_src = np.asarray(raw["o2o_src"], dtype=np.int64)
+    o2o = pd.DataFrame({
+        OID: objects[OID].to_numpy()[o2o_src] if n_ob else pd.Series([], dtype=object),
+        OID_2: pd.Series(raw["o2o_tgt"], dtype=object),
+        QUAL: pd.Series(raw["o2o_q"], dtype=object),
+    })
+    o2o = o2o[ob_keep[o2o_src]] if len(o2o) else o2o
+
+    events = events[ev_keep].copy()
+    events[TS] = _to_utc(events[TS])
+    return _finish(events, objects[ob_keep], rel, o2o, changes, raw.get("globals") or {})
+
+
+def _finish(events, objects, rel, o2o, changes, globals_, e2e=None) -> OCEL:
+    """Common clean-up for every reader.
+
+    Relations to unknown events or objects are dropped, a repeated
+    (event, object) pair keeps its last qualifier, and events and objects
+    without any relation are dropped, as pm4py does. Events and relations
+    are sorted by timestamp, keeping file order for equal times.
+    """
+    rel = rel[rel[EID].isin(events[EID]) & rel[OID].isin(objects[OID])]
+    rel = rel.drop_duplicates([EID, OID], keep="last")
+    events = events[events[EID].isin(rel[EID])]
+    objects = objects[objects[OID].isin(rel[OID])].reset_index(drop=True)
+    events = events.sort_values(TS, kind="mergesort").reset_index(drop=True)
+
+    # Relations keep their file order within a timestamp: that order decides
+    # which of two simultaneous events comes first in an object's lifecycle.
+    pos = pd.Series(np.arange(len(events)), index=pd.Index(events[EID]))
+    rel = rel.assign(_p=rel[EID].map(pos).to_numpy().astype(np.int64))
+    rel = rel.assign(_t=events[TS].array[rel["_p"].to_numpy()]).sort_values("_t", kind="mergesort")
+    rel = pd.DataFrame({
+        EID: rel[EID].to_numpy(),
+        ACT: events[ACT].to_numpy()[rel["_p"].to_numpy()],
+        TS: events[TS].array[rel["_p"].to_numpy()],
+        OID: rel[OID].to_numpy(),
+        OTYPE: objects.set_index(OID)[OTYPE].reindex(rel[OID]).to_numpy(),
+        QUAL: rel[QUAL].fillna("").to_numpy(),
+    })
+    if changes is not None:
+        changes = changes[changes[OID].isin(objects[OID])]
+        changes = changes.sort_values(TS, kind="mergesort").reset_index(drop=True)
+    o2o = o2o.reset_index(drop=True) if o2o is not None else None
+    return OCEL(
+        events=events, objects=objects, relations=rel, globals=globals_,
+        parameters={"encoding": "utf-8"}, o2o=o2o, e2e=e2e, object_changes=changes,
+    )
+
+
+def read_ocel_json(path: str) -> OCEL:
+    """Read OCEL 2.0 JSON or OCEL 1.0 JSON (jsonocel)."""
+    return _from_raw(_rs.ocel_parse_json(os.fspath(path)))
+
+
+def read_ocel_xml(path: str) -> OCEL:
+    """Read OCEL 2.0 XML or OCEL 1.0 XML (xmlocel). DTDs and external
+    entities are never processed."""
+    return _from_raw(_rs.ocel_parse_xml(os.fspath(path)))
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def read_ocel_sqlite(path: str, con=None) -> OCEL:
+    """Read an OCEL 2.0 SQLite file, or the older layout with EVENTS,
+    OBJECTS and RELATIONS tables.
+
+    ``con`` is an open read-only connection; the caller owns its limits
+    (see ``ocel_store._check_sqlite_ocel``). Without one the file is opened
+    read-only here.
+    """
+    import sqlite3
+    from urllib.parse import quote
+
+    own = con is None
+    if own:
+        con = sqlite3.connect(f"file:{quote(os.path.abspath(path))}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+        def q(sql: str) -> pd.DataFrame:
+            return pd.read_sql_query(sql, con)
+
+        if {"EVENTS", "OBJECTS", "RELATIONS"} <= tables and "event" not in tables:
+            events = q('SELECT * FROM "EVENTS"')
+            objects = q('SELECT * FROM "OBJECTS"')
+            rel = q('SELECT * FROM "RELATIONS"')
+            if QUAL not in rel.columns:
+                rel[QUAL] = ""
+            events[TS] = _to_utc(events[TS])
+            events = events[_last_occurrence(events[EID])]
+            objects = objects[_last_occurrence(objects[OID])]
+            return _finish(events, objects, rel[[EID, OID, QUAL]], None, None, {})
+
+        for t in ("event", "object", "event_object"):
+            if t not in tables:
+                raise ValueError(f"The SQLite file has no '{t}' table, so it is not an OCEL 2.0 log.")
+
+        def typed_tables(kind: str) -> list[tuple[str, str]]:
+            mt = f"{kind}_map_type"
+            if mt not in tables:
+                return []
+            pairs = q(f"SELECT ocel_type, ocel_type_map FROM {_quote(mt)}").itertuples(index=False)
+            return [(str(t), f"{kind}_{m}") for t, m in pairs if f"{kind}_{m}" in tables]
+
+        # Events: ids and types from "event", times and attributes from the
+        # per-type tables.
+        ev = q('SELECT ocel_id, ocel_type FROM "event"')
+        parts = []
+        for _, table in typed_tables("event"):
+            part = q(f"SELECT * FROM {_quote(table)}")
+            parts.append(part.drop(columns=[c for c in part.columns if c == ACT]))
+        detail = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["ocel_id", "ocel_time"])
+        detail = detail.drop_duplicates("ocel_id", keep="last")
+        # Rows keep the per-type tables' order, which decides ties in time.
+        ev = detail.merge(ev.drop_duplicates("ocel_id", keep="last"), on="ocel_id", how="inner")
+        events = ev.rename(columns={"ocel_id": EID, "ocel_type": ACT, "ocel_time": TS})
+        events = events[[EID, TS, ACT] + [c for c in events.columns if c not in (EID, TS, ACT)]]
+        events[TS] = _to_utc(events[TS])
+        events[EID] = events[EID].astype(str)
+
+        # Objects: rows without ocel_changed_field are the first values,
+        # the rest are changes.
+        ob = q('SELECT ocel_id, ocel_type FROM "object"').drop_duplicates("ocel_id", keep="last")
+        ob["ocel_id"] = ob["ocel_id"].astype(str)
+        first_parts, change_parts = [], []
+        for otype, table in typed_tables("object"):
+            part = q(f"SELECT * FROM {_quote(table)}")
+            part["ocel_id"] = part["ocel_id"].astype(str)
+            if "ocel_changed_field" in part.columns:
+                is_change = part["ocel_changed_field"].notna()
+            else:
+                is_change = pd.Series(False, index=part.index)
+            init = part[~is_change].drop(columns=["ocel_changed_field", "ocel_time"], errors="ignore")
+            first_parts.append(init.drop_duplicates("ocel_id", keep="first"))
+            ch = part[is_change]
+            if len(ch):
+                ch = ch.rename(columns={"ocel_id": OID, "ocel_changed_field": FIELD, "ocel_time": TS})
+                ch.insert(1, OTYPE, otype)
+                change_parts.append(ch)
+        objects = ob.rename(columns={"ocel_id": OID, "ocel_type": OTYPE})
+        if first_parts:
+            attrs = pd.concat(first_parts, ignore_index=True).drop_duplicates("ocel_id", keep="first")
+            objects = objects.merge(attrs.rename(columns={"ocel_id": OID}), on=OID, how="left")
+        changes = None
+        if change_parts:
+            changes = pd.concat(change_parts, ignore_index=True)
+            changes[TS] = _to_utc(changes[TS])
+            # Keep only the changed field's value on each row.
+            for c in changes.columns:
+                if c not in (OID, OTYPE, TS, FIELD):
+                    changes[c] = changes[c].where(changes[FIELD] == c)
+            changes = changes[[OID, OTYPE, TS, FIELD] + [c for c in changes.columns if c not in (OID, OTYPE, TS, FIELD)]]
+
+        rel = q('SELECT * FROM "event_object"').rename(
+            columns={"ocel_event_id": EID, "ocel_object_id": OID, "ocel_qualifier": QUAL}
+        )
+        rel[EID] = rel[EID].astype(str)
+        rel[OID] = rel[OID].astype(str)
+        if QUAL not in rel.columns:
+            rel[QUAL] = ""
+        o2o = None
+        if "object_object" in tables:
+            o2o = q('SELECT * FROM "object_object"').rename(
+                columns={"ocel_source_id": OID, "ocel_target_id": OID_2, "ocel_qualifier": QUAL}
+            )[[OID, OID_2, QUAL]]
+            o2o = o2o[o2o[OID].isin(objects[OID]) & o2o[OID_2].isin(objects[OID])]
+        return _finish(events, objects, rel[[EID, OID, QUAL]], o2o, changes, {})
+    finally:
+        if own:
+            con.close()
+
+
+def read_ocel(path: str) -> OCEL:
+    """Read an OCEL file, choosing the reader by extension."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".json", ".jsonocel"):
+        return read_ocel_json(path)
+    if ext in (".xml", ".xmlocel"):
+        return read_ocel_xml(path)
+    if ext in (".sqlite", ".sqlite3", ".db"):
+        return read_ocel_sqlite(path)
+    raise ValueError(f"Unsupported OCEL file extension: {ext}")
+
+
+# ── writing ──────────────────────────────────────────────────────────
+
+
+def _attr_type(col: pd.Series) -> str:
+    if pd.api.types.is_bool_dtype(col):
+        return "boolean"
+    if pd.api.types.is_integer_dtype(col):
+        return "integer"
+    if pd.api.types.is_float_dtype(col):
+        return "float"
+    if pd.api.types.is_datetime64_any_dtype(col):
+        return "time"
+    return "string"
+
+
+def _ns(col: pd.Series) -> np.ndarray:
+    """Timestamps to int64 ns since the epoch; naive values count as UTC."""
+    s = pd.to_datetime(col, utc=True)
+    return s.astype("datetime64[ns, UTC]").array.asi8.copy()
+
+
+def _plain(col: pd.Series) -> list:
+    """Values as plain Python objects for the writer: datetimes become ISO
+    text, missing values None."""
+    if pd.api.types.is_datetime64_any_dtype(col):
+        s = pd.to_datetime(col, utc=True)
+        text = s.dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return text.where(s.notna(), None).tolist()
+    return col.astype(object).where(col.notna(), None).tolist()
+
+
+def _attr_columns(df: pd.DataFrame, fixed: set) -> list[str]:
+    return [c for c in df.columns if c not in fixed]
+
+
+def write_ocel2_json(ocel: OCEL, path: str) -> str:
+    """Write ``ocel`` as OCEL 2.0 JSON. Object attribute values from
+    ``objects`` get the time 1970-01-01T00:00:00Z (their initial value),
+    rows of ``object_changes`` their own time."""
+    events, objects, rel = ocel.events, ocel.objects, ocel.relations
+    ev_cols = _attr_columns(events, {EID, TS, ACT})
+    ob_cols = _attr_columns(objects, {OID, OTYPE})
+    changes = ocel.object_changes if ocel.object_changes is not None else pd.DataFrame(columns=[OID, TS, FIELD])
+    ch_cols = _attr_columns(changes, {OID, OTYPE, TS, FIELD})
+
+    ob_index = pd.Index(objects[OID].astype(str))
+    ob_type_of = pd.Series(objects[OTYPE].astype(str).to_numpy(), index=ob_index)
+
+    # Object attributes as a long table: initial values, then changes.
+    a_obj, a_name, a_time, a_val = [], [], [], []
+    for c in ob_cols:
+        mask = objects[c].notna().to_numpy()
+        a_obj.append(np.flatnonzero(mask))
+        a_name += [c] * int(mask.sum())
+        a_time.append(np.zeros(int(mask.sum()), dtype=np.int64))
+        a_val += _plain(objects[c][mask])
+    decl_ob: dict[str, dict[str, str]] = {}
+    for c in ob_cols:
+        for t in objects.loc[objects[c].notna(), OTYPE].astype(str).unique():
+            decl_ob.setdefault(t, {})[c] = _attr_type(objects[c])
+    if len(changes):
+        ch = changes[changes[OID].astype(str).isin(ob_index)]
+        ch_pos = ob_index.get_indexer(ch[OID].astype(str))
+        ch_ns = _ns(ch[TS])
+        for c in ch_cols:
+            mask = ((ch[FIELD] == c) & ch[c].notna()).to_numpy()
+            a_obj.append(ch_pos[mask])
+            a_name += [c] * int(mask.sum())
+            a_time.append(ch_ns[mask])
+            a_val += _plain(ch[c][mask])
+            for t in ob_type_of.iloc[ch_pos[mask]].unique():
+                decl_ob.setdefault(t, {}).setdefault(c, _attr_type(ch[c][mask].infer_objects()))
+    a_obj = np.concatenate(a_obj) if a_obj else np.zeros(0, dtype=np.int64)
+    a_time = np.concatenate(a_time) if a_time else np.zeros(0, dtype=np.int64)
+    # Initial values first, then changes by time, for each object.
+    order = np.lexsort((a_time, a_obj))
+    a_obj = a_obj[order]
+    a_time = a_time[order]
+    a_name = [a_name[i] for i in order]
+    a_val = [a_val[i] for i in order]
+
+    ev_index = pd.Index(events[EID].astype(str))
+    e_ev, e_name, e_val = [], [], []
+    decl_ev: dict[str, dict[str, str]] = {}
+    for c in ev_cols:
+        mask = events[c].notna().to_numpy()
+        e_ev.append(np.flatnonzero(mask))
+        e_name += [c] * int(mask.sum())
+        e_val += _plain(events[c][mask])
+        for t in events.loc[mask, ACT].astype(str).unique():
+            decl_ev.setdefault(t, {})[c] = _attr_type(events[c])
+    e_ev = np.concatenate(e_ev) if e_ev else np.zeros(0, dtype=np.int64)
+    order = np.argsort(e_ev, kind="stable")
+    e_ev = e_ev[order]
+    e_name = [e_name[i] for i in order]
+    e_val = [e_val[i] for i in order]
+
+    r_ev = ev_index.get_indexer(rel[EID].astype(str))
+    r_ok = (r_ev >= 0) & rel[OID].notna().to_numpy()
+    qual = rel[QUAL] if QUAL in rel.columns else pd.Series("", index=rel.index)
+
+    o2o = ocel.o2o if ocel.o2o is not None else pd.DataFrame(columns=[OID, OID_2, QUAL])
+    o_src = ob_index.get_indexer(o2o[OID].astype(str)) if len(o2o) else np.zeros(0, dtype=np.int64)
+    o_ok = o_src >= 0
+
+    object_types = sorted(set(objects[OTYPE].astype(str)))
+    event_types = sorted(set(events[ACT].astype(str)))
+    _rs.ocel_write_json(
+        path,
+        [(t, sorted(decl_ob.get(t, {}).items())) for t in object_types],
+        [(t, sorted(decl_ev.get(t, {}).items())) for t in event_types],
+        objects[OID].astype(str).tolist(),
+        objects[OTYPE].astype(str).tolist(),
+        a_obj.astype(np.int64),
+        a_name,
+        a_time.astype(np.int64),
+        a_val,
+        o_src[o_ok].astype(np.int64),
+        o2o[OID_2][o_ok].astype(str).tolist(),
+        o2o[QUAL][o_ok].fillna("").astype(str).tolist(),
+        events[EID].astype(str).tolist(),
+        events[ACT].astype(str).tolist(),
+        _ns(events[TS]),
+        e_ev.astype(np.int64),
+        e_name,
+        e_val,
+        r_ev[r_ok].astype(np.int64),
+        rel[OID][r_ok].astype(str).tolist(),
+        qual[r_ok].fillna("").astype(str).tolist(),
+    )
+    return path
+
+
+# ── encoding for the Rust algorithms ─────────────────────────────────
+
+
+def _unique_rows(df: pd.DataFrame, key: str) -> pd.DataFrame:
+    """``df`` with one row per ``key`` and a 0..n index; the frame itself
+    (no copy) when it already is."""
+    if df[key].is_unique and isinstance(df.index, pd.RangeIndex) and df.index.start == 0 and df.index.step == 1:
+        return df
+    return df.drop_duplicates(key).reset_index(drop=True)
+
+
+class _Codes:
+    """The OCEL as integer arrays: events in frame order, objects in frame
+    order, relations as (event position, object position)."""
+
+    def __init__(self, ocel: OCEL):
+        events = _unique_rows(ocel.events, EID)
+        objects = _unique_rows(ocel.objects, OID)
+        rel = ocel.relations
+        self.events, self.objects = events, objects
+        self.act_codes, self.act_names = pd.factorize(events[ACT].astype(str))
+        self.act_codes = self.act_codes.astype(np.int32)
+        self.ev_ns = _ns(events[TS]) if len(events) else np.zeros(0, dtype=np.int64)
+        self.oids = objects[OID].astype(str).to_numpy()
+        self.types = object_types(ocel)
+        type_pos = {t: i for i, t in enumerate(self.types)}
+        self.obj_type = objects[OTYPE].astype(str).map(type_pos).fillna(-1).astype(np.int32).to_numpy()
+        ev_pos = pd.Index(events[EID]).get_indexer(rel[EID])
+        ob_pos = pd.Index(objects[OID]).get_indexer(rel[OID])
+        ok = (ev_pos >= 0) & (ob_pos >= 0)
+        self.rel_ev = ev_pos[ok].astype(np.int64)
+        self.rel_obj = ob_pos[ok].astype(np.int64)
+        # Rank of each object id in text order, to orient symmetric pairs.
+        rank = np.empty(len(self.oids), dtype=np.int64)
+        rank[np.argsort(self.oids, kind="stable")] = np.arange(len(self.oids))
+        self.rank = rank
+
+    @staticmethod
+    def of(ocel: OCEL) -> "_Codes":
+        """The codes for ``ocel``, built once per set of frames. Replacing a
+        frame (``ocel.events = ...``) builds them again."""
+        key = tuple((id(f), len(f)) for f in (ocel.events, ocel.objects, ocel.relations))
+        cached = getattr(ocel, "_codes", None)
+        if cached is None or cached[0] != key:
+            cached = (key, _Codes(ocel))
+            ocel._codes = cached
+        return cached[1]
+
+
+# ── queries ──────────────────────────────────────────────────────────
+
+
+def object_types(ocel: OCEL) -> list[str]:
+    """Object types in order of first appearance in ``objects``."""
+    return [str(t) for t in pd.unique(ocel.objects[OTYPE].dropna())]
+
+
+def ocel_get_object_types(ocel: OCEL) -> list[str]:
+    return object_types(ocel)
+
+
+def ocel_object_type_activities(ocel: OCEL) -> dict[str, set[str]]:
+    """Activities of the events each object type takes part in."""
+    pairs = ocel.relations[[OTYPE, ACT]].dropna().drop_duplicates()
+    return {str(t): set(g[ACT].astype(str)) for t, g in pairs.groupby(OTYPE, sort=False)}
+
+
+def ocel_objects_summary(ocel: OCEL) -> pd.DataFrame:
+    """One row per object with at least one event, sorted by id: the
+    activities of its lifecycle, first and last timestamp, duration in
+    seconds, and the set of objects it shares an event with."""
+    c = _Codes.of(ocel)
+    out = _rs.ocel_objects_summary(
+        c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, list(c.act_names), c.oids.tolist(),
+    )
+    has = out["start"] != np.iinfo(np.int64).min
+    start = pd.to_datetime(out["start"][has], utc=True)
+    end = pd.to_datetime(out["end"][has], utc=True)
+    df = pd.DataFrame({
+        OID: c.oids[has],
+        "activities_lifecycle": [a for a, h in zip(out["activities"], has) if h],
+        "lifecycle_start": start,
+        "lifecycle_end": end,
+        "lifecycle_duration": (out["end"][has] - out["start"][has]) / 1e9,
+        "interacting_objects": [s for s, h in zip(out["interacting"], has) if h],
+    })
+    return df.sort_values(OID, kind="mergesort").reset_index(drop=True)
+
+
+def ocel_flattening(ocel: OCEL, object_type: str) -> pd.DataFrame:
+    """The classic event log of one object type: every event of every
+    object of that type, the object as the case. Event attributes stay as
+    columns; object attributes get the ``case:`` prefix. Rows follow the
+    event order, then the relation order within an event."""
+    c = _Codes.of(ocel)
+    t = c.types.index(str(object_type)) if str(object_type) in c.types else -2
+    mask = c.obj_type[c.rel_obj] == t
+    order = np.argsort(c.rel_ev[mask], kind="stable")
+    ev_pos = c.rel_ev[mask][order]
+    ob_pos = c.rel_obj[mask][order]
+    events = c.events.take(ev_pos).reset_index(drop=True)
+    objects = c.objects.take(ob_pos).reset_index(drop=True)
+    out = pd.DataFrame({EID: events[EID], "time:timestamp": events[TS], "concept:name": events[ACT]})
+    for col in events.columns:
+        if col not in (EID, TS, ACT):
+            out[col] = events[col]
+    out["case:concept:name"] = objects[OID]
+    out["case:ocel:type"] = objects[OTYPE]
+    for col in objects.columns:
+        if col not in (OID, OTYPE):
+            out["case:" + col] = objects[col]
+    return out
+
+
+def discover_ocdfg(ocel: OCEL) -> dict:
+    """Object-centric directly-follows graph.
+
+    Same keys as pm4py's result for what the app reads, but every set is
+    replaced by its size:
+
+    * ``activities``: set of activity names;
+    * ``object_types``: set of object types;
+    * ``activities_indep["events"]``: {activity: number of events};
+    * ``edges[view][object type][(a, b)]`` for view ``total_objects``
+      (traversals: one per object per consecutive pair of its events),
+      ``unique_objects`` (distinct objects) and ``event_couples``
+      (distinct event pairs).
+    """
+    c = _Codes.of(ocel)
+    out = _rs.ocel_ocdfg(c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, c.obj_type)
+    edges: dict[str, dict] = {"event_couples": {}, "unique_objects": {}, "total_objects": {}}
+    names = list(c.act_names)
+    for t, a, b, tot, uniq, coup in zip(
+        out["type"], out["a"], out["b"], out["total"], out["unique_objects"], out["event_couples"]
+    ):
+        if t < 0:
+            continue
+        ot, key = c.types[t], (names[a], names[b])
+        edges["total_objects"].setdefault(ot, {})[key] = int(tot)
+        edges["unique_objects"].setdefault(ot, {})[key] = int(uniq)
+        edges["event_couples"].setdefault(ot, {})[key] = int(coup)
+    counts = pd.Series(c.act_codes).value_counts()
+    return {
+        "activities": set(names),
+        "object_types": set(c.types),
+        "activities_indep": {"events": {names[i]: int(n) for i, n in counts.items()}},
+        "edges": edges,
+    }
+
+
+_GRAPH_TYPES = {
+    "object_interaction", "object_descendants", "object_inheritance", "object_cobirth", "object_codeath",
+}
+
+
+def discover_objects_graph(ocel: OCEL, graph_type: str = "object_interaction") -> set[tuple[str, str]]:
+    """Object-level graph as a set of (object, object) pairs.
+
+    * ``object_interaction``: the two objects share an event.
+    * ``object_cobirth``: both lifecycles start in the same event.
+    * ``object_codeath``: both lifecycles end in the same event.
+    * ``object_descendants``: (a, b) when b's lifecycle starts in an event
+      of a that is not a's first.
+    * ``object_inheritance``: (a, b) when a's lifecycle ends in the event
+      that starts b's, unless both objects live only in that event.
+
+    The symmetric graphs list each pair once, smaller id first.
+    """
+    if graph_type not in _GRAPH_TYPES:
+        raise ValueError(f"Unknown graph type {graph_type!r}")
+    c = _Codes.of(ocel)
+    src, tgt = _rs.ocel_objects_graph(graph_type, c.ev_ns, c.rel_ev, c.rel_obj, c.rank)
+    return set(zip(c.oids[src].tolist(), c.oids[tgt].tolist()))
+
+
+def extract_ocel_features(ocel: OCEL, obj_type: str, limit: int | None = None) -> pd.DataFrame:
+    """Numeric features of each object of ``obj_type``, one row per object
+    in ``objects`` order; with ``limit``, only the first ``limit`` objects
+    (the columns are the same, they come from the whole log). Columns, all
+    float:
+
+    * lifecycle length (events), duration (s), start and end (epoch s);
+    * degree centrality and degree in the interaction graph; in- and
+      out-degree in the descendants and inheritance graphs; degree in the
+      co-birth and co-death graphs;
+    * ``@@ocel_lif_activity_<a>``: events of activity a, for every activity;
+    * ``@@object_interaction_graph_<t>``: interacting objects of type t;
+    * ``@@object_lifecycle_unq_act``: distinct activities;
+    * ``@@ocel_lif_path_<a>##<b>``: times b directly follows a, for every
+      pair seen in any object's lifecycle, sorted by name.
+    """
+    c = _Codes.of(ocel)
+    rows = np.flatnonzero(c.objects[OTYPE].astype(str).to_numpy() == str(obj_type))
+    if limit is not None:
+        rows = rows[: max(int(limit), 0)]
+    out = _rs.ocel_features(
+        c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, c.obj_type, c.rank,
+        rows.astype(np.int64), len(c.act_names), len(c.types),
+    )
+    names = list(c.act_names)
+    fixed = [
+        "@@object_lifecycle_length", "@@object_lifecycle_duration",
+        "@@object_lifecycle_start_timestamp", "@@object_lifecycle_end_timestamp",
+        "@@object_degree_centrality", "@@object_general_interaction_graph",
+        "@@object_general_descendants_graph_ascendants", "@@object_general_descendants_graph_descendants",
+        "@@object_general_inheritance_graph_ascendants", "@@object_general_inheritance_graph_descendants",
+        "@@object_cobirth", "@@object_codeath",
+    ]
+    cols = (
+        fixed
+        + ["@@ocel_lif_activity_" + a for a in names]
+        + ["@@object_interaction_graph_" + t for t in c.types]
+        + ["@@object_lifecycle_unq_act"]
+    )
+    df = pd.DataFrame(out["matrix"], columns=cols)
+    path_names = [f"{names[a]}##{names[b]}" for a, b in zip(out["path_a"], out["path_b"])]
+    order = sorted(range(len(path_names)), key=lambda i: path_names[i])
+    col_of = np.empty(len(path_names), dtype=np.int64)
+    col_of[order] = np.arange(len(order))
+    paths = np.zeros((len(rows), len(path_names)))
+    paths[out["path_row"], col_of[out["path_id"]]] = out["path_count"]
+    path_df = pd.DataFrame(paths, columns=["@@ocel_lif_path_" + path_names[i] for i in order])
+    return pd.concat([df, path_df], axis=1)
+
+
+def discover_oc_petri_net(ocel: OCEL) -> dict:
+    """Object-centric Petri net: per object type, the Inductive Miner net
+    of the flattened log. Returns ``{"petri_nets": {type: (net, im, fm)},
+    "object_types": set, "activities": set}``; types are in the order of
+    ``ocel_get_object_types``."""
+    from app.services.pm.discovery import discover_petri_net_inductive
+
+    nets = {}
+    for ot in object_types(ocel):
+        flat = ocel_flattening(ocel, ot)
+        if flat.empty:
+            continue
+        nets[str(ot)] = discover_petri_net_inductive(flat)
+    return {
+        "petri_nets": nets,
+        "object_types": set(nets),
+        "activities": set(ocel.events[ACT].astype(str)),
+    }
+
+
+# ── conversion ───────────────────────────────────────────────────────
+
+
+def convert_log_to_ocel(
+    df: pd.DataFrame,
+    activity_column: str = "concept:name",
+    timestamp_column: str = "time:timestamp",
+    object_types: list[str] | None = None,
+    obj_separator: str = " AND ",
+) -> OCEL:
+    """A classic event table to an OCEL. Each row is an event (id = its
+    position); each column in ``object_types`` is an object type whose ids
+    the row lists, several split by ``obj_separator``. Rows keep their
+    order and their timestamps as given."""
+    if not object_types:
+        raise ValueError("object_types must name at least one column")
+    n = len(df)
+    eids = pd.Series(np.arange(n).astype(str), dtype=object)
+    events = pd.DataFrame({
+        EID: eids.to_numpy(),
+        ACT: df[activity_column].to_numpy(),
+        TS: df[timestamp_column].array,
+    })
+    parts = []
+    for k, col in enumerate(object_types):
+        vals = df[col].reset_index(drop=True)
+        vals = vals[vals.notna()].astype(str).str.split(obj_separator, regex=False).explode()
+        vals = vals[vals.notna() & (vals != "")]
+        sub = pd.DataFrame({"_row": vals.index.to_numpy(), "_col": k, OID: vals.to_numpy(), OTYPE: col})
+        sub["_seq"] = sub.groupby("_row").cumcount()
+        parts.append(sub)
+    rel = pd.concat(parts, ignore_index=True).sort_values(["_row", "_col", "_seq"], kind="mergesort")
+    rel = rel.drop_duplicates(["_row", OID])
+    objects = rel.drop_duplicates(OID)[[OID, OTYPE]].reset_index(drop=True)
+    relations = pd.DataFrame({
+        EID: eids.to_numpy()[rel["_row"].to_numpy()],
+        ACT: events[ACT].to_numpy()[rel["_row"].to_numpy()],
+        TS: events[TS].array[rel["_row"].to_numpy()],
+        OID: rel[OID].to_numpy(),
+        OTYPE: rel[OTYPE].to_numpy(),
+        QUAL: "",
+    })
+    return OCEL(events=events, objects=objects, relations=relations.reset_index(drop=True))

@@ -8,7 +8,7 @@ the job status route read. The status record lives in
 ``app.services.conformance_jobs`` under its own kind, so a second request
 joins the job that is already queued or running.
 
-Heavy imports (pandas, pm4py) happen inside the task, so registering this
+Heavy imports (pandas, the mining modules) happen inside the task, so registering this
 module costs the beat scheduler nothing.
 """
 
