@@ -148,3 +148,79 @@ def format_dataframe(
     out[TIMESTAMP_COL] = ts
     out = out[keep.to_numpy()]
     return out.sort_values([CASE_COL, TIMESTAMP_COL], kind="mergesort").reset_index(drop=True)
+
+
+# ── encoding helper ──────────────────────────────────────────────────
+
+
+def _codes(s: pd.Series) -> tuple[np.ndarray, list]:
+    """int32 category codes (-1 for missing) and the labels, as strings."""
+    cat = s.astype("category")
+    return cat.cat.codes.to_numpy().astype(np.int32), [str(x) for x in cat.cat.categories]
+
+
+# ── organisational mining ────────────────────────────────────────────
+
+
+def discover_organizational_roles(
+    df: pd.DataFrame,
+    activity_key: str = ACTIVITY_COL,
+    resource_key: str = RESOURCE_COL,
+    threshold: float = 0.65,
+) -> list[dict]:
+    """Roles: groups of activities done by a similar mix of resources.
+
+    Same roles as ``pm4py.discover_organizational_roles`` (activity sets and
+    per-resource event counts). Events without a resource are ignored.
+    Returns ``[{"activities": [...], "resources": {name: events}}]`` with
+    the roles ordered by event count, largest first; pm4py's order is an
+    artefact of its internals.
+    """
+    if resource_key not in df.columns or df.empty:
+        return []
+    acts, act_labels = _codes(df[activity_key])
+    res, res_labels = _codes(df[resource_key])
+    roles = list(_rs.discover_roles(acts, act_labels, res, res_labels, threshold))
+    roles.sort(key=lambda r: (-sum(r["resources"].values()), r["activities"]))
+    return roles
+
+
+def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
+    """Social network matrix: ``{"resources", "matrix", "network_type"}``.
+
+    ``handover`` is pm4py's handover-of-work share (consecutive steps by
+    the row resource and then the column resource, over all consecutive
+    steps). ``working_together`` is the share of cases in which both worked
+    and ``subcontracting`` counts every A -> B -> A run per case; pm4py
+    divides those by events and counts a resource's first run only. Events
+    without a resource are dropped first (pm4py raised on them).
+    """
+    from app.services.rust_accel import compute_sna
+
+    if network_type not in ("handover", "working_together", "subcontracting"):
+        raise ValueError(f"Unknown network_type: {network_type}")
+    empty = {"resources": [], "matrix": [], "network_type": network_type}
+    if RESOURCE_COL not in df.columns:
+        return empty
+    has_res = df[RESOURCE_COL].notna()
+    sub = df if bool(has_res.all()) else df[has_res.to_numpy()]
+    if sub.empty:
+        return empty
+    sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
+    result = compute_sna(sub, network_type)
+    if network_type != "handover" and len(sub) != len(df):
+        # Per-case shares: the divisor is every case of the log, not only
+        # the cases with a resource.
+        scale = sub[CASE_COL].nunique() / max(df[CASE_COL].nunique(), 1)
+        result["matrix"] = [[v * scale for v in row] for row in result["matrix"]]
+    return result
+
+
+def get_case_overlap(df: pd.DataFrame) -> list[int]:
+    """For each case (sorted by case id), how many cases (itself included)
+    were open at some point of its lifetime, like ``pm4py.get_case_overlap``."""
+    from app.services.rust_accel import compute_case_overlap
+
+    if df.empty:
+        return []
+    return [int(x) for x in compute_case_overlap(df)["overlaps"]]
