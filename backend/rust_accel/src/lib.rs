@@ -14,6 +14,11 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use rustc_hash::FxHashMap;
 
 mod inductive;
+pub mod net;
+mod discovery;
+mod conformance;
+mod ocel;
+mod misc;
 
 // ── helpers ──────────────────────────────────────────────────────────
 
@@ -2406,5 +2411,9 @@ fn flowminer_accel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_prefix_features, m)?)?;
     m.add_function(wrap_pyfunction!(compute_batches, m)?)?;
     m.add_function(wrap_pyfunction!(inductive::discover_inductive_tree, m)?)?;
+    discovery::register(m)?;
+    conformance::register(m)?;
+    ocel::register(m)?;
+    misc::register(m)?;
     Ok(())
 }
