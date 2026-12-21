@@ -16,9 +16,9 @@ The result is backward-compatible with OCEL 2.0 readers and unlocks
 lifecycle-driven analysis (inventory cycles, patient care pathways,
 order lifecycle) on existing logs without custom preprocessing.
 
-This file operates directly on pm4py's OCEL frame structure
-(``ocel.events``, ``ocel.objects``, ``ocel.relations``) — the same
-tables the rest of the backend uses.
+This file operates directly on the OCEL frames
+(``ocel.events``, ``ocel.objects``, ``ocel.relations``) of
+``app.services.pm.ocel.OCEL``, the same tables the rest of the backend uses.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def enrich_ocel_with_state_transitions(
     Parameters
     ----------
     ocel
-        A ``pm4py.objects.ocel.obj.OCEL`` instance.
+        An ``app.services.pm.ocel.OCEL`` instance.
     state_column
         The attribute column on ``ocel.objects`` that carries the
         state label (e.g., ``"lifecycle_state"``, ``"status"``).
@@ -102,7 +102,7 @@ def enrich_ocel_with_state_transitions(
         ``distinct_states`` — unique states observed per object type
         ``method`` — "sa_ocpm_kretzschmann_berti_vanderaalst_2025"
         ``materialized_ocel`` — (only when ``materialize=True`` and at least
-            one transition was generated) the enriched pm4py OCEL object
+            one transition was generated) the enriched OCEL object
     """
     try:
         objects_df: pd.DataFrame = ocel.objects
@@ -226,7 +226,7 @@ def enrich_ocel_with_state_transitions(
         # Join objects → relations → events to assign each object's
         # state to the timestamp of its first related event.
         #
-        # pm4py's convert output puts ``ocel:timestamp`` AND ``ocel:type`` on
+        # An OCEL from convert_log_to_ocel puts ``ocel:timestamp`` AND ``ocel:type`` on
         # BOTH the relations and the objects/events tables, so an un-renamed
         # merge would suffix the collisions to ``_x``/``_y`` (or ``_rel``/
         # ``_obj``) and the subsequent reads/sorts would KeyError on the now-
@@ -420,7 +420,7 @@ def _materialize_enriched_ocel(
     state_transitions: list[dict[str, Any]],
     event_state_annotations: dict[str, dict[str, str]],
 ) -> Any:
-    """Build a NEW pm4py OCEL with the synthetic state-transition events
+    """Build a NEW OCEL with the synthetic state-transition events
     appended and the existing events annotated with object state.
 
     The synthetic events are regular OCEL events (distinguished activity name
@@ -429,7 +429,7 @@ def _materialize_enriched_ocel(
     in OC-DFG / OPerA / improvement runs. Returns a brand-new ``OCEL`` instance
     (the input frames are never mutated in place).
     """
-    from pm4py.objects.ocel.obj import OCEL
+    from app.services.pm.ocel import OCEL
 
     new_events = events_df.copy()
     new_objects = objects_df.copy()

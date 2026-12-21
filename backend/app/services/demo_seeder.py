@@ -94,7 +94,7 @@ DEMO_PROJECTS: tuple[DemoProjectSpec, ...] = (
                 source_filename="running-example.csv",
                 display_name="running-example.csv",
                 log_type=LogType.standard,
-                # pm4py standard headers (see docs/examples/running-example.csv)
+                # XES standard headers (see docs/examples/running-example.csv)
                 case_id_column="case:concept:name",
                 activity_column="concept:name",
                 timestamp_column="time:timestamp",
@@ -282,10 +282,10 @@ def _ingest_standard_csv_stats(file_path: str, spec: DemoLogSpec) -> dict:
 
 
 def _ingest_ocel_stats(file_path: str) -> dict:
-    """Parse an OCEL file with pm4py and compute headline counts so the
+    """Parse an OCEL file and compute headline counts so the
     record can land as ``ready``."""
     try:
-        import pm4py
+        from app.services.pm import ocel as pm_ocel
         from app.services.ocel_store import _read_ocel, _ocel_store
     except ImportError as e:
         logger.error("demo seeder: OCEL parsing unavailable — %s", e)
@@ -311,16 +311,16 @@ def _ingest_ocel_stats(file_path: str) -> dict:
             "total_activities": 0,
         }
 
-    obj_types = list(pm4py.ocel_get_object_types(ocel_obj))
+    obj_types = list(pm_ocel.ocel_get_object_types(ocel_obj))
     try:
-        evt_table = ocel_obj.get_extended_table()
+        evt_table = ocel_obj.events
         evt_count = len(evt_table)
         act_count = int(evt_table["ocel:activity"].nunique()) if evt_count else 0
     except Exception:
         evt_count = len(getattr(ocel_obj, "events", []))
         act_count = 0
     try:
-        obj_count = len(pm4py.ocel_objects_summary(ocel_obj))
+        obj_count = len(pm_ocel.ocel_objects_summary(ocel_obj))
     except Exception:
         obj_count = 0
 

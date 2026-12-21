@@ -232,23 +232,23 @@ async def upload_event_log(
     await db.refresh(event_log)
 
     if is_ocel:
-        # Process OCEL file inline — parse with pm4py, extract stats
+        # Process OCEL file inline: parse it and extract stats
         try:
-            import pm4py
+            from app.services.pm import ocel as pm_ocel
             from app.services.ocel_store import _read_ocel, _ocel_store
 
             ocel_obj = _read_ocel(file_path)
             # Cache in OCEL store so discover/flatten endpoints work
             _ocel_store[str(event_log.id)] = ocel_obj
 
-            obj_types = list(pm4py.ocel_get_object_types(ocel_obj))
+            obj_types = list(pm_ocel.ocel_get_object_types(ocel_obj))
             try:
-                evt_count = len(ocel_obj.get_extended_table())
+                evt_count = len(ocel_obj.events)
             except Exception as e:
                 logger.warning("Non-critical error: %s", e)
                 evt_count = len(getattr(ocel_obj, 'events', []))
             try:
-                obj_count = len(pm4py.ocel_objects_summary(ocel_obj))
+                obj_count = len(pm_ocel.ocel_objects_summary(ocel_obj))
             except Exception as e:
                 logger.warning("Non-critical error: %s", e)
                 obj_count = 0
@@ -256,9 +256,9 @@ async def upload_event_log(
             event_log.object_types = obj_types
             event_log.total_events = evt_count
             event_log.total_cases = obj_count  # objects as "cases" for OCEL
-            event_log.total_activities = len(set(
-                ocel_obj.get_extended_table()['ocel:activity'].tolist()
-            )) if evt_count > 0 else 0
+            event_log.total_activities = int(
+                ocel_obj.events['ocel:activity'].nunique()
+            ) if evt_count > 0 else 0
             event_log.status = EventLogStatus.ready
             await db.commit()
             await db.refresh(event_log)
