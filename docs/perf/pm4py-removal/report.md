@@ -53,6 +53,9 @@ The ratio columns are before divided by after, so higher means the switch helped
 | discovery.inductive_imf | bpic2019x4 | 48.57 s | 5.93 s | 8.2x | 48.52 s | 5.92 s | 100% | 100% | 1721 MB | 1695 MB | 1.0x | 1313 MB |
 | discovery.inductive_imf | running-example | 0.01 s | 0.00 s | 1.8x | 0.01 s | 0.00 s | 100% | 100% | 206 MB | 126 MB | 1.6x | 125 MB |
 | discovery.inductive_imf | sepsis | 0.11 s | 0.02 s | 6.4x | 0.11 s | 0.02 s | 100% | 100% | 266 MB | 180 MB | 1.5x | 177 MB |
+| ocel.read | boston-food-inspections | 15.27 s | 4.06 s | 3.8x | 17.51 s | 5.14 s | 115% | 127% | 2407 MB | 1142 MB | 2.1x | 13 MB |
+| ocel.read | container-logistics | 1.58 s | 0.44 s | 3.6x | 3.84 s | 1.54 s | 243% | 348% | 332 MB | 151 MB | 2.2x | 13 MB |
+| ocel.read | order-management | 1.12 s | 0.26 s | 4.2x | 3.08 s | 1.34 s | 276% | 507% | 185 MB | 106 MB | 1.7x | 13 MB |
 | process_tree.imf | bpic2018 | 5.51 s | 0.99 s | 5.6x | 6.51 s | 0.99 s | 118% | 100% | 638 MB | 618 MB | 1.0x | 393 MB |
 | process_tree.imf | bpic2019 | 3.41 s | 0.75 s | 4.5x | 4.45 s | 0.75 s | 130% | 100% | 630 MB | 636 MB | 1.0x | 479 MB |
 | process_tree.imf | bpic2019x4 | 3.68 s | 2.60 s | 1.4x | 4.77 s | 2.60 s | 130% | 100% | 1685 MB | 1773 MB | 1.0x | 1245 MB |
@@ -79,4 +82,4 @@ Each run has a time limit (3 min by default). These hit it, were killed and are 
 - before: conformance.footprints on bpic2019, gave up after 180s
 - before: conformance.footprints on bpic2019x4, gave up after 180s
 
-Revisions: after 4073049, after 7515635, after d1a9ca9, before eb0e5ee
+Revisions: after 4073049, after 7515635, after d1a9ca9, after fab19ee, before eb0e5ee
