@@ -159,3 +159,24 @@ def discover_petri_net_alpha(df: pd.DataFrame) -> tuple[PetriNet, Marking, Marki
         _rs.discover_petri_net_alpha(p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"]),
         "alpha",
     )
+
+
+# ── Heuristics ───────────────────────────────────────────────────────
+
+
+def discover_petri_net_heuristics(
+    df: pd.DataFrame,
+    dependency_threshold: float = 0.5,
+    and_threshold: float = 0.65,
+    loop_two_threshold: float = 0.5,
+) -> tuple[PetriNet, Marking, Marking]:
+    """Heuristics Miner net with pm4py's defaults and net layout: places
+    ``source0``/``sink0``, silent transitions ``hid_*`` for splits and joins."""
+    p = _encode(df)
+    return net_from_rust(
+        _rs.discover_petri_net_heuristics_classic(
+            p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
+            float(dependency_threshold), float(and_threshold), float(loop_two_threshold),
+        ),
+        "heuristics",
+    )
