@@ -107,6 +107,9 @@ TASKS: dict[str, dict] = {
     "process_tree.imf": {"code": "from app.services.mining.process_tree import process_tree_result\nprocess_tree_result(df, 0.2)"},
     "process_tree.pnml": {"code": "from app.services.mining.process_tree import pnml_result\npnml_result(df, 0.2)"},
     "conformance.token_replay": {"code": "from app.services.conformance import ConformanceService\nConformanceService().check_conformance(df, method='token_replay')"},
+    # The app aligns inline (5 s budget) on request and in a background job
+    # (600 s budget); both modes are measured.
+    "conformance.alignment_inline": {"code": "from app.services.conformance import ConformanceService, INLINE_ALIGNMENT_TIME_S\nConformanceService().check_conformance(df, method='alignment', align_time_s=INLINE_ALIGNMENT_TIME_S)"},
     "conformance.alignment": {"code": "from app.services.conformance import ConformanceService\nConformanceService().check_conformance(df, method='alignment', align_time_s=600)"},
     "conformance.footprints": {"code": "from app.services.conformance import ConformanceService\nConformanceService().check_conformance(df, method='footprints')"},
     "org.handover": {"code": "from app.services.mining.org_mining import get_sna\nget_sna(df, 'handover')", "needs": "org:resource"},

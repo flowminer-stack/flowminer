@@ -14,6 +14,8 @@ use pyo3::types::{PyDict, PyList, PySet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::common::{read_log, CNet};
+use crate::discovery::tree_net::tree_from_py;
+use crate::inductive::{Op, Tree};
 
 pub struct NetFootprints {
     /// (label, label) pairs, model label indices.
@@ -196,6 +198,181 @@ pub fn conf_footprints_conformance<'py>(
     let log = read_log(&offsets, &acts)?;
     let fp = py.allow_threads(|| net_footprints(&cn, max_states)).map_err(PyValueError::new_err)?;
     let lidx = cn.label_index();
+    conformance_against(py, &fp, &lidx, log, &act_labels)
+}
+
+/// Footprints conformance of a process tree, without a reachability graph.
+///
+/// For a model the Inductive Miner discovered, the tree gives the same
+/// relation as the net's reachability graph, and it stays cheap where the
+/// graph explodes: a tree with wide parallel blocks can have millions of
+/// reachable markings (bpic2019 IM went past 200k), which made this check
+/// refuse the model. Takes the nested tree form (`str` activity, `None` tau,
+/// `(symbol, [children])` operator).
+#[pyfunction]
+pub fn conf_footprints_conformance_tree<'py>(
+    py: Python<'py>,
+    tree: &Bound<'py, PyAny>,
+    offsets: PyReadonlyArray1<'py, i64>,
+    acts: PyReadonlyArray1<'py, i32>,
+    act_labels: Vec<String>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut labels = Vec::new();
+    let t = tree_from_py(tree, &mut labels)?;
+    let log = read_log(&offsets, &acts)?;
+    let fp = tree_footprints(&t);
+    let lidx: FxHashMap<&str, usize> = labels.iter().enumerate().map(|(i, l)| (l.as_str(), i)).collect();
+    conformance_against(py, &fp, &lidx, log, &act_labels)
+}
+
+/// Footprints of a process tree, the same fields as `conf_footprints_net`.
+#[pyfunction]
+pub fn conf_footprints_tree<'py>(py: Python<'py>, tree: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    let mut labels = Vec::new();
+    let t = tree_from_py(tree, &mut labels)?;
+    let fp = tree_footprints(&t);
+    let l = |i: usize| labels[i].clone();
+    let d = PyDict::new(py);
+    let par = |&(a, b): &(usize, usize)| fp.df.contains(&(b, a));
+    d.set_item("sequence", pair_set(py, fp.df.iter().filter(|p| !par(p)).map(|&(a, b)| (l(a), l(b))))?)?;
+    d.set_item("parallel", pair_set(py, fp.df.iter().filter(|p| par(p)).map(|&(a, b)| (l(a), l(b))))?)?;
+    d.set_item("activities", str_set(py, fp.activities.iter().map(|&a| l(a)))?)?;
+    d.set_item("start_activities", str_set(py, fp.start.iter().map(|&a| l(a)))?)?;
+    Ok(d)
+}
+
+/// Directly-follows relation, start set and activities of a tree.
+///
+/// Bottom-up over the tree. For each node: the visible activities it can
+/// start and end with, whether it can finish without any visible step, and
+/// its directly-follows pairs. Sequence links the ends of a child to the
+/// starts of every later child reachable over skippable children between
+/// them. Parallel lets any activity of one branch be followed by any
+/// activity of another, since a branch can pause right before any of its
+/// steps. Loop (`do`, then any number of `redo do`) links the ends of `do`
+/// to the starts of the redo part and back, and links a part to itself when
+/// the other part can be empty.
+pub fn tree_footprints(t: &Tree) -> NetFootprints {
+    struct Fp {
+        start: FxHashSet<usize>,
+        end: FxHashSet<usize>,
+        acts: FxHashSet<usize>,
+        skip: bool,
+    }
+    fn cross(df: &mut FxHashSet<(usize, usize)>, a: &FxHashSet<usize>, b: &FxHashSet<usize>) {
+        for &x in a {
+            for &y in b {
+                df.insert((x, y));
+            }
+        }
+    }
+    fn go(t: &Tree, df: &mut FxHashSet<(usize, usize)>) -> Fp {
+        match t {
+            Tree::Leaf(None) => Fp { start: FxHashSet::default(), end: FxHashSet::default(), acts: FxHashSet::default(), skip: true },
+            Tree::Leaf(Some(a)) => {
+                let s: FxHashSet<usize> = [*a as usize].into_iter().collect();
+                Fp { start: s.clone(), end: s.clone(), acts: s, skip: false }
+            }
+            Tree::Node(op, kids) => {
+                let ch: Vec<Fp> = kids.iter().map(|k| go(k, df)).collect();
+                let mut acts = FxHashSet::default();
+                for c in &ch {
+                    acts.extend(c.acts.iter().copied());
+                }
+                match op {
+                    Op::Xor => {
+                        let mut start = FxHashSet::default();
+                        let mut end = FxHashSet::default();
+                        for c in &ch {
+                            start.extend(c.start.iter().copied());
+                            end.extend(c.end.iter().copied());
+                        }
+                        Fp { start, end, acts, skip: ch.iter().any(|c| c.skip) }
+                    }
+                    Op::Seq => {
+                        for i in 0..ch.len() {
+                            for j in i + 1..ch.len() {
+                                cross(df, &ch[i].end, &ch[j].start);
+                                if !ch[j].skip {
+                                    break;
+                                }
+                            }
+                        }
+                        let mut start = FxHashSet::default();
+                        for c in &ch {
+                            start.extend(c.start.iter().copied());
+                            if !c.skip {
+                                break;
+                            }
+                        }
+                        let mut end = FxHashSet::default();
+                        for c in ch.iter().rev() {
+                            end.extend(c.end.iter().copied());
+                            if !c.skip {
+                                break;
+                            }
+                        }
+                        Fp { start, end, acts, skip: ch.iter().all(|c| c.skip) }
+                    }
+                    Op::Par => {
+                        for i in 0..ch.len() {
+                            for j in 0..ch.len() {
+                                if i != j {
+                                    cross(df, &ch[i].acts, &ch[j].acts);
+                                }
+                            }
+                        }
+                        let mut start = FxHashSet::default();
+                        let mut end = FxHashSet::default();
+                        for c in &ch {
+                            start.extend(c.start.iter().copied());
+                            end.extend(c.end.iter().copied());
+                        }
+                        Fp { start, end, acts, skip: ch.iter().all(|c| c.skip) }
+                    }
+                    Op::Loop => {
+                        // Children after the first are alternative redo parts.
+                        let body = &ch[0];
+                        let mut r_start = FxHashSet::default();
+                        let mut r_end = FxHashSet::default();
+                        let mut r_skip = ch.len() < 2;
+                        for c in &ch[1..] {
+                            r_start.extend(c.start.iter().copied());
+                            r_end.extend(c.end.iter().copied());
+                            r_skip |= c.skip;
+                        }
+                        cross(df, &body.end, &r_start);
+                        cross(df, &r_end, &body.start);
+                        if r_skip {
+                            cross(df, &body.end, &body.start);
+                        }
+                        if body.skip {
+                            cross(df, &r_end, &r_start);
+                        }
+                        let mut start = body.start.clone();
+                        let mut end = body.end.clone();
+                        if body.skip {
+                            start.extend(r_start.iter().copied());
+                            end.extend(r_end.iter().copied());
+                        }
+                        Fp { start, end, acts, skip: body.skip }
+                    }
+                }
+            }
+        }
+    }
+    let mut df = FxHashSet::default();
+    let root = go(t, &mut df);
+    NetFootprints { df, start: root.start, activities: root.acts }
+}
+
+fn conformance_against<'py>(
+    py: Python<'py>,
+    fp: &NetFootprints,
+    lidx: &FxHashMap<&str, usize>,
+    log: crate::conformance::common::Variants,
+    act_labels: &[String],
+) -> PyResult<Bound<'py, PyDict>> {
     let amap: Vec<Option<usize>> = act_labels.iter().map(|a| lidx.get(a.as_str()).copied()).collect();
     let fits_pair = |a: u32, b: u32| match (amap[a as usize], amap[b as usize]) {
         (Some(x), Some(y)) => fp.df.contains(&(x, y)),

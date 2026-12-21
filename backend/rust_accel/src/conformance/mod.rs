@@ -20,6 +20,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(footprints::conf_footprints_net, m)?)?;
     m.add_function(wrap_pyfunction!(footprints::conf_footprints_log, m)?)?;
     m.add_function(wrap_pyfunction!(footprints::conf_footprints_conformance, m)?)?;
+    m.add_function(wrap_pyfunction!(footprints::conf_footprints_conformance_tree, m)?)?;
+    m.add_function(wrap_pyfunction!(footprints::conf_footprints_tree, m)?)?;
     m.add_function(wrap_pyfunction!(playout::conf_playout, m)?)?;
     Ok(())
 }

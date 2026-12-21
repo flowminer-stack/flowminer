@@ -10,7 +10,7 @@ from collections import defaultdict
 import pandas as pd
 
 from app.services.pm import conformance as pmc
-from app.services.pm.discovery import discover_petri_net_inductive
+from app.services.pm.discovery import discover_petri_net_inductive, discover_process_tree_inductive
 from app.services.pm.objects import Marking, PetriNet, add_arc_from_to
 from app.services.rust_accel import analyze_variants as _rs_variants
 
@@ -183,6 +183,13 @@ class ConformanceService:
             method = "token_replay"
 
         try:
+            if method == "footprints" and reference_model is None:
+                # A discovered model is an Inductive Miner tree, and its
+                # footprints come straight from the tree. Going through the
+                # net's reachability graph refuses bpic2019 (over 200k
+                # markings), and pm4py never finished it.
+                return self._footprints_conformance(df, tree=discover_process_tree_inductive(df))
+
             # Get or discover the Petri net
             if reference_model is not None:
                 net, im, fm = self._reference_model_to_petri_net(reference_model)
@@ -507,7 +514,7 @@ class ConformanceService:
             ),
         }
 
-    def _footprints_conformance(self, df, net, im, fm) -> dict:
+    def _footprints_conformance(self, df, net=None, im=None, fm=None, tree=None) -> dict:
         """Footprint-based conformance: cheapest option, structural only.
 
         Compares the directly-follows relations of each trace with the ones
@@ -518,7 +525,10 @@ class ConformanceService:
         exist, and it counted conformant cases as cases minus violating
         activity pairs (A-111).
         """
-        per_trace, fitness = pmc.footprints_conformance(df, net, im, fm)
+        if tree is not None:
+            per_trace, fitness = pmc.footprints_conformance_tree(df, tree)
+        else:
+            per_trace, fitness = pmc.footprints_conformance(df, net, im, fm)
         fitness = fitness["log_fitness"]
 
         deviations = []

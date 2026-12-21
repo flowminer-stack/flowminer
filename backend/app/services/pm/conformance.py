@@ -23,7 +23,7 @@ import flowminer_accel as _rs
 import numpy as np
 import pandas as pd
 
-from app.services.pm.objects import Marking, PetriNet, net_to_rust
+from app.services.pm.objects import Marking, PetriNet, net_to_rust, tree_to_nested
 
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
@@ -348,6 +348,27 @@ def footprints_conformance(
     if not log.case_ids:
         return [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
     res = _rs.conf_footprints_conformance(d, log.offsets, log.codes, log.labels, int(max_states))
+    vs = res["variants"]
+    per_case = [{**vs[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
+    return per_case, {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
+
+
+def footprints_from_tree(tree) -> dict:
+    """Footprints of a process tree, the same fields as
+    :func:`footprints_from_net`, computed from the tree's structure. No
+    reachability graph, so no state limit."""
+    return _rs.conf_footprints_tree(tree_to_nested(tree))
+
+
+def footprints_conformance_tree(df, tree) -> tuple[list[dict], dict]:
+    """:func:`footprints_conformance` against a process tree. Use it for
+    Inductive Miner models: the net of a tree with wide parallel blocks can
+    have more reachable markings than ``FOOTPRINT_MAX_STATES`` (bpic2019 IM
+    does), while the tree gives the same relation directly."""
+    log = df if isinstance(df, EncodedLog) else encode_log(df)
+    if not log.case_ids:
+        return [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
+    res = _rs.conf_footprints_conformance_tree(tree_to_nested(tree), log.offsets, log.codes, log.labels)
     vs = res["variants"]
     per_case = [{**vs[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
     return per_case, {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
