@@ -132,6 +132,8 @@ pub struct Aligner<'a> {
     /// Index of each visible transition among the visible ones.
     vis_index: Vec<u32>,
     n_vis: usize,
+    lp_a: Vec<f64>,
+    lp_c: Vec<f64>,
     pub max_states: usize,
     pub max_bytes: usize,
 }
@@ -158,7 +160,12 @@ impl<'a> Aligner<'a> {
                 consumers[p].push(t);
             }
         }
-        Aligner { cn, by_label, consumers, sources, vis_index, n_vis, max_states, max_bytes: 512 << 20 }
+        let mut aligner = Aligner {
+            cn, by_label, consumers, sources, vis_index, n_vis,
+            lp_a: Vec::new(), lp_c: Vec::new(), max_states, max_bytes: 512 << 20,
+        };
+        (aligner.lp_a, aligner.lp_c) = aligner.lp_matrix();
+        aligner
     }
 
     fn n_vars(&self) -> usize {
@@ -194,16 +201,16 @@ impl<'a> Aligner<'a> {
         out.dedup();
     }
 
-    /// The marking equation of the synchronous product, with the rest of
-    /// the trace as label counts `remaining`.
-    fn heuristic_lp(&self, m: &[u32], remaining: &[u32]) -> LpResult {
+    /// Constraint matrix and costs of the marking equation of the
+    /// synchronous product. They depend on the net only; a state changes
+    /// the right-hand side.
+    fn lp_matrix(&self) -> (Vec<f64>, Vec<f64>) {
         let cn = self.cn;
         let n_t = cn.n_trans();
         let n_l = cn.labels.len();
         let cols = self.n_vars();
         let rows = cn.n_places + n_l;
         let mut a = vec![0.0f64; rows * cols];
-        let mut b = vec![0.0f64; rows];
         let mut c = vec![0.0f64; cols];
         for t in 0..n_t {
             let vis = cn.label[t].is_some();
@@ -224,16 +231,29 @@ impl<'a> Aligner<'a> {
                 a[(cn.n_places + l) * cols + self.var_sync(t) as usize] = 1.0;
             }
         }
-        for p in 0..cn.n_places {
-            b[p] = cn.fm[p] as f64 - m[p] as f64;
-        }
         for l in 0..n_l {
             let z = self.var_log(l) as usize;
             a[(cn.n_places + l) * cols + z] = 1.0;
             c[z] = MOVE as f64;
+        }
+        (a, c)
+    }
+
+    /// The marking equation of the synchronous product, with the rest of
+    /// the trace as label counts `remaining`.
+    fn heuristic_lp(&self, m: &[u32], remaining: &[u32]) -> LpResult {
+        let cn = self.cn;
+        let n_l = cn.labels.len();
+        let cols = self.n_vars();
+        let rows = cn.n_places + n_l;
+        let mut b = vec![0.0f64; rows];
+        for p in 0..cn.n_places {
+            b[p] = cn.fm[p] as f64 - m[p] as f64;
+        }
+        for l in 0..n_l {
             b[cn.n_places + l] = remaining[l] as f64;
         }
-        lp::solve(&Lp { rows, cols, a, b, c }, 4 * (rows + cols))
+        lp::solve(&Lp { rows, cols, a: &self.lp_a, b, c: &self.lp_c }, 4 * (rows + cols))
     }
 
     /// Align `trace` (log codes, `amap` gives each code's model label).
