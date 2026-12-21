@@ -771,15 +771,15 @@ fn compute_sna<'py>(
             // Resources that work on the same case
             // For each case, find all unique resources, then increment
             // matrix[r1][r2] for each pair
-            let mut case_start = 0usize;
             let mut cur_case = if n > 0 { cases[order[0] as usize] } else { -1 };
             let mut case_resources: Vec<bool> = vec![false; n_res];
+            // The resources of the case at hand, so a case costs its own
+            // resources and not a pass over all of them.
+            let mut active: Vec<usize> = Vec::new();
 
             for i in 0..=order.len() {
                 let new_case = if i < order.len() { cases[order[i] as usize] != cur_case } else { true };
                 if new_case {
-                    // Process case [case_start..i)
-                    let active: Vec<usize> = (0..n_res).filter(|&r| case_resources[r]).collect();
                     for &r1 in &active {
                         for &r2 in &active {
                             if r1 != r2 {
@@ -787,14 +787,20 @@ fn compute_sna<'py>(
                             }
                         }
                     }
-                    case_resources.iter_mut().for_each(|x| *x = false);
+                    for &r in &active {
+                        case_resources[r] = false;
+                    }
+                    active.clear();
                     if i < order.len() {
-                        case_start = i;
                         cur_case = cases[order[i] as usize];
                     }
                 }
                 if i < order.len() {
-                    case_resources[resources[order[i] as usize] as usize] = true;
+                    let r = resources[order[i] as usize] as usize;
+                    if !case_resources[r] {
+                        case_resources[r] = true;
+                        active.push(r);
+                    }
                 }
             }
             let n_cases = count_cases(cases, &order);

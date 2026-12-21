@@ -70,6 +70,10 @@ def read_xes(source) -> pd.DataFrame:
     return pd.DataFrame(data, index=pd.RangeIndex(n))
 
 
+# Whether this build reads Python strings in place (not from Python 3.14 on).
+_STR_IN_PLACE = _rs.log_factorize_str(np.array(["a"], dtype=object), False) is not None
+
+
 def _column_for_xes(s: pd.Series):
     """(kind, data, missing) for ``_rs.xes_write``."""
     missing = s.isna().to_numpy()
@@ -83,8 +87,12 @@ def _column_for_xes(s: pd.Series):
         naive = s.dt.tz_convert("UTC").dt.tz_localize(None) if s.dt.tz is not None else s
         ns = naive.to_numpy(dtype="datetime64[ns]").view("int64")
         return "date", np.ascontiguousarray(ns), missing
-    values = s.astype(str).astype(object).where(~missing, None).tolist()
-    return "str", values, None
+    if not _STR_IN_PLACE:
+        return "str", s.astype(str).astype(object).where(~missing, None).tolist(), None
+    if s.dtype == object and pd.api.types.infer_dtype(s, skipna=True) == "string":
+        # Text already: Rust reads the str objects where they are.
+        return "obj", s.to_numpy(), missing
+    return "obj", s.astype(str).to_numpy(dtype=object), missing
 
 
 def write_xes(df: pd.DataFrame, path, case_id_key: str = CASE_COL) -> None:
@@ -96,26 +104,31 @@ def write_xes(df: pd.DataFrame, path, case_id_key: str = CASE_COL) -> None:
     starting with ``case:`` become trace attributes; the case id is written
     as the trace's ``concept:name``. Missing values are left out. Columns
     starting with ``@@`` (pm4py helpers) are skipped.
+
+    The file is written as it is produced, straight from the frame's
+    columns: neither a reordered copy of the frame nor the document is
+    held in memory.
     """
     if case_id_key not in df.columns:
         raise ValueError(f"case id column {case_id_key!r} is missing")
     cases = df[case_id_key].astype(str)
-    order = np.argsort(pd.factorize(cases, sort=False)[0], kind="stable")
-    frame = df.iloc[order].reset_index(drop=True)
-    codes = pd.factorize(frame[case_id_key].astype(str), sort=False)[0]
-    starts = np.flatnonzero(np.r_[True, codes[1:] != codes[:-1]]) if len(codes) else np.array([], dtype=int)
+    codes = pd.factorize(cases, sort=False)[0]
+    # Output row r is frame row order[r]: the cases one after another.
+    order = np.argsort(codes, kind="stable").astype(np.int64)
+    grouped = codes[order]
+    starts = np.flatnonzero(np.r_[True, grouped[1:] != grouped[:-1]]) if len(codes) else np.array([], dtype=int)
+    if len(order) and bool((order[1:] > order[:-1]).all()):
+        order = None  # the frame is grouped by case already
 
     columns = []
-    for name in frame.columns:
+    for name in df.columns:
         if str(name).startswith("@@") or (name == CASE_COL and name != case_id_key):
             continue
         key = CASE_COL if name == case_id_key else str(name)
-        s = frame[name].astype(str) if name == case_id_key else frame[name]
+        s = cases if name == case_id_key else df[name]
         kind, data, missing = _column_for_xes(s)
         columns.append((key, kind, data, missing))
-    out = _rs.xes_write(len(frame), [int(x) for x in starts], columns)
-    with open(os.fspath(path), "wb") as fh:
-        fh.write(out)
+    _rs.xes_write(len(df), starts.tolist(), columns, os.fspath(path), order)
 
 
 def format_dataframe(
@@ -159,6 +172,15 @@ def _codes(s: pd.Series) -> tuple[np.ndarray, list]:
     """int32 category codes (-1 for missing) and the labels, as strings."""
     cat = s.astype("category")
     return cat.cat.codes.to_numpy().astype(np.int32), [str(x) for x in cat.cat.categories]
+
+
+def _column(df: pd.DataFrame, col: str) -> tuple[np.ndarray, list]:
+    """:func:`_codes` of ``df[col]``, coded in Rust when the column is
+    plain str."""
+    cc = encoding.column_codes(df, col)
+    if cc is None:
+        return _codes(df[col])
+    return cc.sorted_codes, cc.sorted_uniques.tolist()
 
 
 def _ts_ns(s: pd.Series) -> np.ndarray:
@@ -211,8 +233,8 @@ def discover_organizational_roles(
     """
     if resource_key not in df.columns or df.empty:
         return []
-    acts, act_labels = _codes(df[activity_key])
-    res, res_labels = _codes(df[resource_key])
+    acts, act_labels = _column(df, activity_key)
+    res, res_labels = _column(df, resource_key)
     roles = list(_rs.discover_roles(acts, act_labels, res, res_labels, threshold))
     roles.sort(key=lambda r: (-sum(r["resources"].values()), r["activities"]))
     return roles
@@ -233,12 +255,21 @@ def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     empty = {"resources": [], "matrix": [], "network_type": network_type}
     if RESOURCE_COL not in df.columns:
         return empty
-    has_res = df[RESOURCE_COL].notna()
-    sub = df if bool(has_res.all()) else df[has_res.to_numpy()]
-    if sub.empty:
-        return empty
-    sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
-    res_codes, res_labels = _codes(sub[RESOURCE_COL])
+    rc = encoding.column_codes(df, RESOURCE_COL)
+    if rc is not None:
+        # Every event has a resource and it is a plain str: no rows to drop,
+        # nothing to convert, and the codes come from Rust.
+        sub = df
+        if sub.empty:
+            return empty
+        res_codes, res_labels = rc.sorted_codes, rc.sorted_uniques.tolist()
+    else:
+        has_res = df[RESOURCE_COL].notna()
+        sub = df if bool(has_res.all()) else df[has_res.to_numpy()]
+        if sub.empty:
+            return empty
+        sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
+        res_codes, res_labels = _codes(sub[RESOURCE_COL])
     p = _encode(sub)
     if p["rows"] is not None:
         res_codes = res_codes[p["rows"]]

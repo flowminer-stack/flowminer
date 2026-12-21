@@ -608,23 +608,49 @@ pub fn xes_read<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict
 
 // ── writing ──────────────────────────────────────────────────────────
 
-fn escape_into(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            // XML 1.0 forbids most control characters, even escaped.
-            c if (c as u32) < 0x20 && c != '\t' && c != '\n' && c != '\r' => {}
-            c => out.push(c),
+use std::io::Write;
+
+fn escape_char(out: &mut Vec<u8>, ch: char) {
+    match ch {
+        '&' => out.extend_from_slice(b"&amp;"),
+        '<' => out.extend_from_slice(b"&lt;"),
+        '>' => out.extend_from_slice(b"&gt;"),
+        '"' => out.extend_from_slice(b"&quot;"),
+        '\'' => out.extend_from_slice(b"&apos;"),
+        // XML 1.0 forbids most control characters, even escaped.
+        c if (c as u32) < 0x20 && c != '\t' && c != '\n' && c != '\r' => {}
+        c => {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
         }
     }
 }
 
+fn escape_into(out: &mut Vec<u8>, s: &str) {
+    for ch in s.chars() {
+        escape_char(out, ch);
+    }
+}
+
+/// Escape a Python str read in place (no UTF-8 copy is made of it).
+fn escape_text(out: &mut Vec<u8>, t: &crate::discovery::log::Text) -> PyResult<()> {
+    if let Some(bytes) = t.narrow() {
+        for &b in bytes {
+            escape_char(out, b as char);
+        }
+        return Ok(());
+    }
+    for c in t.chars() {
+        let ch = char::from_u32(c).ok_or_else(|| PyValueError::new_err("a text value holds a lone surrogate"))?;
+        escape_char(out, ch);
+    }
+    Ok(())
+}
+
 enum WCol<'a> {
     Str(Vec<Option<String>>),
+    /// An object array read in place: str cells, others where the mask says missing.
+    Obj(PyReadonlyArray1<'a, PyObject>, PyReadonlyArray1<'a, bool>),
     Int(PyReadonlyArray1<'a, i64>, PyReadonlyArray1<'a, bool>),
     Float(PyReadonlyArray1<'a, f64>),
     Bool(PyReadonlyArray1<'a, bool>, PyReadonlyArray1<'a, bool>),
@@ -632,103 +658,226 @@ enum WCol<'a> {
 }
 
 impl WCol<'_> {
-    /// (xes tag, value text) or None when missing.
-    fn get(&self, i: usize) -> Option<(&'static str, String)> {
-        match self {
-            WCol::Str(v) => v[i].as_ref().map(|s| ("string", s.clone())),
-            WCol::Int(v, m) => (!m.as_array()[i]).then(|| ("int", v.as_array()[i].to_string())),
+    /// Write the value of row `i` (escaped) into `val` and return its XES
+    /// tag, or None when it is missing.
+    fn get(&self, py: Python<'_>, i: usize, val: &mut Vec<u8>) -> PyResult<Option<&'static str>> {
+        Ok(match self {
+            WCol::Str(v) => match &v[i] {
+                Some(s) => {
+                    escape_into(val, s);
+                    Some("string")
+                }
+                None => None,
+            },
+            WCol::Obj(v, m) => {
+                if m.as_array()[i] {
+                    return Ok(None);
+                }
+                let obj = &v.as_array()[i];
+                match unsafe { crate::discovery::log::text_of(obj.as_ptr()) } {
+                    Some(t) => escape_text(val, &t)?,
+                    // A str subclass (numpy.str_...): its text.
+                    None => escape_into(val, obj.bind(py).str()?.to_str()?),
+                }
+                Some("string")
+            }
+            WCol::Int(v, m) => {
+                if m.as_array()[i] {
+                    return Ok(None);
+                }
+                let _ = write!(val, "{}", v.as_array()[i]);
+                Some("int")
+            }
             WCol::Float(v) => {
                 let f = v.as_array()[i];
-                (!f.is_nan()).then(|| ("float", format!("{:?}", f)))
+                if f.is_nan() {
+                    return Ok(None);
+                }
+                let _ = write!(val, "{:?}", f);
+                Some("float")
             }
-            WCol::Bool(v, m) => (!m.as_array()[i]).then(|| ("boolean", if v.as_array()[i] { "true".into() } else { "false".into() })),
-            WCol::Date(v, m) => (!m.as_array()[i]).then(|| ("date", format_datetime_ns(v.as_array()[i]))),
-        }
+            WCol::Bool(v, m) => {
+                if m.as_array()[i] {
+                    return Ok(None);
+                }
+                val.extend_from_slice(if v.as_array()[i] { b"true" } else { b"false" });
+                Some("boolean")
+            }
+            WCol::Date(v, m) => {
+                if m.as_array()[i] {
+                    return Ok(None);
+                }
+                val.extend_from_slice(format_datetime_ns(v.as_array()[i]).as_bytes());
+                Some("date")
+            }
+        })
     }
 }
 
-fn attr_line(out: &mut String, indent: &str, tag: &str, key: &str, val: &str) {
-    out.push_str(indent);
-    out.push('<');
-    out.push_str(tag);
-    out.push_str(" key=\"");
-    escape_into(out, key);
-    out.push_str("\" value=\"");
-    escape_into(out, val);
-    out.push_str("\"/>\n");
+/// `<tag key="..." value="..."/>` with the already escaped key and value.
+fn attr_line(out: &mut Vec<u8>, indent: &[u8], tag: &str, key: &[u8], val: &[u8]) {
+    out.extend_from_slice(indent);
+    out.push(b'<');
+    out.extend_from_slice(tag.as_bytes());
+    out.extend_from_slice(b" key=\"");
+    out.extend_from_slice(key);
+    out.extend_from_slice(b"\" value=\"");
+    out.extend_from_slice(val);
+    out.extend_from_slice(b"\"/>\n");
 }
 
-/// Serialise a log as XES. `trace_starts` are the row indices where each
+/// Where the document goes: a file, a chunk at a time, or memory.
+enum Sink {
+    File(std::fs::File),
+    Memory(Vec<u8>),
+}
+
+impl Sink {
+    /// Move what `buf` holds to the sink once it is big enough (or `all`).
+    fn take(&mut self, buf: &mut Vec<u8>, all: bool) -> PyResult<()> {
+        if !all && buf.len() < (1 << 20) {
+            return Ok(());
+        }
+        match self {
+            Sink::File(f) => f.write_all(buf)?,
+            Sink::Memory(m) => m.extend_from_slice(buf),
+        }
+        buf.clear();
+        Ok(())
+    }
+}
+
+/// Serialise a log as XES. `trace_starts` are the row positions where each
 /// trace begins (rows grouped by case, in output order). Each column is
 /// `(key, kind, data, missing_mask)`; a key starting with `case:` is a trace
 /// attribute taken from the trace's first row. `kind` is `str` (list of
-/// str/None), `int`, `float`, `bool` or `date` (int64 ns).
+/// str/None), `obj` (object array of str, read in place, with a mask of
+/// the missing cells), `int`, `float`, `bool` or `date` (int64 ns).
+///
+/// With `order`, output row r is input row `order[r]`, so the caller does
+/// not have to reorder its columns. With `path` the document is written to
+/// that file a megabyte at a time and None is returned; a log of millions
+/// of events never exists in memory as XML. Without it the bytes are
+/// returned.
 #[pyfunction]
+#[pyo3(signature = (n_rows, trace_starts, columns, path=None, order=None))]
 pub fn xes_write<'py>(
     py: Python<'py>,
     n_rows: usize,
     trace_starts: Vec<usize>,
     columns: Vec<(String, String, Bound<'py, PyAny>, Option<Bound<'py, PyAny>>)>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let mut cols: Vec<(String, bool, WCol)> = Vec::new();
+    path: Option<std::path::PathBuf>,
+    order: Option<PyReadonlyArray1<'py, i64>>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let mut cols: Vec<(Vec<u8>, bool, WCol)> = Vec::new();
+    let mut prefixes: Vec<String> = Vec::new();
     for (key, kind, data, mask) in &columns {
         let is_trace = key.starts_with("case:");
-        let name = if is_trace { key["case:".len()..].to_string() } else { key.clone() };
+        let name = if is_trace { &key["case:".len()..] } else { key.as_str() };
+        if let Some((p, _)) = name.split_once(':') {
+            prefixes.push(p.to_string());
+        }
         let mask_arr = |m: &Option<Bound<'py, PyAny>>| -> PyResult<PyReadonlyArray1<'py, bool>> {
             m.as_ref().ok_or_else(|| PyValueError::new_err("mask required"))?.extract()
         };
         let col = match kind.as_str() {
             "str" => WCol::Str(data.extract()?),
+            "obj" => WCol::Obj(data.extract()?, mask_arr(mask)?),
             "int" => WCol::Int(data.extract()?, mask_arr(mask)?),
             "float" => WCol::Float(data.extract()?),
             "bool" => WCol::Bool(data.extract()?, mask_arr(mask)?),
             "date" => WCol::Date(data.extract()?, mask_arr(mask)?),
             k => return Err(PyValueError::new_err(format!("unknown column kind {k}"))),
         };
-        cols.push((name, is_trace, col));
+        let mut escaped = Vec::new();
+        escape_into(&mut escaped, name);
+        cols.push((escaped, is_trace, col));
     }
-    let prefixes: Vec<&str> = cols.iter().filter_map(|(n, _, _)| n.split_once(':').map(|p| p.0)).collect();
-    let mut out = String::with_capacity(n_rows * 200 + 1024);
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n");
-    out.push_str("<log xes.version=\"1849-2016\" xes.features=\"nested-attributes\" xmlns=\"http://www.xes-standard.org/\">\n");
-    for (name, prefix) in [("Concept", "concept"), ("Time", "time"), ("Organizational", "org"), ("Lifecycle", "lifecycle")] {
-        if prefix == "concept" || prefix == "time" || prefixes.contains(&prefix) {
-            out.push_str(&format!(
-                "\t<extension name=\"{name}\" prefix=\"{prefix}\" uri=\"http://www.xes-standard.org/{prefix}.xesext\"/>\n"
-            ));
+    let order = match &order {
+        Some(o) => {
+            let o = o.as_slice()?;
+            if o.len() != n_rows {
+                return Err(PyValueError::new_err("order must have one entry per row"));
+            }
+            if o.iter().any(|&x| x < 0 || x as usize >= n_rows) {
+                return Err(PyValueError::new_err("order holds a row that does not exist"));
+            }
+            Some(o)
+        }
+        None => None,
+    };
+    for (_, _, col) in &cols {
+        let len = match col {
+            WCol::Str(v) => v.len(),
+            WCol::Obj(v, m) => v.as_array().len().min(m.as_array().len()),
+            WCol::Int(v, m) | WCol::Date(v, m) => v.as_array().len().min(m.as_array().len()),
+            WCol::Float(v) => v.as_array().len(),
+            WCol::Bool(v, m) => v.as_array().len().min(m.as_array().len()),
+        };
+        if len < n_rows {
+            return Err(PyValueError::new_err("a column is shorter than n_rows"));
         }
     }
-    out.push_str("\t<classifier name=\"Activity\" keys=\"concept:name\"/>\n");
-    let mut bounds = trace_starts.clone();
+    let row = |r: usize| order.map_or(r, |o| o[r] as usize);
+
+    let mut sink = match &path {
+        Some(p) => Sink::File(std::fs::File::create(p)?),
+        None => Sink::Memory(Vec::with_capacity(n_rows * 200 + 1024)),
+    };
+    let mut out: Vec<u8> = Vec::with_capacity((1 << 20) + 4096);
+    let mut val: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n");
+    out.extend_from_slice(b"<log xes.version=\"1849-2016\" xes.features=\"nested-attributes\" xmlns=\"http://www.xes-standard.org/\">\n");
+    for (name, prefix) in [("Concept", "concept"), ("Time", "time"), ("Organizational", "org"), ("Lifecycle", "lifecycle")] {
+        if prefix == "concept" || prefix == "time" || prefixes.iter().any(|p| p == prefix) {
+            out.extend_from_slice(
+                format!("\t<extension name=\"{name}\" prefix=\"{prefix}\" uri=\"http://www.xes-standard.org/{prefix}.xesext\"/>\n")
+                    .as_bytes(),
+            );
+        }
+    }
+    out.extend_from_slice(b"\t<classifier name=\"Activity\" keys=\"concept:name\"/>\n");
+    let mut bounds = trace_starts;
     bounds.push(n_rows);
     for w in bounds.windows(2) {
         let (s, e) = (w[0], w[1]);
         if s >= e {
             continue;
         }
-        out.push_str("\t<trace>\n");
+        out.extend_from_slice(b"\t<trace>\n");
         for (name, is_trace, col) in &cols {
             if *is_trace {
-                if let Some((tag, v)) = col.get(s) {
-                    attr_line(&mut out, "\t\t", tag, name, &v);
+                val.clear();
+                if let Some(tag) = col.get(py, row(s), &mut val)? {
+                    attr_line(&mut out, b"\t\t", tag, name, &val);
                 }
             }
         }
-        for i in s..e {
-            out.push_str("\t\t<event>\n");
+        for r in s..e {
+            let i = row(r);
+            out.extend_from_slice(b"\t\t<event>\n");
             for (name, is_trace, col) in &cols {
                 if !*is_trace {
-                    if let Some((tag, v)) = col.get(i) {
-                        attr_line(&mut out, "\t\t\t", tag, name, &v);
+                    val.clear();
+                    if let Some(tag) = col.get(py, i, &mut val)? {
+                        attr_line(&mut out, b"\t\t\t", tag, name, &val);
                     }
                 }
             }
-            out.push_str("\t\t</event>\n");
+            out.extend_from_slice(b"\t\t</event>\n");
         }
-        out.push_str("\t</trace>\n");
+        out.extend_from_slice(b"\t</trace>\n");
+        sink.take(&mut out, false)?;
     }
-    out.push_str("</log>\n");
-    Ok(PyBytes::new(py, out.as_bytes()))
+    out.extend_from_slice(b"</log>\n");
+    sink.take(&mut out, true)?;
+    Ok(match sink {
+        Sink::File(mut f) => {
+            f.flush()?;
+            None
+        }
+        Sink::Memory(m) => Some(PyBytes::new(py, &m)),
+    })
 }
 
 #[cfg(test)]

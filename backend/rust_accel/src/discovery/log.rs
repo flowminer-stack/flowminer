@@ -98,7 +98,7 @@ pub(crate) fn traces(cases: &[i32], acts: &[i32], ts: &[i64], labels: Vec<String
 /// in the narrowest kind that fits, so two strs are equal exactly when
 /// kind and bytes are.
 #[derive(Clone, Copy)]
-struct Text {
+pub(crate) struct Text {
     ptr: *const u8,
     bytes: usize,
     kind: u8,
@@ -111,7 +111,13 @@ impl Text {
         unsafe { std::slice::from_raw_parts(self.ptr, self.bytes) }
     }
 
-    fn chars(&self) -> impl Iterator<Item = u32> + '_ {
+    /// The bytes when every character is below 256 (ASCII or Latin-1).
+    #[inline]
+    pub(crate) fn narrow(&self) -> Option<&[u8]> {
+        (self.kind == 1).then(|| self.data())
+    }
+
+    pub(crate) fn chars(&self) -> impl Iterator<Item = u32> + '_ {
         let d = self.data();
         let k = self.kind as usize;
         (0..self.bytes / k).map(move |i| match k {
@@ -149,7 +155,7 @@ impl Hash for Text {
 /// exactly a str.
 #[cfg(not(Py_3_14))]
 #[inline]
-unsafe fn text_of(o: *mut pyo3::ffi::PyObject) -> Option<Text> {
+pub(crate) unsafe fn text_of(o: *mut pyo3::ffi::PyObject) -> Option<Text> {
     use pyo3::ffi;
     if ffi::PyUnicode_CheckExact(o) == 0 {
         return None;
@@ -166,7 +172,7 @@ unsafe fn text_of(o: *mut pyo3::ffi::PyObject) -> Option<Text> {
 /// falls back to pandas.
 #[cfg(Py_3_14)]
 #[inline]
-unsafe fn text_of(_o: *mut pyo3::ffi::PyObject) -> Option<Text> {
+pub(crate) unsafe fn text_of(_o: *mut pyo3::ffi::PyObject) -> Option<Text> {
     None
 }
 
