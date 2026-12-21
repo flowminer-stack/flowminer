@@ -180,3 +180,25 @@ def discover_petri_net_heuristics(
         ),
         "heuristics",
     )
+
+
+# ── start and end activities ─────────────────────────────────────────
+
+
+def _boundary_activities(df: pd.DataFrame, which: str) -> dict[str, int]:
+    if df.empty:
+        return {}
+    firsts = getattr(df.groupby(CASE_COL, sort=False)[ACTIVITY_COL], which)()
+    counts = firsts.value_counts(sort=False)
+    return {str(a): int(n) for a, n in counts.items()}
+
+
+def get_start_activities(df: pd.DataFrame) -> dict[str, int]:
+    """Cases per first activity. Like pm4py, the frame's row order decides
+    which event is first, and keys follow first appearance."""
+    return _boundary_activities(df, "first")
+
+
+def get_end_activities(df: pd.DataFrame) -> dict[str, int]:
+    """Cases per last activity, in the frame's row order (as pm4py)."""
+    return _boundary_activities(df, "last")
