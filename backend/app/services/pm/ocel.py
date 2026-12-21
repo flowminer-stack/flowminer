@@ -225,8 +225,8 @@ def _finish(events, objects, rel, o2o, changes, globals_, e2e=None) -> OCEL:
 
     Relations to unknown events or objects are dropped, a repeated
     (event, object) pair keeps its last qualifier, and events and objects
-    without any relation are dropped, as pm4py does. Events are sorted by
-    timestamp (stable) and relations follow the event order.
+    without any relation are dropped, as pm4py does. Events and relations
+    are sorted by timestamp, keeping file order for equal times.
     """
     rel = rel[rel[EID].isin(events[EID]) & rel[OID].isin(objects[OID])]
     rel = rel.drop_duplicates([EID, OID], keep="last")
@@ -234,8 +234,11 @@ def _finish(events, objects, rel, o2o, changes, globals_, e2e=None) -> OCEL:
     objects = objects[objects[OID].isin(rel[OID])].reset_index(drop=True)
     events = events.sort_values(TS, kind="mergesort").reset_index(drop=True)
 
+    # Relations keep their file order within a timestamp: that order decides
+    # which of two simultaneous events comes first in an object's lifecycle.
     pos = pd.Series(np.arange(len(events)), index=pd.Index(events[EID]))
-    rel = rel.assign(_p=rel[EID].map(pos).to_numpy()).sort_values("_p", kind="mergesort")
+    rel = rel.assign(_p=rel[EID].map(pos).to_numpy().astype(np.int64))
+    rel = rel.assign(_t=events[TS].array[rel["_p"].to_numpy()]).sort_values("_t", kind="mergesort")
     rel = pd.DataFrame({
         EID: rel[EID].to_numpy(),
         ACT: events[ACT].to_numpy()[rel["_p"].to_numpy()],
@@ -320,7 +323,8 @@ def read_ocel_sqlite(path: str, con=None) -> OCEL:
             parts.append(part.drop(columns=[c for c in part.columns if c == ACT]))
         detail = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["ocel_id", "ocel_time"])
         detail = detail.drop_duplicates("ocel_id", keep="last")
-        ev = ev.drop_duplicates("ocel_id", keep="last").merge(detail, on="ocel_id", how="inner")
+        # Rows keep the per-type tables' order, which decides ties in time.
+        ev = detail.merge(ev.drop_duplicates("ocel_id", keep="last"), on="ocel_id", how="inner")
         events = ev.rename(columns={"ocel_id": EID, "ocel_type": ACT, "ocel_time": TS})
         events = events[[EID, TS, ACT] + [c for c in events.columns if c not in (EID, TS, ACT)]]
         events[TS] = _to_utc(events[TS])
@@ -603,7 +607,9 @@ def ocel_flattening(ocel: OCEL, object_type: str) -> pd.DataFrame:
     df = rel.merge(events, on=EID, how="inner").sort_values("_p", kind="mergesort")
     obj = ocel.objects.drop_duplicates(OID)
     obj_attrs = [c for c in obj.columns if c not in (OID, OTYPE)]
-    df = df.merge(obj[[OID, OTYPE] + obj_attrs], on=OID, how="left")
+    # Prefix before merging: an event and an object attribute may share a name.
+    obj = obj[[OID, OTYPE] + obj_attrs].rename(columns={c: "case:" + c for c in obj_attrs})
+    df = df.merge(obj, on=OID, how="left")
     ev_attrs = [c for c in events.columns if c not in (EID, TS, ACT, "_p")]
     df = df.reset_index(drop=True)
     out = pd.DataFrame({EID: df[EID], "time:timestamp": df[TS], "concept:name": df[ACT]})
@@ -612,7 +618,7 @@ def ocel_flattening(ocel: OCEL, object_type: str) -> pd.DataFrame:
     out["case:concept:name"] = df[OID]
     out["case:ocel:type"] = df[OTYPE]
     for c in obj_attrs:
-        out["case:" + c] = df[c]
+        out["case:" + c] = df["case:" + c]
     return out
 
 
@@ -677,9 +683,11 @@ def discover_objects_graph(ocel: OCEL, graph_type: str = "object_interaction") -
     return set(zip(c.oids[src].tolist(), c.oids[tgt].tolist()))
 
 
-def extract_ocel_features(ocel: OCEL, obj_type: str) -> pd.DataFrame:
+def extract_ocel_features(ocel: OCEL, obj_type: str, limit: int | None = None) -> pd.DataFrame:
     """Numeric features of each object of ``obj_type``, one row per object
-    in ``objects`` order. Columns, all float:
+    in ``objects`` order; with ``limit``, only the first ``limit`` objects
+    (the columns are the same, they come from the whole log). Columns, all
+    float:
 
     * lifecycle length (events), duration (s), start and end (epoch s);
     * degree centrality and degree in the interaction graph; in- and
@@ -693,6 +701,8 @@ def extract_ocel_features(ocel: OCEL, obj_type: str) -> pd.DataFrame:
     """
     c = _Codes(ocel)
     rows = np.flatnonzero(ocel.objects.drop_duplicates(OID)[OTYPE].astype(str).to_numpy() == str(obj_type))
+    if limit is not None:
+        rows = rows[: max(int(limit), 0)]
     out = _rs.ocel_features(
         c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, c.obj_type, c.rank,
         rows.astype(np.int64), len(c.act_names), len(c.types),

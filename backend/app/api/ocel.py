@@ -1402,7 +1402,9 @@ async def get_ocel_features(
         ocel = _get_ocel_or_404(ocel_id)
 
         try:
-            features_df = pm_ocel.extract_ocel_features(ocel, obj_type=object_type)
+            # Only the 100 preview rows are built; the total is counted.
+            features_df = pm_ocel.extract_ocel_features(ocel, obj_type=object_type, limit=100)
+            total = int((ocel.objects["ocel:type"].astype(str) == str(object_type)).sum())
         except Exception as e:
             logger.error("extract_ocel_features failed: %s", e, exc_info=True)
             raise HTTPException(
@@ -1420,7 +1422,6 @@ async def get_ocel_features(
             _ocel_cache_set(ocel_id, "ocel_features", empty.model_dump(), cache_params)
             return empty
 
-        total = len(features_df)
         preview = features_df.head(100)
         columns = [str(c) for c in preview.columns.tolist()]
 

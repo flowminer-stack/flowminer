@@ -131,6 +131,8 @@ def main() -> None:
     ap.add_argument("--pm4py", action="store_true")
     ap.add_argument("--pm4py-timeout", type=float, default=180)
     ap.add_argument("--skip", default="")
+    ap.add_argument("--pm4py-skip", default="features,ocpn",
+                    help="steps not run with pm4py (its features and OC Petri net are slow)")
     ap.add_argument("--child", help=argparse.SUPPRESS)
     args = ap.parse_args()
     skip = {s for s in args.skip.split(",") if s}
@@ -145,7 +147,14 @@ def main() -> None:
 
     report = {"file": args.file, "bytes": os.path.getsize(args.file), "ours": {}}
     t = time.time()
-    ocel = ocel_store._read_ocel(args.file)
+    try:
+        ocel = ocel_store._read_ocel(args.file)
+    except ValueError as e:
+        # ocel_store's bounds refuse it; say so and read it directly.
+        report["refused_by_ocel_store"] = str(e)
+        print(f"ocel_store refused the file: {e}", flush=True)
+        t = time.time()
+        ocel = api.read_ocel(args.file)
     report["ours"]["read"] = {"s": round(time.time() - t, 2), "rss_mb": round(_rss_mb()), "d": digest("read", ocel, api, pm4py=False)}
     print(f"read      {report['ours']['read']['s']:8.2f}s  rss {_rss_mb():7.0f} MB  "
           f"{len(ocel.events)} events, {len(ocel.objects)} objects, {len(ocel.relations)} relations", flush=True)
@@ -170,7 +179,8 @@ def main() -> None:
 
         fd, child_out = tempfile.mkstemp(suffix=".jsonl")
         os.close(fd)
-        cmd = [sys.executable, os.path.abspath(__file__), args.file, "--child", child_out, "--skip", args.skip]
+        cmd = [sys.executable, os.path.abspath(__file__), args.file, "--child", child_out,
+               "--skip", ",".join(filter(None, [args.skip, args.pm4py_skip]))]
         t = time.time()
         try:
             subprocess.run(cmd, timeout=args.pm4py_timeout, check=False)

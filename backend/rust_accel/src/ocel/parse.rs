@@ -625,7 +625,12 @@ pub fn parse_xml(bytes: &[u8]) -> Result<Raw, String> {
                             finish_attr(&mut raw, &mut pending, "");
                         }
                     }
-                    "relationship" if parent == "objects" => {
+                    // Some exporters write <object object-id=".."/> for a relationship.
+                    "relationship" | "object"
+                        if parent == "objects"
+                            && (grand == "event" || grand == "object")
+                            && get(&attrs, "object-id").is_some() =>
+                    {
                         let oid = get(&attrs, "object-id").unwrap_or("").to_string();
                         let q = get(&attrs, "qualifier").unwrap_or("").to_string();
                         if grand == "event" && !raw.ev_id.is_empty() {

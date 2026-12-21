@@ -362,3 +362,20 @@ def test_convert_log_to_ocel():
     assert_ocel_match(a, b)
     assert list(a.objects["ocel:oid"]) == list(b.objects["ocel:oid"])
     assert list(a.events["ocel:eid"]) == list(b.events["ocel:eid"])
+
+
+def test_xml_object_elements_as_relationships(tmp_path):
+    """Some exporters write ``<object object-id=..>`` instead of
+    ``<relationship object-id=..>`` inside an event's ``<objects>``."""
+    path = tmp_path / "alt.xml"
+    path.write_text(
+        '<?xml version="1.0"?><log><objects><object id="o1" type="t"><attributes/>'
+        '<objects><object object-id="o2" qualifier="q"/></objects></object>'
+        '<object id="o2" type="t"/></objects>'
+        '<events><event id="e" type="a" time="2024-01-01T00:00:00Z"><objects>'
+        '<object object-id="o1" qualifier="x"/><object object-id="o2" qualifier="y"/>'
+        '</objects></event></events></log>'
+    )
+    o = ours.read_ocel(str(path))
+    assert sorted(o.relations["ocel:oid"]) == ["o1", "o2"]
+    assert o.o2o[["ocel:oid", "ocel:oid_2"]].values.tolist() == [["o1", "o2"]]

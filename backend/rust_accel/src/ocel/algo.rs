@@ -4,8 +4,8 @@
 //! event-object relations (event position, object position). Everything
 //! here is built from two views of the relations:
 //!
-//! * the lifecycle of each object: its events ordered by (timestamp, event
-//!   position);
+//! * the lifecycle of each object: its events ordered by timestamp, and
+//!   by relation order for equal timestamps;
 //! * the objects of each event, in relation order.
 //!
 //! The OC-DFG follows van der Aalst and Berti, "Discovering object-centric
@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Ocel {
     pub n_obj: usize,
     pub ev_time: Vec<i64>,
-    /// CSR: events of each object, by (time, event position).
+    /// CSR: events of each object, by time, then relation order.
     pub life_off: Vec<usize>,
     pub life_ev: Vec<u32>,
     /// CSR: objects of each event, in relation order.
@@ -56,7 +56,8 @@ impl Ocel {
             fill[o as usize] += 1;
         }
         for o in 0..n_obj {
-            life_ev[life_off[o]..life_off[o + 1]].sort_by_key(|&e| (ev_time[e as usize], e));
+            // Stable: simultaneous events keep the relations' order.
+            life_ev[life_off[o]..life_off[o + 1]].sort_by_key(|&e| ev_time[e as usize]);
         }
         let mut eo_off = vec![0usize; n_ev + 1];
         for &e in rel_ev {
@@ -279,32 +280,44 @@ pub fn ocel_features<'py>(
     let n_obj = ot.len();
     let oc = Ocel::build(ev_time.as_slice()?, rel_ev.as_slice()?, rel_obj.as_slice()?, n_obj)?;
 
-    let degree = |kind: &str| -> PyResult<(Vec<f64>, Vec<f64>, Vec<FxHashSet<u32>>)> {
+    // Row of each object in the output, so per-type neighbour counts are
+    // kept for the requested rows only.
+    let mut row_of = vec![usize::MAX; n_obj];
+    for (r, &o) in rows.iter().enumerate() {
+        if o < 0 || o as usize >= n_obj {
+            return Err(PyValueError::new_err("feature row is not an object position"));
+        }
+        row_of[o as usize] = r;
+    }
+    let mut nbr_types = vec![0f64; rows.len() * n_types];
+    let degree = |kind: &str, nbr_types: &mut Vec<f64>| -> PyResult<(Vec<f64>, Vec<f64>)> {
         let mut ins = vec![0f64; n_obj];
         let mut outs = vec![0f64; n_obj];
-        let mut nbrs: Vec<FxHashSet<u32>> = Vec::new();
-        let keep_nbrs = kind == "object_interaction";
-        if keep_nbrs {
-            nbrs = vec![FxHashSet::default(); n_obj];
-        }
+        let count_types = kind == "object_interaction";
         for (a, b) in oc.graph(kind, &rank)? {
             outs[a as usize] += 1.0;
             ins[b as usize] += 1.0;
-            if keep_nbrs {
-                nbrs[a as usize].insert(b);
-                nbrs[b as usize].insert(a);
+            if count_types {
+                // Each unordered pair comes once, so each neighbour counts once.
+                for (x, y) in [(a, b), (b, a)] {
+                    let r = row_of[x as usize];
+                    let t = ot[y as usize];
+                    if r != usize::MAX && t >= 0 && (t as usize) < n_types {
+                        nbr_types[r * n_types + t as usize] += 1.0;
+                    }
+                }
             }
         }
-        Ok((ins, outs, nbrs))
+        Ok((ins, outs))
     };
-    let (i_in, i_out, nbrs) = degree("object_interaction")?;
-    let (d_in, d_out, _) = degree("object_descendants")?;
-    let (h_in, h_out, _) = degree("object_inheritance")?;
-    let (b_in, b_out, _) = degree("object_cobirth")?;
-    let (c_in, c_out, _) = degree("object_codeath")?;
+    let (i_in, i_out) = degree("object_interaction", &mut nbr_types)?;
+    let (d_in, d_out) = degree("object_descendants", &mut nbr_types)?;
+    let (h_in, h_out) = degree("object_inheritance", &mut nbr_types)?;
+    let (b_in, b_out) = degree("object_cobirth", &mut nbr_types)?;
+    let (c_in, c_out) = degree("object_codeath", &mut nbr_types)?;
     // Degree centrality over the interaction graph's nodes (objects with at
     // least one interaction), as networkx defines it.
-    let n_nodes = nbrs.iter().filter(|s| !s.is_empty()).count();
+    let n_nodes = (0..n_obj).filter(|&o| i_in[o] + i_out[o] > 0.0).count();
     let denom = if n_nodes > 1 { (n_nodes - 1) as f64 } else { 1.0 };
 
     // Directly-follows paths over every object's lifecycle (all types).
@@ -325,9 +338,6 @@ pub fn ocel_features<'py>(
     let mut m = vec![0f64; rows.len() * width];
     let (mut p_row, mut p_id, mut p_cnt) = (Vec::new(), Vec::new(), Vec::new());
     for (r, &o) in rows.iter().enumerate() {
-        if o < 0 || o as usize >= n_obj {
-            return Err(PyValueError::new_err("feature row is not an object position"));
-        }
         let o = o as usize;
         let row = &mut m[r * width..(r + 1) * width];
         let life = oc.life(o);
@@ -358,12 +368,7 @@ pub fn ocel_features<'py>(
             }
             row[FIXED + a] += 1.0;
         }
-        for &p in &nbrs[o] {
-            let t = ot[p as usize] as usize;
-            if t < n_types {
-                row[FIXED + n_acts + t] += 1.0;
-            }
-        }
+        row[FIXED + n_acts..FIXED + n_acts + n_types].copy_from_slice(&nbr_types[r * n_types..(r + 1) * n_types]);
         row[FIXED + n_acts + n_types] = distinct as f64;
         let mut counts: FxHashMap<usize, i64> = FxHashMap::default();
         for w in life.windows(2) {
