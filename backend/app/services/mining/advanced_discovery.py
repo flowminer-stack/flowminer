@@ -62,6 +62,51 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame
     }
 
 
+def _cluster_stats(cluster_df: pd.DataFrame) -> dict | None:
+    """Case count, mean case duration and most common variant of one
+    cluster, the numbers the per-case loop in :func:`cluster_log` gives,
+    worked out on arrays. None when the frame isn't the usual shape
+    (nanosecond timestamps, no missing case ids); the loop handles those.
+    """
+    if cluster_df.empty or TIMESTAMP_COL not in cluster_df.columns or ACTIVITY_COL not in cluster_df.columns:
+        return None
+    ts = cluster_df[TIMESTAMP_COL]
+    if not pd.api.types.is_datetime64_any_dtype(ts) or ts.dt.unit != "ns" or ts.isna().any():
+        return None
+    if cluster_df[CASE_COL].dtype != object:
+        return None  # a categorical groups by its categories, seen or not
+    codes, uniques = pd.factorize(cluster_df[CASE_COL], sort=False)
+    if len(codes) and codes.min() < 0:
+        return None
+    stamps = ts.to_numpy(dtype="datetime64[ns]")
+    t = stamps.view(np.int64)
+    n_cases = len(uniques)
+
+    # Timedelta.total_seconds() keeps microseconds: (ns // 1000) / 1e6. The
+    # mean is taken over the cases in sorted order, as groupby gives them.
+    grouped = pd.Series(t).groupby(cluster_df[CASE_COL].to_numpy())
+    span = (grouped.max() - grouped.min()).to_numpy()
+    avg_duration = float(pd.Series((span // 1000) / 1e6).mean())
+
+    # Rows of each case in frame order, cases in order of first appearance.
+    order = np.argsort(codes, kind="stable")
+    ends = np.cumsum(np.bincount(codes, minlength=n_cases)).tolist()
+    acts = cluster_df[ACTIVITY_COL].to_numpy()
+    variant_counts: dict[tuple, int] = {}
+    start = 0
+    for end in ends:
+        rows = order[start:end]
+        start = end
+        # The sort sort_values applies to one case's timestamps: numpy's
+        # quicksort of the datetime64 values, which is what decides the
+        # order of events with equal timestamps.
+        rows = rows[np.argsort(stamps[rows], kind="quicksort")]
+        variant = tuple(str(a) for a in acts[rows].tolist())
+        variant_counts[variant] = variant_counts.get(variant, 0) + 1
+    top_variant = list(max(variant_counts, key=lambda k: variant_counts[k])) if variant_counts else []
+    return {"case_count": n_cases, "avg_duration": avg_duration, "top_variant": top_variant}
+
+
 def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
     """
     Cluster the event log into n_clusters groups using KMeans on trace profiles
@@ -84,6 +129,10 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
 
     clusters = []
     for idx, cluster_df in enumerate(clustered_logs):
+        fast = _cluster_stats(cluster_df)
+        if fast is not None:
+            clusters.append({"cluster_id": idx, **fast})
+            continue
 
         case_count = int(cluster_df[CASE_COL].nunique()) if not cluster_df.empty else 0
 
@@ -509,19 +558,26 @@ def get_features(df: pd.DataFrame) -> dict:
 
     # Convert to JSON-serialisable dicts; replace NaN with None. numpy
     # scalars (pm4py returns float32) are numbers, not strings (A-313).
-    rows = []
-    for row in features_df.itertuples(index=False, name=None):
-        row_dict = {}
-        for col, val in zip(columns, row):
-            if pd.isna(val):
-                row_dict[str(col)] = None
-            elif isinstance(val, (bool, np.bool_)):
-                row_dict[str(col)] = bool(val)
-            elif isinstance(val, (int, float, np.number)):
-                row_dict[str(col)] = float(val)
-            else:
-                row_dict[str(col)] = str(val)
-        rows.append(row_dict)
+    def cell(val):
+        if pd.isna(val):
+            return None
+        if isinstance(val, (bool, np.bool_)):
+            return bool(val)
+        if isinstance(val, (int, float, np.number)):
+            return float(val)
+        return str(val)
+
+    # One Python list per column, then one dict per row: a float column
+    # (nearly all of them) converts as a whole instead of cell by cell.
+    keys = [str(c) for c in columns]
+    lists = []
+    for i in range(len(columns)):
+        col = features_df.iloc[:, i]
+        if isinstance(col.dtype, np.dtype) and col.dtype.kind == "f":
+            lists.append([None if v != v else v for v in col.to_numpy(dtype=np.float64).tolist()])
+        else:
+            lists.append([cell(v) for v in col])
+    rows = [dict(zip(keys, r)) for r in zip(*lists)]
 
     return {
         "columns": [str(c) for c in columns],
