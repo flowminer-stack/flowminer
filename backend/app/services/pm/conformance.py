@@ -51,20 +51,45 @@ def encode_log(
     activity_col: str = ACTIVITY_COL,
     timestamp_col: str = TIMESTAMP_COL,
 ) -> EncodedLog:
-    """Cases in case-id order, events by timestamp (stable)."""
-    keys = [case_col, timestamp_col] if timestamp_col in df.columns else [case_col]
-    frame = df[keys + ([activity_col] if activity_col not in keys else [])]
+    """Cases in case-id order, events by timestamp (stable, missing
+    timestamps last), as integer codes. Works on codes and one stable
+    sort, so a log of millions of events costs little more than its
+    columns."""
+    n = len(df)
+    if not n:
+        return EncodedLog(np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32), [], [])
     try:
-        frame = frame.sort_values(keys, kind="stable")
+        case_codes, case_uniques = pd.factorize(df[case_col], sort=True)
     except TypeError:  # mixed case-id types
-        frame = frame.assign(**{case_col: frame[case_col].astype(str)}).sort_values(keys, kind="stable")
-    case_codes, _ = pd.factorize(frame[case_col], sort=False)
-    codes, labels = pd.factorize(frame[activity_col].astype(str), sort=False)
-    n = len(frame)
-    starts = np.flatnonzero(np.diff(case_codes)) + 1 if n else np.array([], dtype=np.int64)
-    offsets = np.concatenate([[0], starts, [n]]).astype(np.int64) if n else np.zeros(1, dtype=np.int64)
-    case_ids = frame[case_col].to_numpy()[offsets[:-1]].tolist() if n else []
-    return EncodedLog(offsets, codes.astype(np.int32), [str(x) for x in labels], case_ids)
+        case_codes, case_uniques = pd.factorize(df[case_col].astype(str), sort=True)
+    keys = [case_codes]
+    if timestamp_col in df.columns:
+        ts = df[timestamp_col]
+        if pd.api.types.is_datetime64_any_dtype(ts):
+            t = ts.to_numpy(dtype="datetime64[ns]").view(np.int64).copy()
+            t[ts.isna().to_numpy()] = np.iinfo(np.int64).max
+        else:
+            t = pd.factorize(ts, sort=True)[0].astype(np.int64)
+            t[t < 0] = np.iinfo(np.int64).max
+        keys = [t, case_codes]
+    order = np.lexsort(keys)  # stable; last key is the primary one
+    # Events without a case id (code -1) sort first; drop them.
+    order = order[int((case_codes < 0).sum()):]
+    n = len(order)
+    if not n:
+        return EncodedLog(np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32), [], [])
+    act_codes, act_uniques = pd.factorize(df[activity_col], use_na_sentinel=False)
+    labels = [str(x) for x in act_uniques]
+    if len(set(labels)) < len(labels):  # values that print the same
+        remap, act_uniques = pd.factorize(pd.Series(labels))
+        act_codes = remap[act_codes]
+        labels = [str(x) for x in act_uniques]
+    codes = act_codes[order].astype(np.int32)
+    cc = case_codes[order]
+    starts = np.flatnonzero(np.diff(cc)) + 1
+    offsets = np.concatenate([[0], starts, [n]]).astype(np.int64)
+    case_ids = case_uniques[cc[offsets[:-1]]].tolist()
+    return EncodedLog(offsets, codes, labels, case_ids)
 
 
 def _args(df, net, im, fm):

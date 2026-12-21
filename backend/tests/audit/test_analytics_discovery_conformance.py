@@ -108,7 +108,10 @@ async def test_alignment_with_reference_model_matches_pm4py(audit):
     body = r.json()
     from app.services.conformance import ConformanceService
 
-    net, im, fm = ConformanceService()._reference_model_to_petri_net(json.loads(ABC_NET))
+    from tests.pm_parity.oracle import net_to_pm4py
+
+    # pm4py's aligner wants its own net classes.
+    net, im, fm = net_to_pm4py(*ConformanceService()._reference_model_to_petri_net(json.loads(ABC_NET)))
     pm_fit = pm4py.fitness_alignments(pm4py_frame(df), net, im, fm, **PM4PY_KEYS)
     assert body["fitness"] == pytest.approx(pm_fit["average_trace_fitness"])
     assert body["conformant_cases"] == 4
