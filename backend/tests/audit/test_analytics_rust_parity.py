@@ -1,10 +1,8 @@
 """The Rust accelerator and the Python fallback give the same answers (A-009).
 
-Production images load ``flowminer_accel``; the plain CI job and source
-installs run the Python fallbacks. CI runs this file twice: once without the
-module, where the parity tests skip and the planted-answer tests check the
-Python path, and once with the wheel built by maturin, where the parity tests
-run every engine function on both paths over every planted log.
+The backend requires ``flowminer_accel``. Many callers keep a pure-pandas
+path, which ``analytics_parity.python_path`` switches to; the parity tests
+run every engine function on both paths over every planted log and compare.
 
 A known difference would be a strict xfail with the finding id, listed in
 ``KNOWN``. There are none: wave 2 settled every difference on the planted
@@ -13,20 +11,13 @@ logs, and on sepsis (run ``python -m tests.audit.analytics_parity --sepsis``).
 
 from __future__ import annotations
 
-import os
 from datetime import timedelta
 
 import pandas as pd
-import pm4py
 import pytest
 
-from app.services.rust_accel import RUST_AVAILABLE
 from tests.audit import analytics_parity as par
 from tests.audit.ground_truth import synthetic as syn
-
-requires_rust = pytest.mark.skipif(
-    not RUST_AVAILABLE, reason="flowminer_accel is not installed (pip install it with maturin)",
-)
 
 
 # ─── Parity over the planted logs ────────────────────────────────────────────
@@ -58,18 +49,10 @@ def planted_logs(tmp_path_factory):
     return get
 
 
-@requires_rust
 @pytest.mark.parametrize("fname,log", list(_pairs()))
 def test_rust_and_python_agree(planted_logs, fname, log):
     rust, python = par.run_both(par.FUNCS[fname], planted_logs(log))
     assert par.diff(par.canonical(rust), par.canonical(python)) == []
-
-
-def test_accelerator_loaded_when_ci_expects_it():
-    """The Rust CI job sets FLOWMINER_EXPECT_ACCEL=1. Without this check a
-    broken wheel would make every parity test skip and the job pass."""
-    if os.environ.get("FLOWMINER_EXPECT_ACCEL") == "1":
-        assert RUST_AVAILABLE, "FLOWMINER_EXPECT_ACCEL=1 but flowminer_accel did not import"
 
 
 def test_known_differences_name_real_pairs():
@@ -136,6 +119,7 @@ def test_self_loops_stay_inside_a_case():
 def test_a014_case_overlap_counts_touching_cases_like_pm4py():
     """c1 ends when c2 starts, c3 has a single event inside c2, c4 stands
     alone. pm4py counts touching and zero-length cases, the case included."""
+    pm4py = pytest.importorskip("pm4py")
     df = _frame([("c1", "A", 0, "r"), ("c1", "B", 3600, "r"),
                  ("c2", "A", 3600, "r"), ("c2", "B", 7200, "r"),
                  ("c3", "A", 5000, "r"),
@@ -187,12 +171,9 @@ def test_a010_subcontracting_counts_every_run(tmp_path):
 
 
 def _reference_net(df):
-    from app.services.rust_accel import discover_inductive_net
+    from app.services.pm.discovery import discover_petri_net_inductive
 
-    net = discover_inductive_net(df)
-    return net if net is not None else pm4py.discover_petri_net_inductive(
-        df, case_id_key="case:concept:name", activity_key="concept:name",
-        timestamp_key="time:timestamp")
+    return discover_petri_net_inductive(df)
 
 
 @pytest.mark.parametrize("log", ["running_example", "rework", "handover", "cost"])
@@ -200,6 +181,7 @@ def test_a015_token_replay_scores_match_pm4py(tmp_path, log):
     """Fitness and generalization against pm4py's own functions. The Rust
     path used to leave silent transitions and the final marking out of its
     token counts."""
+    pm4py = pytest.importorskip("pm4py")
     from app.services.conformance import ConformanceService
 
     df = par.LOGS[log](tmp_path)

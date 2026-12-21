@@ -466,7 +466,7 @@ class MiningEngine:
         return _simulation.generate_summary(self, df)
 
 
-    # pm4py column key mappings used by the new advanced endpoints
+    # Standard XES column names, passed as keyword arguments to the advanced endpoints
     _PM4PY_KEYS = {
         "case_id_key": "case:concept:name",
         "activity_key": "concept:name",
@@ -524,7 +524,7 @@ class MiningEngine:
         return _org_mining.get_sna(df, network_type)
 
     def cluster_log(self, df: pd.DataFrame, n_clusters: int = 3) -> dict:
-        """Cluster the event log into n_clusters groups using KMeans on pm4py features.
+        """Cluster the event log into n_clusters groups using KMeans on trace profiles.
 
         Implementation in app.services.mining.advanced_discovery.
         """

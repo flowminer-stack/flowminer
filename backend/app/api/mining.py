@@ -1863,7 +1863,7 @@ async def cluster_log(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Cluster the event log into n_clusters groups using KMeans on pm4py-extracted
+    Cluster the event log into n_clusters groups using KMeans on per-case trace
     features. Returns per-cluster case count, average duration, and the most
     frequent activity variant.
 
@@ -2059,7 +2059,7 @@ async def get_features(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    Extract a feature vector per case using pm4py's feature extraction.
+    Extract a feature vector per case (numeric and categorical attributes, one-hot encoded).
     Returns all feature column names, one row dict per case, and the total
     case count.
     """
