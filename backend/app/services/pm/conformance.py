@@ -167,7 +167,9 @@ def conformance_diagnostics_alignments(
     ``pm4py.conformance_diagnostics_alignments``: ``alignment`` as
     ``(log, model)`` pairs with ``">>"`` for no move and ``None`` as the
     model side of a silent move, ``cost``, ``visited_states``,
-    ``queued_states``, ``fitness``, ``bwc``, plus ``case_id``.
+    ``queued_states``, ``fitness``, ``bwc``, plus ``case_id`` and
+    ``model_transitions`` (the transition of each move, None for a log
+    move).
 
     The cost is optimal with pm4py's standard costs. When several
     alignments are optimal the one returned may differ from pm4py's.
@@ -197,10 +199,12 @@ def conformance_diagnostics_alignments(
             per_variant.append(None)
             continue
         alignment = []
+        fired = []
         for a, t in v["moves"]:
             log_side = log.labels[a] if a >= 0 else ">>"
             model_side = trans[t].label if t >= 0 else ">>"
             alignment.append((log_side, model_side))
+            fired.append(trans[t] if t >= 0 else None)
         n = int(lengths[first_case[vi]])
         bwc = n * MOVE_COST + model_cost
         cost = v["cost"]
@@ -212,6 +216,7 @@ def conformance_diagnostics_alignments(
             "queued_states": v["queued_states"],
             "fitness": fitness,
             "bwc": bwc,
+            "model_transitions": fired,
         })
     out = []
     for cid, v in zip(log.case_ids, res["variant_of_case"].tolist()):
