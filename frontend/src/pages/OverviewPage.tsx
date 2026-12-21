@@ -9,6 +9,7 @@ import type { OverviewLogMetrics, OverviewMetricsResponse } from '@/types/dashbo
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { DemoWelcomeSlot } from '@/components/Onboarding/DemoWelcome';
 import ErrorState from '@/components/common/ErrorState';
 import {
   Button,
@@ -186,6 +187,8 @@ export default function OverviewPage() {
           </>
         }
       />
+
+      <DemoWelcomeSlot />
 
       <section aria-label="Process health" aria-busy={metricsLoading}>
         {metricsError ? (

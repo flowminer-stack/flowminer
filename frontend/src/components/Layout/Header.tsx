@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Menu, Search } from 'lucide-react';
 import { useUIStore } from '@/store';
 import { getEventLogName } from '@/store/analysisCache';
+import { useHomePath } from '@/store/authStore';
 import { routeSegmentLabel } from '@/utils/routeLabels';
 import { Breadcrumb, type Crumb } from '@/components/ui/Breadcrumb';
 import { Logo } from './Logo';
@@ -12,6 +13,7 @@ import { Logo } from './Logo';
  * with the menu button that opens the sidebar drawer and a search button.
  */
 export default function Header() {
+  const home = useHomePath();
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
   const openPalette = useUIStore((s) => s.openPalette);
@@ -29,7 +31,7 @@ export default function Header() {
       >
         <Menu size={18} aria-hidden />
       </button>
-      <Link to="/projects" className="flex min-h-10 items-center gap-2 text-fg">
+      <Link to={home} className="flex min-h-10 items-center gap-2 text-fg">
         <Logo size={22} />
         <span className="text-[15px] font-semibold tracking-[-0.01em]">FlowMiner</span>
       </Link>

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuthStore } from '@/store';
+import { homePath } from '@/store/authStore';
 import Layout from '@/components/Layout/Layout';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorBoundary from '@/components/common/ErrorBoundary';
@@ -107,7 +108,7 @@ function PublicRoute({ children }: { children: ReactNode }) {
   // there's no registration flow and nobody should see the login
   // form on demo.flowminer.io.
   if (demoMode || isAuthenticated) {
-    return <Navigate to={returnPathFrom(location.state) ?? '/projects'} replace />;
+    return <Navigate to={returnPathFrom(location.state) ?? homePath(demoMode)} replace />;
   }
 
   return <>{children}</>;
@@ -392,12 +393,12 @@ export default function App() {
             <Route path="/admin/usage" element={<AdminRoute><Moved to="/settings?tab=usage" /></AdminRoute>} />
           </Route>
 
-          {/* Redirect root — demoMode visitors always land in /projects. */}
+          {/* Redirect root. Demo visitors land on Overview, everyone else on Projects. */}
           <Route
             path="/"
             element={
               isAuthenticated || demoMode ? (
-                <Navigate to="/projects" replace />
+                <Navigate to={homePath(demoMode)} replace />
               ) : (
                 <Navigate to="/login" replace />
               )
@@ -407,7 +408,7 @@ export default function App() {
           {/* 404 */}
           <Route
             path="*"
-            element={<NotFound onHome={() => navigate('/projects')} />}
+            element={<NotFound onHome={() => navigate(homePath(demoMode))} />}
           />
         </Routes>
       </Suspense>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import DemoWelcome, { DEMO_WELCOME_KEY, demoWelcomeDismissed } from '@/components/Onboarding/DemoWelcome';
+import { demoWelcomeDismissed } from '@/components/Onboarding/DemoWelcome';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Download,
@@ -103,15 +103,8 @@ export default function ProjectsPage() {
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const [welcomeDismissed, setWelcomeDismissed] = useState(demoWelcomeDismissed);
-  const dismissWelcome = () => {
-    setWelcomeDismissed(true);
-    try {
-      localStorage.setItem(DEMO_WELCOME_KEY, '1');
-    } catch {
-      /* private mode: hidden for this visit */
-    }
-  };
+  // The demo welcome lives on Overview; the tip stays hidden until it is closed.
+  const [welcomeDismissed] = useState(demoWelcomeDismissed);
   const [tipDismissed, setTipDismissed] = useState(() => {
     try {
       return !!localStorage.getItem(TIP_KEY);
@@ -472,7 +465,6 @@ export default function ProjectsPage() {
         <OnboardingWizard onDismiss={toggleOnboarding} onNavigate={(path) => navigate(path)} />
       )}
 
-      {showWelcome && <DemoWelcome projects={projects} onDismiss={dismissWelcome} />}
 
       {showTip && starter && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 py-3.5 pl-5 pr-4">

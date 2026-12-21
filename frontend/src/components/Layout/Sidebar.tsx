@@ -6,6 +6,7 @@ import { governance as governanceApi } from '@/api/governance';
 import clsx from 'clsx';
 import { useAuthStore, useProjectsStore, useUIStore } from '@/store';
 import { DESKTOP_QUERY } from '@/store/uiStore';
+import { useHomePath } from '@/store/authStore';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import ProjectSwitcher from './ProjectSwitcher';
 import { navItems, isNavItemCurrent, type NavItem } from './navConfig';
@@ -35,6 +36,7 @@ function navRowClass(current: boolean, height: 'h-9' | 'h-[34px]' | 'h-8') {
 }
 
 export default function Sidebar() {
+  const home = useHomePath();
   const location = useLocation();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -147,7 +149,7 @@ export default function Sidebar() {
         <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-3 py-4 [&>*]:shrink-0">
           {/* Brand */}
           <div className="flex items-center gap-2.5 px-2 py-0.5">
-            <Link to="/projects" onClick={closeOnPhone} className="flex min-w-0 items-center gap-2.5 text-fg">
+            <Link to={home} onClick={closeOnPhone} className="flex min-w-0 items-center gap-2.5 text-fg">
               <Logo />
               <span className="text-[16px] font-semibold tracking-[-0.01em]">FlowMiner</span>
             </Link>
