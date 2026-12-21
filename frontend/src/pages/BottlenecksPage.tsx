@@ -21,7 +21,7 @@ import { useWriteLock } from '@/store/authStore';
 import { useTrackInitiative } from '@/components/Value/InitiativeDialog';
 import { bottleneckPrefill } from '@/components/Value/prefills';
 
-type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low' | 'between' | 'routine' | 'transfer';
+type Flag = 'critical' | 'high' | 'medium' | 'few' | 'low' | 'between' | 'routine' | 'transfer' | 'end';
 
 const TOP = 10;
 
@@ -29,6 +29,7 @@ function flagOf(b: Bottleneck): Flag {
   if (b.return_visit) return 'between';
   if (b.step_role === 'routine') return 'routine';
   if (b.step_role === 'transfer') return 'transfer';
+  if (b.step_role === 'end') return 'end';
   if (b.too_few_events) return 'few';
   if (!b.is_bottleneck) return 'low';
   if (b.severity === 'critical') return 'critical';
@@ -46,6 +47,7 @@ const FLAG_LABEL: Record<Flag, string> = {
   between: 'Between visits',
   routine: 'Scheduled step',
   transfer: 'Move between units',
+  end: 'Ends the case',
 };
 
 const FLAG_BAR: Record<Flag, string> = {
@@ -57,15 +59,26 @@ const FLAG_BAR: Record<Flag, string> = {
   between: 'bg-info/40',
   routine: 'bg-info/40',
   transfer: 'bg-info/40',
+  end: 'bg-info/40',
 };
+
+// The table's default order: flagged rows first, worst severity first, then
+// the longest wait. A slow step with a handful of runs no longer sits above
+// a critical one.
+const FLAG_RANK: Record<Flag, number> = {
+  critical: 0, high: 1, medium: 2, low: 3, few: 4, between: 5, routine: 5, transfer: 5, end: 5,
+};
+function byFlagThenWait(a: Bottleneck, b: Bottleneck): number {
+  return FLAG_RANK[flagOf(a)] - FLAG_RANK[flagOf(b)] || b.avg_duration - a.avg_duration;
+}
 
 /** A step whose wait is not a queue: the schedule, or a move between units. */
 function isNotQueue(b: Bottleneck): boolean {
-  return !!b.return_visit || b.step_role === 'routine' || b.step_role === 'transfer';
+  return !!b.return_visit || b.step_role === 'routine' || b.step_role === 'transfer' || b.step_role === 'end';
 }
 
 // Why the wait before a step is not ranked, in the selected-step panel.
-const NOT_QUEUE_TEXT: Record<'between' | 'routine' | 'transfer', { title: string; body: string }> = {
+const NOT_QUEUE_TEXT: Record<'between' | 'routine' | 'transfer' | 'end', { title: string; body: string }> = {
   between: {
     title: 'Time until cases come back, not a queue',
     body: 'Cases reach this step after they had ended, so the wait before it is time between visits. Shortening it would mean cases come back sooner, which is not a saving.',
@@ -77,6 +90,10 @@ const NOT_QUEUE_TEXT: Record<'between' | 'routine' | 'transfer', { title: string
   transfer: {
     title: 'Move between units, not a delay',
     body: 'Someone on the team marked this step as a move between units. The time before it is not ranked as a bottleneck.',
+  },
+  end: {
+    title: 'Time until the case ends, not a queue',
+    body: 'This step ends most cases, and the wait before it is far longer than the usual step. That is the case staying open until it is done, like a patient staying until release. Part of it is work, so it is not ranked as a bottleneck or priced as a saving.',
   },
 };
 
@@ -125,7 +142,7 @@ const CHIP = 'px-[7px] py-0.5 leading-[14px]';
 
 function FlagPill({ flag, long = false }: { flag: Flag; long?: boolean }) {
   const label = FLAG_LABEL[flag] + (long && (flag === 'critical' || flag === 'high' || flag === 'medium') ? ' bottleneck' : '');
-  if (flag === 'between' || flag === 'routine' || flag === 'transfer') return <Pill tone="info" shape="tag" className={CHIP}>{label}</Pill>;
+  if (flag === 'between' || flag === 'routine' || flag === 'transfer' || flag === 'end') return <Pill tone="info" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'critical') return <Pill tone="critical" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'high' || flag === 'medium') return <Pill tone="accent" shape="tag" className={CHIP}>{label}</Pill>;
   if (flag === 'few')
@@ -161,6 +178,8 @@ export default function BottlenecksPage() {
   // roles) stay out too, each with its own toggle.
   const [includeRoutine, setIncludeRoutine] = useState(false);
   const [includeTransfers, setIncludeTransfers] = useState(false);
+  // Long waits into the step that ends the case (a hospital stay) too.
+  const [includeEndings, setIncludeEndings] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -176,6 +195,7 @@ export default function BottlenecksPage() {
   const returnVisits = useMemo(() => bottlenecks?.return_visit_activities ?? [], [bottlenecks]);
   const routineSteps = useMemo(() => bottlenecks?.routine_activities ?? [], [bottlenecks]);
   const transferSteps = useMemo(() => bottlenecks?.transfer_activities ?? [], [bottlenecks]);
+  const endingSteps = useMemo(() => bottlenecks?.ending_activities ?? [], [bottlenecks]);
   const rows = useMemo(
     () =>
       [
@@ -183,8 +203,12 @@ export default function BottlenecksPage() {
         ...(includeReturns ? returnVisits : []),
         ...(includeRoutine ? routineSteps : []),
         ...(includeTransfers ? transferSteps : []),
-      ].sort((a, b) => b.avg_duration - a.avg_duration),
-    [bottlenecks, includeReturns, returnVisits, includeRoutine, routineSteps, includeTransfers, transferSteps],
+        ...(includeEndings ? endingSteps : []),
+      ].sort(byFlagThenWait),
+    [
+      bottlenecks, includeReturns, returnVisits, includeRoutine, routineSteps, includeTransfers, transferSteps,
+      includeEndings, endingSteps,
+    ],
   );
   const waitingTimes = useMemo(
     () =>
@@ -192,12 +216,13 @@ export default function BottlenecksPage() {
         (w) =>
           (includeReturns || !w.return_visit) &&
           (includeRoutine || w.step_role !== 'routine') &&
-          (includeTransfers || w.step_role !== 'transfer'),
+          (includeTransfers || w.step_role !== 'transfer') &&
+          (includeEndings || w.step_role !== 'end'),
       ),
-    [bottlenecks, includeReturns, includeRoutine, includeTransfers],
+    [bottlenecks, includeReturns, includeRoutine, includeTransfers, includeEndings],
   );
   const flagged = rows.filter((b) => b.is_bottleneck && !b.too_few_events).length;
-  const maxAvg = rows[0]?.avg_duration || 1;
+  const maxAvg = rows.reduce((m, b) => Math.max(m, b.avg_duration), 0) || 1;
   const dbsmByActivity = useMemo(
     () => new Map((bottlenecks?.dbsm_scores ?? []).map((s) => [s.activity, s])),
     [bottlenecks?.dbsm_scores],
@@ -310,7 +335,7 @@ export default function BottlenecksPage() {
                   Where cases wait
                 </h2>
                 <span className="text-[12px] text-fg-muted">
-                  Average time from the previous step, slowest first. Select a row to dig in.
+                  Average time from the previous step. Flagged steps first, worst first, then the longest waits. Select a row to dig in.
                 </span>
               </div>
               <Button size="sm" className="h-[30px] text-[12px]" onClick={downloadCsv} disabled={downloading}>
@@ -386,7 +411,7 @@ export default function BottlenecksPage() {
                             title={
                               flag === 'between'
                                 ? 'Reached after the case had ended. Time between visits is never flagged.'
-                                : flag === 'routine' || flag === 'transfer'
+                                : flag === 'routine' || flag === 'transfer' || flag === 'end'
                                 ? 'The wait before this step is not a queue, so it is never flagged.'
                                 : flag === 'few'
                                 ? `Only ${b.frequency} measured ${b.frequency === 1 ? 'time' : 'times'}. Activities need ${minRuns} or more to be rated.`
@@ -406,7 +431,7 @@ export default function BottlenecksPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5 text-[12px] text-fg-muted">
                 <span>
                   {visibleRows.length < rows.length ? `Top ${visibleRows.length} of ${plural(rows.length, 'activity', 'activities')}.` : `All ${plural(rows.length, 'activity', 'activities')}.`}{' '}
-                  "Few runs" rows have too little data to flag with confidence.
+                  "{FLAG_LABEL.few}" rows have fewer than {minRuns} measured waits, too few to flag with confidence.
                 </span>
                 {rows.length > TOP && (
                   <button
@@ -465,6 +490,13 @@ export default function BottlenecksPage() {
                   onToggle={() => setIncludeTransfers((v) => !v)}
                   why="Someone on the team marked these steps as moves between units."
                 />
+                <NotQueueCallout
+                  title={bottlenecks?.ending_label ?? endingSteps[0]?.label ?? 'Time until the case ends'}
+                  items={endingSteps}
+                  included={includeEndings}
+                  onToggle={() => setIncludeEndings((v) => !v)}
+                  why="These steps end most cases, and the wait before them is far longer than the usual step. That is the case staying open until it is done, like a patient's stay before release. Part of it is treatment or work, so it is not a queue to cut."
+                />
                 {eventLogId && (
                   <p className="m-4 mt-0 text-[12px] text-fg-muted">
                     <Link
@@ -501,9 +533,11 @@ export default function BottlenecksPage() {
               {isNotQueue(current) ? (
                 <div className="rounded-[10px] bg-surface-0 p-3.5 text-[13px] leading-[1.5] text-fg-secondary">
                   <span className="block font-semibold text-fg">
-                    {NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer'].title}
+                    {flagOf(current) === 'end' && bottlenecks?.ending_label
+                      ? bottlenecks.ending_label
+                      : NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer' | 'end'].title}
                   </span>
-                  {NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer'].body}
+                  {NOT_QUEUE_TEXT[flagOf(current) as 'between' | 'routine' | 'transfer' | 'end'].body}
                 </div>
               ) : (
                 <WhatIfBox

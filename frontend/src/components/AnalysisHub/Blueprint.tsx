@@ -215,9 +215,16 @@ export default function Blueprint({ eventLogId }: Props) {
   const [includeReturns, setIncludeReturns] = useState(false);
   // Steps repeated by design (regular lab tests) are not rework either.
   const [includeRoutine, setIncludeRoutine] = useState(false);
+  // Nor is the stay before the step that ends the case (a hospital release).
+  const [includeEndings, setIncludeEndings] = useState(false);
   const inputs = useMemo(
-    () => ({ ...toInputs(stored), include_return_visits: includeReturns, include_routine_repeats: includeRoutine }),
-    [stored, includeReturns, includeRoutine],
+    () => ({
+      ...toInputs(stored),
+      include_return_visits: includeReturns,
+      include_routine_repeats: includeRoutine,
+      include_case_endings: includeEndings,
+    }),
+    [stored, includeReturns, includeRoutine, includeEndings],
   );
   const inputsKey = JSON.stringify(inputs);
 
@@ -496,6 +503,38 @@ export default function Blueprint({ eventLogId }: Props) {
           </span>
           <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
             {data.return_visits!.map((v) => (
+              <li key={v.id}>
+                <span className="font-medium">
+                  {v.source_activity} to {v.activity}
+                </span>
+                . {v.why}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
+
+      {(data.case_endings?.length ?? 0) > 0 && (
+        <Callout
+          action={
+            <button
+              type="button"
+              className={calloutButtonClass()}
+              aria-pressed={includeEndings}
+              onClick={() => setIncludeEndings((v) => !v)}
+            >
+              {includeEndings ? 'Leave them out' : 'Include them in the ranking'}
+            </button>
+          }
+        >
+          <span className="block font-medium">{data.case_ending_label ?? 'Time until the case ends'}, not a wait to cut</span>
+          <span className="block">
+            {includeEndings
+              ? 'These waits lead into the step that ends most cases, like a patient staying until release. They are in the ranking and the totals because you included them. Part of that time is treatment or work, so only some of it could be saved.'
+              : 'These waits lead into the step that ends most cases, like a patient staying until release. Part of that time is treatment or work, and the rest is the case staying open until it is done, so they are not in the ranking or the totals.'}
+          </span>
+          <ul className="m-0 mt-1.5 flex list-disc flex-col gap-0.5 pl-5">
+            {data.case_endings!.map((v) => (
               <li key={v.id}>
                 <span className="font-medium">
                   {v.source_activity} to {v.activity}

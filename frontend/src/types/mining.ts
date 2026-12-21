@@ -232,7 +232,7 @@ export interface Bottleneck {
   /** Reached after the case had ended (time between visits). Never flagged. */
   return_visit?: boolean;
   /** "work", or why the wait before it is not a queue. */
-  step_role?: 'work' | 'routine' | 'transfer' | 'return';
+  step_role?: 'work' | 'routine' | 'transfer' | 'return' | 'end';
 }
 
 /** A step reached after the case had ended, listed apart from the ranking. */
@@ -250,7 +250,7 @@ export interface WaitingTime {
   frequency: number;
   /** The gap starts after the case had ended: time between visits, not a queue. */
   return_visit?: boolean;
-  step_role?: 'work' | 'routine' | 'transfer' | 'return';
+  step_role?: 'work' | 'routine' | 'transfer' | 'return' | 'end';
 }
 
 export interface DBSMScore {
@@ -279,6 +279,12 @@ export interface BottleneckResponse {
   transfer_activities?: ReturnVisitActivity[];
   transfer_note?: string | null;
   include_transfers?: boolean;
+  /** Steps that end most cases after a long gap: time until the case ends. */
+  ending_activities?: ReturnVisitActivity[];
+  /** "Time until discharge" or "Time until the case ends". */
+  ending_label?: string | null;
+  ending_note?: string | null;
+  include_endings?: boolean;
 }
 
 export interface ConformanceResponse {
