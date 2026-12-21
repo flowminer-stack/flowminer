@@ -44,13 +44,14 @@ function pct(v: number): string {
   return `${v.toFixed(1)}%`;
 }
 
-/** "about 20 to 30%", or "under 1%" and "about 4%" when the ends meet. */
+/** "about 20 to 30%", "up to 30%" from under 1%, or "under 1%" and "about 4%" when the ends meet. */
 function rangeText(low: number, high: number): string {
   const round = (v: number) => (v < 1 ? 'under 1' : String(Math.round(v)));
   const a = round(low);
   const b = round(high);
   if (a === b) return a === 'under 1' ? 'under 1%' : `about ${a}%`;
-  return `about ${a} to ${b}%`.replace('about under 1 to', 'under 1 to');
+  if (a === 'under 1') return `up to ${b}%`;
+  return `about ${a} to ${b}%`;
 }
 
 function downloadCsv(name: string, rows: ActivityRework[]) {
