@@ -39,24 +39,38 @@ OUT_DIR = REPO / "docs" / "perf" / "pm4py-removal"
 JSONL = OUT_DIR / "bench.jsonl"
 REPORT = OUT_DIR / "report.md"
 CACHE = Path(os.environ.get("BENCH_CACHE", "/tmp/flowminer-bench-cache"))
+# Downloaded public logs (see CATALOG.md there). Untrusted input: only parsed,
+# never executed.
+TESTLOGS = Path(os.environ.get("FLOWMINER_TESTLOGS", REPO.parent / "flowminer-testlogs"))
 
 # ── logs ─────────────────────────────────────────────────────────────
 # Every log is materialised once as parquet in CACHE with the app's standard
 # columns, so both sides read identical bytes. "bpic2019x4" is bpic2019 four
 # times over with fresh case ids (about 6.4M events), the stress case.
 
-LOGS = ["running-example", "sepsis", "bpic2019", "bpic2019x4"]
+# bpic2018 (about 2.5M events, 43k cases, long traces) comes from the
+# downloaded set; it is skipped when that folder is missing.
+LOGS = ["running-example", "sepsis", "bpic2019", "bpic2019x4", "bpic2018"]
 
 PREPARE_LOG = r"""
 import gzip, sys
 import pandas as pd
 from pathlib import Path
-EX = Path(sys.argv[1]); name = sys.argv[2]; out = Path(sys.argv[3])
+EX = Path(sys.argv[1]); name = sys.argv[2]; out = Path(sys.argv[3]); TL = Path(sys.argv[4])
 SRC = {
     "running-example": ("running-example.csv", "case:concept:name", "concept:name", "time:timestamp"),
     "sepsis": ("sepsis.csv", "case_id", "activity", "timestamp"),
     "bpic2019": ("bpic2019_p2p.csv.gz", "case_id", "activity", "timestamp"),
 }
+if name == "bpic2018":
+    # XES: parsed with the Rust reader both sides already ship.
+    import flowminer_accel as rs
+    with gzip.open(TL / "bpic2018" / "BPI_Challenge_2018.xes.gz", "rb") as f:
+        res = rs.parse_xes(f.read())
+    df = pd.DataFrame({"case:concept:name": res["case_ids"], "concept:name": res["activities"],
+                       "time:timestamp": pd.to_datetime(res["timestamps"], utc=True, format="mixed")})
+    df = df.sort_values(["case:concept:name", "time:timestamp"], kind="mergesort").reset_index(drop=True)
+    df.to_parquet(out); sys.exit(0)
 base = "bpic2019" if name == "bpic2019x4" else name
 fname, case, act, ts = SRC[base]
 p = EX / fname
@@ -108,6 +122,9 @@ TASKS: dict[str, dict] = {
 OCEL_LOGS = {
     "order-management": "sample-order-management.jsonocel",
     "container-logistics": "container_logistics.json",
+    # OCEL 2.0 JSON, 220k events, 236k objects, 617k event-object and 397k
+    # object-object links (downloaded set).
+    "boston-food-inspections": str(TESTLOGS / "ocel2-boston-food-inspections" / "boston-inspections-history.json"),
 }
 OCEL_TASKS: dict[str, dict] = {
     "ocel.read": {"code": "from app.services.ocel_store import _read_ocel\nocel = _read_ocel(path)"},
@@ -172,7 +189,11 @@ def prepare_logs(py: str, names: list[str]) -> None:
         if out.exists():
             continue
         print(f"preparing {name} ...", flush=True)
-        subprocess.run([py, "-c", PREPARE_LOG, str(REPO / "docs" / "examples"), name, str(out)], check=True)
+        if name == "bpic2018" and not (TESTLOGS / "bpic2018").exists():
+            print(f"skipping {name}: {TESTLOGS / 'bpic2018'} not found", flush=True)
+            continue
+        subprocess.run([py, "-c", PREPARE_LOG, str(REPO / "docs" / "examples"), name, str(out), str(TESTLOGS)],
+                       check=True)
 
 
 def run_one(py: str, tree: Path, spec: dict, timeout: int) -> dict:
@@ -211,6 +232,7 @@ def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeou
     flat_logs = [l for l in logs if l in LOGS]
     prepare_logs(py, flat_logs)
     jobs = []
+    flat_logs = [l for l in flat_logs if (CACHE / f"{l}.parquet").exists()]
     for task, t in TASKS.items():
         for log in flat_logs:
             jobs.append((task, log, {"kind": "flat", "path": str(CACHE / f"{log}.parquet"),
@@ -219,7 +241,10 @@ def bench(side: str, tree: Path, only: list[str] | None, logs: list[str], timeou
         for log, fname in OCEL_LOGS.items():
             if log not in logs:
                 continue
-            jobs.append((task, log, {"kind": "ocel", "path": str(REPO / "docs" / "examples" / fname),
+            path = Path(fname) if Path(fname).is_absolute() else REPO / "docs" / "examples" / fname
+            if not path.exists():
+                continue
+            jobs.append((task, log, {"kind": "ocel", "path": str(path),
                                      "code": t.get(side, t["code"])}))
     if only:
         jobs = [j for j in jobs if any(j[0] == o or j[0].startswith(o + ".") for o in only)]
