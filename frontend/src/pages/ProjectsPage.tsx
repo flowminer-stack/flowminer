@@ -29,7 +29,6 @@ import { MenuButton } from '@/components/Project/MenuButton';
 import {
   groupBand,
   plural,
-  readSlaDays,
   slaSourceText,
   useWorkspaceMetrics,
   weightedHealth,
@@ -124,7 +123,7 @@ export default function ProjectsPage() {
   // Cases and health per project come from the same per-log metrics the
   // Overview uses, grouped by project.
   const hasLogs = projects.some((p) => (p.event_log_count ?? 0) > 0);
-  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(readSlaDays(), hasLogs);
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(null, hasLogs);
   const logsByProject = useMemo(() => {
     const m = new Map<string, OverviewLogMetrics[]>();
     for (const l of metrics?.logs ?? []) {

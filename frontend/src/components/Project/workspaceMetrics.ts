@@ -30,6 +30,16 @@ export function errorMessage(e: unknown, fallback: string): string {
   return fallback;
 }
 
+/** The parts of a log's health score in one line, the same wording on every
+ * page: "On time 82%, Rework-free 70%, Throughput trend not scored". */
+export function healthPartsText(log: Pick<OverviewLogMetrics, 'health_parts'> | null | undefined): string | null {
+  const parts = log?.health_parts ?? [];
+  if (parts.length === 0) return null;
+  return parts
+    .map((p) => `${p.label} ${p.scored ? `${Math.round(p.value * 100)}%` : 'not scored'} (weight ${Math.round(p.weight * 100)}%)`)
+    .join(', ');
+}
+
 /* ── Health bands ───────────────────────────────────────────────────────── */
 
 export type HealthBand = { label: 'Good' | 'Fair' | 'Poor'; pill: PillTone; dot: DotTone; text: string };
@@ -78,7 +88,8 @@ export function groupBand(logs: OverviewLogMetrics[], score: number | null): Hea
 
 /** Where the SLA target behind a health score comes from, in one line. */
 export function slaSourceText(metrics: OverviewMetricsResponse | null): string {
-  if (metrics?.sla_days != null) return `Every log is measured against ${plural(metrics.sla_days, 'day')} (the Overview setting).`;
+  if (metrics?.sla_days != null)
+    return `On this page every log is measured against ${plural(metrics.sla_days, 'day')} (the Overview setting). Project pages and Process health keep each log's own target.`;
   return "Each log is measured against its own target: the one you set, or else its typical duration (80% of its cases finish within it).";
 }
 

@@ -155,7 +155,7 @@ export default function SlaTargetControl({
         <>
           <span>{metrics.sla_label}</span>
           {metrics.sla_source === 'override' ? (
-            <span className="text-fg-muted">Set the Overview to "Per log" to use this log's own target.</span>
+            <span className="text-fg-muted">This is the Overview setting. Open the log's project page to change its own target.</span>
           ) : (
             <button
               type="button"

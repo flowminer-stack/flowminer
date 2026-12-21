@@ -19,7 +19,7 @@ import {
   formatRate,
   formatSeconds,
   logBand,
-  readSlaDays,
+  healthPartsText,
   useWorkspaceMetrics,
 } from '@/components/Project/workspaceMetrics';
 import SlaTargetControl from '@/components/Project/SlaTargetControl';
@@ -211,8 +211,9 @@ export default function ProjectDetailPage() {
     () => logs.filter((l) => l.status === 'ready' && l.log_type !== 'ocel').map((l) => l.id),
     [logs],
   );
-  const slaDays = useMemo(readSlaDays, []);
-  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(slaDays, measurable.length > 0);
+  // Each log against its own target. The Overview's SLA chip only changes
+  // the Overview, so a log's health here matches Process health.
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(null, measurable.length > 0);
   const insights = useLogInsights(measurable);
   const variants = useVariantCounts(measurable);
 
@@ -589,10 +590,15 @@ function LogBlock({
             <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] border-t border-line-divider">
               <Metric label="Health" loading={metricsLoading}>
                 {band && metrics?.health_score != null ? (
-                  <span className="flex items-baseline gap-1.5">
+                  <Link
+                    to={`/health/${log.id}`}
+                    title={healthPartsText(metrics) ?? undefined}
+                    className="flex items-baseline gap-1.5 rounded text-fg underline-offset-4 hover:underline"
+                  >
                     <span>{Math.round(metrics.health_score)}</span>
                     <span className={`text-[12px] font-medium ${band.text}`}>{band.label}</span>
-                  </span>
+                    <span className="sr-only">. {healthPartsText(metrics)}. Open the breakdown.</span>
+                  </Link>
                 ) : (
                   '—'
                 )}

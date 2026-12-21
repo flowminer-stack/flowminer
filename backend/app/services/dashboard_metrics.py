@@ -50,10 +50,11 @@ DAY_NS = 86_400 * 10**9
 VARIANT_SEPARATOR = " → "
 SPARKLINE_POINTS = 24
 HEALTH_FORMULA = (
-    "100 x (0.5 x (1 - SLA breach rate) + 0.3 x (1 - rework rate)"
-    " + 0.2 x throughput trend score). The trend score is 0.5 (neutral) when"
-    " the period comparison is not a trend: fewer than 30 cases ended in a"
-    " period, or the log ended more than one period ago"
+    "100 x (0.5 x share of cases on time + 0.3 x share of cases without rework"
+    " + 0.2 x throughput trend score). On time uses the log's SLA target and leaves out time between"
+    " visits. Rework leaves out steps repeated by design and moves between units (the log's step roles)."
+    " The trend is not scored, and counts as neutral (50%), when the period comparison is not a trend:"
+    " fewer than 30 cases ended in a period, or the log ended more than one period ago"
 )
 
 # ─── SLA target and health band ─────────────────────────────────────────────
@@ -73,6 +74,44 @@ HEALTH_FORMULA = (
 # app.services.evidence_rules) and a clear miss, meaning at least 25% of
 # cases over the target or rework in half the cases. Otherwise it stays
 # Fair and ``health_note`` says why.
+
+# The parts of the health score, in the order pages show them. Every page
+# that shows a health number (Overview, the project page, Process health)
+# reads this one definition from ``compute_log_summary``.
+HEALTH_WEIGHTS = (("sla", "On time", 0.5), ("rework", "Rework-free", 0.3), ("trend", "Throughput trend", 0.2))
+NOT_SCORED_TEXT = "Not scored"
+
+
+def health_parts(
+    sla_rate: float | None, rework_rate: float | None, trend_score: float | None, trend_why: str | None = None,
+) -> list[dict]:
+    """The health score's parts: ``{key, label, weight, value, scored,
+    note}``. ``value`` is 0 to 1, higher is healthier. A part that can't be
+    measured has ``scored`` False and a note that says so, and counts as
+    neutral (0.5)."""
+    values = {
+        "sla": None if sla_rate is None else 1.0 - sla_rate,
+        "rework": None if rework_rate is None else 1.0 - rework_rate,
+        "trend": trend_score,
+    }
+    out = []
+    for key, label, weight in HEALTH_WEIGHTS:
+        v = values[key]
+        scored = v is not None
+        note = None
+        if not scored:
+            why = trend_why if key == "trend" and trend_why else "It could not be measured."
+            note = f"{NOT_SCORED_TEXT}, counted as neutral (50%). {why}"
+        out.append({
+            "key": key, "label": label, "weight": weight,
+            "value": round(float(v if scored else 0.5), 4), "scored": scored, "note": note,
+        })
+    return out
+
+
+def health_from_parts(parts: list[dict]) -> float:
+    return 100.0 * sum(p["weight"] * p["value"] for p in parts)
+
 
 SLA_TARGET_PERCENTILE = 80
 POOR_MIN_BREACH_RATE = 0.25
@@ -1243,6 +1282,7 @@ def compute_log_summary(
         "health_score": None,
         "health_band": None,
         "health_note": None,
+        "health_parts": [],
         "sla_days": None,
         "sla_source": None,
         "sla_label": None,
@@ -1269,8 +1309,9 @@ def compute_log_summary(
     )
     sla_rate = log.metric_all("sla_breach_rate", sla_s)
     rework_rate = log.metric_all("rework_rate", sla_s)
-    trend_score = 0.5 if change is None else min(1.0, max(0.0, 0.5 + change / 200.0))
-    health = 100.0 * (0.5 * (1 - sla_rate) + 0.3 * (1 - rework_rate) + 0.2 * trend_score)
+    trend_score = None if change is None else min(1.0, max(0.0, 0.5 + change / 200.0))
+    parts = health_parts(sla_rate, rework_rate, trend_score, note or "there is no earlier period to compare with")
+    health = health_from_parts(parts)
 
     _unit, starts, groups = log.end_buckets()
     out.update(
@@ -1287,6 +1328,7 @@ def compute_log_summary(
         sla_breach_rate=sla_rate,
         rework_rate=rework_rate,
         health_score=round(health, 1),
+        health_parts=parts,
         sla_days=round(sla_s / 86400, 4),
         sla_source=source,
         sla_label=sla_label(sla_s, source, log.has_return_gaps, set_by=sla_set_by if source == "custom" else None),

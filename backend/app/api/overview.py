@@ -17,7 +17,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from uuid import UUID
+
 from app.api._mining_deps import (
+    ProcessFilter,
+    process_filter_query,
     _current_user_ctx,
     _get_cached,
     _load_event_log_and_df,
@@ -301,6 +305,86 @@ SLA_RULE = (
 )
 
 
+SUMMARY_CACHE_KIND = "overview:summary:v4"
+
+
+def _target_for(log, sla_days: float | None, custom: dict[str, float] | None) -> tuple[float | None, str, str | None]:
+    """The SLA target a log is measured against: the Overview switch, else
+    the target saved in the log's settings, else an old browser target,
+    else None (derived from the log)."""
+    if sla_days is not None:
+        return float(sla_days), "override", None
+    saved = log_settings.sla_target_of(log.settings)
+    if saved is not None:
+        return saved, "custom", log_settings.sla_set_by(log.settings)
+    if custom and str(log.id) in custom:
+        # Older browsers sent targets kept in localStorage.
+        return custom[str(log.id)], "custom", None
+    return None, "derived", None
+
+
+async def _log_summary(
+    log, db: AsyncSession, user: User, *, sla_days: float | None = None,
+    custom: dict[str, float] | None = None, filters=None,
+) -> dict:
+    """``compute_log_summary`` for one log with its target, cached. The
+    Overview, the project page and Process health all read this, so one log
+    has one health score."""
+    from app.api._mining_deps import _filter_cache_params
+
+    target, source, set_by = _target_for(log, sla_days, custom)
+    cache_params = _filter_cache_params(filters, {"sla_days": target, "sla_source": source, "sla_set_by": set_by})
+    # Scope cached summaries by role, like every mining result.
+    _current_user_ctx.set(user)
+    summary = _get_cached(log.id, SUMMARY_CACHE_KIND, cache_params)
+    if summary is None:
+        _event_log, df = await _load_event_log_and_df(log.id, db, user, filters=filters)
+        summary = await _run_in_thread(
+            compute_log_summary, df, sla_days=target, sla_source=source, sla_set_by=set_by,
+        )
+        _set_cached(log.id, SUMMARY_CACHE_KIND, summary, cache_params)
+    return summary
+
+
+def _entry(log, project, summary: dict) -> dict:
+    keys = (
+        "cases", "median_cycle_time_s", "avg_cycle_time_s", "median_cycle_time_current_s",
+        "median_cycle_time_previous_s", "cycle_time_change_pct", "throughput_current", "throughput_previous",
+        "throughput_change_pct", "trend_note", "period_days", "sla_breach_rate", "rework_rate", "total_cost",
+        "cost_per_case", "health_score", "health_band", "health_note", "health_parts", "sla_days", "sla_source",
+        "sla_label", "sla_set_by", "sparkline",
+    )
+    return {
+        "event_log_id": str(log.id),
+        "name": log.name,
+        "project_id": str(log.project_id),
+        "project_name": project.name if project else None,
+        **{k: summary.get(k) for k in keys},
+    }
+
+
+@router.get("/overview/metrics/logs/{event_log_id}")
+async def get_log_health(
+    event_log_id: UUID,
+    filters: ProcessFilter | None = Depends(process_filter_query),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """One log's health numbers, measured against its own target (the one
+    saved in its settings, else its typical duration). The same score the
+    Overview and the project page show for the log, with its parts
+    (``health_parts``) and the formula. Process health reads this."""
+    from app.api._mining_deps import _assert_event_log_access
+
+    await _assert_event_log_access(event_log_id, db, current_user)
+    log = (await db.execute(select(EventLog).where(EventLog.id == event_log_id))).scalar_one_or_none()
+    if log is None:
+        raise HTTPException(status_code=404, detail="Event log not found")
+    project = (await db.execute(select(Project).where(Project.id == log.project_id))).scalar_one_or_none()
+    summary = await _log_summary(log, db, current_user, filters=filters)
+    return {**_entry(log, project, summary), "health_formula": HEALTH_FORMULA, "filtered": filters is not None}
+
+
 @router.get("/overview/metrics")
 async def get_overview_metrics(
     sla_days: float | None = Query(
@@ -352,66 +436,17 @@ async def get_overview_metrics(
     failed: list[dict] = []
     custom = {} if sla_days is not None else _parse_log_sla(log_sla)
     for log in logs[:OVERVIEW_METRICS_MAX_LOGS]:
-        set_by = None
-        saved = log_settings.sla_target_of(log.settings)
-        if sla_days is not None:
-            target, source = float(sla_days), "override"
-        elif saved is not None:
-            target, source = saved, "custom"
-            set_by = log_settings.sla_set_by(log.settings)
-        elif str(log.id) in custom:
-            # Older browsers sent targets kept in localStorage.
-            target, source = custom[str(log.id)], "custom"
-        else:
-            target, source = None, "derived"
-        cache_params = {"sla_days": target, "sla_source": source, "sla_set_by": set_by}
-        # Scope cached summaries by role, like every mining result.
-        _current_user_ctx.set(current_user)
-        summary = _get_cached(log.id, "overview:summary:v3", cache_params)
-        if summary is None:
-            try:
-                _event_log, df = await _load_event_log_and_df(log.id, db, current_user)
-                summary = await _run_in_thread(
-                    compute_log_summary, df, sla_days=target, sla_source=source, sla_set_by=set_by,
-                )
-            except Exception as exc:  # noqa: BLE001 - one bad log must not fail the page
-                if not isinstance(exc, HTTPException):
-                    logger.warning("overview metrics failed for log %s: %s", log.id, exc)
-                failed.append(
-                    {"event_log_id": str(log.id), "name": log.name, "reason": _skip_reason(exc)}
-                )
-                continue
-            _set_cached(log.id, "overview:summary:v3", summary, cache_params)
+        try:
+            summary = await _log_summary(log, db, current_user, sla_days=sla_days, custom=custom)
+        except Exception as exc:  # noqa: BLE001 - one bad log must not fail the page
+            if not isinstance(exc, HTTPException):
+                logger.warning("overview metrics failed for log %s: %s", log.id, exc)
+            failed.append(
+                {"event_log_id": str(log.id), "name": log.name, "reason": _skip_reason(exc)}
+            )
+            continue
         project = proj_by_id.get(log.project_id)
-        entries.append({
-            "event_log_id": str(log.id),
-            "name": log.name,
-            "project_id": str(log.project_id),
-            "project_name": project.name if project else None,
-            "cases": summary["cases"],
-            "median_cycle_time_s": summary["median_cycle_time_s"],
-            "avg_cycle_time_s": summary["avg_cycle_time_s"],
-            "median_cycle_time_current_s": summary.get("median_cycle_time_current_s"),
-            "median_cycle_time_previous_s": summary.get("median_cycle_time_previous_s"),
-            "cycle_time_change_pct": summary.get("cycle_time_change_pct"),
-            "throughput_current": summary["throughput_current"],
-            "throughput_previous": summary["throughput_previous"],
-            "throughput_change_pct": summary["throughput_change_pct"],
-            "trend_note": summary.get("trend_note"),
-            "period_days": summary["period_days"],
-            "sla_breach_rate": summary["sla_breach_rate"],
-            "rework_rate": summary["rework_rate"],
-            "total_cost": summary["total_cost"],
-            "cost_per_case": summary["cost_per_case"],
-            "health_score": summary["health_score"],
-            "health_band": summary.get("health_band"),
-            "health_note": summary.get("health_note"),
-            "sla_days": summary.get("sla_days"),
-            "sla_source": summary.get("sla_source"),
-            "sla_label": summary.get("sla_label"),
-            "sla_set_by": summary.get("sla_set_by"),
-            "sparkline": summary["sparkline"],
-        })
+        entries.append(_entry(log, project, summary))
 
     throughput_current = sum(e["throughput_current"] for e in entries)
     throughput_previous = sum(e["throughput_previous"] for e in entries)

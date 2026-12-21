@@ -244,6 +244,8 @@ export interface OverviewLogMetrics {
   // note says why a low score stayed Fair.
   health_band?: 'Good' | 'Fair' | 'Poor' | null;
   health_note?: string | null;
+  /** The parts of the health score, the same everywhere. */
+  health_parts?: HealthPart[];
   // The SLA target this log was measured against, and where it came from.
   sla_days?: number | null;
   sla_source?: 'derived' | 'custom' | 'override' | null;
@@ -252,6 +254,23 @@ export interface OverviewLogMetrics {
   /** Who saved the log's target, when sla_source is "custom". */
   sla_set_by?: string | null;
   sparkline: SeriesPoint[];
+}
+
+/** One part of a log's health score. `value` is 0 to 1, higher is healthier. */
+export interface HealthPart {
+  key: 'sla' | 'rework' | 'trend';
+  label: string;
+  weight: number;
+  value: number;
+  /** False when the part could not be measured; it then counts as neutral. */
+  scored: boolean;
+  note: string | null;
+}
+
+/** GET /overview/metrics/logs/{id}: one log's health with its parts. */
+export interface LogHealthResponse extends OverviewLogMetrics {
+  health_formula: string;
+  filtered: boolean;
 }
 
 export interface OverviewMetricsResponse {

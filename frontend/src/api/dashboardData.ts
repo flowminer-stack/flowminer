@@ -1,10 +1,12 @@
 import api from './http';
 import { installDashboardMock } from '@/components/Dashboard/devMock';
-import type { Dashboard } from '@/types';
+import type { Dashboard, ProcessFilter } from '@/types';
+import { filterParams } from './mining';
 import type {
   DashboardFilterOptions,
   DashboardTemplate,
   DataSourceLog,
+  LogHealthResponse,
   OverviewMetricsResponse,
   WidgetDataEnvelope,
   WidgetDataRequest,
@@ -82,6 +84,16 @@ export const overviewMetrics = {
     const params = new URLSearchParams();
     if (slaDays !== null) params.set('sla_days', String(slaDays));
     const response = await api.get<OverviewMetricsResponse>('/overview/metrics', { params });
+    return response.data;
+  },
+  /**
+   * One log's health against its own target: the same score the Overview
+   * and the project page show, with its parts. Process health reads this.
+   */
+  log: async (eventLogId: string, filters?: ProcessFilter | null): Promise<LogHealthResponse> => {
+    const response = await api.get<LogHealthResponse>(`/overview/metrics/logs/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return response.data;
   },
 };
