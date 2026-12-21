@@ -4,7 +4,11 @@
 
 use pyo3::prelude::*;
 
+mod align;
 mod common;
+mod footprints;
+mod lp;
+mod playout;
 mod tbr;
 
 /// Called from the crate's #[pymodule].
@@ -12,5 +16,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tbr::conf_token_replay, m)?)?;
     m.add_function(wrap_pyfunction!(tbr::conf_precision_tbr, m)?)?;
     m.add_function(wrap_pyfunction!(tbr::conf_generalization_tbr, m)?)?;
+    m.add_function(wrap_pyfunction!(align::conf_align, m)?)?;
+    m.add_function(wrap_pyfunction!(footprints::conf_footprints_net, m)?)?;
+    m.add_function(wrap_pyfunction!(footprints::conf_footprints_log, m)?)?;
+    m.add_function(wrap_pyfunction!(footprints::conf_footprints_conformance, m)?)?;
+    m.add_function(wrap_pyfunction!(playout::conf_playout, m)?)?;
     Ok(())
 }

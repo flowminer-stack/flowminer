@@ -148,3 +148,170 @@ def generalization_tbr(df, net: PetriNet, im: Marking, fm: Marking) -> float:
     fired in token replay); a transition never fired counts 1."""
     log, d = _args(df, net, im, fm)
     return float(_rs.conf_generalization_tbr(d, log.offsets, log.codes, log.labels))
+
+
+# ── alignments ───────────────────────────────────────────────────────
+
+
+def conformance_diagnostics_alignments(
+    df,
+    net: PetriNet,
+    im: Marking,
+    fm: Marking,
+    max_align_time_trace: float = 10.0,
+    max_align_time: float = 600.0,
+    threads: int = 0,
+    max_states: int = 2_000_000,
+) -> list[dict | None]:
+    """Optimal alignment of every case, the dicts of
+    ``pm4py.conformance_diagnostics_alignments``: ``alignment`` as
+    ``(log, model)`` pairs with ``">>"`` for no move and ``None`` as the
+    model side of a silent move, ``cost``, ``visited_states``,
+    ``queued_states``, ``fitness``, ``bwc``, plus ``case_id``.
+
+    The cost is optimal with pm4py's standard costs. When several
+    alignments are optimal the one returned may differ from pm4py's.
+
+    Each distinct variant is aligned once, on ``threads`` threads (0: up to
+    8). ``max_align_time_trace`` bounds one variant and ``max_align_time``
+    the whole call, in seconds; a case whose variant ran out of time, went
+    over ``max_states`` search states or cannot reach the final marking is
+    ``None``, as in pm4py.
+    """
+    log, d = _args(df, net, im, fm)
+    if not log.case_ids:
+        return []
+    res = _rs.conf_align(
+        d, log.offsets, log.codes, log.labels,
+        float(max_align_time_trace), float(max_align_time), int(threads), int(max_states),
+    )
+    trans = d["_trans_objs"]
+    model_cost = res["model_cost"]
+    per_variant = []
+    lengths = np.diff(log.offsets)
+    first_case = {}
+    for i, v in enumerate(res["variant_of_case"].tolist()):
+        first_case.setdefault(v, i)
+    for vi, v in enumerate(res["variants"]):
+        if v is None or model_cost is None:
+            per_variant.append(None)
+            continue
+        alignment = []
+        for a, t in v["moves"]:
+            log_side = log.labels[a] if a >= 0 else ">>"
+            model_side = trans[t].label if t >= 0 else ">>"
+            alignment.append((log_side, model_side))
+        n = int(lengths[first_case[vi]])
+        bwc = n * MOVE_COST + model_cost
+        cost = v["cost"]
+        fitness = 1 - (cost // MOVE_COST) / (bwc // MOVE_COST) if bwc // MOVE_COST else 1.0
+        per_variant.append({
+            "alignment": alignment,
+            "cost": cost,
+            "visited_states": v["visited_states"],
+            "queued_states": v["queued_states"],
+            "fitness": fitness,
+            "bwc": bwc,
+        })
+    out = []
+    for cid, v in zip(log.case_ids, res["variant_of_case"].tolist()):
+        a = per_variant[v]
+        out.append(None if a is None else {**a, "case_id": cid})
+    return out
+
+
+def fitness_from_alignments(aligned: list[dict | None]) -> dict:
+    """Log fitness from alignments, the dict pm4py's
+    ``replay_fitness`` alignment variant returns. Cases without an
+    alignment (``None``) are left out."""
+    done = [a for a in aligned if a is not None]
+    if not done:
+        return {"percFitTraces": 0.0, "averageFitness": 0.0, "percentage_of_fitting_traces": 0.0,
+                "average_trace_fitness": 0.0, "log_fitness": 0.0}
+    fit = sum(1 for a in done if a["fitness"] == 1.0)
+    avg = sum(a["fitness"] for a in done) / len(done)
+    cost = sum(a["cost"] for a in done)
+    bwc = sum(a["bwc"] for a in done)
+    perc = 100.0 * fit / len(done)
+    return {
+        "percFitTraces": perc,
+        "averageFitness": avg,
+        "percentage_of_fitting_traces": perc,
+        "average_trace_fitness": avg,
+        "log_fitness": 1 - cost / bwc if bwc else 0.0,
+    }
+
+
+# ── footprints ───────────────────────────────────────────────────────
+
+# Reachable markings explored for a net's footprints before giving up
+# (an unbounded net has infinitely many; pm4py would never return).
+FOOTPRINT_MAX_STATES = 200_000
+
+
+def footprints_from_net(net: PetriNet, im: Marking, fm: Marking, max_states: int = FOOTPRINT_MAX_STATES) -> dict:
+    """``sequence``, ``parallel``, ``activities`` and ``start_activities``
+    of the net, as pm4py's ``PETRI_REACH_GRAPH`` footprints. Raises
+    ValueError when the net has more than ``max_states`` reachable
+    markings."""
+    return _rs.conf_footprints_net(net_to_rust(net, im, fm), int(max_states))
+
+
+def footprints_from_log(df) -> list[dict]:
+    """Per-case footprints, as pm4py's ``TRACE_BY_TRACE``: ``dfg``,
+    ``sequence``, ``parallel``, ``activities``, ``start_activities``,
+    ``end_activities``, ``min_trace_length``, plus ``case_id``."""
+    log = df if isinstance(df, EncodedLog) else encode_log(df)
+    if not log.case_ids:
+        return []
+    res = _rs.conf_footprints_log(log.offsets, log.codes, log.labels)
+    per_variant = []
+    for v in res["variants"]:
+        dfg = v["dfg"]
+        pairs = set(dfg)
+        parallel = {(a, b) for a, b in pairs if (b, a) in pairs}
+        acts = {a for p in pairs for a in p} | {v["start"]}
+        per_variant.append({
+            "dfg": dfg,
+            "sequence": pairs - parallel,
+            "parallel": parallel,
+            "activities": acts,
+            "start_activities": {v["start"]},
+            "end_activities": {v["end"]},
+            "min_trace_length": v["length"],
+        })
+    return [{**per_variant[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
+
+
+def footprints_conformance(
+    df, net: PetriNet, im: Marking, fm: Marking, max_states: int = FOOTPRINT_MAX_STATES,
+) -> tuple[list[dict], dict]:
+    """Footprints conformance of each case against the net, pm4py's
+    ``TRACE_EXTENSIVE`` fields (``footprints``: directly-follows pairs the
+    model doesn't have, ``start_activities``: a start the model can't make,
+    ``end_activities``, ``min_length_fit``, ``is_footprints_fit``) plus
+    ``case_id``, and the log fitness dict of pm4py's footprints
+    evaluation (``perc_fit_traces``, ``log_fitness``)."""
+    log, d = _args(df, net, im, fm)
+    if not log.case_ids:
+        return [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
+    res = _rs.conf_footprints_conformance(d, log.offsets, log.codes, log.labels, int(max_states))
+    vs = res["variants"]
+    per_case = [{**vs[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
+    return per_case, {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
+
+
+# ── playout ──────────────────────────────────────────────────────────
+
+
+def playout(
+    net: PetriNet, im: Marking, fm: Marking,
+    no_traces: int = 1000, max_trace_length: int = 1000, seed: int | None = None,
+) -> list[tuple[str, ...]]:
+    """Random runs of the net as tuples of labels, pm4py's basic playout:
+    each step picks uniformly among the enabled transitions, plus stopping
+    when the marking is the final one; a run also ends when nothing is
+    enabled or after ``max_trace_length`` visible steps. A run that ends
+    away from the final marking is kept. ``seed`` makes it repeatable."""
+    traces = _rs.conf_playout(net_to_rust(net, im, fm), int(no_traces), int(max_trace_length), seed)
+    return [tuple(t) for t in traces]

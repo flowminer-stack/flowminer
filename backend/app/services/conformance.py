@@ -1,25 +1,18 @@
 """
-Conformance checking service using pm4py.
-Supports token-based replay and alignment-based conformance checking.
+Conformance checking service: token-based replay, alignments, footprints
+and stochastic (playout-based) conformance, on FlowMiner's own core
+(``app.services.pm``).
 """
 
 import logging
 from collections import defaultdict
 
 import pandas as pd
-import pm4py
-from pm4py.algo.conformance.tokenreplay import algorithm as token_replay
-from pm4py.algo.evaluation.replay_fitness import algorithm as fitness_evaluator
-from pm4py.algo.evaluation.precision import algorithm as precision_evaluator
-from pm4py.algo.evaluation.generalization import algorithm as generalization_evaluator
 
-from app.services.rust_accel import (
-    token_replay_fitness as _rs_token_replay,
-    compute_precision_etc as _rs_precision,
-    compute_generalization as _rs_generalization,
-    analyze_variants as _rs_variants,
-    discover_inductive_net as _rs_inductive_net,
-)
+from app.services.pm import conformance as pmc
+from app.services.pm.discovery import discover_petri_net_inductive
+from app.services.pm.objects import Marking, PetriNet, add_arc_from_to
+from app.services.rust_accel import analyze_variants as _rs_variants
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +26,15 @@ TIMESTAMP_COL = "time:timestamp"
 INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
 
 # Alignment is exact, but its cost grows with the number of distinct
-# variants: sepsis (15k events, 846 variants) takes about 8 minutes of pure
-# Python, and pm4py holds the GIL the whole time (U-001, A-023). A request
-# only aligns a log that is small enough (INLINE_ALIGNMENT_*) and stops after
-# INLINE_ALIGNMENT_TIME_S; anything bigger runs as a background job
-# (app.workers.conformance_tasks) with ALIGNMENT_TIME_S.
+# variants and with how far they are from the model. The Rust aligner
+# releases the GIL and aligns variants on several threads, yet a hard log
+# can still take minutes, so a request only aligns a log that is small
+# enough (INLINE_ALIGNMENT_*) and stops after INLINE_ALIGNMENT_TIME_S;
+# anything bigger runs as a background job (app.workers.conformance_tasks)
+# with ALIGNMENT_TIME_S (U-001, A-023).
 #
-# "decomposed" is accepted as a name for alignment: pm4py 2.7.22.4 has no
-# decomposed alignment, and the old code silently returned token replay for
-# it (A-110).
+# "decomposed" is accepted as a name for alignment: there is no decomposed
+# aligner, and the old code silently returned token replay for it (A-110).
 ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
 
 INLINE_ALIGNMENT_MAX_EVENTS = 20_000
@@ -69,49 +62,23 @@ def fits_inline_alignment(df: pd.DataFrame) -> bool:
     return ok and len(counter) <= INLINE_ALIGNMENT_MAX_VARIANTS
 
 
-def _to_event_log(df: pd.DataFrame):
-    """Convert the frame to a pm4py EventLog once, plus the case id of each
-    trace in the same order.
-
-    pm4py orders traces by case id when it converts a frame itself, not in
-    the frame's order, so alignment results have to be labelled from the log
-    they were computed on.
-    """
-    log = pm4py.convert_to_event_log(df, case_id_key=CASE_COL)
-    case_ids = [str(trace.attributes.get("concept:name", i)) for i, trace in enumerate(log)]
-    return log, case_ids
-
-
 class ConformanceService:
     """Service for process conformance checking and deviation analysis."""
 
     def _discover_reference_model(self, df: pd.DataFrame):
         """
-        Discover a reference Petri net model using the Inductive Miner.
-
-        Prefers the Rust IM (verified byte-identical tree → identical net,
-        ~95x faster on large logs); falls back to pm4py. This reference model
-        is rediscovered on every conformance call, so the speedup compounds.
+        Discover a reference Petri net model using the Inductive Miner
+        (``app.services.pm.discovery``). It is rediscovered on every
+        conformance call.
 
         Returns:
             (net, initial_marking, final_marking) tuple.
         """
-        rs_net = _rs_inductive_net(df)
-        if rs_net is not None:
-            return rs_net
-
-        net, initial_marking, final_marking = pm4py.discover_petri_net_inductive(
-            df,
-            case_id_key=CASE_COL,
-            activity_key=ACTIVITY_COL,
-            timestamp_key=TIMESTAMP_COL,
-        )
-
-        return net, initial_marking, final_marking
+        return discover_petri_net_inductive(df)
 
     def _reference_model_to_petri_net(self, reference_model: dict):
         """
-        Convert a reference model dict (with transitions, places, arcs) to a pm4py
+        Convert a reference model dict (with transitions, places, arcs) to a
         Petri net. This handles models stored as serializable dicts.
 
         Expected format:
@@ -124,16 +91,13 @@ class ConformanceService:
             "meta": {...},  # optional, see app.services.reference_models
         }
 
-        Arcs have weight 1 and a marked place holds one token, as the Rust
-        replay (rust_accel._serialise_net) reads the net; imports refuse
-        anything else.
+        Arcs have weight 1 and a marked place holds one token; imports
+        refuse anything else.
 
         Labels are matched against the log after whitespace runs become one
         space (``reference_models.normalize_label``): modelling tools wrap
         long task names onto several lines.
         """
-        from pm4py.objects.petri_net.obj import PetriNet, Marking
-
         from app.services.reference_models import normalize_label
 
         net = PetriNet("reference_model")
@@ -159,11 +123,7 @@ class ConformanceService:
             target = place_map.get(target_name) or transition_map.get(target_name)
 
             if source is not None and target is not None:
-                arc = PetriNet.Arc(source, target)
-                net.arcs.add(arc)
-                # Also register on the objects themselves
-                source.out_arcs.add(arc)
-                target.in_arcs.add(arc)
+                add_arc_from_to(source, target, net)
 
         def marking(raw) -> Marking:
             m = Marking()
@@ -189,7 +149,7 @@ class ConformanceService:
         Check conformance of the event log against a reference model.
 
         Args:
-            df: event log DataFrame (pm4py column names)
+            df: event log DataFrame (standard column names)
             reference_model: optional serialized Petri net; discovered via
                 Inductive Miner if omitted
             method: "token_replay" (default), "alignment" (or its alias
@@ -222,10 +182,6 @@ class ConformanceService:
             logger.warning("Unknown conformance method %s, falling back to token_replay", method)
             method = "token_replay"
 
-        # Every pm4py call below gets this frame; pm4py may add helper
-        # columns, and the caller's frame is often the cached log.
-        df = df.copy(deep=False)
-
         try:
             # Get or discover the Petri net
             if reference_model is not None:
@@ -255,56 +211,34 @@ class ConformanceService:
             raise
 
     def _token_replay_conformance(self, df, net, im, fm) -> dict:
-        """Token-replay fitness/precision/generalization + deviations, all via
-        the Rust accelerators where available. Bounded RAM and fast even on
+        """Token-replay fitness/precision/generalization + deviations, all in
+        Rust (``app.services.pm.conformance``). Bounded RAM and fast even on
         million-event logs, so it is the safe fallback when alignment is too
         heavy."""
-        pm4py_kw = {
-            "case_id_key": CASE_COL,
-            "activity_key": ACTIVITY_COL,
-            "timestamp_key": TIMESTAMP_COL,
-        }
-        rs_result = _rs_token_replay(df, net, im, fm)
-        if rs_result is not None:
-            replayed_traces = rs_result["per_trace"]
-            fitness = rs_result["average_trace_fitness"]
-        else:
-            replayed_traces = pm4py.conformance_diagnostics_token_based_replay(
-                df, net, im, fm, **pm4py_kw
-            )
-            fitness = pm4py.fitness_token_based_replay(
-                df, net, im, fm, **pm4py_kw
-            ).get("average_trace_fitness", 0.0)
+        replayed_traces = pmc.token_based_replay(df, net, im, fm)
+        fitness = pmc.fitness_from_replay(replayed_traces)["average_trace_fitness"]
 
-        # Precision + generalization each make a full pass over the net (~15s
-        # combined on BPIC's 1.6M events). They are secondary quality scores, so
-        # on very large logs we estimate them on a representative whole-case
-        # sample (~120k events) — within ~1-2% of the exact value. Fitness above
-        # stays exact on the full log.
+        # Precision + generalization are secondary quality scores, so on very
+        # large logs they are estimated on a representative whole-case
+        # sample (~120k events), within ~1-2% of the exact value. Fitness
+        # above stays exact on the full log.
         pg_df = df
         if len(df) > 200_000:
             case_ids = df[CASE_COL].drop_duplicates()
             frac = min(1.0, 120_000 / len(df))
             keep = set(case_ids.sample(frac=frac, random_state=0)) if frac < 1.0 else set(case_ids)
             pg_df = df[df[CASE_COL].isin(keep)]
+        pg_log = pmc.encode_log(pg_df)
 
-        precision = _rs_precision(pg_df, net, im, fm)
-        if precision is None:
-            trace_lengths = pg_df.groupby(CASE_COL, sort=False).size()
-            if int((trace_lengths ** 2).sum()) <= 5_000_000:
-                try:
-                    precision = float(
-                        pm4py.precision_token_based_replay(pg_df, net, im, fm, **pm4py_kw)
-                    )
-                except Exception as e:  # noqa: BLE001
-                    logger.warning(f"Could not compute precision: {e}")
-
-        generalization = _rs_generalization(pg_df, net, im, fm)
-        if generalization is None:
-            try:
-                generalization = float(pm4py.generalization_tbr(pg_df, net, im, fm, **pm4py_kw))
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Could not compute generalization: {e}")
+        precision = generalization = None
+        try:
+            precision = pmc.precision_token_based_replay(pg_log, net, im, fm)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Could not compute precision: {e}")
+        try:
+            generalization = pmc.generalization_tbr(pg_log, net, im, fm)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Could not compute generalization: {e}")
 
         deviations = self._extract_deviations(df, replayed_traces)
         conformant_cases = sum(1 for t in replayed_traces if t.get("trace_is_fit", False))
@@ -321,7 +255,8 @@ class ConformanceService:
     def _alignment_conformance(
         self, df, net, im, fm, max_time_total: float = ALIGNMENT_TIME_S
     ) -> dict:
-        """Alignment-based conformance via pm4py.
+        """Alignment-based conformance with optimal alignments
+        (``app.services.pm.conformance``, pm4py's standard costs).
 
         Returns the same shape as ``check_conformance`` — fitness,
         precision, deviations, etc. — but computed from optimal
@@ -329,89 +264,34 @@ class ConformanceService:
         per-case cost and a readable diagnostic of which moves are
         model-only, log-only, or synchronous.
 
-        ``max_time_total`` bounds the whole run: pm4py gives each remaining
-        variant part of what is left and returns None for a trace that runs
-        out, counted in ``unaligned_cases``. Requests pass a few seconds, the
-        background job ten minutes. Large logs used to be routed to a
-        decomposed aligner that pm4py 2.7.22.4 doesn't have, which silently
-        meant token replay (A-110).
+        ``max_time_total`` bounds the whole run and each variant gets at
+        most ``min(30 s, max_time_total)`` of it; a case whose variant runs
+        out comes back as None and is counted in ``unaligned_cases``.
+        Requests pass a few seconds, the background job ten minutes. Large
+        logs used to be routed to a decomposed aligner that pm4py 2.7.22.4
+        doesn't have, which silently meant token replay (A-110).
         """
         _ALIGN_MAX_TIME_TRACE = min(30, max(1, max_time_total))
         _ALIGN_MAX_TIME_TOTAL = max_time_total
 
-        # Per-trace / overall alignment time guards. Passed through pm4py's
-        # high-level diagnostics wrapper (which forwards **kwargs into the
-        # algorithm parameters). A trace that runs out of time comes back as
-        # None and is counted in ``unaligned_cases``.
-        _align_time_kw = {
-            "max_align_time_trace": _ALIGN_MAX_TIME_TRACE,
-            "max_align_time": _ALIGN_MAX_TIME_TOTAL,
-        }
-
-        # REACH-style optimization: prefer the less-memory Dijkstra variant
-        # when available (pm4py.algo.conformance.alignments.petri_net.algorithm
-        # exposes Variants.DIJKSTRA_LESS_MEMORY in pm4py >= 2.7).  Falls back
-        # transparently to the default A* variant, which already implements
-        # state-space pruning per the REACH paper (Information Systems 2023).
-        # TODO: benchmark Variants.DIJKSTRA_NO_HEURISTICS vs A* on the
-        # customer's typical log sizes and consider exposing as a query param.
-        try:
-            from pm4py.algo.conformance.alignments.petri_net import algorithm as _align_algo
-
-            _variants = _align_algo.Variants
-            _reach_variant = getattr(
-                _variants,
-                "DIJKSTRA_LESS_MEMORY",
-                getattr(_variants, "VERSION_DIJKSTRA_LESS_MEMORY", None),
-            )
-        except Exception:
-            _reach_variant = None
-
-        # Align the converted log, not the frame, so each result can be
-        # labelled with its own case id (see _to_event_log).
-        log, case_ids = _to_event_log(df)
-
-        if _reach_variant is not None:
-            logger.debug(
-                "Using pm4py DIJKSTRA_LESS_MEMORY alignment variant (REACH, IS 2023)"
-            )
-            try:
-                aligned = pm4py.conformance_diagnostics_alignments(
-                    log, net, im, fm,
-                    variant=_reach_variant,
-                    **_align_time_kw,
-                )
-            except TypeError:
-                # Some pm4py builds don't forward the variant kwarg through the
-                # high-level wrapper — fall back silently.
-                aligned = pm4py.conformance_diagnostics_alignments(
-                    log, net, im, fm, **_align_time_kw
-                )
-        else:
-            # A* state-pruning enabled per REACH (Information Systems 2023) —
-            # pm4py 2.7+ default.
-            aligned = pm4py.conformance_diagnostics_alignments(
-                log, net, im, fm, **_align_time_kw
-            )
-        aligned = list(aligned or [])
-
-        # Fitness from the alignments just computed. pm4py.fitness_alignments
-        # would align the whole log a second time, with no time limit.
-        from pm4py.algo.evaluation.replay_fitness.variants import alignment_based
-
-        fitness_result = alignment_based.evaluate(aligned)
+        aligned = pmc.conformance_diagnostics_alignments(
+            df, net, im, fm,
+            max_align_time_trace=_ALIGN_MAX_TIME_TRACE,
+            max_align_time=_ALIGN_MAX_TIME_TOTAL,
+        )
+        fitness_result = pmc.fitness_from_alignments(aligned)
 
         deviations = []
         conformant = 0
         unaligned = 0
-        for i, a in enumerate(aligned):
+        for a in aligned:
             if not isinstance(a, dict):
                 unaligned += 1
                 continue
             # fitness == 1.0 means a perfectly conformant trace; cost alone is
-            # not usable because synchronous moves carry non-zero costs in pm4py.
+            # not usable because silent moves cost 1.
             case_fitness = a.get("fitness", 0.0)
-            case_id = case_ids[i] if i < len(case_ids) else f"case_{i}"
+            case_id = a["case_id"]
             if case_fitness >= 1.0:
                 conformant += 1
                 continue
@@ -511,24 +391,13 @@ class ConformanceService:
         take the Jensen-Shannon distance (square root of Jensen-Shannon
         divergence), which is in [0, 1].
 
-        The model's stochastic language is approximated via pm4py playout
+        The model's stochastic language is approximated by playout
         sampling — exact computation is intractable for arbitrary Petri
         nets. The JS distance is symmetric, metric-grade, and bounded,
         which is what makes this paper the one worth wrapping.
         """
         import math
         from collections import Counter
-
-        try:
-            from pm4py.algo.simulation.playout.petri_net import algorithm as pn_playout
-        except Exception as e:
-            logger.warning("Playout unavailable (%s), cannot compute JSD", e)
-            # Fall back to token replay so the caller still gets a number.
-            # Not alignment: JSD runs inside API requests, alignment can take
-            # many minutes there.
-            result = self._token_replay_conformance(df, net, im, fm)
-            result["method"] = "jsd_fallback_token_replay"
-            return result
 
         # Build the log's variant distribution from the dataframe. Uses the
         # Rust accelerator (single pass) instead of a per-case sort inside a
@@ -550,25 +419,17 @@ class ConformanceService:
         # enough coverage to be meaningful.
         sample_size = max(1000, min(10000, len(log_variants) * 50))
         try:
-            sampled_log = pn_playout.apply(
-                net, im, fm,
-                variant=pn_playout.Variants.BASIC_PLAYOUT,
-                parameters={
-                    pn_playout.Variants.BASIC_PLAYOUT.value.Parameters.NO_TRACES: sample_size,
-                    pn_playout.Variants.BASIC_PLAYOUT.value.Parameters.MAX_TRACE_LENGTH: 200,
-                },
-            )
+            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200)
         except Exception as e:
+            # Fall back to token replay so the caller still gets a number.
+            # Not alignment: JSD runs inside API requests, alignment can take
+            # many minutes there.
             logger.warning("Playout failed (%s), falling back to token replay", e)
             result = self._token_replay_conformance(df, net, im, fm)
             result["method"] = "jsd_fallback_token_replay"
             return result
 
-        model_variants: Counter = Counter()
-        for trace in sampled_log:
-            acts = tuple(str(ev.get("concept:name", "")) for ev in trace)
-            if acts:
-                model_variants[acts] += 1
+        model_variants: Counter = Counter(t for t in sampled if t)
 
         if not log_variants or not model_variants:
             return {
@@ -656,29 +517,20 @@ class ConformanceService:
         """Footprint-based conformance: cheapest option, structural only.
 
         Compares the directly-follows relations of each trace with the ones
-        the model allows. Fitness is pm4py's footprints fitness; a case
+        the model allows. Fitness is the footprints log fitness of
+        ``app.services.pm.conformance.footprints_conformance``; a case
         conforms when its own footprints fit. Used to answer 500 on every
         call because it asked pm4py for a ``PETRI_NET`` variant that doesn't
         exist, and it counted conformant cases as cases minus violating
         activity pairs (A-111).
         """
-        from pm4py.algo.conformance.footprints import algorithm as fp_conformance
-        from pm4py.algo.conformance.footprints.util import evaluation as fp_evaluation
-        from pm4py.algo.discovery.footprints import algorithm as fp_discovery
-
-        log, case_ids = _to_event_log(df)
-        fp_traces = fp_discovery.apply(log, variant=fp_discovery.Variants.TRACE_BY_TRACE)
-        fp_model = fp_discovery.apply(net, im, fm, variant=fp_discovery.Variants.PETRI_REACH_GRAPH)
-        per_trace = fp_conformance.apply(
-            fp_traces, fp_model, variant=fp_conformance.Variants.TRACE_EXTENSIVE
-        )
-        fitness = fp_evaluation.fp_fitness(fp_traces, fp_model, per_trace)
-        if isinstance(fitness, dict):
-            fitness = fitness.get("log_fitness", fitness.get("fitness", 0.0))
+        per_trace, fitness = pmc.footprints_conformance(df, net, im, fm)
+        fitness = fitness["log_fitness"]
 
         deviations = []
         conformant = 0
-        for case_id, res in zip(case_ids, per_trace):
+        for res in per_trace:
+            case_id = res["case_id"]
             if res.get("is_footprints_fit") and res.get("min_length_fit", True) and not (
                 res.get("start_activities") or res.get("end_activities")
             ):
@@ -709,7 +561,7 @@ class ConformanceService:
             "generalization": None,
             "deviations": deviations[:500],
             "conformant_cases": int(conformant),
-            "total_cases": len(case_ids),
+            "total_cases": len(per_trace),
             "method": "footprints",
         }
 
@@ -724,15 +576,11 @@ class ConformanceService:
         """
         deviations = []
 
-        # Build case_id list from the dataframe
-        case_ids = df.groupby(CASE_COL).ngroup()
-        unique_cases = df[CASE_COL].unique().tolist()
-
         for i, trace_result in enumerate(replayed_traces):
             if trace_result.get("trace_is_fit", True):
                 continue
 
-            case_id = unique_cases[i] if i < len(unique_cases) else f"case_{i}"
+            case_id = trace_result.get("case_id", f"case_{i}")
 
             # Missing tokens indicate the model expected activities that didn't happen
             missing_tokens = trace_result.get("missing_tokens", 0)
@@ -798,7 +646,7 @@ class ConformanceService:
         Polyvyanyy et al., "Earth Movers' Stochastic Conformance"
         (Information Systems 2021). The method builds a frequency-weighted
         variant distribution over the log, samples the model's stochastic
-        language via pm4py playout, then computes the Wasserstein / Earth
+        language by playout, then computes the Wasserstein / Earth
         Mover's Distance between the two distributions. This surfaces
         *how much* a process deviates, not just whether it deviates —
         distinguishing a 0.1% deviation from a 30% deviation.
@@ -808,7 +656,7 @@ class ConformanceService:
           measures" (2023).
 
         Args:
-            df: Event log DataFrame (pm4py column names).
+            df: Event log DataFrame (standard column names).
             reference_model: Optional serialized Petri net dict. If None,
                 the Inductive Miner discovers one from the log.
 
@@ -822,9 +670,6 @@ class ConformanceService:
                 log_variants_count   – int
                 model_traces_sampled – int
         """
-        if df is not None:
-            # pm4py may add helper columns; keep the caller's frame as is.
-            df = df.copy(deep=False)
         if df is None or df.empty:
             return {
                 "emd_distance": 1.0,
@@ -880,53 +725,17 @@ class ConformanceService:
         }
 
         # ------------------------------------------------------------------
-        # Step 3 — Sample the model's stochastic language via playout.
-        # We prefer STOCHASTIC_PLAYOUT (weights by arc guards / stochastic
-        # annotations) and fall back to BASIC_PLAYOUT when unavailable.
-        # Sample 1 000 traces — enough for stable EMD on most real logs.
+        # Step 3 — Sample the model's stochastic language via playout:
+        # uniform choice among enabled transitions (the net carries no
+        # weights). 1 000 traces are enough for a stable EMD on most logs.
         # ------------------------------------------------------------------
         MODEL_SAMPLE_SIZE = 1_000
         model_variant_counts: Counter = Counter()
         model_traces_sampled = 0
-
         try:
-            from pm4py.algo.simulation.playout.petri_net import algorithm as pn_playout
-
-            playout_params_basic = {
-                pn_playout.Variants.BASIC_PLAYOUT.value.Parameters.NO_TRACES: MODEL_SAMPLE_SIZE,
-                pn_playout.Variants.BASIC_PLAYOUT.value.Parameters.MAX_TRACE_LENGTH: 200,
-            }
-            # Attempt stochastic playout first (requires stochastic net weights)
-            sampled_log = None
-            stochastic_variant = getattr(pn_playout.Variants, "STOCHASTIC_PLAYOUT", None)
-            if stochastic_variant is not None:
-                try:
-                    sampled_log = pn_playout.apply(
-                        net, im, fm,
-                        variant=stochastic_variant,
-                        parameters={
-                            stochastic_variant.value.Parameters.NO_TRACES: MODEL_SAMPLE_SIZE,
-                        },
-                    )
-                except Exception as _e:
-                    logger.debug(
-                        "STOCHASTIC_PLAYOUT unavailable (%s), falling back to BASIC_PLAYOUT", _e
-                    )
-                    sampled_log = None
-
-            if sampled_log is None:
-                sampled_log = pn_playout.apply(
-                    net, im, fm,
-                    variant=pn_playout.Variants.BASIC_PLAYOUT,
-                    parameters=playout_params_basic,
-                )
-
-            for trace in sampled_log:
-                acts = tuple(str(ev.get("concept:name", "")) for ev in trace)
-                if acts:
-                    model_variant_counts[acts] += 1
+            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200)
+            model_variant_counts.update(t for t in sampled if t)
             model_traces_sampled = sum(model_variant_counts.values())
-
         except Exception as e:
             logger.warning(
                 "Stochastic conformance: playout failed (%s); model distribution will be empty", e
@@ -1019,27 +828,14 @@ class ConformanceService:
                 if t.label:
                     valid_activities.add(t.label)
 
-            # Run token replay
-            replayed_traces = token_replay.apply(
-                df,
-                net,
-                im,
-                fm,
-                parameters={
-                    token_replay.Variants.TOKEN_REPLAY.value.Parameters.CASE_ID_KEY: CASE_COL,
-                    token_replay.Variants.TOKEN_REPLAY.value.Parameters.ACTIVITY_KEY: ACTIVITY_COL,
-                    token_replay.Variants.TOKEN_REPLAY.value.Parameters.TIMESTAMP_KEY: TIMESTAMP_COL,
-                },
-            )
+            replayed_traces = pmc.token_based_replay(df, net, im, fm)
 
             deviations = []
-            unique_cases = df[CASE_COL].unique().tolist()
-
-            for i, trace_result in enumerate(replayed_traces):
+            for trace_result in replayed_traces:
                 if trace_result.get("trace_is_fit", True):
                     continue
 
-                case_id = unique_cases[i] if i < len(unique_cases) else f"case_{i}"
+                case_id = trace_result["case_id"]
 
                 # Get the actual activity sequence for this case
                 case_events = df[df[CASE_COL] == case_id].sort_values(TIMESTAMP_COL)
