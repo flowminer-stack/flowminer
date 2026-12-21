@@ -95,7 +95,12 @@ def digest(step: str, ocel, api, *, pm4py: bool) -> dict:
         types = list(api.ocel_get_object_types(ocel))
         out = {}
         for t in types[:3]:
-            f = api.extract_ocel_features(ocel, obj_type=t) if pm4py else api.extract_ocel_features(ocel, t)
+            # The app builds the first 100 rows only; the full table of a big
+            # log is objects x paths floats and can need tens of GB.
+            if pm4py:
+                f = api.extract_ocel_features(ocel, obj_type=t).head(100)
+            else:
+                f = api.extract_ocel_features(ocel, t, limit=100)
             out[str(t)] = [list(f.shape), round(float(f.to_numpy(dtype=float).sum()), 2)]
         return out
     if step == "ocpn":

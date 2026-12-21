@@ -375,7 +375,7 @@ def read_ocel_sqlite(path: str, con=None) -> OCEL:
             o2o = q('SELECT * FROM "object_object"').rename(
                 columns={"ocel_source_id": OID, "ocel_target_id": OID_2, "ocel_qualifier": QUAL}
             )[[OID, OID_2, QUAL]]
-            o2o = o2o[o2o[OID].isin(objects[OID])]
+            o2o = o2o[o2o[OID].isin(objects[OID]) & o2o[OID_2].isin(objects[OID])]
         return _finish(events, objects, rel[[EID, OID, QUAL]], o2o, changes, {})
     finally:
         if own:
@@ -530,14 +530,23 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
 # ── encoding for the Rust algorithms ─────────────────────────────────
 
 
+def _unique_rows(df: pd.DataFrame, key: str) -> pd.DataFrame:
+    """``df`` with one row per ``key`` and a 0..n index; the frame itself
+    (no copy) when it already is."""
+    if df[key].is_unique and isinstance(df.index, pd.RangeIndex) and df.index.start == 0 and df.index.step == 1:
+        return df
+    return df.drop_duplicates(key).reset_index(drop=True)
+
+
 class _Codes:
     """The OCEL as integer arrays: events in frame order, objects in frame
     order, relations as (event position, object position)."""
 
     def __init__(self, ocel: OCEL):
-        events = ocel.events.drop_duplicates(EID)
-        objects = ocel.objects.drop_duplicates(OID)
+        events = _unique_rows(ocel.events, EID)
+        objects = _unique_rows(ocel.objects, OID)
         rel = ocel.relations
+        self.events, self.objects = events, objects
         self.act_codes, self.act_names = pd.factorize(events[ACT].astype(str))
         self.act_codes = self.act_codes.astype(np.int32)
         self.ev_ns = _ns(events[TS]) if len(events) else np.zeros(0, dtype=np.int64)
@@ -554,6 +563,17 @@ class _Codes:
         rank = np.empty(len(self.oids), dtype=np.int64)
         rank[np.argsort(self.oids, kind="stable")] = np.arange(len(self.oids))
         self.rank = rank
+
+    @staticmethod
+    def of(ocel: OCEL) -> "_Codes":
+        """The codes for ``ocel``, built once per set of frames. Replacing a
+        frame (``ocel.events = ...``) builds them again."""
+        key = tuple((id(f), len(f)) for f in (ocel.events, ocel.objects, ocel.relations))
+        cached = getattr(ocel, "_codes", None)
+        if cached is None or cached[0] != key:
+            cached = (key, _Codes(ocel))
+            ocel._codes = cached
+        return cached[1]
 
 
 # ── queries ──────────────────────────────────────────────────────────
@@ -578,7 +598,7 @@ def ocel_objects_summary(ocel: OCEL) -> pd.DataFrame:
     """One row per object with at least one event, sorted by id: the
     activities of its lifecycle, first and last timestamp, duration in
     seconds, and the set of objects it shares an event with."""
-    c = _Codes(ocel)
+    c = _Codes.of(ocel)
     out = _rs.ocel_objects_summary(
         c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, list(c.act_names), c.oids.tolist(),
     )
@@ -599,26 +619,25 @@ def ocel_objects_summary(ocel: OCEL) -> pd.DataFrame:
 def ocel_flattening(ocel: OCEL, object_type: str) -> pd.DataFrame:
     """The classic event log of one object type: every event of every
     object of that type, the object as the case. Event attributes stay as
-    columns; object attributes get the ``case:`` prefix."""
-    rel = ocel.relations
-    rel = rel.loc[rel[OTYPE] == object_type, [EID, OID]]
-    events = ocel.events.drop_duplicates(EID).reset_index(drop=True)
-    events = events.assign(_p=np.arange(len(events)))
-    df = rel.merge(events, on=EID, how="inner").sort_values("_p", kind="mergesort")
-    obj = ocel.objects.drop_duplicates(OID)
-    obj_attrs = [c for c in obj.columns if c not in (OID, OTYPE)]
-    # Prefix before merging: an event and an object attribute may share a name.
-    obj = obj[[OID, OTYPE] + obj_attrs].rename(columns={c: "case:" + c for c in obj_attrs})
-    df = df.merge(obj, on=OID, how="left")
-    ev_attrs = [c for c in events.columns if c not in (EID, TS, ACT, "_p")]
-    df = df.reset_index(drop=True)
-    out = pd.DataFrame({EID: df[EID], "time:timestamp": df[TS], "concept:name": df[ACT]})
-    for c in ev_attrs:
-        out[c] = df[c]
-    out["case:concept:name"] = df[OID]
-    out["case:ocel:type"] = df[OTYPE]
-    for c in obj_attrs:
-        out["case:" + c] = df["case:" + c]
+    columns; object attributes get the ``case:`` prefix. Rows follow the
+    event order, then the relation order within an event."""
+    c = _Codes.of(ocel)
+    t = c.types.index(str(object_type)) if str(object_type) in c.types else -2
+    mask = c.obj_type[c.rel_obj] == t
+    order = np.argsort(c.rel_ev[mask], kind="stable")
+    ev_pos = c.rel_ev[mask][order]
+    ob_pos = c.rel_obj[mask][order]
+    events = c.events.take(ev_pos).reset_index(drop=True)
+    objects = c.objects.take(ob_pos).reset_index(drop=True)
+    out = pd.DataFrame({EID: events[EID], "time:timestamp": events[TS], "concept:name": events[ACT]})
+    for col in events.columns:
+        if col not in (EID, TS, ACT):
+            out[col] = events[col]
+    out["case:concept:name"] = objects[OID]
+    out["case:ocel:type"] = objects[OTYPE]
+    for col in objects.columns:
+        if col not in (OID, OTYPE):
+            out["case:" + col] = objects[col]
     return out
 
 
@@ -636,7 +655,7 @@ def discover_ocdfg(ocel: OCEL) -> dict:
       ``unique_objects`` (distinct objects) and ``event_couples``
       (distinct event pairs).
     """
-    c = _Codes(ocel)
+    c = _Codes.of(ocel)
     out = _rs.ocel_ocdfg(c.act_codes, c.ev_ns, c.rel_ev, c.rel_obj, c.obj_type)
     edges: dict[str, dict] = {"event_couples": {}, "unique_objects": {}, "total_objects": {}}
     names = list(c.act_names)
@@ -678,7 +697,7 @@ def discover_objects_graph(ocel: OCEL, graph_type: str = "object_interaction") -
     """
     if graph_type not in _GRAPH_TYPES:
         raise ValueError(f"Unknown graph type {graph_type!r}")
-    c = _Codes(ocel)
+    c = _Codes.of(ocel)
     src, tgt = _rs.ocel_objects_graph(graph_type, c.ev_ns, c.rel_ev, c.rel_obj, c.rank)
     return set(zip(c.oids[src].tolist(), c.oids[tgt].tolist()))
 
@@ -699,8 +718,8 @@ def extract_ocel_features(ocel: OCEL, obj_type: str, limit: int | None = None) -
     * ``@@ocel_lif_path_<a>##<b>``: times b directly follows a, for every
       pair seen in any object's lifecycle, sorted by name.
     """
-    c = _Codes(ocel)
-    rows = np.flatnonzero(ocel.objects.drop_duplicates(OID)[OTYPE].astype(str).to_numpy() == str(obj_type))
+    c = _Codes.of(ocel)
+    rows = np.flatnonzero(c.objects[OTYPE].astype(str).to_numpy() == str(obj_type))
     if limit is not None:
         rows = rows[: max(int(limit), 0)]
     out = _rs.ocel_features(
