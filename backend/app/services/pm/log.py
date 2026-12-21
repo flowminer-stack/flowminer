@@ -55,7 +55,12 @@ def read_xes(source) -> pd.DataFrame:
     (``10:00+01:00`` reads as 09:00 UTC; pm4py drops the offset) and
     nanoseconds are kept.
     """
-    parsed = _rs.xes_read(_xes_bytes(source))
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        parsed = _rs.xes_read(_xes_bytes(source))
+    else:
+        # A file is parsed as it is read and decompressed: the XML text of
+        # a big log (2 GB for BPIC 2018) is never held in memory.
+        parsed = _rs.xes_read_path(os.fspath(source))
     n = parsed["n_rows"]
     data: dict[str, pd.Series] = {}
     for col in parsed["columns"]:
