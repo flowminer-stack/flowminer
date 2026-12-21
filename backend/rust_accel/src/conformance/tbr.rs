@@ -18,10 +18,12 @@
 
 use std::collections::VecDeque;
 
+use rayon::prelude::*;
+
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::common::{map_activities, read_log, CNet, Marking};
 
@@ -327,36 +329,173 @@ impl<'a> Replayer<'a> {
             reached: run.m,
         }
     }
+}
 
-    /// Labels of the visible transitions enabled in `m` or in a marking
-    /// reachable from it by silent transitions alone.
-    pub fn eventually_enabled(&self, m: &Marking) -> Vec<usize> {
+/// Finds the labels of the visible transitions enabled in a marking or in
+/// a marking reachable from it by silent transitions alone.
+///
+/// The search is breadth first over the silent transitions in index order
+/// and stops adding markings after `MAX_SILENT_MARKINGS`, so on a net whose
+/// silent closure is larger than that the answer depends on the order;
+/// the order here is fixed. The search ends as soon as every label is
+/// found, which on nets with many silent choices is after a few markings.
+pub struct SilentClosure<'a> {
+    cn: &'a CNet,
+    silent: Vec<usize>,
+    /// (transition, label) of the visible transitions.
+    visible: Vec<(usize, usize)>,
+    /// One random multiplier per place: a marking hashes to the sum of
+    /// tokens times multiplier, so firing a transition updates the hash
+    /// from the places it touches.
+    keys: Vec<u64>,
+}
+
+/// Work memory of one search, reused between searches.
+pub struct ClosureScratch {
+    /// The markings found, `n_places` each, in the order found.
+    arena: Vec<u32>,
+    hashes: Vec<u64>,
+    /// Open-addressing table of marking indices, valid where `stamp` is
+    /// the current generation.
+    slots: Vec<u32>,
+    stamp: Vec<u32>,
+    generation: u32,
+    todo: Vec<(usize, usize)>,
+    found: Vec<bool>,
+}
+
+const CLOSURE_SLOTS: usize = 1 << 16; // over three times MAX_SILENT_MARKINGS
+
+impl ClosureScratch {
+    pub fn new() -> Self {
+        ClosureScratch {
+            arena: Vec::new(),
+            hashes: Vec::new(),
+            slots: vec![0; CLOSURE_SLOTS],
+            stamp: vec![0; CLOSURE_SLOTS],
+            generation: 0,
+            todo: Vec::new(),
+            found: Vec::new(),
+        }
+    }
+}
+
+impl<'a> SilentClosure<'a> {
+    pub fn new(cn: &'a CNet) -> Self {
+        let mut silent = Vec::new();
+        let mut visible = Vec::new();
+        for t in 0..cn.n_trans() {
+            match cn.label[t] {
+                Some(l) => visible.push((t, l)),
+                None => silent.push(t),
+            }
+        }
+        // splitmix64, a fixed sequence
+        let mut x = 0x9E3779B97F4A7C15u64;
+        let keys = (0..cn.n_places)
+            .map(|_| {
+                x = x.wrapping_add(0x9E3779B97F4A7C15);
+                let mut z = x;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+                (z ^ (z >> 31)) | 1
+            })
+            .collect();
+        SilentClosure { cn, silent, visible, keys }
+    }
+
+    /// The labels, ascending.
+    pub fn eventually_enabled(&self, m: &[u32], sc: &mut ClosureScratch) -> Vec<usize> {
         let cn = self.cn;
-        let mut out = vec![false; cn.labels.len()];
-        let mut seen: FxHashSet<Marking> = FxHashSet::default();
-        seen.insert(m.clone());
-        let mut queue = VecDeque::from([m.clone()]);
-        while let Some(mk) = queue.pop_front() {
-            for t in 0..cn.n_trans() {
-                if !cn.enabled(t, &mk) {
-                    continue;
-                }
-                match cn.label[t] {
-                    Some(l) => out[l] = true,
-                    None => {
-                        if seen.len() >= MAX_SILENT_MARKINGS {
-                            continue;
+        let w = cn.n_places;
+        sc.found.clear();
+        sc.found.resize(cn.labels.len(), false);
+        sc.todo.clear();
+        sc.todo.extend_from_slice(&self.visible);
+        sc.arena.clear();
+        sc.hashes.clear();
+        sc.generation = sc.generation.wrapping_add(1);
+        if sc.generation == 0 {
+            sc.stamp.iter_mut().for_each(|s| *s = 0);
+            sc.generation = 1;
+        }
+        let generation = sc.generation;
+        let mask = CLOSURE_SLOTS - 1;
+        let slot_of = |h: u64| (h.wrapping_mul(0x9E3779B97F4A7C15) >> 48) as usize & mask;
+
+        let h0 = m.iter().zip(&self.keys).fold(0u64, |h, (&n, &k)| h.wrapping_add((n as u64).wrapping_mul(k)));
+        sc.arena.extend_from_slice(m);
+        sc.hashes.push(h0);
+        let s0 = slot_of(h0);
+        sc.slots[s0] = 0;
+        sc.stamp[s0] = generation;
+
+        let mut count = 1usize;
+        let mut at = 0usize;
+        while at < count {
+            let base = at * w;
+            // Visible transitions whose label is still missing.
+            {
+                let mk = &sc.arena[base..base + w];
+                let found = &mut sc.found;
+                sc.todo.retain(|&(t, l)| {
+                    if found[l] {
+                        return false;
+                    }
+                    if cn.enabled(t, mk) {
+                        found[l] = true;
+                        return false;
+                    }
+                    true
+                });
+            }
+            if sc.todo.is_empty() {
+                break;
+            }
+            if count < MAX_SILENT_MARKINGS {
+                for &t in &self.silent {
+                    if count >= MAX_SILENT_MARKINGS {
+                        break;
+                    }
+                    if !cn.enabled(t, &sc.arena[base..base + w]) {
+                        continue;
+                    }
+                    // Write the successor after the last marking, keep it
+                    // if it is new.
+                    sc.arena.extend_from_within(base..base + w);
+                    let mut h = sc.hashes[at];
+                    let new = count * w;
+                    for &(p, n) in &cn.pre[t] {
+                        sc.arena[new + p] -= n;
+                        h = h.wrapping_sub((n as u64).wrapping_mul(self.keys[p]));
+                    }
+                    for &(p, n) in &cn.post[t] {
+                        sc.arena[new + p] += n;
+                        h = h.wrapping_add((n as u64).wrapping_mul(self.keys[p]));
+                    }
+                    let mut slot = slot_of(h);
+                    let mut known = false;
+                    while sc.stamp[slot] == generation {
+                        let other = sc.slots[slot] as usize;
+                        if sc.hashes[other] == h && sc.arena[other * w..other * w + w] == sc.arena[new..new + w] {
+                            known = true;
+                            break;
                         }
-                        let mut m2 = mk.clone();
-                        cn.fire(t, &mut m2);
-                        if seen.insert(m2.clone()) {
-                            queue.push_back(m2);
-                        }
+                        slot = (slot + 1) & mask;
+                    }
+                    if known {
+                        sc.arena.truncate(new);
+                    } else {
+                        sc.slots[slot] = count as u32;
+                        sc.stamp[slot] = generation;
+                        sc.hashes.push(h);
+                        count += 1;
                     }
                 }
             }
+            at += 1;
         }
-        out.iter().enumerate().filter(|(_, &e)| e).map(|(l, _)| l).collect()
+        sc.found.iter().enumerate().filter(|(_, &e)| e).map(|(l, _)| l).collect()
     }
 }
 
@@ -364,6 +503,22 @@ impl<'a> Replayer<'a> {
 fn model_traces(cn: &CNet, variants: &[Vec<u32>], act_labels: &[String]) -> Vec<Vec<Option<usize>>> {
     let amap = map_activities(cn, act_labels);
     variants.iter().map(|v| v.iter().map(|&a| amap[a as usize]).collect()).collect()
+}
+
+/// Replay every variant, on all cores. Results come back in variant order.
+fn replay_all(cn: &CNet, traces: &[Vec<Option<usize>>]) -> Vec<TraceResult> {
+    let r = Replayer::new(cn);
+    traces.par_iter().map_init(|| Visit::new(cn.n_trans()), |vis, t| r.replay(t, vis)).collect()
+}
+
+/// 1 - mean over all transitions of 1/sqrt(times fired), a transition
+/// that never fired counting 1.
+fn generalization_of(fired: &[u64]) -> f64 {
+    if fired.is_empty() {
+        return 1.0;
+    }
+    let s: f64 = fired.iter().map(|&n| if n > 0 { 1.0 / (n as f64).sqrt() } else { 1.0 }).sum();
+    1.0 - s / fired.len() as f64
 }
 
 /// Token-based replay of every variant.
@@ -375,22 +530,24 @@ fn model_traces(cn: &CNet, variants: &[Vec<u32>], act_labels: &[String]) -> Vec<
 /// ``problems``/``problem_offsets`` (transition indices of variant v at
 /// ``x[offsets[v]..offsets[v + 1]]``); ``reached`` (index into
 /// ``markings``, the distinct reached markings as [(place, tokens)]).
+/// ``generalization`` is the token-replay generalization of the log, which
+/// falls out of the same replay. With ``activated=False`` the two
+/// ``activated`` arrays, the largest part of the result, are left out.
 #[pyfunction]
+#[pyo3(signature = (net, offsets, acts, act_labels, activated=true))]
 pub fn conf_token_replay<'py>(
     py: Python<'py>,
     net: &Bound<'py, PyDict>,
     offsets: PyReadonlyArray1<'py, i64>,
     acts: PyReadonlyArray1<'py, i32>,
     act_labels: Vec<String>,
+    activated: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cn = CNet::from_py(net)?;
     let log = read_log(&offsets, &acts)?;
     let traces = model_traces(&cn, &log.variants, &act_labels);
-    let results: Vec<TraceResult> = py.allow_threads(|| {
-        let r = Replayer::new(&cn);
-        let mut vis = Visit::new(cn.n_trans());
-        traces.iter().map(|t| r.replay(t, &mut vis)).collect()
-    });
+    let results: Vec<TraceResult> = py.allow_threads(|| replay_all(&cn, &traces));
+    drop(traces);
     let n = results.len();
     let (mut fit, mut fitness) = (Vec::with_capacity(n), Vec::with_capacity(n));
     let (mut mi, mut co, mut re, mut pr) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
@@ -398,22 +555,35 @@ pub fn conf_token_replay<'py>(
     let mut reached = Vec::with_capacity(n);
     let mut marking_ids: FxHashMap<Marking, i64> = FxHashMap::default();
     let mut markings: Vec<Vec<(usize, u32)>> = Vec::new();
-    for r in results {
+    let mut fired = vec![0u64; cn.n_trans()];
+    if activated {
+        act.reserve(results.iter().map(|r| r.activated.len()).sum());
+    }
+    for (r, &count) in results.into_iter().zip(&log.counts) {
         fit.push(r.is_fit);
         fitness.push(r.fitness());
         mi.push(r.missing as i64);
         co.push(r.consumed as i64);
         re.push(r.remaining as i64);
         pr.push(r.produced as i64);
-        act.extend(r.activated.iter().map(|&t| t as i64));
-        act_off.push(act.len() as i64);
+        for &t in &r.activated {
+            fired[t] += count;
+        }
+        if activated {
+            act.extend(r.activated.iter().map(|&t| t as i64));
+            act_off.push(act.len() as i64);
+        }
         prob.extend(r.problems.iter().map(|&t| t as i64));
         prob_off.push(prob.len() as i64);
         let next = markings.len() as i64;
-        let id = *marking_ids.entry(r.reached.clone()).or_insert_with(|| {
-            markings.push(r.reached.iter().enumerate().filter(|(_, &k)| k > 0).map(|(p, &k)| (p, k)).collect());
-            next
-        });
+        let id = match marking_ids.get(&r.reached) {
+            Some(&id) => id,
+            None => {
+                markings.push(r.reached.iter().enumerate().filter(|(_, &k)| k > 0).map(|(p, &k)| (p, k)).collect());
+                marking_ids.insert(r.reached, next);
+                next
+            }
+        };
         reached.push(id);
     }
     let out = PyDict::new(py);
@@ -424,12 +594,15 @@ pub fn conf_token_replay<'py>(
     out.set_item("consumed_tokens", PyArray1::from_vec(py, co))?;
     out.set_item("remaining_tokens", PyArray1::from_vec(py, re))?;
     out.set_item("produced_tokens", PyArray1::from_vec(py, pr))?;
-    out.set_item("activated", PyArray1::from_vec(py, act))?;
-    out.set_item("activated_offsets", PyArray1::from_vec(py, act_off))?;
+    if activated {
+        out.set_item("activated", PyArray1::from_vec(py, act))?;
+        out.set_item("activated_offsets", PyArray1::from_vec(py, act_off))?;
+    }
     out.set_item("problems", PyArray1::from_vec(py, prob))?;
     out.set_item("problem_offsets", PyArray1::from_vec(py, prob_off))?;
     out.set_item("reached", PyArray1::from_vec(py, reached))?;
     out.set_item("markings", markings)?;
+    out.set_item("generalization", generalization_of(&fired))?;
     Ok(out)
 }
 
@@ -461,6 +634,8 @@ struct TrieNode {
     weight: u64,
 }
 
+const NO_MARKING: u32 = u32::MAX;
+
 fn precision(cn: &CNet, variants: &[Vec<u32>], counts: &[u64], amap: &[Option<usize>]) -> f64 {
     let mut nodes = vec![TrieNode { children: Vec::new(), weight: 0 }];
     for (v, &c) in variants.iter().zip(counts) {
@@ -480,37 +655,66 @@ fn precision(cn: &CNet, variants: &[Vec<u32>], counts: &[u64], amap: &[Option<us
         }
     }
 
+    // Replay the prefix tree once and note the marking each prefix
+    // reaches. Few markings are distinct, so they are stored once.
     let r = Replayer::new(cn);
     let mut vis = Visit::new(cn.n_trans());
-    let mut cache: FxHashMap<Marking, Vec<usize>> = FxHashMap::default();
-    let mut sum_at = 0f64;
-    let mut sum_ee = 0f64;
-    let mut stack: Vec<(usize, Run)> = vec![(0, r.start())];
-    while let Some((node, run)) = stack.pop() {
-        let w = nodes[node].weight;
-        if w > 0 {
-            if !cache.contains_key(&run.m) {
-                let e = r.eventually_enabled(&run.m);
-                cache.insert(run.m.clone(), e);
-            }
-            let enabled = &cache[&run.m];
-            let followed: FxHashSet<usize> =
-                nodes[node].children.iter().filter_map(|&(a, _)| amap[a as usize]).collect();
-            let escaping = enabled.iter().filter(|l| !followed.contains(l)).count();
-            sum_at += (enabled.len() as u64 * w) as f64;
-            sum_ee += (escaping as u64 * w) as f64;
+    let mut marking_ids: FxHashMap<Marking, u32> = FxHashMap::default();
+    let mut markings: Vec<Marking> = Vec::new();
+    let mut marking_of = vec![NO_MARKING; nodes.len()];
+    let mut stack: Vec<(usize, Marking)> = vec![(0, r.start().m)];
+    let mut run = Run::default();
+    while let Some((node, m)) = stack.pop() {
+        if nodes[node].weight > 0 {
+            marking_of[node] = match marking_ids.get(&m) {
+                Some(&id) => id,
+                None => {
+                    let id = markings.len() as u32;
+                    markings.push(m.clone());
+                    marking_ids.insert(m.clone(), id);
+                    id
+                }
+            };
         }
         for &(a, child) in &nodes[node].children {
-            let mut next = Run { m: run.m.clone(), ..Default::default() };
+            run.m.clear();
+            run.m.extend_from_slice(&m);
             if let Some(l) = amap[a as usize] {
-                let (_, ok) = r.step(&mut next, &mut vis, l);
+                let (_, ok) = r.step(&mut run, &mut vis, l);
+                run.activated.clear();
                 if !ok {
                     continue;
                 }
             }
-            next.activated.clear();
-            stack.push((child, next));
+            stack.push((child, run.m.clone()));
         }
+    }
+    drop(marking_ids);
+
+    // What each distinct marking allows, on all cores.
+    let closure = SilentClosure::new(cn);
+    let allowed: Vec<Vec<usize>> = markings
+        .par_iter()
+        .map_init(ClosureScratch::new, |sc, m| closure.eventually_enabled(m, sc))
+        .collect();
+
+    let mut sum_at = 0f64;
+    let mut sum_ee = 0f64;
+    let mut followed = vec![usize::MAX; cn.labels.len()];
+    for (node, nd) in nodes.iter().enumerate() {
+        let id = marking_of[node];
+        if id == NO_MARKING {
+            continue;
+        }
+        for &(a, _) in &nd.children {
+            if let Some(l) = amap[a as usize] {
+                followed[l] = node;
+            }
+        }
+        let enabled = &allowed[id as usize];
+        let escaping = enabled.iter().filter(|&&l| followed[l] != node).count();
+        sum_at += (enabled.len() as u64 * nd.weight) as f64;
+        sum_ee += (escaping as u64 * nd.weight) as f64;
     }
     if sum_at > 0.0 {
         1.0 - sum_ee / sum_at
@@ -534,18 +738,27 @@ pub fn conf_generalization_tbr<'py>(
     let traces = model_traces(&cn, &log.variants, &act_labels);
     Ok(py.allow_threads(|| {
         let n_t = cn.n_trans();
-        if n_t == 0 {
-            return 1.0;
-        }
-        let mut fired = vec![0u64; n_t];
         let r = Replayer::new(&cn);
-        let mut vis = Visit::new(n_t);
-        for (t, &c) in traces.iter().zip(&log.counts) {
-            for x in r.replay(t, &mut vis).activated {
-                fired[x] += c;
-            }
-        }
-        let s: f64 = fired.iter().map(|&n| if n > 0 { 1.0 / (n as f64).sqrt() } else { 1.0 }).sum();
-        1.0 - s / n_t as f64
+        let fired = traces
+            .par_iter()
+            .zip(log.counts.par_iter())
+            .fold(
+                || (vec![0u64; n_t], Visit::new(n_t)),
+                |(mut fired, mut vis), (t, &c)| {
+                    for x in r.replay(t, &mut vis).activated {
+                        fired[x] += c;
+                    }
+                    (fired, vis)
+                },
+            )
+            .map(|(fired, _)| fired)
+            .reduce(
+                || vec![0u64; n_t],
+                |mut a, b| {
+                    a.iter_mut().zip(&b).for_each(|(x, y)| *x += y);
+                    a
+                },
+            );
+        generalization_of(&fired)
     }))
 }
