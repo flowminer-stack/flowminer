@@ -256,7 +256,8 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
     background job (``app.workers.ocel_improvement_tasks``) in the worker.
     It reads the OCEL only; the caller caches the result."""
     import pandas as pd
-    import pm4py
+
+    from app.services.pm import ocel as pm_ocel
 
     from app.api.ocel import _compute_ocel_structural_insights, _get_ocel_or_404
     from app.services.mining_engine import mining_engine
@@ -281,7 +282,7 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
 
     # ── 2. Per-object-type flattened findings ───────────────────────
     # Pick the N largest object types by object count. If counts are
-    # unavailable (older OCEL), fall back to pm4py's reported list.
+    # unavailable (older OCEL), fall back to the reported list.
     object_types: list[str] = meta.get("object_types") or []
     type_counts: dict[str, int] = meta.get("type_counts") or {}
     if type_counts:
@@ -302,7 +303,7 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
             findings=[],
         )
         try:
-            flat_df = pm4py.ocel_flattening(ocel_obj, ot)
+            flat_df = pm_ocel.ocel_flattening(ocel_obj, ot)
         except Exception as e:
             section.error = f"Flattening failed: {e}"
             per_type_sections.append(section)
@@ -313,7 +314,7 @@ def build_improvement_report(ocel_id: str) -> "ImprovementReportResponse":
             per_type_sections.append(section)
             continue
 
-        # Normalise to pm4py-standard column names so mining_engine
+        # Normalise to the standard XES column names so mining_engine
         # can run without per-type hints.
         rename_map: dict[str, str] = {}
         for col in flat_df.columns:

@@ -63,7 +63,7 @@ def _start_times(events: pd.DataFrame) -> pd.Series | None:
 
 
 def compute_opera(ocel: Any) -> dict:
-    """Per-activity OPerA metrics in seconds for a pm4py OCEL."""
+    """Per-activity OPerA metrics in seconds for an OCEL."""
     rel = ocel.relations[[EID, ACT, TS, OID, OTYPE]].copy()
     activities = sorted(ocel.events[ACT].dropna().unique().tolist())
     if rel.empty:

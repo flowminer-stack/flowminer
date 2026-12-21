@@ -258,7 +258,7 @@ def build_ocel(
     on the assembled wide table, each of which designates an OBJECT TYPE whose
     id lives in that column. The same wide table is unpivoted (one row per
     event using the ``events`` activity/timestamp mapping) and then handed to
-    pm4py's ``convert_log_to_ocel`` so every event is related to one object of
+    ``convert_log_to_ocel`` so every event is related to one object of
     each designated type.
 
     The reuse story matches ``build_event_log`` exactly: the join assembly goes
@@ -277,7 +277,7 @@ def build_ocel(
         dict with ``object_types``, ``event_count``, ``object_count``,
         ``activities`` and ``output_path``.
     """
-    import pm4py
+    from app.services.pm import ocel as pm_ocel
 
     df = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
 
@@ -292,7 +292,7 @@ def build_ocel(
 
     # Unpivot the wide table into a long event table, carrying every object-id
     # column onto each event row. The activity/timestamp columns are renamed to
-    # pm4py's canonical names so convert_log_to_ocel can pick them up directly.
+    # the standard names so convert_log_to_ocel can pick them up directly.
     rows: list[pd.DataFrame] = []
     for ev in events:
         activity = ev.get("activity_name")
@@ -318,14 +318,14 @@ def build_ocel(
     if long_df.empty:
         raise ValueError("No valid events produced after parsing timestamps")
 
-    # Object ids must be strings for pm4py (it keys objects by id value).
+    # Object ids must be strings (objects are keyed by id value).
     for col in object_type_columns:
         long_df[col] = long_df[col].astype("string")
 
     long_df = long_df.sort_values("time:timestamp").reset_index(drop=True)
 
     try:
-        ocel = pm4py.convert_log_to_ocel(
+        ocel = pm_ocel.convert_log_to_ocel(
             long_df,
             activity_column="concept:name",
             timestamp_column="time:timestamp",
@@ -335,13 +335,10 @@ def build_ocel(
         raise ValueError(f"OCEL conversion failed: {e}") from e
 
     # Persist as OCEL 2.0 JSON so it is reloadable after a worker restart.
-    writer = getattr(pm4py, "write_ocel2_json", None) or getattr(pm4py, "write_ocel_json", None)
-    if writer is None:  # pragma: no cover - pinned pm4py always has these
-        raise ValueError("Installed pm4py exposes no OCEL JSON writer")
-    writer(ocel, output_path)
+    pm_ocel.write_ocel2_json(ocel, output_path)
 
     try:
-        object_types = list(pm4py.ocel_get_object_types(ocel))
+        object_types = list(pm_ocel.ocel_get_object_types(ocel))
     except Exception:
         object_types = list(object_type_columns)
 

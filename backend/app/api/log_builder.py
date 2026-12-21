@@ -436,7 +436,7 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
             detail="object_type_columns must contain at least one column for an OCEL build",
         )
 
-    # OCEL 2.0 JSON output so it round-trips through pm4py's readers/writers and
+    # OCEL 2.0 JSON output so it round-trips through the OCEL readers/writers and
     # the .jsonocel extension is one _read_ocel knows how to reload.
     output_name = f"{uuid_mod.uuid4().hex}_builder_{body.name}.jsonocel"
     output_path = os.path.join(settings.UPLOAD_DIR, str(body.project_id), output_name)

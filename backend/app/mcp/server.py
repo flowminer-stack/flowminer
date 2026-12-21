@@ -1782,7 +1782,7 @@ def build_server() -> Server:
 
 
 def _warm_imports() -> None:
-    """Import what the per-log tools need: about 1.5 s of pandas, pm4py and
+    """Import what the per-log tools need: about 1.5 s of pandas and
     the mining modules that would otherwise land on the first tool call."""
     try:
         import app.api._mining_deps  # noqa: F401
