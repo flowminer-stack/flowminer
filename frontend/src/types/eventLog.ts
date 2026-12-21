@@ -27,7 +27,7 @@ export interface EventLog {
 }
 
 /** What a step is, for rework and bottlenecks. */
-export type StepRole = 'work' | 'routine' | 'transfer' | 'return';
+export type StepRole = 'work' | 'routine' | 'transfer' | 'return' | 'end';
 
 export interface StepRoleRow {
   activity: string;
@@ -36,6 +36,8 @@ export interface StepRoleRow {
   source: 'person' | 'rule' | 'default';
   rule_role: StepRole;
   rule_reason: string | null;
+  /** Why the step has the role in effect: the person's role or the rule's. */
+  reason?: string | null;
   events: number;
   set_by: string | null;
 }

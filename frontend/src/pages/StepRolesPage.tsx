@@ -18,6 +18,7 @@ const ROLE_OPTIONS: { value: StepRole; label: string }[] = [
   { value: 'routine', label: 'Scheduled or routine' },
   { value: 'transfer', label: 'Move between units' },
   { value: 'return', label: 'Return visit' },
+  { value: 'end', label: 'Ends the case' },
 ];
 
 const ROLE_LABEL: Record<StepRole, string> = {
@@ -25,6 +26,7 @@ const ROLE_LABEL: Record<StepRole, string> = {
   routine: 'Scheduled or routine',
   transfer: 'Move between units',
   return: 'Return visit',
+  end: 'Ends the case',
 };
 
 function sourceText(row: StepRoleRow): string {
@@ -63,7 +65,7 @@ export default function StepRolesPage() {
       setSettings(next);
       addNotification({
         type: 'success',
-        title: role ? `"${activity}" is now ${ROLE_LABEL[role].toLowerCase()}` : `"${activity}" follows the rule again`,
+        title: role ? `"${activity}" is now set to "${ROLE_LABEL[role]}"` : `"${activity}" follows the rule again`,
       });
     } catch (e) {
       addNotification({ type: 'error', title: errorMessage(e, 'Could not save the step role') });
@@ -96,8 +98,9 @@ export default function StepRolesPage() {
         <span className="block">
           Work is a normal step. Scheduled or routine steps (a lab test taken at intervals) and moves between units are
           not rework, and the wait before them is not ranked as a bottleneck. A return visit starts a new visit, so the
-          gap before it is time between visits, not a queue. FlowMiner sets roles from rules. A role you pick here wins
-          for everyone who uses this log.
+          gap before it is time between visits, not a queue. A step that ends the case, like a release, has the long
+          wait before it counted as time until the case ends, not a saving. FlowMiner sets roles from rules. A role you
+          pick here wins for everyone who uses this log.
         </span>
       </Callout>
 
@@ -146,9 +149,19 @@ export default function StepRolesPage() {
                       size="sm"
                       value={row.role}
                       options={ROLE_OPTIONS}
-                      disabled={!!lock || saving === row.activity}
+                      // Locked in the demo: still focusable and read out, like
+                      // the other locked controls, but a change is refused.
+                      disabled={!lock && saving === row.activity}
+                      aria-disabled={lock ? true : undefined}
+                      controlClassName="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                       title={lock ?? undefined}
-                      onChange={(e) => save(row.activity, e.target.value as StepRole)}
+                      onChange={(e) => {
+                        if (lock) {
+                          addNotification({ type: 'info', title: lock });
+                          return;
+                        }
+                        void save(row.activity, e.target.value as StepRole);
+                      }}
                     />
                   </td>
                   <td>
@@ -164,7 +177,10 @@ export default function StepRolesPage() {
                     </span>
                   </td>
                   <td className="text-[13px] text-fg-secondary">
-                    {row.rule_reason ?? (row.rule_role === 'work' ? 'No rule applies, so it is a normal step.' : '')}
+                    {row.reason ??
+                      (row.source === 'person'
+                        ? `Set to "${ROLE_LABEL[row.role]}" by ${row.set_by ?? 'a person'}.`
+                        : row.rule_reason ?? (row.rule_role === 'work' ? 'No rule applies, so it is a normal step.' : ''))}
                   </td>
                 </tr>
               ))}
