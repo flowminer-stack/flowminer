@@ -1,26 +1,148 @@
 """Model discovery: Inductive Miner (IM and IMf), tree-to-net conversion,
-Alpha, Heuristics, start/end activities, DFG.
+Alpha, Heuristics, start/end activities.
 
 Owner: discovery track. Rust side lives in ``rust_accel/src/discovery/``.
+The miners match pm4py 2.7.22.4; ``tests/pm_parity/test_discovery.py``
+compares them.
 """
 
 from __future__ import annotations
 
-import pandas as pd
+import hashlib
 
-from app.services.pm.objects import Marking, PetriNet, ProcessTree
+import numpy as np
+import pandas as pd
+import flowminer_accel as _rs
+
+from app.services.pm.objects import (
+    Marking,
+    Operator,
+    PetriNet,
+    ProcessTree,
+    net_from_rust,
+    tree_from_nested,
+    tree_to_nested,
+)
+
+CASE_COL = "case:concept:name"
+ACTIVITY_COL = "concept:name"
+TIMESTAMP_COL = "time:timestamp"
+
+
+def _encode(df: pd.DataFrame) -> dict:
+    """Integer codes for the Rust miners. Activity codes follow the sorted
+    activity names, which the miners use to break ties."""
+    case_cat = df[CASE_COL].astype("category")
+    act_cat = df[ACTIVITY_COL].astype(str).astype("category")
+    ts = df[TIMESTAMP_COL]
+    if not pd.api.types.is_datetime64_any_dtype(ts):
+        ts = pd.to_datetime(ts, utc=True, format="mixed")
+    return {
+        "case_codes": case_cat.cat.codes.to_numpy(np.int32),
+        "act_codes": act_cat.cat.codes.to_numpy(np.int32),
+        "act_labels": [str(a) for a in act_cat.cat.categories],
+        "ts_ns": ts.dt.as_unit("ns").astype("int64").to_numpy(np.int64),
+    }
+
+
+# ── process tree normal form ─────────────────────────────────────────
+
+
+def fold(tree: ProcessTree) -> ProcessTree:
+    """Simplify a tree without changing its language: an operator with one
+    child becomes the child, nested sequences, choices and parallel blocks
+    merge into their parent, silent steps inside a sequence or parallel
+    block go, a choice keeps at most one silent branch and a loop of silent
+    steps is a silent step. Same result as
+    pm4py's ``fold``."""
+    if tree.operator is None:
+        return ProcessTree(label=tree.label)
+    kids = [fold(c) for c in tree.children]
+    op = tree.operator
+    if op in (Operator.SEQUENCE, Operator.XOR, Operator.PARALLEL):
+        flat = []
+        for c in kids:
+            if c.operator is op:
+                flat.extend(c.children)
+            else:
+                flat.append(c)
+        kids = flat
+    if op in (Operator.SEQUENCE, Operator.PARALLEL):
+        kids = [c for c in kids if not (c.operator is None and c.label is None)]
+    elif op is Operator.XOR:
+        seen_tau = False
+        out = []
+        for c in kids:
+            if c.operator is None and c.label is None:
+                if seen_tau:
+                    continue
+                seen_tau = True
+            out.append(c)
+        kids = out
+    if not kids or (op is Operator.LOOP and all(c.operator is None and c.label is None for c in kids)):
+        return ProcessTree()
+    if len(kids) == 1 and op is not Operator.LOOP:
+        kids[0].parent = None
+        return kids[0]
+    node = ProcessTree(operator=op)
+    for c in kids:
+        c.parent = node
+    node.children = kids
+    return node
+
+
+def _sort_key(tree: ProcessTree) -> int:
+    if tree.operator is None:
+        if tree.label is None:
+            return 0
+        return int(hashlib.md5(str(tree.label).encode("utf-8")).hexdigest(), 16)
+    return sum(_sort_key(c) for c in tree.children)
+
+
+def tree_sort(tree: ProcessTree) -> None:
+    """Put the children of every choice and parallel block in a fixed order,
+    in place. The key is the sum of the MD5 values of the leaf labels below a
+    node (silent leaves count 0), which is the order pm4py's ``tree_sort``
+    gives, so trees print the same."""
+    for c in tree.children:
+        tree_sort(c)
+    if tree.operator in (Operator.XOR, Operator.PARALLEL):
+        tree.children.sort(key=_sort_key)
+
+
+def _normalise(nested) -> ProcessTree:
+    tree = fold(tree_from_nested(nested))
+    tree_sort(tree)
+    return tree
+
+
+# ── Inductive Miner ──────────────────────────────────────────────────
+
+
+def discover_process_tree_inductive(df: pd.DataFrame, noise_threshold: float = 0.0) -> ProcessTree:
+    """IM (``noise_threshold == 0``) or IMf process tree, folded and sorted
+    like pm4py's ``discover_process_tree_inductive``."""
+    if df.empty:
+        return ProcessTree()
+    p = _encode(df)
+    if noise_threshold > 0:
+        raw = _rs.discover_inductive_tree_imf(
+            p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"], float(noise_threshold),
+        )
+    else:
+        raw = _rs.discover_inductive_tree(p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"])
+    return _normalise(raw)
+
+
+def convert_tree_to_petri_net(tree: ProcessTree) -> tuple[PetriNet, Marking, Marking]:
+    """Petri net of a process tree, the same shape as pm4py's
+    ``convert_to_petri_net``: places ``source``/``sink`` hold the initial and
+    final marking, silent transitions have ``label=None``."""
+    return net_from_rust(_rs.process_tree_to_petri_net(tree_to_nested(tree)), "tree_net")
 
 
 def discover_petri_net_inductive(
     df: pd.DataFrame, noise_threshold: float = 0.0,
 ) -> tuple[PetriNet, Marking, Marking]:
     """IM (``noise_threshold == 0``) or IMf net, same language as pm4py 2.7.22.4."""
-    raise NotImplementedError
-
-
-def discover_process_tree_inductive(df: pd.DataFrame, noise_threshold: float = 0.0) -> ProcessTree:
-    raise NotImplementedError
-
-
-def convert_tree_to_petri_net(tree: ProcessTree) -> tuple[PetriNet, Marking, Marking]:
-    raise NotImplementedError
+    return convert_tree_to_petri_net(discover_process_tree_inductive(df, noise_threshold))

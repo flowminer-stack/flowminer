@@ -1,8 +1,14 @@
-//! discovery algorithms (pm4py replacement). See app/services/pm/.
+//! Discovery algorithms (pm4py replacement). Python side: app/services/pm/discovery.py
+//! and app/services/pm/bpmn.py.
 
 use pyo3::prelude::*;
 
+pub mod imf;
+pub mod tree_net;
+
 /// Called from the crate's #[pymodule]. Add this area's functions here.
-pub fn register(_m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(tree_net::process_tree_to_petri_net, m)?)?;
+    m.add_function(wrap_pyfunction!(imf::discover_inductive_tree_imf, m)?)?;
     Ok(())
 }

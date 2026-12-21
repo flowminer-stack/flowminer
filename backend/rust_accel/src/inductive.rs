@@ -14,30 +14,30 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-type Variant = Vec<u32>;
-type Uvcl = FxHashMap<Variant, u64>;
+pub(crate) type Variant = Vec<u32>;
+pub(crate) type Uvcl = FxHashMap<Variant, u64>;
 
 #[derive(Clone, Copy)]
-enum Op {
+pub(crate) enum Op {
     Seq,
     Xor,
     Par,
     Loop,
 }
 
-enum Tree {
+pub(crate) enum Tree {
     Leaf(Option<u32>), // Some(activity id) or None (tau)
     Node(Op, Vec<Tree>),
 }
 
-struct Dfg {
-    edges: FxHashSet<(u32, u32)>,
-    start: FxHashSet<u32>,
-    end: FxHashSet<u32>,
-    vertices: Vec<u32>, // sorted, unique
+pub(crate) struct Dfg {
+    pub(crate) edges: FxHashSet<(u32, u32)>,
+    pub(crate) start: FxHashSet<u32>,
+    pub(crate) end: FxHashSet<u32>,
+    pub(crate) vertices: Vec<u32>, // sorted, unique
 }
 
-fn build_dfg(uvcl: &Uvcl) -> Dfg {
+pub(crate) fn build_dfg(uvcl: &Uvcl) -> Dfg {
     let mut edges = FxHashSet::default();
     let mut start = FxHashSet::default();
     let mut end = FxHashSet::default();
@@ -152,7 +152,7 @@ fn transitive(dfg: &Dfg) -> (FxHashMap<u32, FxHashSet<u32>>, FxHashMap<u32, FxHa
 
 // ── XOR cut ──────────────────────────────────────────────────────────
 
-fn xor_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
+pub(crate) fn xor_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     let mut undirected: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for &v in &dfg.vertices {
         undirected.entry(v).or_default();
@@ -173,7 +173,7 @@ fn xor_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     }
 }
 
-fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+pub(crate) fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
     for (t, &c) in uvcl {
         // group with the most of t's activities (count desc, index asc on ties)
@@ -221,7 +221,7 @@ fn sequence_base_groups(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     }
 }
 
-fn strict_sequence_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
+pub(crate) fn strict_sequence_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     let c0 = sequence_base_groups(dfg)?;
     let mut c: Vec<FxHashSet<u32>> = c0;
     let n = c.len();
@@ -321,7 +321,7 @@ fn find_split_point(t: &[u32], group: &FxHashSet<u32>, start: usize, ignore: &Fx
     pos
 }
 
-fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+pub(crate) fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
     for (t, &c) in uvcl {
         let mut split_point = 0usize;
@@ -346,7 +346,7 @@ fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
 
 // ── Concurrency (parallel) cut ───────────────────────────────────────
 
-fn concurrency_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
+pub(crate) fn concurrency_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     if dfg.vertices.is_empty() {
         return None;
     }
@@ -382,7 +382,7 @@ fn concurrency_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     }
 }
 
-fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+pub(crate) fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
     for (t, &c) in uvcl {
         for (i, g) in groups.iter().enumerate() {
@@ -416,7 +416,7 @@ fn merge_to_front(groups: &mut Vec<FxHashSet<u32>>, ia: usize, ib: usize) {
     *groups = new_groups;
 }
 
-fn loop_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
+pub(crate) fn loop_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     if dfg.edges.is_empty() {
         return None;
     }
@@ -533,7 +533,7 @@ fn loop_cut(dfg: &Dfg) -> Option<Vec<FxHashSet<u32>>> {
     Some(vec![nonempty[0].clone(), redo])
 }
 
-fn loop_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+pub(crate) fn loop_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
     let do_set = &groups[0];
     let redo_set = &groups[1]; // single merged redo group
     let mut do_log: Uvcl = FxHashMap::default();
@@ -571,7 +571,7 @@ fn loop_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
 
 // ── fall-throughs ────────────────────────────────────────────────────
 
-fn alphabet_sorted(uvcl: &Uvcl) -> Vec<u32> {
+pub(crate) fn alphabet_sorted(uvcl: &Uvcl) -> Vec<u32> {
     let mut s: FxHashSet<u32> = FxHashSet::default();
     for t in uvcl.keys() {
         for &a in t {
@@ -583,7 +583,7 @@ fn alphabet_sorted(uvcl: &Uvcl) -> Vec<u32> {
     v
 }
 
-fn activity_once_per_trace_candidate(uvcl: &Uvcl) -> Option<u32> {
+pub(crate) fn activity_once_per_trace_candidate(uvcl: &Uvcl) -> Option<u32> {
     let mut candidates: FxHashSet<u32> = alphabet_sorted(uvcl).into_iter().collect();
     for t in uvcl.keys() {
         let mut counts: FxHashMap<u32, u32> = FxHashMap::default();
@@ -599,7 +599,7 @@ fn activity_once_per_trace_candidate(uvcl: &Uvcl) -> Option<u32> {
     candidates.into_iter().min()
 }
 
-fn split_on_candidate(uvcl: &Uvcl, cand: u32) -> (Uvcl, Uvcl) {
+pub(crate) fn split_on_candidate(uvcl: &Uvcl, cand: u32) -> (Uvcl, Uvcl) {
     let mut l_a: Uvcl = FxHashMap::default();
     let mut l_other: Uvcl = FxHashMap::default();
     for (t, &c) in uvcl {
@@ -611,7 +611,7 @@ fn split_on_candidate(uvcl: &Uvcl, cand: u32) -> (Uvcl, Uvcl) {
     (l_a, l_other)
 }
 
-fn any_cut_holds(uvcl: &Uvcl) -> bool {
+pub(crate) fn any_cut_holds(uvcl: &Uvcl) -> bool {
     let dfg = build_dfg(uvcl);
     xor_cut(&dfg).is_some()
         || strict_sequence_cut(&dfg).is_some()
@@ -619,7 +619,7 @@ fn any_cut_holds(uvcl: &Uvcl) -> bool {
         || loop_cut(&dfg).is_some()
 }
 
-fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
+pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
     for a in alphabet_sorted(uvcl) {
         let mut l_alt: Uvcl = FxHashMap::default();
         for (t, &c) in uvcl {
@@ -634,7 +634,7 @@ fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
 }
 
 /// projected log when splitting at end->start (strict) or any-start boundaries.
-fn tau_loop_project(uvcl: &Uvcl, strict: bool) -> Uvcl {
+pub(crate) fn tau_loop_project(uvcl: &Uvcl, strict: bool) -> Uvcl {
     let dfg = build_dfg(uvcl);
     let start = &dfg.start;
     let end = &dfg.end;
@@ -657,7 +657,7 @@ fn tau_loop_project(uvcl: &Uvcl, strict: bool) -> Uvcl {
     proj
 }
 
-fn total(uvcl: &Uvcl) -> u64 {
+pub(crate) fn total(uvcl: &Uvcl) -> u64 {
     uvcl.values().sum()
 }
 
@@ -725,7 +725,7 @@ fn apply(uvcl: &Uvcl) -> Tree {
 
 // ── Python interface ─────────────────────────────────────────────────
 
-fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
+pub(crate) fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
     let n = cases.len();
     let mut order: Vec<u32> = (0..n as u32).collect();
     order.sort_unstable_by(|&a, &b| {
@@ -749,7 +749,7 @@ fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
     uvcl
 }
 
-fn tree_to_py<'py>(py: Python<'py>, tree: &Tree, labels: &[String]) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn tree_to_py<'py>(py: Python<'py>, tree: &Tree, labels: &[String]) -> PyResult<Bound<'py, PyAny>> {
     match tree {
         Tree::Leaf(None) => Ok(py.None().into_bound(py)),
         Tree::Leaf(Some(a)) => Ok(PyString::new(py, &labels[*a as usize]).into_any()),
