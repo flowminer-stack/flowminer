@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigationType } from 'react-router-dom';
 import { Lock, Search } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -143,6 +143,49 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
   );
 }
 
+/**
+ * Back to the catalogue lands where it was scrolled to. The page scrolls as
+ * a whole and the catalogue renders after the log loads, so the browser's
+ * own restoration finds a short page and stops at the top.
+ */
+function useCatalogueScroll(eventLogId: string) {
+  const navType = useNavigationType();
+  useEffect(() => {
+    const key = `flowminer-catalogue-scroll::${eventLogId}`;
+    let frame = 0;
+    if (navType === 'POP') {
+      const y = Number(sessionStorage.getItem(key) ?? 0);
+      let tries = 0;
+      const restore = () => {
+        const room = document.documentElement.scrollHeight - window.innerHeight;
+        if (room >= y || tries++ > 60) window.scrollTo(0, y);
+        else frame = requestAnimationFrame(restore);
+      };
+      if (y > 0) frame = requestAnimationFrame(restore);
+    }
+    let pending = 0;
+    const save = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        try {
+          sessionStorage.setItem(key, String(Math.round(window.scrollY)));
+        } catch {
+          /* sessionStorage unavailable */
+        }
+      });
+    };
+    window.addEventListener('scroll', save, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pending);
+      window.removeEventListener('scroll', save);
+    };
+    // Once per visit to the catalogue.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId]);
+}
+
 function Catalogue({
   eventLogId,
   hints,
@@ -157,6 +200,7 @@ function Catalogue({
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
+  useCatalogueScroll(eventLogId);
 
   // "/" focuses this search while the catalogue is open. The listener runs
   // in the capture phase so the global palette (which also opens on "/")
