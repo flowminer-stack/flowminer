@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::PyDict;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::common::{map_activities, read_log, CNet, Marking};
@@ -368,10 +368,13 @@ fn model_traces(cn: &CNet, variants: &[Vec<u32>], act_labels: &[String]) -> Vec<
 
 /// Token-based replay of every variant.
 ///
-/// Returns ``{"variant_of_case": int array, "variants": [dict]}``; each
-/// variant dict has ``trace_is_fit``, ``trace_fitness``, the four token
-/// counts, ``activated_transitions`` and ``transitions_with_problems``
-/// (transition indices) and ``reached_marking`` ([(place index, tokens)]).
+/// Returns flat arrays, one entry per variant unless said otherwise:
+/// ``variant_of_case``, ``trace_is_fit``, ``trace_fitness``,
+/// ``missing_tokens``, ``consumed_tokens``, ``remaining_tokens``,
+/// ``produced_tokens``; ``activated``/``activated_offsets`` and
+/// ``problems``/``problem_offsets`` (transition indices of variant v at
+/// ``x[offsets[v]..offsets[v + 1]]``); ``reached`` (index into
+/// ``markings``, the distinct reached markings as [(place, tokens)]).
 #[pyfunction]
 pub fn conf_token_replay<'py>(
     py: Python<'py>,
@@ -388,25 +391,45 @@ pub fn conf_token_replay<'py>(
         let mut vis = Visit::new(cn.n_trans());
         traces.iter().map(|t| r.replay(t, &mut vis)).collect()
     });
+    let n = results.len();
+    let (mut fit, mut fitness) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut mi, mut co, mut re, mut pr) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut act, mut act_off, mut prob, mut prob_off) = (Vec::new(), vec![0i64], Vec::new(), vec![0i64]);
+    let mut reached = Vec::with_capacity(n);
+    let mut marking_ids: FxHashMap<Marking, i64> = FxHashMap::default();
+    let mut markings: Vec<Vec<(usize, u32)>> = Vec::new();
+    for r in results {
+        fit.push(r.is_fit);
+        fitness.push(r.fitness());
+        mi.push(r.missing as i64);
+        co.push(r.consumed as i64);
+        re.push(r.remaining as i64);
+        pr.push(r.produced as i64);
+        act.extend(r.activated.iter().map(|&t| t as i64));
+        act_off.push(act.len() as i64);
+        prob.extend(r.problems.iter().map(|&t| t as i64));
+        prob_off.push(prob.len() as i64);
+        let next = markings.len() as i64;
+        let id = *marking_ids.entry(r.reached.clone()).or_insert_with(|| {
+            markings.push(r.reached.iter().enumerate().filter(|(_, &k)| k > 0).map(|(p, &k)| (p, k)).collect());
+            next
+        });
+        reached.push(id);
+    }
     let out = PyDict::new(py);
     out.set_item("variant_of_case", PyArray1::from_vec(py, log.variant_of_case))?;
-    let vs = PyList::empty(py);
-    for r in &results {
-        let d = PyDict::new(py);
-        d.set_item("trace_is_fit", r.is_fit)?;
-        d.set_item("trace_fitness", r.fitness())?;
-        d.set_item("missing_tokens", r.missing)?;
-        d.set_item("consumed_tokens", r.consumed)?;
-        d.set_item("remaining_tokens", r.remaining)?;
-        d.set_item("produced_tokens", r.produced)?;
-        d.set_item("activated_transitions", r.activated.clone())?;
-        d.set_item("transitions_with_problems", r.problems.clone())?;
-        let reached: Vec<(usize, u32)> =
-            r.reached.iter().enumerate().filter(|(_, &n)| n > 0).map(|(p, &n)| (p, n)).collect();
-        d.set_item("reached_marking", reached)?;
-        vs.append(d)?;
-    }
-    out.set_item("variants", vs)?;
+    out.set_item("trace_is_fit", PyArray1::from_vec(py, fit))?;
+    out.set_item("trace_fitness", PyArray1::from_vec(py, fitness))?;
+    out.set_item("missing_tokens", PyArray1::from_vec(py, mi))?;
+    out.set_item("consumed_tokens", PyArray1::from_vec(py, co))?;
+    out.set_item("remaining_tokens", PyArray1::from_vec(py, re))?;
+    out.set_item("produced_tokens", PyArray1::from_vec(py, pr))?;
+    out.set_item("activated", PyArray1::from_vec(py, act))?;
+    out.set_item("activated_offsets", PyArray1::from_vec(py, act_off))?;
+    out.set_item("problems", PyArray1::from_vec(py, prob))?;
+    out.set_item("problem_offsets", PyArray1::from_vec(py, prob_off))?;
+    out.set_item("reached", PyArray1::from_vec(py, reached))?;
+    out.set_item("markings", markings)?;
     Ok(out)
 }
 

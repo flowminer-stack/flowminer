@@ -106,7 +106,8 @@ def token_based_replay(df, net: PetriNet, im: Marking, fm: Marking) -> list[dict
     ``trace_fitness``, ``missing_tokens``, ``consumed_tokens``,
     ``remaining_tokens``, ``produced_tokens``, ``activated_transitions``,
     ``transitions_with_problems`` (transitions of the net) and
-    ``reached_marking``, plus ``case_id``.
+    ``reached_marking``, plus ``case_id``. Cases of one variant share their
+    lists and marking objects; don't mutate them.
 
     Silent transitions are fired along the shortest silent paths toward a
     blocked transition (Berti and van der Aalst, 2019). An activity the net
@@ -118,12 +119,22 @@ def token_based_replay(df, net: PetriNet, im: Marking, fm: Marking) -> list[dict
         return []
     res = _rs.conf_token_replay(d, log.offsets, log.codes, log.labels)
     trans, places = d["_trans_objs"], d["_place_objs"]
-    per_variant = []
-    for v in res["variants"]:
-        v["activated_transitions"] = [trans[i] for i in v["activated_transitions"]]
-        v["transitions_with_problems"] = [trans[i] for i in v["transitions_with_problems"]]
-        v["reached_marking"] = Marking({places[p]: n for p, n in v["reached_marking"]})
-        per_variant.append(v)
+    # Cases with the same reached marking share one Marking object.
+    markings = [Marking({places[p]: n for p, n in m}) for m in res["markings"]]
+    act, act_off = [trans[i] for i in res["activated"].tolist()], res["activated_offsets"].tolist()
+    prob, prob_off = [trans[i] for i in res["problems"].tolist()], res["problem_offsets"].tolist()
+    cols = [res[k].tolist() for k in ("trace_is_fit", "trace_fitness", "missing_tokens", "consumed_tokens",
+                                       "remaining_tokens", "produced_tokens", "reached")]
+    per_variant = [
+        {
+            "trace_is_fit": fit, "trace_fitness": fitness, "missing_tokens": m, "consumed_tokens": c,
+            "remaining_tokens": r, "produced_tokens": p,
+            "activated_transitions": act[act_off[v]:act_off[v + 1]],
+            "transitions_with_problems": prob[prob_off[v]:prob_off[v + 1]],
+            "reached_marking": markings[reached],
+        }
+        for v, (fit, fitness, m, c, r, p, reached) in enumerate(zip(*cols))
+    ]
     return [
         {**per_variant[v], "case_id": cid}
         for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())
@@ -214,37 +225,48 @@ def conformance_diagnostics_alignments(
     )
     trans = d["_trans_objs"]
     model_cost = res["model_cost"]
+    offsets = res["offsets"]
+    variant_of_case = res["variant_of_case"]
+    if model_cost is None:
+        return [None] * len(log.case_ids)
+
+    # One tuple per distinct (activity, transition) move, shared by every
+    # alignment that makes it: on a log of 400k unique variants this keeps
+    # millions of moves from each being its own Python object.
+    n_t = len(trans) + 1
+    move_ids = (res["move_log"] + 1) * n_t + (res["move_trans"] + 1)
+    uniq, inverse = np.unique(move_ids, return_inverse=True)
+    pairs, fired = [], []
+    for mid in uniq.tolist():
+        a, t = divmod(mid, n_t)
+        a, t = a - 1, t - 1
+        pairs.append((log.labels[a] if a >= 0 else ">>", trans[t].label if t >= 0 else ">>"))
+        fired.append(trans[t] if t >= 0 else None)
+    inverse = inverse.tolist()
+
+    # Trace length of each variant, from its first case.
+    _, first_case = np.unique(variant_of_case, return_index=True)
+    lengths = np.diff(log.offsets)[first_case]
+
     per_variant = []
-    lengths = np.diff(log.offsets)
-    first_case = {}
-    for i, v in enumerate(res["variant_of_case"].tolist()):
-        first_case.setdefault(v, i)
-    for vi, v in enumerate(res["variants"]):
-        if v is None or model_cost is None:
+    for v, (cost, s0, s1, n) in enumerate(zip(res["cost"].tolist(), offsets[:-1].tolist(),
+                                               offsets[1:].tolist(), lengths.tolist())):
+        if cost < 0:
             per_variant.append(None)
             continue
-        alignment = []
-        fired = []
-        for a, t in v["moves"]:
-            log_side = log.labels[a] if a >= 0 else ">>"
-            model_side = trans[t].label if t >= 0 else ">>"
-            alignment.append((log_side, model_side))
-            fired.append(trans[t] if t >= 0 else None)
-        n = int(lengths[first_case[vi]])
+        ids = inverse[s0:s1]
         bwc = n * MOVE_COST + model_cost
-        cost = v["cost"]
-        fitness = 1 - (cost // MOVE_COST) / (bwc // MOVE_COST) if bwc // MOVE_COST else 1.0
         per_variant.append({
-            "alignment": alignment,
+            "alignment": [pairs[i] for i in ids],
             "cost": cost,
-            "visited_states": v["visited_states"],
-            "queued_states": v["queued_states"],
-            "fitness": fitness,
+            "visited_states": int(res["visited_states"][v]),
+            "queued_states": int(res["queued_states"][v]),
+            "fitness": 1 - (cost // MOVE_COST) / (bwc // MOVE_COST) if bwc // MOVE_COST else 1.0,
             "bwc": bwc,
-            "model_transitions": fired,
+            "model_transitions": [fired[i] for i in ids],
         })
     out = []
-    for cid, v in zip(log.case_ids, res["variant_of_case"].tolist()):
+    for cid, v in zip(log.case_ids, variant_of_case.tolist()):
         a = per_variant[v]
         out.append(None if a is None else {**a, "case_id": cid})
     return out

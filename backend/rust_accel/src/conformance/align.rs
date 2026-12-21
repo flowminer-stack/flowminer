@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::PyDict;
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
@@ -297,7 +297,9 @@ impl<'a> Aligner<'a> {
                 continue;
             }
             since_check += 1;
-            if since_check >= 256 {
+            // An LP solve can take milliseconds, so check the clock on
+            // every state once the LP is in use.
+            if since_check >= if use_lp { 1 } else { 256 } {
                 since_check = 0;
                 let bytes = nodes.len() * 48
                     + best.len() * 16
@@ -455,9 +457,10 @@ impl<'a> Aligner<'a> {
 /// ``max_states`` search states, or can't reach the final marking at all
 /// comes back as None.
 ///
-/// Returns ``{"variant_of_case", "variants": [None | {"moves": [(log code
-/// or -1, transition index or -1)], "cost", "visited_states",
-/// "queued_states"}], "model_cost": int or None}``.
+/// Returns ``{"variant_of_case", "model_cost" (int or None), "offsets",
+/// "move_log", "move_trans", "cost", "visited_states", "queued_states"}``
+/// as arrays: a move is (log code or -1, transition index or -1), cost -1
+/// marks a variant without alignment.
 #[pyfunction]
 #[pyo3(signature = (net, offsets, acts, act_labels, max_time_trace, max_time_total, threads=0, max_states=2_000_000))]
 #[allow(clippy::too_many_arguments)]
@@ -518,25 +521,38 @@ pub fn conf_align<'py>(
     let out = PyDict::new(py);
     out.set_item("variant_of_case", PyArray1::from_vec(py, log.variant_of_case))?;
     out.set_item("model_cost", model_cost)?;
-    let vs = PyList::empty(py);
+    // Flat arrays: variant v's moves are move_log/move_trans[offsets[v]..
+    // offsets[v + 1]]; cost -1 marks a variant that was not aligned.
+    let mut offsets: Vec<i64> = vec![0];
+    let mut move_log: Vec<i64> = Vec::new();
+    let mut move_trans: Vec<i64> = Vec::new();
+    let mut cost: Vec<i64> = Vec::with_capacity(results.len());
+    let mut visited: Vec<i64> = Vec::with_capacity(results.len());
+    let mut queued: Vec<i64> = Vec::with_capacity(results.len());
     for r in &results {
         match r {
-            None => vs.append(py.None())?,
+            None => {
+                cost.push(-1);
+                visited.push(0);
+                queued.push(0);
+            }
             Some(r) => {
-                let d = PyDict::new(py);
-                let moves: Vec<(i64, i64)> = r
-                    .moves
-                    .iter()
-                    .map(|&(a, t)| (a.map_or(-1, |x| x as i64), t.map_or(-1, |x| x as i64)))
-                    .collect();
-                d.set_item("moves", moves)?;
-                d.set_item("cost", r.cost)?;
-                d.set_item("visited_states", r.visited)?;
-                d.set_item("queued_states", r.queued)?;
-                vs.append(d)?;
+                for &(a, t) in &r.moves {
+                    move_log.push(a.map_or(-1, |x| x as i64));
+                    move_trans.push(t.map_or(-1, |x| x as i64));
+                }
+                cost.push(r.cost as i64);
+                visited.push(r.visited as i64);
+                queued.push(r.queued as i64);
             }
         }
+        offsets.push(move_log.len() as i64);
     }
-    out.set_item("variants", vs)?;
+    out.set_item("offsets", PyArray1::from_vec(py, offsets))?;
+    out.set_item("move_log", PyArray1::from_vec(py, move_log))?;
+    out.set_item("move_trans", PyArray1::from_vec(py, move_trans))?;
+    out.set_item("cost", PyArray1::from_vec(py, cost))?;
+    out.set_item("visited_states", PyArray1::from_vec(py, visited))?;
+    out.set_item("queued_states", PyArray1::from_vec(py, queued))?;
     Ok(out)
 }
