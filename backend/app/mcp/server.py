@@ -1060,6 +1060,7 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
         "time_between_visits": [b.get("activity") for b in result.get("return_visit_activities") or []],
         "scheduled_or_routine_steps": [b.get("activity") for b in result.get("routine_activities") or []],
         "moves_between_units": [b.get("activity") for b in result.get("transfer_activities") or []],
+        "time_until_case_ends": [b.get("activity") for b in result.get("ending_activities") or []],
     }
     not_queues = {k: v for k, v in not_queues.items() if v}
     if not_queues:

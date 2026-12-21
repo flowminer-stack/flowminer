@@ -346,12 +346,12 @@ async def _settings_response(event_log: EventLog, db: AsyncSession, user: User) 
     settings_ = event_log.settings or {}
     rows = None
     if event_log.log_type != "ocel" and event_log.case_id_column:
-        rows = _get_cached(event_log.id, "step_roles_v1")
+        rows = _get_cached(event_log.id, "step_roles_v2")
         if rows is None:
             try:
                 _log, df = await _load_event_log_and_df(event_log.id, db, user)
                 rows = await _run_in_thread(resolve_step_roles, df)
-                _set_cached(event_log.id, "step_roles_v1", rows)
+                _set_cached(event_log.id, "step_roles_v2", rows)
             except HTTPException:
                 rows = None
     who = (settings_.get("changed_by") or {}).get("activity_roles") or {}

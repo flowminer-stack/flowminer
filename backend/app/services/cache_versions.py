@@ -8,8 +8,8 @@ the insights or bottleneck version also drops the Ask AI panel's cards
 (the cards once showed retracted findings for 12 hours after a fix).
 """
 
-INSIGHTS_VERSION = 4
-BOTTLENECKS_VERSION = 4
+INSIGHTS_VERSION = 5
+BOTTLENECKS_VERSION = 5
 REWORK_VERSION = 3
 
 INSIGHTS_CACHE_KEY = f"insights_v{INSIGHTS_VERSION}"

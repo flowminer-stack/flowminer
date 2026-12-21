@@ -331,6 +331,10 @@ async def get_bottlenecks(
         False,
         description="Keep the waits before moves between units (step role 'transfer') in the ranking, unflagged.",
     ),
+    include_endings: bool = Query(
+        False,
+        description="Keep the long waits before the step that ends the case (step role 'end') in the ranking, unflagged.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -350,6 +354,7 @@ async def get_bottlenecks(
             ("include_return_visits", include_return_visits),
             ("include_routine", include_routine),
             ("include_transfers", include_transfers),
+            ("include_endings", include_endings),
         )
         if on
     } or None
@@ -363,6 +368,7 @@ async def get_bottlenecks(
     try:
         result = await _run_in_thread(
             mining_engine.run_bottleneck_analysis, df, include_return_visits, include_routine, include_transfers,
+            include_endings,
         )
     except Exception as e:
         logger.error(f"Bottleneck analysis failed: {e}", exc_info=True)

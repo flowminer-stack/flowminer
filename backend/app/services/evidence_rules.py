@@ -72,8 +72,9 @@ Three rules live here.
 4. Step roles (``resolve_step_roles``).
 
    Every activity has a role: "work" (the default), "routine" (rule 3),
-   "return" (rule 2, the target of time between visits) or "transfer" (a
-   move between units, set only by a person). A person can override the
+   "return" (rule 2, the target of time between visits), "end" (rule 5, the
+   step that closes the case after a long stay) or "transfer" (a move
+   between units, set only by a person). A person can override the
    rules per log in the log's settings; the overrides travel with the frame
    in ``df.attrs[STEP_ROLES_ATTR]``, which the loader sets.
 
@@ -81,7 +82,35 @@ Three rules live here.
      them is not ranked as a bottleneck. They are listed on their own as
      "Scheduled or routine steps" and "Moves between units, not delays".
    * "return" makes every hand-off into the step time between visits.
+   * "end" (rule 5) makes every hand-off into the step time until the
+     case ends.
    * "work" forces normal treatment even when a rule says otherwise.
+
+5. Time until the case ends (``detect_case_endings``).
+
+   In a hospital log the gap between the last lab test and "Release A" is
+   the patient's stay. Part of it is treatment, and the rest is waiting for
+   the patient to get better. Ranking it as "Cut the wait between CRP and
+   Release A" put 11,000 of 13,000 Blueprint hours on the stay.
+
+   A hand-off A to B is time until the case ends when
+
+   * B closes the case: B is the last event of its case in at least
+     ``END_LIKE_SHARE`` of its occurrences and ends at least
+     ``ENDING_MIN_CASES`` cases, and
+   * the typical gap A to B is more than ``ENDING_GAP_FACTOR`` (50) times the
+     median gap between consecutive events in the whole log.
+
+   The second test keeps ordinary closing steps as they are. Shipping to
+   "Received" on an order log, or invoice receipt to "Clear Invoice" on a
+   purchase log, is at most 15 times the usual step, and those waits stay
+   ranked. A return visit (rule 2) is never also an ending.
+
+   These waits are left out of bottleneck flags, waiting findings and the
+   Blueprint headline by default and listed on their own as "Time until
+   discharge" when the log looks clinical, else "Time until the case ends",
+   with a way to include them. A person can set the role "end" on a step to
+   apply the rule, or any other role to stop it.
 """
 
 from __future__ import annotations
@@ -255,7 +284,7 @@ def detect_return_visits(df: pd.DataFrame, overrides: dict[str, str] | None = No
 
     reasons = classify_edges(edge_median, end_share, global_median)
     for (s, t) in list(reasons):
-        if ov.get(t) in ("work", "routine", "transfer"):
+        if ov.get(t) in ("work", "routine", "transfer", "end"):
             del reasons[(s, t)]
     for (s, t) in edge_median:
         if ov.get(t) == "return" and (s, t) not in reasons:
@@ -277,6 +306,125 @@ def detect_return_visits(df: pd.DataFrame, overrides: dict[str, str] | None = No
     targets = {t for (_s, t) in flagged}
     activities |= {a for a, r in ov.items() if r == "return" and a in targets}
     return ReturnVisits(edges=flagged, activities=activities, reasons=reasons)
+
+
+# ─── Rule 5: time until the case ends ───────────────────────────────────────
+
+ENDING_GAP_FACTOR = 50.0
+ENDING_MIN_CASES = 5
+
+CLINICAL_NAME = re.compile(
+    r"\b(triage|admission|discharge|patient|ward|icu|er|iv|antibiotics?|lab|crp|leucocytes|lacticacid|"
+    r"surgery|nurse|physician|clinic|hospital)\b",
+    re.I,
+)
+ENDING_LABEL_CLINICAL = "Time until discharge"
+ENDING_LABEL_GENERIC = "Time until the case ends"
+ENDING_NOTE = (
+    "This is the time before the step that closes most cases, for example a patient's stay before release. "
+    "Part of it is work, and part is the case staying open until it is done, so it is not a queue to cut. "
+    "It is left out of the savings unless you include it."
+)
+PERSON_ENDING_REASON = 'Marked by a person as the step that ends the case: the time before "{activity}" is time until the case ends.'
+
+
+def ending_label(activities) -> str:
+    """"Time until discharge" when the log's step names look clinical,
+    else "Time until the case ends"."""
+    hits = sum(1 for a in activities if CLINICAL_NAME.search(str(a)))
+    return ENDING_LABEL_CLINICAL if hits >= 2 else ENDING_LABEL_GENERIC
+
+
+@dataclass
+class CaseEndings:
+    """Hand-offs into the step that closes the case, after a long gap."""
+
+    edges: set[tuple[str, str]] = field(default_factory=set)
+    activities: set[str] = field(default_factory=set)
+    reasons: dict[tuple[str, str], str] = field(default_factory=dict)
+    label: str = ENDING_LABEL_GENERIC
+
+    def is_edge(self, source: str, target: str) -> bool:
+        return (str(source), str(target)) in self.edges
+
+    def __bool__(self) -> bool:
+        return bool(self.edges)
+
+
+def classify_endings(
+    edge_median_gap: dict[tuple[str, str], float],
+    end_share: dict[str, float],
+    end_count: dict[str, int],
+    global_median_gap: float,
+    returns: set[tuple[str, str]] | None = None,
+) -> dict[tuple[str, str], str]:
+    """Rule 5 on precomputed numbers. Returns ``{edge: reason}``."""
+    out: dict[tuple[str, str], str] = {}
+    if not global_median_gap or global_median_gap <= 0:
+        return out
+    returns = returns or set()
+    for (src, tgt), med in edge_median_gap.items():
+        if (src, tgt) in returns or med is None:
+            continue
+        closes = end_share.get(tgt, 0.0) >= END_LIKE_SHARE and end_count.get(tgt, 0) >= ENDING_MIN_CASES
+        if closes and med > ENDING_GAP_FACTOR * global_median_gap:
+            out[(src, tgt)] = (
+                f'"{tgt}" ends {end_share.get(tgt, 0.0):.0%} of the cases it is in, and the gap from "{src}" '
+                f"is over {ENDING_GAP_FACTOR:.0f} times the usual step"
+            )
+    return out
+
+
+def detect_case_endings(
+    df: pd.DataFrame, overrides: dict[str, str] | None = None, visits: ReturnVisits | None = None,
+) -> CaseEndings:
+    """Find the hand-offs that are time until the case ends (rule 5).
+    A person's step role wins: "end" flags every hand-off into the step,
+    any other role clears it. Pass ``{}`` for the rule alone."""
+    if df is None or df.empty or len(df) < 2:
+        return CaseEndings()
+    ov = role_overrides(df, overrides)
+    if visits is None:
+        visits = detect_return_visits(df, ov)
+    f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
+    case = f[CASE_COL].to_numpy()
+    act = f[ACTIVITY_COL].astype(str).to_numpy()
+    ts = f[TIMESTAMP_COL]
+    same_next = np.zeros(len(f), dtype=bool)
+    same_next[:-1] = case[:-1] == case[1:]
+    occ = pd.Series(act).value_counts()
+    last = pd.Series(act[~same_next]).value_counts()
+    end_share = {a: float(last.get(a, 0)) / float(n) for a, n in occ.items() if n}
+    end_count = {a: int(n) for a, n in last.items()}
+    gap = (ts.shift(-1) - ts).dt.total_seconds().to_numpy()
+    m = same_next & np.isfinite(gap)
+    label = ending_label(occ.index)
+    if not m.any():
+        return CaseEndings(label=label)
+    src, tgt, g = act[m], np.roll(act, -1)[m], gap[m]
+    edges = pd.DataFrame({"s": src, "t": tgt, "g": g}).groupby(["s", "t"], sort=False)
+    edge_median = {k: float(v) for k, v in edges["g"].median().items()}
+    edge_n = edges["g"].size()
+
+    reasons = classify_endings(edge_median, end_share, end_count, float(np.median(g)), visits.edges)
+    for (s, t) in list(reasons):
+        if t in ov and ov[t] != "end":
+            del reasons[(s, t)]
+    for (s, t) in edge_median:
+        if ov.get(t) == "end" and (s, t) not in reasons and (s, t) not in visits.edges:
+            reasons[(s, t)] = PERSON_ENDING_REASON.format(activity=t)
+    flagged = set(reasons)
+    activities: set[str] = set()
+    if flagged:
+        incoming = edge_n.groupby(level=1).sum()
+        through: dict[str, int] = {}
+        for (s, t), n in edge_n.items():
+            if (s, t) in flagged:
+                through[t] = through.get(t, 0) + int(n)
+        activities = {t for t, n in through.items() if n * 2 > int(incoming.get(t, 0))}
+    activities |= {a for a, r in ov.items() if r == "end" and a in {t for (_s, t) in flagged}}
+    activities -= visits.activities
+    return CaseEndings(edges=flagged, activities=activities, reasons=reasons, label=label)
 
 
 # ─── Rule 3: routine repeats ────────────────────────────────────────────────
@@ -399,12 +547,14 @@ def detect_routine_repeats(df: pd.DataFrame, overrides: dict[str, str] | None = 
 
 # ─── Rule 4: step roles ─────────────────────────────────────────────────────
 
-STEP_ROLES = ("work", "routine", "transfer", "return")
+STEP_ROLES = ("work", "routine", "transfer", "return", "end")
 STEP_ROLES_ATTR = "flowminer_step_roles"
 
 PERSON_RETURN_REASON = 'Marked as a return by a person: the gap before "{activity}" is time between visits.'
 PERSON_ROUTINE_REASON = "Marked as routine by a person in this log's step roles."
 PERSON_TRANSFER_REASON = "Marked as a move between units by a person in this log's step roles."
+PERSON_WORK_REASON = "Marked as a normal step by a person in this log's step roles, so no rule applies to it."
+PERSON_END_REASON = "Marked by a person as the step that ends the case, so the long wait before it is not a queue."
 
 ROUTINE_WAIT_LABEL = "Scheduled or routine steps"
 ROUTINE_WAIT_NOTE = (
@@ -444,6 +594,7 @@ class StepRoleSets:
     visits: ReturnVisits
     routine: RoutineRepeats
     transfers: set[str]
+    endings: CaseEndings = field(default_factory=CaseEndings)
 
     def role(self, activity: str) -> str:
         a = str(activity)
@@ -453,7 +604,21 @@ class StepRoleSets:
             return "transfer"
         if a in self.routine.activities:
             return "routine"
+        if a in self.endings.activities:
+            return "end"
         return "work"
+
+    def edge_role(self, source: str, target: str) -> str:
+        """The role of one hand-off: "return" or "end" when the edge itself
+        is flagged, else the role of its target."""
+        if self.visits.is_edge(source, target):
+            return "return"
+        role = self.role(target)
+        if role == "end" and not self.endings.is_edge(source, target):
+            return "work"
+        if role == "work" and self.endings.is_edge(source, target):
+            return "end"
+        return role
 
     def reason(self, activity: str) -> str | None:
         role = self.role(activity)
@@ -465,22 +630,29 @@ class StepRoleSets:
             for (_s, t), why in self.visits.reasons.items():
                 if t == str(activity):
                     return why
+        if role == "end":
+            for (_s, t), why in self.endings.reasons.items():
+                if t == str(activity):
+                    return why
         return None
 
     @property
     def not_queues(self) -> dict[str, str]:
         """Activities whose incoming wait is not ranked: activity to role."""
         out = {a: "routine" for a in self.routine.activities}
+        out.update({a: "end" for a in self.endings.activities})
         out.update({a: "transfer" for a in self.transfers})
         out.update({a: "return" for a in self.visits.activities})
         return out
 
 
 def step_role_sets(df: pd.DataFrame, overrides: dict[str, str] | None = None) -> StepRoleSets:
+    visits = detect_return_visits(df, overrides)
     return StepRoleSets(
-        visits=detect_return_visits(df, overrides),
+        visits=visits,
         routine=detect_routine_repeats(df, overrides),
         transfers=detect_transfers(df, overrides),
+        endings=detect_case_endings(df, overrides, visits),
     )
 
 
@@ -493,16 +665,30 @@ def resolve_step_roles(df: pd.DataFrame, overrides: dict[str, str] | None = None
     ov = role_overrides(df, overrides)
     rule = step_role_sets(df, {})
     counts = df[ACTIVITY_COL].astype(str).value_counts()
+    person_reason = {
+        "work": PERSON_WORK_REASON,
+        "routine": PERSON_ROUTINE_REASON,
+        "transfer": PERSON_TRANSFER_REASON,
+        "end": PERSON_END_REASON,
+    }
     rows = []
     for activity, n in counts.items():
         rule_role = rule.role(activity)
         role = ov.get(activity, rule_role)
+        rule_reason = rule.reason(activity)
+        if activity in ov:
+            reason = (
+                PERSON_RETURN_REASON.format(activity=activity) if role == "return" else person_reason.get(role)
+            )
+        else:
+            reason = rule_reason
         rows.append({
             "activity": activity,
             "role": role,
             "source": "person" if activity in ov else ("rule" if rule_role != "work" else "default"),
             "rule_role": rule_role,
-            "rule_reason": rule.reason(activity),
+            "rule_reason": rule_reason,
+            "reason": reason,
             "events": int(n),
         })
     return rows

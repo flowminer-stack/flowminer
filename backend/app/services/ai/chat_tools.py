@@ -283,7 +283,7 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
     waits = sorted(result.get("waiting_times") or [], key=lambda w: -(_num(w.get("avg_waiting")) or 0))
     waits = [
         w for w in waits
-        if int(w.get("frequency") or 0) >= min_events and w.get("step_role") not in ("routine", "transfer")
+        if int(w.get("frequency") or 0) >= min_events and w.get("step_role") not in ("routine", "transfer", "end")
     ][:5]
     transitions = [
         {"from": str(w.get("source")), "to": str(w.get("target")), "avg_wait": human(w.get("avg_waiting")),
@@ -314,6 +314,13 @@ def _waits(ctx: ToolContext, args: dict) -> dict:
         data["scheduled_or_routine_steps"] = routine_steps
         notes.append(f"The waits before {', '.join(routine_steps)} are left out: they are scheduled or routine "
                      "steps, so the wait is the schedule, not a queue. Don't call them bottlenecks.")
+    ending_steps = [str(b.get("activity")) for b in result.get("ending_activities") or []]
+    if ending_steps:
+        label = str(result.get("ending_label") or "Time until the case ends")
+        data["time_until_case_ends"] = {"label": label, "steps": ending_steps}
+        notes.append(f"The waits before {', '.join(ending_steps)} are left out. They are '{label.lower()}': "
+                     "the step ends most cases, so the long gap before it is the case staying open (part treatment, "
+                     "part waiting to be done), not a queue. Call it that, never a bottleneck or a saving.")
     if transfer_steps:
         data["moves_between_units"] = transfer_steps
         notes.append(f"The waits before {', '.join(transfer_steps)} are left out: the team marked them as moves "
@@ -655,6 +662,19 @@ async def _improvements(ctx: ToolContext, args: dict) -> dict:
         ]
         notes.append(str(result.get("return_visit_note") or "")
                      + " Blueprint leaves these out of the ranking. Don't present them as savings.")
+    endings = result.get("case_endings") or []
+    if endings:
+        data["time_until_case_ends_left_out"] = {
+            "label": result.get("case_ending_label"),
+            "waits": [
+                {"from": v.get("source_activity"), "to": v.get("activity"), "cases": v.get("cases_affected"),
+                 "hours_per_year": v.get("hours_per_year")}
+                for v in endings[:5]
+            ],
+        }
+        notes.append(str(result.get("case_ending_note") or "")
+                     + " Blueprint leaves these out of the ranking and the headline. Name them with their label "
+                     "and don't present them as savings.")
     rows = [{"item": f"{i['rank']}. {str(i['title'])[:48]}", "hours": i["hours_per_year"]} for i in items]
     render = R.chart("bar", "What to fix first, hours a year", rows, "item", "hours", unit="count",
                      y_label="Hours a year", horizontal=True)

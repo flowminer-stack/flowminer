@@ -162,7 +162,9 @@ class WhatIfBottleneckResponse(BaseModel):
 
 def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_visits: bool = False) -> dict:
     from app.services.bottleneck import gaps_before
-    from app.services.evidence_rules import RETURN_VISIT_NOTE, ROUTINE_WAIT_NOTE, TRANSFER_NOTE, step_role_sets
+    from app.services.evidence_rules import (
+        ENDING_NOTE, RETURN_VISIT_NOTE, ROUTINE_WAIT_NOTE, TRANSFER_NOTE, step_role_sets,
+    )
 
     if df.empty:
         raise HTTPException(status_code=400, detail="Event log is empty")
@@ -198,7 +200,9 @@ def _whatif(df: pd.DataFrame, activity: str, speedup_pct: float, include_return_
     is_return = role == "return"
     if role != "work" and not include_return_visits:
         saving_per_case = 0.0
-    note = {"return": RETURN_VISIT_NOTE, "routine": ROUTINE_WAIT_NOTE, "transfer": TRANSFER_NOTE}.get(role)
+    note = {
+        "return": RETURN_VISIT_NOTE, "routine": ROUTINE_WAIT_NOTE, "transfer": TRANSFER_NOTE, "end": ENDING_NOTE,
+    }.get(role)
 
     return WhatIfBottleneckResponse(
         original_case_avg_seconds=orig_avg,

@@ -33,7 +33,7 @@ class EventLogResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-StepRole = Literal["work", "routine", "transfer", "return"]
+StepRole = Literal["work", "routine", "transfer", "return", "end"]
 
 
 class LogSettingsUpdate(BaseModel):
@@ -48,7 +48,7 @@ class LogSettingsUpdate(BaseModel):
     )
     activity_roles: dict[str, StepRole | None] | None = Field(
         default=None,
-        description='Activity name to "work", "routine", "transfer" or "return". Null removes the override.',
+        description='Activity name to "work", "routine", "transfer", "return" or "end". Null removes the override.',
     )
 
 
@@ -58,6 +58,7 @@ class StepRoleRow(BaseModel):
     source: Literal["person", "rule", "default"]
     rule_role: StepRole
     rule_reason: str | None = None
+    reason: str | None = Field(default=None, description="Why the step has the role in effect, a person's or the rule's")
     events: int
     set_by: str | None = None
 

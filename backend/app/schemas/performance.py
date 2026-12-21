@@ -43,7 +43,7 @@ class Bottleneck(BaseModel):
     )
     step_role: str = Field(
         default="work",
-        description='"work", or "return", "routine", "transfer" when the wait before it is not a queue',
+        description='"work", or "return", "routine", "transfer", "end" when the wait before it is not a queue',
     )
 
 
@@ -59,7 +59,7 @@ class WaitingTime(BaseModel):
         default=False,
         description="True when the gap starts after the case had ended: time between visits, not a queue",
     )
-    step_role: str = Field(default="work", description="The role of the gap: work, return, routine or transfer")
+    step_role: str = Field(default="work", description="The role of the gap: work, return, routine, transfer or end")
 
 
 class ReturnVisit(WaitingTime):
@@ -118,6 +118,16 @@ class BottleneckResponse(BaseModel):
     )
     transfer_note: str | None = None
     include_transfers: bool = False
+    ending_activities: list[NotAQueueActivity] = Field(
+        default_factory=list,
+        description=(
+            "Steps that close the case after a long gap, like a hospital release. The time before them is "
+            "time until the case ends, so it is not ranked unless include_endings was set."
+        ),
+    )
+    ending_label: str | None = Field(default=None, description='"Time until discharge" or "Time until the case ends"')
+    ending_note: str | None = None
+    include_endings: bool = False
     severity_rule: str | None = Field(default=None, description="How many cases each severity needs")
 
 

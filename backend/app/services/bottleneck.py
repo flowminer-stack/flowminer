@@ -26,6 +26,7 @@ from app.services.evidence_rules import (
     ROUTINE_WAIT_NOTE,
     TRANSFER_LABEL,
     TRANSFER_NOTE,
+    ENDING_NOTE,
     calibrate_bottleneck_severity,
     step_role_sets,
 )
@@ -124,6 +125,7 @@ class BottleneckService:
         include_return_visits: bool = False,
         include_routine: bool = False,
         include_transfers: bool = False,
+        include_endings: bool = False,
     ) -> dict:
         """
         Rank activities by the time cases spend reaching them.
@@ -157,6 +159,11 @@ class BottleneckService:
         ``include_transfers`` keep them in "bottlenecks", unflagged. Every
         row carries its ``step_role``.
 
+        Long waits into the step that closes the case (rule 5, a hospital
+        stay before release) have the role "end". They are listed under
+        "ending_activities" with ``ending_label`` and kept in "bottlenecks",
+        unflagged, only with ``include_endings``.
+
         Returns:
             dict with "bottlenecks", "waiting_times", "dbsm_scores",
             "min_events_to_rate", "return_visits" (hand-offs) and
@@ -167,6 +174,7 @@ class BottleneckService:
             "return_visits": [], "return_visit_activities": [], "include_return_visits": include_return_visits,
             "routine_activities": [], "transfer_activities": [],
             "include_routine": include_routine, "include_transfers": include_transfers,
+            "ending_activities": [], "include_endings": include_endings,
         }
         if df.empty:
             return empty
@@ -192,10 +200,7 @@ class BottleneckService:
         waiting_times = self._compute_waiting_times(src, tgt, secs, labels, cases)
         for w in waiting_times:
             w["return_visit"] = visits.is_edge(w["source"], w["target"])
-            target_role = not_queues.get(w["target"], "work")
-            w["step_role"] = "return" if w["return_visit"] else (
-                target_role if target_role in ("routine", "transfer") else "work"
-            )
+            w["step_role"] = roles.edge_role(w["source"], w["target"])
         dbsm_scores = self.compute_dbsm_scores(
             None,
             [s for s in activity_stats if s["activity"] not in not_queues],
@@ -212,7 +217,10 @@ class BottleneckService:
         return_activities = _listed("return", RETURN_VISIT_LABEL)
         routine_activities = _listed("routine", ROUTINE_WAIT_LABEL)
         transfer_activities = _listed("transfer", TRANSFER_LABEL)
+        ending_activities = _listed("end", roles.endings.label)
         keep = {"work"}
+        if include_endings:
+            keep.add("end")
         if include_return_visits:
             keep.add("return")
         if include_routine:
@@ -231,6 +239,10 @@ class BottleneckService:
             "transfer_activities": transfer_activities,
             "transfer_note": TRANSFER_NOTE if transfer_activities else None,
             "include_transfers": include_transfers,
+            "ending_activities": ending_activities,
+            "ending_label": roles.endings.label if ending_activities else None,
+            "ending_note": ENDING_NOTE if ending_activities else None,
+            "include_endings": include_endings,
             "waiting_times": waiting_times,
             "dbsm_scores": dbsm_scores,
             "min_events_to_rate": min_events,

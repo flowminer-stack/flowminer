@@ -335,6 +335,7 @@ class MiningEngine:
         include_return_visits: bool = False,
         include_routine: bool = False,
         include_transfers: bool = False,
+        include_endings: bool = False,
     ) -> dict:
         """
         Run bottleneck analysis to identify slow activities and transitions.
@@ -346,6 +347,7 @@ class MiningEngine:
             include_return_visits=include_return_visits,
             include_routine=include_routine,
             include_transfers=include_transfers,
+            include_endings=include_endings,
         )
 
     def analyze_queue(self, df: pd.DataFrame) -> dict:
