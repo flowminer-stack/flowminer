@@ -64,23 +64,51 @@ pub(crate) fn build_dfg(uvcl: &Uvcl) -> Dfg {
     Dfg { edges, start, end, vertices }
 }
 
+/// Activity id -> index of the group holding it (`NONE` if none). The
+/// groups of a cut are disjoint.
+struct GroupOf(Vec<u32>);
+
+const NONE: u32 = u32::MAX;
+
+impl GroupOf {
+    fn new(groups: &[FxHashSet<u32>]) -> Self {
+        let top = groups.iter().flatten().copied().max().map_or(0, |m| m as usize + 1);
+        let mut v = vec![NONE; top];
+        for (i, g) in groups.iter().enumerate() {
+            for &a in g {
+                v[a as usize] = i as u32;
+            }
+        }
+        GroupOf(v)
+    }
+    #[inline]
+    fn of(&self, a: u32) -> u32 {
+        self.0.get(a as usize).copied().unwrap_or(NONE)
+    }
+}
+
 // ── XOR cut ──────────────────────────────────────────────────────────
 
 pub(crate) fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+    let gof = GroupOf::new(groups);
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
+    let mut counts = vec![0usize; groups.len()];
     for (t, &c) in uvcl {
         // group with the most of t's activities (count desc, index asc on ties)
+        counts.iter_mut().for_each(|x| *x = 0);
+        for &e in t {
+            let g = gof.of(e);
+            if g != NONE {
+                counts[g as usize] += 1;
+            }
+        }
         let mut best = 0usize;
-        let mut best_cnt: i64 = -1;
-        for (gi, g) in groups.iter().enumerate() {
-            let cnt = t.iter().filter(|e| g.contains(e)).count() as i64;
-            if cnt > best_cnt {
-                best_cnt = cnt;
+        for (gi, &cnt) in counts.iter().enumerate() {
+            if cnt > counts[best] {
                 best = gi;
             }
         }
-        let g = &groups[best];
-        let nt: Variant = t.iter().cloned().filter(|e| g.contains(e)).collect();
+        let nt: Variant = t.iter().copied().filter(|&e| gof.of(e) == best as u32).collect();
         *logs[best].entry(nt).or_insert(0) += c;
     }
     logs
@@ -88,44 +116,39 @@ pub(crate) fn xor_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
 
 // ── Sequence cut (strict) ────────────────────────────────────────────
 
-fn find_split_point(t: &[u32], group: &FxHashSet<u32>, start: usize, ignore: &FxHashSet<u32>) -> usize {
+/// Where group `gi`'s part of the trace ends: the cut after `start` that
+/// keeps the most of the group's activities before it and the fewest
+/// activities of later groups (earlier groups are ignored).
+fn find_split_point(t: &[u32], gi: u32, start: usize, gof: &GroupOf) -> usize {
     let mut least_cost = 0i64;
     let mut pos = start;
     let mut cost = 0i64;
-    let mut i = start;
-    while i < t.len() {
-        if group.contains(&t[i]) {
+    for (i, &e) in t.iter().enumerate().skip(start) {
+        let g = gof.of(e);
+        if g == gi {
             cost -= 1;
-        } else if !ignore.contains(&t[i]) {
+        } else if g == NONE || g > gi {
             cost += 1;
         }
         if cost < least_cost {
             least_cost = cost;
             pos = i + 1;
         }
-        i += 1;
     }
     pos
 }
 
 pub(crate) fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+    let gof = GroupOf::new(groups);
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
     for (t, &c) in uvcl {
         let mut split_point = 0usize;
-        let mut ignore: FxHashSet<u32> = FxHashSet::default();
-        for (i, g) in groups.iter().enumerate() {
-            let new_split = find_split_point(t, g, split_point, &ignore);
-            let mut trace_i: Variant = Vec::new();
-            for j in split_point..new_split {
-                if g.contains(&t[j]) {
-                    trace_i.push(t[j]);
-                }
-            }
-            *logs[i].entry(trace_i).or_insert(0) += c;
+        for (i, log) in logs.iter_mut().enumerate() {
+            let gi = i as u32;
+            let new_split = find_split_point(t, gi, split_point, &gof);
+            let trace_i: Variant = t[split_point..new_split].iter().copied().filter(|&e| gof.of(e) == gi).collect();
+            *log.entry(trace_i).or_insert(0) += c;
             split_point = new_split;
-            for &a in g {
-                ignore.insert(a);
-            }
         }
     }
     logs
@@ -134,11 +157,18 @@ pub(crate) fn sequence_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uv
 // ── Concurrency (parallel) cut ───────────────────────────────────────
 
 pub(crate) fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
+    let gof = GroupOf::new(groups);
     let mut logs: Vec<Uvcl> = vec![FxHashMap::default(); groups.len()];
+    let mut parts: Vec<Variant> = vec![Vec::new(); groups.len()];
     for (t, &c) in uvcl {
-        for (i, g) in groups.iter().enumerate() {
-            let nt: Variant = t.iter().cloned().filter(|e| g.contains(e)).collect();
-            *logs[i].entry(nt).or_insert(0) += c;
+        for &e in t {
+            let g = gof.of(e);
+            if g != NONE {
+                parts[g as usize].push(e);
+            }
+        }
+        for (log, part) in logs.iter_mut().zip(parts.iter_mut()) {
+            *log.entry(std::mem::take(part)).or_insert(0) += c;
         }
     }
     logs
@@ -147,30 +177,34 @@ pub(crate) fn concurrency_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec
 // ── Loop cut (this pm4py build: exactly [do, merged-redo]) ───────────
 
 pub(crate) fn loop_project(uvcl: &Uvcl, groups: &[FxHashSet<u32>]) -> Vec<Uvcl> {
-    let do_set = &groups[0];
-    let redo_set = &groups[1]; // single merged redo group
+    // groups[1] is the single merged redo group
+    let gof = GroupOf::new(groups);
     let mut do_log: Uvcl = FxHashMap::default();
     let mut redo_log: Uvcl = FxHashMap::default();
     for (t, &card) in uvcl {
         let mut do_trace: Variant = Vec::new();
         let mut redo_trace: Variant = Vec::new();
         for &e in t {
-            if do_set.contains(&e) {
-                do_trace.push(e);
-                if !redo_trace.is_empty() {
-                    *redo_log.entry(std::mem::take(&mut redo_trace)).or_insert(0) += card;
+            match gof.of(e) {
+                0 => {
+                    do_trace.push(e);
+                    if !redo_trace.is_empty() {
+                        *redo_log.entry(std::mem::take(&mut redo_trace)).or_insert(0) += card;
+                    }
                 }
-            } else if redo_set.contains(&e) {
-                redo_trace.push(e);
-                if !do_trace.is_empty() {
-                    *do_log.entry(std::mem::take(&mut do_trace)).or_insert(0) += card;
+                1 => {
+                    redo_trace.push(e);
+                    if !do_trace.is_empty() {
+                        *do_log.entry(std::mem::take(&mut do_trace)).or_insert(0) += card;
+                    }
                 }
-            } else {
-                if !do_trace.is_empty() {
-                    *do_log.entry(std::mem::take(&mut do_trace)).or_insert(0) += card;
-                }
-                if !redo_trace.is_empty() {
-                    *redo_log.entry(std::mem::take(&mut redo_trace)).or_insert(0) += card;
+                _ => {
+                    if !do_trace.is_empty() {
+                        *do_log.entry(std::mem::take(&mut do_trace)).or_insert(0) += card;
+                    }
+                    if !redo_trace.is_empty() {
+                        *redo_log.entry(std::mem::take(&mut redo_trace)).or_insert(0) += card;
+                    }
                 }
             }
         }
