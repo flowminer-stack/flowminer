@@ -75,7 +75,8 @@ base = "bpic2019" if name == "bpic2019x4" else name
 fname, case, act, ts = SRC[base]
 p = EX / fname
 df = pd.read_csv(gzip.open(p, "rt") if fname.endswith(".gz") else p)
-df = df.rename(columns={case: "case:concept:name", act: "concept:name", ts: "time:timestamp"})
+df = df.rename(columns={case: "case:concept:name", act: "concept:name", ts: "time:timestamp",
+                        "resource": "org:resource"})
 df["case:concept:name"] = df["case:concept:name"].astype(str)
 df["concept:name"] = df["concept:name"].astype(str)
 df["time:timestamp"] = pd.to_datetime(df["time:timestamp"], utc=True, format="mixed")

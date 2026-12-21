@@ -8,6 +8,26 @@ The ratio columns are before divided by after, so higher means the switch helped
 
 | task | log | wall before | wall after | speedup | CPU before | CPU after | CPU% before | CPU% after | peak RSS before | peak RSS after | memory ratio | RSS after load |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| advanced.cluster | bpic2018 | 19.54 s | 6.71 s | 2.9x | 37.41 s | 26.01 s | 191% | 388% | 1485 MB | 799 MB | 1.9x | 411 MB |
+| advanced.cluster | bpic2019 | 7.31 s | 5.09 s | 1.4x | 19.72 s | 17.66 s | 270% | 347% | 997 MB | 783 MB | 1.3x | 487 MB |
+| advanced.cluster | bpic2019x4 | 8.61 s | 5.67 s | 1.5x | 20.19 s | 19.29 s | 234% | 340% | 1814 MB | 1571 MB | 1.2x | 1308 MB |
+| advanced.cluster | running-example | 1.03 s | 0.54 s | 1.9x | 1.03 s | 1.61 s | 99% | 298% | 279 MB | 221 MB | 1.3x | 143 MB |
+| advanced.cluster | sepsis | 1.07 s | 0.70 s | 1.5x | 1.16 s | 1.86 s | 109% | 265% | 350 MB | 285 MB | 1.2x | 199 MB |
+| advanced.correlation | bpic2018 | 80.62 s | 0.43 s | 185.5x | 80.61 s | 0.43 s | 100% | 100% | 1435 MB | 508 MB | 2.8x | 405 MB |
+| advanced.correlation | bpic2019 | 8.33 s | 0.21 s | 40.4x | 8.33 s | 0.21 s | 100% | 100% | 828 MB | 536 MB | 1.5x | 505 MB |
+| advanced.correlation | bpic2019x4 | 12.76 s | 0.76 s | 16.7x | 12.76 s | 0.76 s | 100% | 100% | 1652 MB | 1377 MB | 1.2x | 1310 MB |
+| advanced.correlation | running-example | 0.00 s | 0.00 s | 1.8x | 0.00 s | 0.00 s | 100% | 96% | 220 MB | 143 MB | 1.5x | 143 MB |
+| advanced.correlation | sepsis | 0.28 s | 0.00 s | 55.9x | 0.28 s | 0.00 s | 100% | 99% | 292 MB | 202 MB | 1.5x | 201 MB |
+| advanced.features | bpic2018 | 1.41 s | 0.70 s | 2.0x | 1.41 s | 0.70 s | 100% | 100% | 651 MB | 521 MB | 1.2x | 413 MB |
+| advanced.features | bpic2019 | 0.66 s | 0.53 s | 1.3x | 0.66 s | 0.53 s | 100% | 100% | 625 MB | 525 MB | 1.2x | 473 MB |
+| advanced.features | bpic2019x4 | 1.47 s | 1.13 s | 1.3x | 1.47 s | 1.13 s | 100% | 100% | 1438 MB | 1371 MB | 1.0x | 1304 MB |
+| advanced.features | running-example | 0.03 s | 0.00 s | 7.8x | 0.03 s | 0.00 s | 100% | 100% | 221 MB | 143 MB | 1.5x | 143 MB |
+| advanced.features | sepsis | 0.12 s | 0.04 s | 3.0x | 0.12 s | 0.04 s | 100% | 100% | 286 MB | 198 MB | 1.4x | 195 MB |
+| advanced.ilp | bpic2018 | not attempted | 19.52 s |  | not attempted | 19.52 s |  | 100% | not attempted | 651 MB |  | 414 MB |
+| advanced.ilp | bpic2019 | out of memory | 7.74 s |  | out of memory | 7.74 s |  | 100% | out of memory | 518 MB |  | 485 MB |
+| advanced.ilp | bpic2019x4 | not attempted | 7.37 s |  | not attempted | 7.37 s |  | 100% | not attempted | 1365 MB |  | 1298 MB |
+| advanced.ilp | running-example | 0.07 s | 0.01 s | 14.4x | 0.89 s | 0.00 s | 1202% | 77% | 223 MB | 143 MB | 1.6x | 143 MB |
+| advanced.ilp | sepsis | gave up >180s | 0.58 s |  | gave up >180s | 0.58 s |  | 100% | gave up >180s | 200 MB |  | 195 MB |
 | conformance.alignment | bpic2018 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
 | conformance.alignment | bpic2019 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
 | conformance.alignment | bpic2019x4 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s |  |  | gave up >180s | gave up >180s |  |  |
@@ -56,6 +76,18 @@ The ratio columns are before divided by after, so higher means the switch helped
 | ocel.read | boston-food-inspections | 15.27 s | 4.06 s | 3.8x | 17.51 s | 5.14 s | 115% | 127% | 2407 MB | 1142 MB | 2.1x | 13 MB |
 | ocel.read | container-logistics | 1.58 s | 0.44 s | 3.6x | 3.84 s | 1.54 s | 243% | 348% | 332 MB | 151 MB | 2.2x | 13 MB |
 | ocel.read | order-management | 1.12 s | 0.26 s | 4.2x | 3.08 s | 1.34 s | 276% | 507% | 185 MB | 106 MB | 1.7x | 13 MB |
+| org.handover | bpic2019 | 0.27 s | 0.37 s | 0.7x | 0.27 s | 0.37 s | 100% | 100% | 642 MB | 667 MB | 1.0x | 519 MB |
+| org.handover | bpic2019x4 | 1.14 s | 1.42 s | 0.8x | 1.14 s | 1.42 s | 100% | 100% | 1624 MB | 1835 MB | 0.9x | 1320 MB |
+| org.handover | running-example | 0.00 s | 0.00 s | 0.7x | 0.00 s | 0.00 s | 73% | 79% | 223 MB | 142 MB | 1.6x | 143 MB |
+| org.handover | sepsis | 0.00 s | 0.01 s | 0.5x | 0.00 s | 0.01 s | 100% | 100% | 275 MB | 205 MB | 1.3x | 201 MB |
+| org.roles | bpic2019 | 0.67 s | 0.11 s | 6.2x | 0.67 s | 0.11 s | 100% | 100% | 646 MB | 553 MB | 1.2x | 511 MB |
+| org.roles | bpic2019x4 | 1.16 s | 0.38 s | 3.1x | 1.16 s | 0.38 s | 100% | 100% | 1620 MB | 1401 MB | 1.2x | 1286 MB |
+| org.roles | running-example | 0.00 s | 0.00 s | 2.3x | 0.00 s | 0.00 s | 100% | 79% | 220 MB | 143 MB | 1.5x | 143 MB |
+| org.roles | sepsis | 0.02 s | 0.00 s | 9.9x | 0.02 s | 0.00 s | 100% | 100% | 275 MB | 196 MB | 1.4x | 197 MB |
+| org.working_together | bpic2019 | 0.37 s | 0.47 s | 0.8x | 0.37 s | 0.47 s | 100% | 100% | 649 MB | 643 MB | 1.0x | 495 MB |
+| org.working_together | bpic2019x4 | 1.45 s | 1.78 s | 0.8x | 1.45 s | 1.78 s | 100% | 100% | 1584 MB | 1833 MB | 0.9x | 1318 MB |
+| org.working_together | running-example | 0.00 s | 0.00 s | 0.7x | 0.00 s | 0.00 s | 101% | 100% | 220 MB | 142 MB | 1.5x | 143 MB |
+| org.working_together | sepsis | 0.00 s | 0.01 s | 0.3x | 0.00 s | 0.01 s | 100% | 100% | 273 MB | 203 MB | 1.3x | 199 MB |
 | process_tree.imf | bpic2018 | 5.51 s | 0.99 s | 5.6x | 6.51 s | 0.99 s | 118% | 100% | 638 MB | 618 MB | 1.0x | 393 MB |
 | process_tree.imf | bpic2019 | 3.41 s | 0.75 s | 4.5x | 4.45 s | 0.75 s | 130% | 100% | 630 MB | 636 MB | 1.0x | 479 MB |
 | process_tree.imf | bpic2019x4 | 3.68 s | 2.60 s | 1.4x | 4.77 s | 2.60 s | 130% | 100% | 1685 MB | 1773 MB | 1.0x | 1245 MB |
@@ -71,6 +103,7 @@ The ratio columns are before divided by after, so higher means the switch helped
 
 Each run has a time limit (3 min by default). These hit it, were killed and are not retried.
 
+- before: advanced.ilp on sepsis, gave up after 180s
 - after: conformance.alignment on bpic2018, gave up after 180s
 - before: conformance.alignment on bpic2018, gave up after 180s
 - after: conformance.alignment on bpic2019, gave up after 180s
@@ -82,4 +115,4 @@ Each run has a time limit (3 min by default). These hit it, were killed and are 
 - before: conformance.footprints on bpic2019, gave up after 180s
 - before: conformance.footprints on bpic2019x4, gave up after 180s
 
-Revisions: after 4073049, after 7515635, after d1a9ca9, after fab19ee, before eb0e5ee
+Revisions: after 4073049, after 7515635, after b8892aa, after d1a9ca9, after fab19ee, before eb0e5ee
