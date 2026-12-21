@@ -5,11 +5,28 @@ import type { Notification } from '@/types';
 
 type Theme = 'light' | 'dark';
 
+const THEME_KEY = 'flowminer-theme';
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+/** The theme someone picked in the app, or null to follow the system. */
+function storedTheme(): Theme | null {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === 'dark' || stored === 'light' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function systemTheme(): Theme {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'light';
+  return window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light';
+}
+
+// The app follows the system setting until someone picks a theme in the app.
 function getInitialTheme(): Theme {
   if (typeof window === 'undefined') return 'light';
-  const stored = localStorage.getItem('flowminer-theme');
-  if (stored === 'dark' || stored === 'light') return stored;
-  return 'light';
+  return storedTheme() ?? systemTheme();
 }
 
 // Below the md breakpoint the sidebar is a drawer over the page, so it has to
@@ -23,14 +40,19 @@ function getInitialSidebarOpen(): boolean {
   return window.matchMedia(DESKTOP_QUERY).matches;
 }
 
-function applyTheme(theme: Theme) {
+function applyTheme(theme: Theme, remember = true) {
   const root = document.documentElement;
   if (theme === 'dark') {
     root.classList.add('dark');
   } else {
     root.classList.remove('dark');
   }
-  localStorage.setItem('flowminer-theme', theme);
+  if (!remember) return;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* localStorage unavailable */
+  }
 }
 
 interface UISlice {
@@ -119,7 +141,7 @@ function saveRecentLogs(logs: RecentLog[]) {
 let notificationCounter = 0;
 
 const initialTheme = getInitialTheme();
-applyTheme(initialTheme);
+applyTheme(initialTheme, false);
 
 const LAST_LOG_KEY = 'flowminer-last-event-log';
 const LAST_PROJECT_KEY = 'flowminer-last-project';
@@ -221,3 +243,16 @@ export const useUIStore = create<UISlice>()((set, get) => ({
     });
   },
 }));
+
+// Follow a change of the system setting while nobody has picked a theme here.
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const query = window.matchMedia(DARK_QUERY);
+  const follow = () => {
+    if (storedTheme()) return;
+    const next = systemTheme();
+    applyTheme(next, false);
+    useUIStore.setState({ theme: next });
+  };
+  if (query.addEventListener) query.addEventListener('change', follow);
+  else if (query.addListener) query.addListener(follow);
+}
