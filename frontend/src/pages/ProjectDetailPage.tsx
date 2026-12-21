@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, FolderInput, Layers, Lock, Plug, Plus, Trash2, Upload, Wand2 } from 'lucide-react';
+import { ArrowRight, FolderInput, Layers, Lock, Plug, Plus, Trash2, Upload, Wand2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { projects as projectsApi, eventLogs as eventLogsApi, mining } from '@/api/client';
 import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWrite } from '@/store';
@@ -12,7 +12,6 @@ import { PageError } from '@/components/common/PageStates';
 import { describeApiError } from '@/utils/apiError';
 import { Button, ButtonLink, Card, EmptyState, LockNote, Page, PageHeader, Pill, useLockProps, type PillTone } from '@/components/ui';
 import ProjectSubnav, { projectSourcesPath } from '@/components/Project/ProjectSubnav';
-import { PROJECT_TOOLS, type ProjectTool } from '@/components/Project/projectTools';
 import { MenuButton } from '@/components/Project/MenuButton';
 import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
 import {
@@ -43,42 +42,6 @@ const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
 };
 
 const DEMO_PREFIX = /^Demo\s*·\s*/;
-
-/* ── Project tools ──────────────────────────────────────────────────────── */
-
-// The tools card lists the project tools that are not the current tab.
-const CARD_TOOLS = PROJECT_TOOLS.filter((t) => t.id !== 'logs');
-
-function ToolLink({ tool, projectId }: { tool: ProjectTool; projectId: string }) {
-  return (
-    <Link
-      to={tool.to(projectId)}
-      className="group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-3"
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[14px] font-medium text-fg">{tool.label}</span>
-        <span className="text-[12px] text-fg-muted">{tool.description}</span>
-      </span>
-      <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
-    </Link>
-  );
-}
-
-function ProjectTools({ projectId }: { projectId: string }) {
-  return (
-    <aside
-      aria-labelledby="tools-h"
-      className="min-w-0 flex-[1_1_300px] rounded-xl border border-line bg-surface-2 px-2 pb-2 pt-4"
-    >
-      <h2 id="tools-h" className="mx-3 mb-1.5 text-[15px] font-semibold text-fg">
-        Project tools
-      </h2>
-      {CARD_TOOLS.map((t) => (
-        <ToolLink key={t.id} tool={t} projectId={projectId} />
-      ))}
-    </aside>
-  );
-}
 
 /* ── Variant counts ─────────────────────────────────────────────────────── */
 
@@ -375,8 +338,6 @@ export default function ProjectDetailPage() {
             />
           )}
         </div>
-
-        <ProjectTools projectId={project.id} />
       </div>
     </Page>
   );
