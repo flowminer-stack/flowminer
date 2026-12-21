@@ -23,7 +23,9 @@ CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 
-MAX_CASES = 20_000
+# IMf on 1.5M cases (bpic2019 x6) takes about 3s natively; the cap only
+# bounds truly huge logs.
+MAX_CASES = 2_000_000
 
 _OPERATORS = {
     "->": "sequence",

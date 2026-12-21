@@ -31,16 +31,22 @@ TIMESTAMP_COL = "time:timestamp"
 
 def _encode(df: pd.DataFrame) -> dict:
     """Integer codes for the Rust miners. Activity codes follow the sorted
-    activity names, which the miners use to break ties."""
-    case_cat = df[CASE_COL].astype("category")
-    act_cat = df[ACTIVITY_COL].astype(str).astype("category")
+    activity names, which the miners use to break ties; case codes only
+    group events, so they are numbered in order of appearance (factorize
+    without sorting is several times faster than a category on millions of
+    case ids)."""
+    cols = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]]
+    if cols.isna().any(axis=None):  # an event without case, activity or time can't be placed
+        df = df[cols.notna().all(axis=1)]
+    case_codes, _ = pd.factorize(df[CASE_COL], sort=False)
+    act_codes, act_uniques = pd.factorize(df[ACTIVITY_COL].astype(str), sort=True)
     ts = df[TIMESTAMP_COL]
     if not pd.api.types.is_datetime64_any_dtype(ts):
         ts = pd.to_datetime(ts, utc=True, format="mixed")
     return {
-        "case_codes": case_cat.cat.codes.to_numpy(np.int32),
-        "act_codes": act_cat.cat.codes.to_numpy(np.int32),
-        "act_labels": [str(a) for a in act_cat.cat.categories],
+        "case_codes": case_codes.astype(np.int32),
+        "act_codes": act_codes.astype(np.int32),
+        "act_labels": [str(a) for a in act_uniques],
         "ts_ns": ts.dt.as_unit("ns").astype("int64").to_numpy(np.int64),
     }
 

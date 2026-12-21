@@ -611,26 +611,59 @@ pub(crate) fn split_on_candidate(uvcl: &Uvcl, cand: u32) -> (Uvcl, Uvcl) {
     (l_a, l_other)
 }
 
-pub(crate) fn any_cut_holds(uvcl: &Uvcl) -> bool {
-    let dfg = build_dfg(uvcl);
-    xor_cut(&dfg).is_some()
-        || strict_sequence_cut(&dfg).is_some()
-        || concurrency_cut(&dfg).is_some()
-        || loop_cut(&dfg).is_some()
-}
-
 pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
-    for a in alphabet_sorted(uvcl) {
-        let mut l_alt: Uvcl = FxHashMap::default();
-        for (t, &c) in uvcl {
-            let nt: Variant = t.iter().cloned().filter(|&e| e != a).collect();
-            *l_alt.entry(nt).or_insert(0) += c;
+    // Removing every `a` from the traces keeps each edge not touching `a`
+    // and joins the neighbours of each run of `a`s. One pass collects the
+    // joins for all activities, so each candidate's graph is built without
+    // projecting the log (same graph as `build_dfg` on the projection).
+    let full = build_dfg(uvcl);
+    let mut bridge: FxHashSet<(u32, u32, u32)> = FxHashSet::default();
+    let mut lead: FxHashSet<(u32, u32)> = FxHashSet::default();
+    let mut trail: FxHashSet<(u32, u32)> = FxHashSet::default();
+    for t in uvcl.keys() {
+        let mut i = 0;
+        while i < t.len() {
+            let a = t[i];
+            let mut j = i;
+            while j < t.len() && t[j] == a {
+                j += 1;
+            }
+            match (i.checked_sub(1).map(|k| t[k]), t.get(j).copied()) {
+                (Some(x), Some(y)) => {
+                    bridge.insert((a, x, y));
+                }
+                (None, Some(y)) => {
+                    lead.insert((a, y));
+                }
+                (Some(x), None) => {
+                    trail.insert((a, x));
+                }
+                (None, None) => {}
+            }
+            i = j;
         }
-        if any_cut_holds(&l_alt) {
+    }
+    for a in alphabet_sorted(uvcl) {
+        let mut edges: FxHashSet<(u32, u32)> =
+            full.edges.iter().copied().filter(|&(x, y)| x != a && y != a).collect();
+        edges.extend(bridge.iter().filter(|b| b.0 == a).map(|b| (b.1, b.2)));
+        let mut start: FxHashSet<u32> = full.start.iter().copied().filter(|&x| x != a).collect();
+        start.extend(lead.iter().filter(|l| l.0 == a).map(|l| l.1));
+        let mut end: FxHashSet<u32> = full.end.iter().copied().filter(|&x| x != a).collect();
+        end.extend(trail.iter().filter(|l| l.0 == a).map(|l| l.1));
+        let vertices: Vec<u32> = full.vertices.iter().copied().filter(|&x| x != a).collect();
+        if dfg_has_cut(&Dfg { edges, start, end, vertices }) {
             return Some(a);
         }
     }
     None
+}
+
+fn dfg_has_cut(dfg: &Dfg) -> bool {
+    xor_cut(dfg).is_some()
+        || strict_sequence_cut(dfg).is_some()
+        || concurrency_cut(dfg).is_some()
+        || loop_cut(dfg).is_some()
 }
 
 /// projected log when splitting at end->start (strict) or any-start boundaries.
