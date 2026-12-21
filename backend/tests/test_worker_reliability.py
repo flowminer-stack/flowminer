@@ -152,7 +152,7 @@ def test_nightly_drift_check_updates_its_open_task_instead_of_adding_one(sync_db
     def fake_detect(df):
         value = next(jsd)
         # Five windows of 50 cases, one clear change between windows 2 and 3.
-        return {"windows": [{"case_count": 50}] * 5,
+        return {"windows": [{"case_count": 250}] * 5,
                 "jsd_series": [0.05, 0.04, value, 0.06],
                 "drifts": [{"window_index": 3, "jsd": value, "timestamp": "2024-06-01"}],
                 "summary": {"total_drifts": 1, "max_jsd": value}}
