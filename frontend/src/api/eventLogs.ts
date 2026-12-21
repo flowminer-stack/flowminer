@@ -16,6 +16,7 @@ export const eventLogs = {
     projectId: string,
     file: File,
     onProgress?: (event: AxiosProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<EventLog> => {
     const formData = new FormData();
     formData.append('file', file);
@@ -25,6 +26,7 @@ export const eventLogs = {
       formData,
       {
         onUploadProgress: onProgress,
+        signal,
       },
     );
     return response.data;

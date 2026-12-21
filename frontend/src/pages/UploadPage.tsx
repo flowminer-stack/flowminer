@@ -86,11 +86,11 @@ export default function UploadPage() {
     }
   };
 
-  const handleUpload = async (file: File) => {
+  const handleUpload = async (file: File, signal?: AbortSignal) => {
     if (!projectId) return;
     setError(null);
     setFileName(file.name);
-    const log = await eventLogsApi.upload(projectId, file);
+    const log = await eventLogsApi.upload(projectId, file, undefined, signal);
     setEventLogId(log.id);
     setUploadedLogType(log.log_type ?? 'standard');
     // Not added to the log list yet: it has no cases until it is built.

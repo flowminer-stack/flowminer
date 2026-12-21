@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useDropzone, type FileRejection } from 'react-dropzone';
 import {
   UploadCloud,
@@ -12,7 +12,9 @@ import { Button } from '@/components/ui';
 
 interface FileUploadProps {
   onFileSelect?: (file: File) => void;
-  onUpload?: (file: File) => Promise<void>;
+  /** Called as soon as a file is picked; the upload starts right away and
+   * can be cancelled with the signal. */
+  onUpload?: (file: File, signal: AbortSignal) => Promise<void>;
   accept?: Record<string, string[]>;
   maxSize?: number;
   disabled?: boolean;
@@ -48,6 +50,17 @@ export default function FileUpload({
     'idle' | 'uploading' | 'success' | 'error'
   >('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const progressRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Leaving the page stops an upload that is still running.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      if (progressRef.current) clearInterval(progressRef.current);
+    },
+    [],
+  );
 
   // The chips and the error message list what the dropzone really accepts.
   const acceptedExtensions = Array.from(new Set(Object.values(accept).flat()));
@@ -76,9 +89,12 @@ export default function FileUpload({
         setUploadStatus('idle');
         setUploadProgress(0);
         onFileSelect?.(file);
+        // Picking a file is the decision to upload it (N14).
+        void startUpload(file);
       }
     },
-    [maxSize, onFileSelect, acceptedExtensions.join()],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [maxSize, onFileSelect, onUpload, acceptedExtensions.join()],
   );
 
   const { getRootProps, getInputProps, isDragActive, isDragReject } =
@@ -90,8 +106,10 @@ export default function FileUpload({
       disabled: disabled || uploadStatus === 'uploading',
     });
 
-  const handleUpload = async () => {
-    if (!selectedFile || !onUpload) return;
+  const startUpload = async (file: File) => {
+    if (!onUpload) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     setUploadStatus('uploading');
     setUploadProgress(0);
@@ -106,19 +124,34 @@ export default function FileUpload({
         return prev + Math.random() * 15;
       });
     }, 300);
+    progressRef.current = progressInterval;
 
     try {
-      await onUpload(selectedFile);
+      await onUpload(file, controller.signal);
       clearInterval(progressInterval);
+      if (controller.signal.aborted) return;
       setUploadProgress(100);
       setUploadStatus('success');
     } catch (err) {
       clearInterval(progressInterval);
+      // Cancelled: back to picking a file, no error.
+      if (controller.signal.aborted) return;
       setUploadStatus('error');
       setErrorMessage(
         err instanceof Error ? err.message : 'Upload failed. Please try again.',
       );
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
+  };
+
+  const cancelUpload = () => {
+    abortRef.current?.abort();
+    if (progressRef.current) clearInterval(progressRef.current);
+    setSelectedFile(null);
+    setUploadStatus('idle');
+    setUploadProgress(0);
+    setErrorMessage(null);
   };
 
   const handleRemoveFile = () => {
@@ -213,13 +246,16 @@ export default function FileUpload({
             ) : uploadStatus === 'error' ? (
               <AlertCircle size={16} className="shrink-0 text-danger" />
             ) : (
-              <button
-                onClick={handleRemoveFile}
-                disabled={uploadStatus === 'uploading'}
-                className="shrink-0 rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary disabled:opacity-50"
-              >
-                <X size={14} />
-              </button>
+              uploadStatus !== 'uploading' && (
+                <button
+                  type="button"
+                  onClick={handleRemoveFile}
+                  aria-label={`Remove ${selectedFile.name}`}
+                  className="shrink-0 rounded p-1 text-fg-muted transition-colors hover:bg-tint hover:text-fg-secondary"
+                >
+                  <X size={14} />
+                </button>
+              )
             )}
           </div>
 
@@ -237,12 +273,15 @@ export default function FileUpload({
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
+              <Button variant="secondary" size="sm" onClick={cancelUpload} className="mt-3 w-full">
+                Cancel upload
+              </Button>
             </div>
           )}
 
-          {uploadStatus === 'idle' && onUpload && (
-            <Button variant="primary" size="sm" onClick={handleUpload} className="mt-3 w-full">
-              Upload file
+          {uploadStatus === 'error' && onUpload && (
+            <Button variant="primary" size="sm" onClick={() => void startUpload(selectedFile)} className="mt-3 w-full">
+              Try again
             </Button>
           )}
 
