@@ -146,3 +146,16 @@ def discover_petri_net_inductive(
 ) -> tuple[PetriNet, Marking, Marking]:
     """IM (``noise_threshold == 0``) or IMf net, same language as pm4py 2.7.22.4."""
     return convert_tree_to_petri_net(discover_process_tree_inductive(df, noise_threshold))
+
+
+# ── Alpha ────────────────────────────────────────────────────────────
+
+
+def discover_petri_net_alpha(df: pd.DataFrame) -> tuple[PetriNet, Marking, Marking]:
+    """Classic Alpha miner net. Transitions are named by their activity;
+    places by their ``(A, B)`` activity sets, plus ``start`` and ``end``."""
+    p = _encode(df)
+    return net_from_rust(
+        _rs.discover_petri_net_alpha(p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"]),
+        "alpha",
+    )
