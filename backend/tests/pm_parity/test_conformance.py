@@ -192,11 +192,17 @@ def test_token_replay_matches(name, kind):
 
 @pytest.mark.parametrize("name,kind", CLOSE)
 def test_token_replay_close_where_pm4py_breaks_ties_by_memory_order(name, kind):
+    # pm4py breaks ties between equally short silent paths by memory address,
+    # which is fixed within a process but changes between processes. Across
+    # processes pm4py agrees with our (deterministic) result on 86.3% to about
+    # 92% of sepsis heuristics cases, so the floor sits below that range; a
+    # 90% floor failed about one run in three. Average fitness is the number
+    # the app shows and stays within 0.01.
     df, ours, pm_net = _case(name, kind)
     expected = _pm_tbr(df, pm_net)
     got = C.token_based_replay(df, *ours)
     same = sum(tuple(a[k] for k in TBR_KEYS) == tuple(b[k] for k in TBR_KEYS) for a, b in zip(expected, got))
-    assert same >= 0.9 * len(expected)
+    assert same >= 0.8 * len(expected)
     avg = lambda rs: sum(r["trace_fitness"] for r in rs) / len(rs)  # noqa: E731
     assert avg(got) == pytest.approx(avg(expected), abs=0.01)
 
