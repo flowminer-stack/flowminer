@@ -115,7 +115,7 @@ class AlertEngine:
             - automation_rate: percentage of cases completed without resource changes
 
         Args:
-            df: Standardized event log DataFrame (pm4py column names).
+            df: Standardized event log DataFrame (standard column names).
             metric: Metric name string.
 
         Returns:

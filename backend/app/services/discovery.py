@@ -1,6 +1,7 @@
 """
-Process discovery service using pm4py high-level API (2.7+).
-Supports DFG, Alpha Miner, Heuristic Miner, and Inductive Miner.
+Process discovery service: DFG, Alpha Miner, Heuristic Miner, Inductive
+Miner and the Split Miner approximation. The miners are in
+``app.services.pm.discovery`` (Rust), matching pm4py 2.7.22.4.
 """
 
 import logging
@@ -8,29 +9,21 @@ from collections import defaultdict
 
 import numpy as np
 import pandas as pd
-import pm4py
 
+from app.services.pm import discovery as pm_discovery
 from app.services.rust_accel import (
     RUST_AVAILABLE,
     compute_activity_durations as _rs_activity_durations,
     compute_edge_durations as _rs_edge_durations,
     discover_dfg as _rs_discover_dfg,
-    discover_petri_net_heuristics as _rs_discover_heuristics,
-    discover_inductive_net as _rs_inductive_net,
 )
 
 logger = logging.getLogger(__name__)
 
-# Standard pm4py column names
+# Standard XES column names
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
-
-PM4PY_KEYS = {
-    "case_id_key": CASE_COL,
-    "activity_key": ACTIVITY_COL,
-    "timestamp_key": TIMESTAMP_COL,
-}
 
 # Performance color thresholds
 COLOR_FAST = "#22c55e"   # green
@@ -287,8 +280,8 @@ class DiscoveryService:
         return edge_stats
 
     def _get_start_end_activities(self, df: pd.DataFrame) -> tuple[dict, dict]:
-        sa = pm4py.get_start_activities(df, **PM4PY_KEYS)
-        ea = pm4py.get_end_activities(df, **PM4PY_KEYS)
+        sa = pm_discovery.get_start_activities(df)
+        ea = pm_discovery.get_end_activities(df)
         return sa, ea
 
     def _build_nodes(self, df, activity_counts, activity_durations, start_acts, end_acts):
@@ -367,74 +360,23 @@ class DiscoveryService:
             return {"nodes": [], "edges": [], "statistics": {}}
 
         try:
-            net, im, fm = pm4py.discover_petri_net_alpha(df, **PM4PY_KEYS)
+            net, im, fm = pm_discovery.discover_petri_net_alpha(df)
             return self._petri_net_to_dict(net, im, fm, df, block_structured=False)
         except Exception as e:
             logger.error(f"Error in Alpha Miner discovery: {e}", exc_info=True)
             raise
 
-    def _dict_to_petri_net(self, net_dict: dict):
-        """Build a pm4py Petri net from the serialised dict the Rust
-        Heuristic Miner returns (places / transitions / arcs / markings)."""
-        from pm4py.objects.petri_net.obj import PetriNet, Marking
-
-        net = PetriNet("heuristic_net")
-        place_map = {}
-        for pname in net_dict.get("places", []):
-            place = PetriNet.Place(pname)
-            net.places.add(place)
-            place_map[pname] = place
-
-        trans_map = {}
-        for t in net_dict.get("transitions", []):
-            label = t.get("label")
-            transition = PetriNet.Transition(t["name"], label)
-            net.transitions.add(transition)
-            trans_map[t["name"]] = transition
-
-        for arc in net_dict.get("arcs", []):
-            src = place_map.get(arc["source"]) or trans_map.get(arc["source"])
-            tgt = place_map.get(arc["target"]) or trans_map.get(arc["target"])
-            if src is not None and tgt is not None:
-                a = PetriNet.Arc(src, tgt)
-                net.arcs.add(a)
-                src.out_arcs.add(a)
-                tgt.in_arcs.add(a)
-
-        im = Marking()
-        for pname in net_dict.get("initial_marking", []):
-            if pname in place_map:
-                im[place_map[pname]] = 1
-        fm = Marking()
-        for pname in net_dict.get("final_marking", []):
-            if pname in place_map:
-                fm[place_map[pname]] = 1
-        return net, im, fm
-
     def _heuristic_net(self, df: pd.DataFrame, dependency_threshold: float = 0.5):
-        """Discover a Heuristic-Miner Petri net, preferring the Rust path
-        (~20x faster than pm4py on large logs) and falling back to pm4py.
-
-        Used by the Split-Miner approximation, where the downstream frequency
-        filter makes the result identical to the pm4py net (verified, edge
-        Jaccard 1.0). ``discover_heuristic`` keeps the pm4py net directly so
-        its *unfiltered* output stays faithful to pm4py's split/join
-        semantics, which the simplified Rust net construction does not
-        reproduce edge-for-edge.
-        """
-        rs_dict = _rs_discover_heuristics(df, dependency_threshold=dependency_threshold)
-        if rs_dict is not None:
-            return self._dict_to_petri_net(rs_dict)
-        return pm4py.discover_petri_net_heuristics(
-            df, dependency_threshold=dependency_threshold, **PM4PY_KEYS
-        )
+        """The classic Heuristic-Miner Petri net (pm4py's net, built in Rust).
+        Used by the Split-Miner approximation."""
+        return pm_discovery.discover_petri_net_heuristics(df, dependency_threshold=dependency_threshold)
 
     def discover_heuristic(self, df: pd.DataFrame) -> dict:
         if df.empty:
             return {"nodes": [], "edges": [], "statistics": {}}
 
         try:
-            net, im, fm = pm4py.discover_petri_net_heuristics(df, **PM4PY_KEYS)
+            net, im, fm = pm_discovery.discover_petri_net_heuristics(df)
             return self._petri_net_to_dict(net, im, fm, df, block_structured=False)
         except Exception as e:
             logger.error(f"Error in Heuristic Miner discovery: {e}", exc_info=True)
@@ -448,19 +390,8 @@ class DiscoveryService:
         noise_threshold = float(parameters.get("threshold", 0.0))
 
         try:
-            # noise_threshold > 0 activates IMf (Inductive Miner — filtering variant)
-            if noise_threshold > 0:
-                net, im, fm = pm4py.discover_petri_net_inductive(
-                    df, noise_threshold=noise_threshold, **PM4PY_KEYS
-                )
-            else:
-                # IM (noise_threshold == 0): prefer the Rust miner (~95x faster,
-                # verified byte-identical tree → identical net), fall back to pm4py.
-                rs_net = _rs_inductive_net(df)
-                if rs_net is not None:
-                    net, im, fm = rs_net
-                else:
-                    net, im, fm = pm4py.discover_petri_net_inductive(df, **PM4PY_KEYS)
+            # noise_threshold > 0 runs IMf (Inductive Miner, infrequent)
+            net, im, fm = pm_discovery.discover_petri_net_inductive(df, noise_threshold)
             result = self._petri_net_to_dict(net, im, fm, df, block_structured=True)
             if noise_threshold > 0:
                 result.setdefault("statistics", {})["noise_threshold"] = noise_threshold
@@ -718,11 +649,11 @@ class DiscoveryService:
 
     def discover(self, df: pd.DataFrame, algorithm: str = "dfg", parameters: dict = None) -> dict:
         parameters = parameters or {}
-        # pm4py adds helper columns such as start_timestamp to the frames it
-        # is given, and this frame is usually the shared cached log. Once an
-        # Alpha map had run, the Heuristic and Split Miner maps found that
-        # column, took the start-time path and labelled every edge "choice".
-        # A shallow copy shares the data but has its own column set.
+        # pm4py used to add helper columns such as start_timestamp to the
+        # frames it was given, and this frame is usually the shared cached
+        # log; the Heuristic and Split Miner maps then found that column and
+        # labelled every edge "choice". The miners no longer write to the
+        # frame, but a shallow copy keeps any analysis from doing so.
         df = df.copy(deep=False)
         dispatchers = {
             "dfg": lambda d: self.discover_dfg(d),
