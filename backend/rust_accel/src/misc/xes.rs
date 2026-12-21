@@ -188,6 +188,28 @@ struct Column {
     kinds: u8,
     /// (row, value), rows ascending
     vals: Vec<(u32, Val)>,
+    /// Trace attributes: vals[k] covers rows vals[k].0..ends[k]. Empty for
+    /// event attributes (one row each). Keeps one copy per trace instead
+    /// of one per event.
+    ends: Vec<u32>,
+}
+
+impl Column {
+    fn covered(&self) -> usize {
+        if self.ends.is_empty() {
+            self.vals.len()
+        } else {
+            self.vals.iter().zip(&self.ends).map(|((r, _), e)| (e - r) as usize).sum()
+        }
+    }
+
+    fn rows(&self) -> Box<dyn Iterator<Item = (u32, &Val)> + '_> {
+        if self.ends.is_empty() {
+            Box::new(self.vals.iter().map(|(r, v)| (*r, v)))
+        } else {
+            Box::new(self.vals.iter().zip(&self.ends).flat_map(|((r, v), e)| (*r..*e).map(move |x| (x, v))))
+        }
+    }
 }
 
 fn typed_value(tag: &[u8], raw: Option<String>) -> Option<Val> {
@@ -300,7 +322,7 @@ fn parse(data: &[u8]) -> Result<Parsed, String> {
         let i = match idx.get(&name) {
             Some(&i) => i,
             None => {
-                cols.push(Column { name: name.clone(), kinds: 0, vals: Vec::new() });
+                cols.push(Column { name: name.clone(), kinds: 0, vals: Vec::new(), ends: Vec::new() });
                 idx.insert(name, cols.len() - 1);
                 cols.len() - 1
             }
@@ -415,9 +437,17 @@ fn parse(data: &[u8]) -> Result<Parsed, String> {
                     scope = if in_trace { Scope::Trace } else { Scope::Log };
                 } else if tag == b"trace" {
                     for (k, v) in trace_attrs.drain(..) {
+                        if trace_first_row == n_rows {
+                            continue;
+                        }
                         let name = format!("case:{k}");
-                        for row in trace_first_row..n_rows {
-                            put(&mut trace_cols, &mut trace_idx, name.clone(), row, v.clone());
+                        put(&mut trace_cols, &mut trace_idx, name, trace_first_row, v);
+                        let i = trace_idx[&format!("case:{k}")];
+                        let c = &mut trace_cols[i];
+                        // put() replaced a value on the same row (repeated
+                        // key) or pushed a new one.
+                        if c.ends.len() < c.vals.len() {
+                            c.ends.push(n_rows);
                         }
                     }
                     scope = Scope::Log;
@@ -474,16 +504,16 @@ use pyo3::types::IntoPyDict;
 fn column_to_py<'py>(py: Python<'py>, c: &Column, n: usize) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("name", &c.name)?;
-    let complete = c.vals.len() == n;
+    let complete = c.covered() == n;
     let kinds = c.kinds;
     if kinds == K_INT && complete {
-        let arr: Vec<i64> = c.vals.iter().map(|(_, v)| if let Val::Int(i) = v { *i } else { 0 }).collect();
+        let arr: Vec<i64> = c.rows().map(|(_, v)| if let Val::Int(i) = v { *i } else { 0 }).collect();
         d.set_item("kind", "int")?;
         d.set_item("data", arr.into_pyarray(py))?;
     } else if kinds != 0 && kinds & !(K_INT | K_FLOAT) == 0 {
         let mut arr = vec![f64::NAN; n];
-        for (r, v) in &c.vals {
-            arr[*r as usize] = match v {
+        for (r, v) in c.rows() {
+            arr[r as usize] = match v {
                 Val::Int(i) => *i as f64,
                 Val::Float(f) => *f,
                 _ => f64::NAN,
@@ -492,14 +522,14 @@ fn column_to_py<'py>(py: Python<'py>, c: &Column, n: usize) -> PyResult<Bound<'p
         d.set_item("kind", "float")?;
         d.set_item("data", arr.into_pyarray(py))?;
     } else if kinds == K_BOOL && complete {
-        let arr: Vec<bool> = c.vals.iter().map(|(_, v)| matches!(v, Val::Bool(true))).collect();
+        let arr: Vec<bool> = c.rows().map(|(_, v)| matches!(v, Val::Bool(true))).collect();
         d.set_item("kind", "bool")?;
         d.set_item("data", arr.into_pyarray(py))?;
     } else if kinds == K_DATE {
         let mut arr = vec![i64::MIN; n]; // NaT
-        for (r, v) in &c.vals {
+        for (r, v) in c.rows() {
             if let Val::Date(Some(ns)) = v {
-                arr[*r as usize] = *ns;
+                arr[r as usize] = *ns;
             }
         }
         d.set_item("kind", "date")?;
@@ -507,11 +537,18 @@ fn column_to_py<'py>(py: Python<'py>, c: &Column, n: usize) -> PyResult<Bound<'p
     } else if kinds == K_STR {
         let nan = f64::NAN.into_pyobject(py)?.into_any();
         let l = PyList::empty(py);
-        let mut it = c.vals.iter().peekable();
+        // Equal values share one Python string: trace attributes repeat on
+        // every event of the case, and most event values repeat too.
+        let mut interned: std::collections::HashMap<&str, Bound<'py, pyo3::types::PyString>> =
+            std::collections::HashMap::new();
+        let mut it = c.rows().peekable();
         for r in 0..n as u32 {
             match it.peek() {
                 Some((row, Val::Str(s))) if *row == r => {
-                    l.append(s)?;
+                    let o = interned
+                        .entry(s.as_str())
+                        .or_insert_with(|| pyo3::types::PyString::new(py, s));
+                    l.append(&*o)?;
                     it.next();
                 }
                 _ => l.append(&nan)?,
@@ -522,7 +559,7 @@ fn column_to_py<'py>(py: Python<'py>, c: &Column, n: usize) -> PyResult<Bound<'p
     } else {
         let nan = f64::NAN.into_pyobject(py)?.into_any();
         let l = PyList::empty(py);
-        let mut it = c.vals.iter().peekable();
+        let mut it = c.rows().peekable();
         for r in 0..n as u32 {
             match it.peek() {
                 Some((row, v)) if *row == r => {

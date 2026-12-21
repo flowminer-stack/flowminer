@@ -159,6 +159,19 @@ def _codes(s: pd.Series) -> tuple[np.ndarray, list]:
     return cat.cat.codes.to_numpy().astype(np.int32), [str(x) for x in cat.cat.categories]
 
 
+def _ts_ns(s: pd.Series) -> np.ndarray:
+    if not pd.api.types.is_datetime64_any_dtype(s):
+        s = pd.to_datetime(s, utc=True, format="mixed")
+    return s.dt.as_unit("ns").astype("int64").to_numpy(np.int64)
+
+
+def _encode(df: pd.DataFrame) -> dict:
+    """Case and activity codes in sorted label order, and ns timestamps."""
+    case_codes, _ = _codes(df[CASE_COL])
+    act_codes, act_labels = _codes(df[ACTIVITY_COL])
+    return {"case_codes": case_codes, "act_codes": act_codes, "act_labels": act_labels, "ts_ns": _ts_ns(df[TIMESTAMP_COL])}
+
+
 # ── organisational mining ────────────────────────────────────────────
 
 
@@ -195,8 +208,6 @@ def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     divides those by events and counts a resource's first run only. Events
     without a resource are dropped first (pm4py raised on them).
     """
-    from app.services.rust_accel import compute_sna
-
     if network_type not in ("handover", "working_together", "subcontracting"):
         raise ValueError(f"Unknown network_type: {network_type}")
     empty = {"resources": [], "matrix": [], "network_type": network_type}
@@ -207,7 +218,14 @@ def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     if sub.empty:
         return empty
     sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
-    result = compute_sna(sub, network_type)
+    res_codes, res_labels = _codes(sub[RESOURCE_COL])
+    p = _encode(sub)
+    raw = _rs.compute_sna(p["case_codes"], p["act_codes"], res_codes, res_labels, p["ts_ns"], network_type)
+    result = {
+        "resources": list(raw["resources"]),
+        "matrix": [list(row) for row in raw["matrix"]],
+        "network_type": raw["network_type"],
+    }
     if network_type != "handover" and len(sub) != len(df):
         # Per-case shares: the divisor is every case of the log, not only
         # the cases with a resource.
@@ -219,8 +237,7 @@ def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
 def get_case_overlap(df: pd.DataFrame) -> list[int]:
     """For each case (sorted by case id), how many cases (itself included)
     were open at some point of its lifetime, like ``pm4py.get_case_overlap``."""
-    from app.services.rust_accel import compute_case_overlap
-
     if df.empty:
         return []
-    return [int(x) for x in compute_case_overlap(df)["overlaps"]]
+    p = _encode(df)
+    return [int(x) for x in _rs.compute_case_overlap(p["case_codes"], p["ts_ns"])["overlaps"]]
