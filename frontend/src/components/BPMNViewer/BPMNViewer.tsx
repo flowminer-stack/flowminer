@@ -468,7 +468,7 @@ function StandardDrawing({ xml }: { xml: string }) {
   return (
     // bpmn-js draws black strokes, so the stage stays a light sheet of paper
     // in both themes.
-    <div className="relative min-h-[460px] flex-1 bg-white" style={DOT_GRID_STYLE}>
+    <div className="relative min-h-[240px] flex-1 bg-white" style={DOT_GRID_STYLE}>
       <div ref={containerRef} className="bpmn-stage absolute inset-0" />
       <div className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-lg border border-line bg-surface-2 p-0.5 shadow-sm">
         <button type="button" onClick={() => zoom(1.3)} className={iconBtn} aria-label="Zoom in" title="Zoom in">

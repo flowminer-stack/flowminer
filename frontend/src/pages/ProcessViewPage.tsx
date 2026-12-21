@@ -4,6 +4,7 @@ import { type Core } from 'cytoscape';
 import { FileCode2, Minus, Plus, Play, SlidersHorizontal, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useEventLogData, useProcessMap } from '@/hooks/useProcessMining';
+import { useFitHeight } from '@/hooks/useFitHeight';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageLoading } from '@/components/common/PageStates';
 import Markdown from '@/components/common/Markdown';
@@ -218,6 +219,8 @@ function ProcessView() {
   const initialAnalysisId = searchParams.get('analysis') ?? undefined;
   const initialCaseId = searchParams.get('case') ?? undefined;
   const [tab, setTab] = useState<Tab>(tabParam ?? 'map');
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageHeight = useFitHeight(stageRef, [tab, eventLogLoading, !!discovery, !!mapError]);
 
   // Only force the tab from the URL when a `?tab=` param is present. A
   // no-param landing is left free to default to the City view (below).
@@ -1326,17 +1329,36 @@ function ProcessView() {
             </PanelCard>
           )}
 
-          {/* The stage */}
+          {/* The stage. Its height is the room left below its top, so the
+              controls at its bottom are in view on load (E1, UX evaluation 3). */}
           {tab === 'map' ? (
-            <div className="relative h-canvas bg-surface-1" style={STAGE_STYLE}>
+            <div
+              ref={stageRef}
+              className="relative h-canvas bg-surface-1"
+              style={stageHeight ? { ...STAGE_STYLE, height: stageHeight } : STAGE_STYLE}
+            >
               {mapStage}
             </div>
-          ) : tab === 'city' ? (
-            <div className="relative flex h-canvas flex-col overflow-hidden">{otherView}</div>
+          ) : tab === 'city' || tab === 'bpmn' ? (
+            // City and BPMN zoom inside their stage, so they get its height
+            // exactly and their controls stay in view.
+            <div
+              ref={stageRef}
+              className="relative flex h-canvas flex-col overflow-hidden"
+              style={stageHeight ? { height: stageHeight } : undefined}
+            >
+              {otherView}
+            </div>
           ) : (
-            // BPMN and Happy path are drawings you read, not zoom. They grow
-            // with the page and scroll sideways only.
-            <div className="relative flex min-h-canvas flex-col">{otherView}</div>
+            // Happy path is a drawing you read, not zoom. It grows with the
+            // page and scrolls sideways only.
+            <div
+              ref={stageRef}
+              className="relative flex min-h-canvas flex-col"
+              style={stageHeight ? { minHeight: stageHeight } : undefined}
+            >
+              {otherView}
+            </div>
           )}
 
           {tab === 'map' && animationOpen && discovery && eventLogId && (
