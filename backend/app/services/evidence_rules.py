@@ -99,7 +99,9 @@ Three rules live here.
      ``END_LIKE_SHARE`` of its occurrences and ends at least
      ``ENDING_MIN_CASES`` cases, and
    * the typical gap A to B is more than ``ENDING_GAP_FACTOR`` (50) times the
-     median gap between consecutive events in the whole log.
+     median gap between consecutive events in the whole log, and
+   * most hand-offs into B pass that test, so the long gap is how cases reach
+     B, not one slow path.
 
    The second test keeps ordinary closing steps as they are. Shipping to
    "Received" on an order log, or invoice receipt to "Clear Invoice" on a
@@ -424,7 +426,11 @@ def detect_case_endings(
         activities = {t for t, n in through.items() if n * 2 > int(incoming.get(t, 0))}
     activities |= {a for a, r in ov.items() if r == "end" and a in {t for (_s, t) in flagged}}
     activities -= visits.activities
-    return CaseEndings(edges=flagged, activities=activities, reasons=reasons, label=label)
+    # The rule is about the step, not one slow hand-off: a long gap into the
+    # closing step on a few cases, when most cases reach it quickly, stays a
+    # wait.
+    reasons = {e: why for e, why in reasons.items() if e[1] in activities}
+    return CaseEndings(edges=set(reasons), activities=activities, reasons=reasons, label=label)
 
 
 # ─── Rule 3: routine repeats ────────────────────────────────────────────────
@@ -616,8 +622,6 @@ class StepRoleSets:
         role = self.role(target)
         if role == "end" and not self.endings.is_edge(source, target):
             return "work"
-        if role == "work" and self.endings.is_edge(source, target):
-            return "end"
         return role
 
     def reason(self, activity: str) -> str | None:

@@ -305,3 +305,44 @@ async def test_marking_a_repeat_expected_writes_the_step_role(client, db_session
     assert r.json()["activity_roles"] == {}
     again = (await client.get(f"/api/v1/mining/rework/{log_id}", headers=h)).json()
     assert again["overall_rework_rate"] == pytest.approx(50.0)
+
+
+# ─── Ask AI follow-ups and small-sample savings ────────────────────────────
+
+
+def test_follow_ups_need_the_columns_they_ask_about():
+    from app.api.ai import _FollowUpSplitter, answerable, missing_columns
+
+    df = _stay()
+    assert missing_columns(df) == {"resource", "cost"}
+    qs = ["Which resources handle the most Release A events?", "How long do cases wait before Release A?",
+          "What does rework cost?"]
+    assert answerable(qs, {"resource", "cost"}) == ["How long do cases wait before Release A?"]
+    assert answerable(qs, set()) == qs
+
+    splitter = _FollowUpSplitter()
+    splitter.missing = {"resource"}
+    splitter.feed("The wait is long.\n\nFollow-ups:\n- Which resources handle the most CRP events?\n"
+                  "- Which variant is slowest?\n")
+    _rest, items = splitter.finish()
+    assert items == ["Which variant is slowest?"]
+
+
+def test_savings_claim_needs_enough_cases():
+    from app.services.mining.insights import generate_insights
+    from app.services.mining_engine import MiningEngine
+
+    paths = [["A", "B", "C"], ["A", "C", "B"], ["A", "D", "C"], ["A", "B", "E", "C"], ["A", "E", "C"]]
+    rows = []
+    for i in range(300):
+        t = T0 + timedelta(hours=i)
+        for k, a in enumerate(paths[i % 5]):
+            rows.append((f"c{i}", a, t + timedelta(minutes=10 * k)))
+    for i in range(2):  # a rare path, 30 days a step
+        t = T0 + timedelta(hours=400 + i)
+        for k, a in enumerate(["A", "X", "Y", "C"]):
+            rows.append((f"r{i}", a, t + timedelta(days=30 * k)))
+    res = generate_insights(MiningEngine(), _frame(rows))
+    rare = [i for i in res["insights"] if i["title"].startswith("Rare variant")]
+    assert rare, [i["title"] for i in res["insights"]]
+    assert rare[0]["impact_estimate"].startswith("Too few cases (2 cases)")

@@ -24,6 +24,9 @@ from app.services.rust_accel import (
 )
 
 from app.services.evidence_rules import (
+    WARNING_MIN_CASES,
+    WARNING_MIN_SHARE,
+    max_severity,
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
     ROUTINE_REPEAT_LABEL,
@@ -1043,6 +1046,14 @@ def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = 
             ins['sample_label'] = label
             if f"{support:,} case" not in ins['description']:
                 ins['description'] = f"{ins['description']} {label}"
+        # A saving needs the same sample as a warning. "Would save ~227 days
+        # per affected case" on 2 cases is a guess, not an estimate.
+        if ins.get('impact_estimate') and max_severity(support, total_cases) == 'info':
+            word = 'case' if support == 1 else 'cases'
+            ins['impact_estimate'] = (
+                f'Too few cases ({support:,} {word}) to estimate a saving. '
+                f"A saving needs at least {WARNING_MIN_CASES} cases and {WARNING_MIN_SHARE:.1%} of the log's cases."
+            )
 
     # ── Sort & summarize ─────────────────────────────────────────────────
     severity_order = {'critical': 0, 'warning': 1, 'info': 2}
