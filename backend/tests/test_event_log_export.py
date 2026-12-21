@@ -25,7 +25,7 @@ def _write_csv(rows: dict) -> str:
 def test_build_xes_roundtrips_through_pm4py():
     """A CSV with non-standard column names exports to XES that pm4py reads
     back with the right number of events, and carries org:resource through."""
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     csv = _write_csv(
         {

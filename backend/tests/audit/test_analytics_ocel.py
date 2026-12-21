@@ -62,7 +62,7 @@ async def test_upload_and_summary_counts(planted):
 
 @pytest.mark.asyncio
 async def test_ocdfg_matches_planted_and_pm4py(planted):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     audit, oid, _ = planted
     g = await audit.get(f"/ocel/{oid}/discover")
@@ -108,7 +108,7 @@ async def test_object_lifecycle_matches_planted(planted):
 
 @pytest.mark.asyncio
 async def test_oc_petri_net_activities_per_type(planted):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     audit, oid, _ = planted
     body = await audit.get(f"/ocel/{oid}/oc-petri-net")
@@ -130,7 +130,7 @@ async def test_oc_petri_net_activities_per_type(planted):
     "object_interaction", "object_descendants", "object_inheritance", "object_cobirth", "object_codeath",
 ])
 async def test_objects_graph_totals_match_pm4py(planted, graph_type):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     audit, oid, _ = planted
     body = await audit.get(f"/ocel/{oid}/objects-graph", graph_type=graph_type)

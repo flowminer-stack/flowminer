@@ -322,7 +322,7 @@ async def test_x027_upload_raw_filename_traversal_errors():
 
 
 def test_xes_parser_does_not_resolve_external_entities(tmp_path):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     secret = tmp_path / "secret.txt"
     secret.write_text("XXE-CANARY")

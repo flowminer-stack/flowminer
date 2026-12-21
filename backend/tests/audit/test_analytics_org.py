@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pm4py
 import pytest
+
+pm4py = pytest.importorskip("pm4py")
 
 from tests.audit.analytics_support import running_example_df
 from tests.audit.ground_truth import org as gt

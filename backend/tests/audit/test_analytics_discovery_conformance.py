@@ -22,8 +22,9 @@ import zlib
 from datetime import timedelta
 
 import pandas as pd
-import pm4py
 import pytest
+
+pm4py = pytest.importorskip("pm4py")
 
 from tests.audit.analytics_discovery_helpers import call, get_json, pm4py_frame, sequence_net
 from tests.audit.analytics_support import running_example_df

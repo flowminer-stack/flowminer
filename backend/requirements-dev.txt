@@ -1,0 +1,17 @@
+# Test-only dependencies, installed on top of requirements.lock.
+#
+# Production (the Dockerfile) installs requirements.lock alone. CI and local
+# test environments install requirements.lock and then requirements-dev.lock.
+# The constraint below holds every package this file pulls in to the version
+# requirements.lock pins, so the two locks never disagree.
+#
+# After editing this file or requirements.txt, run `make lock-backend` from
+# the repo root; it rewrites both locks. `make lock-check` covers both.
+-c requirements.lock
+
+# The parity oracle. tests/pm_parity runs pm4py and FlowMiner's own
+# implementation (app/services/pm, backend/rust_accel) on the same input and
+# compares; a few audit tests and scripts compare against it too. The app
+# itself must not import it. PINNED: the parity tests are written against
+# this release's output.
+pm4py==2.7.22.4

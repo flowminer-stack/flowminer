@@ -9,6 +9,9 @@
 # newest version these ranges allow, `make lock-backend package=<name>` moves
 # one, and `make lock-check` fails when the lock is out of date.
 #
+# requirements-dev.txt adds what only the tests need (pm4py, the parity
+# oracle) and locks to requirements-dev.lock with the same command.
+#
 fastapi
 uvicorn[standard]
 # PINNED below 2.1. SQLAlchemy 2.1 changed the default driver for bare
@@ -36,14 +39,14 @@ redis
 # in workers/tasks.py). The connector UI emits 5-field cron strings; without this the
 # scheduled-sync half of the close-the-loop never fires.
 croniter>=2.0.0
-# PINNED. pm4py MUST be a modern (>=2.7) release: only these read the
-# OCEL 2.0 JSON/XML/SQLite formats the OCPM feature relies on (via
-# ``read_ocel2*``). Older 2.2.x silently returns ``None`` for OCEL 2.0
-# files, which surfaced as "OCEL not found" in the demo after a rebuild
-# resolved pm4py down to 2.2.32 (dragged there by ocpa's hard pin — see
-# below). 2.7.x also accepts ``discover_dfg(case_id_key=...)`` which the
-# 2.2.x line rejected. Keep this pinned so image rebuilds can't drift.
-pm4py==2.7.22.4
+# pm4py is not here: the app runs on the Rust extension (backend/rust_accel)
+# and app/services/pm. pm4py is a test oracle, in requirements-dev.txt.
+#
+# XML parser with entity resolution, DTDs and network access turned off, for
+# uploaded PNML and BPMN reference models (app/services/reference_models.py).
+lxml
+# Object-graph analysis for OCEL (app/api/ocel.py).
+networkx
 pandas<3.0
 numpy
 # Parquet engine. Many connectors (SAP, database, snowflake, bigquery, and the

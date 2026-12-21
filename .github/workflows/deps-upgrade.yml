@@ -1,9 +1,9 @@
 name: Backend dependency upgrade
 
-# Once a week, move backend/requirements.lock to the newest versions that
-# backend/requirements.txt allows, run the full backend suite and the
-# migration chain on them, and open (or update) a pull request with the new
-# lock. Nothing merges by itself: a person reviews the version diff.
+# Once a week, move backend/requirements.lock and requirements-dev.lock to
+# the newest versions that backend/requirements.txt and requirements-dev.txt
+# allow, run the full backend suite and the migration chain on them, and
+# open (or update) a pull request with the new locks. Nothing merges by itself: a person reviews the version diff.
 #
 # Pull requests opened with GITHUB_TOKEN don't start other workflows, so the
 # CI workflow won't run on this PR by itself. That's why this job runs the
@@ -52,18 +52,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system deps for pm4py
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y graphviz
-
       - name: Re-resolve the lock with upgrades
         id: lock
         run: |
-          cp backend/requirements.lock /tmp/requirements.lock.before
+          cat backend/requirements.lock backend/requirements-dev.lock > /tmp/requirements.lock.before
           make lock-backend upgrade=1
           make lock-check
-          if git diff --quiet -- backend/requirements.lock; then
+          if git diff --quiet -- backend/requirements.lock backend/requirements-dev.lock; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "The lock is already current."
             exit 0
@@ -84,17 +79,31 @@ jobs:
                   printf "| %s | %s | %s |\n", k, before[k], ((k in after) ? after[k] : "(removed)")
                 for (k in after) if (!(k in before))
                   printf "| %s | (new) | %s |\n", k, after[k]
-              }' <(pins /tmp/requirements.lock.before) <(pins backend/requirements.lock) | sort
+              }' <(pins /tmp/requirements.lock.before) \
+                 <(cat backend/requirements.lock backend/requirements-dev.lock | pins /dev/stdin) | sort
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Install the upgraded lock
+      - name: Install the upgraded locks
         if: steps.lock.outputs.changed == 'true'
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install --require-hashes --no-deps -r requirements.lock
+          pip install --require-hashes --no-deps -r requirements.lock -r requirements-dev.lock
           pip check
+
+      # The backend needs the Rust extension. Same compiler as the image.
+      - name: Build and install flowminer_accel
+        if: steps.lock.outputs.changed == 'true'
+        run: |
+          RUST_VERSION=$(sed -n 's/^ARG RUST_VERSION=//p' backend/Dockerfile)
+          test -n "$RUST_VERSION"
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cd backend/rust_accel
+          maturin build --release --locked --interpreter python
+          pip install --no-deps target/wheels/*.whl
+          python -c "import flowminer_accel"
 
       - name: Backend tests
         if: steps.lock.outputs.changed == 'true'
@@ -125,7 +134,9 @@ jobs:
         with:
           branch: deps/backend-lock-upgrade
           delete-branch: true
-          add-paths: backend/requirements.lock
+          add-paths: |
+            backend/requirements.lock
+            backend/requirements-dev.lock
           commit-message: "chore(deps): upgrade backend lock"
           title: "chore(deps): upgrade backend lock"
           body: |

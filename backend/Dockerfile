@@ -9,6 +9,9 @@
 #     the *runtime* system packages (libpq, graphviz), and runs as a
 #     non-root user.
 #
+# Only requirements.lock is installed. requirements-dev.lock (pm4py, the
+# test oracle) never goes into the image.
+#
 # Both stages pin the base image to a patch tag AND its digest, so a
 # rebuild months from now gets the same bytes. The tag says which
 # release the digest is. Dependabot (.github/dependabot.yml) proposes
@@ -22,16 +25,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Build-time system deps for compiling native Python wheels
-# (pandas/numpy/scipy/pm4py/cvxopt) and the Rust acceleration module.
+# Build-time system deps for compiling native Python wheels that have no
+# prebuilt wheel for this platform, and the Rust acceleration module.
 # curl is needed for the Rust toolchain installer.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         gcc \
         g++ \
         libpq-dev \
-        graphviz \
-        graphviz-dev \
         curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -58,8 +59,10 @@ COPY requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock \
     && pip check
 
-# Build and install the Rust acceleration module. maturin comes from the lock;
-# --locked makes cargo use rust_accel/Cargo.lock as is.
+# Build and install the Rust extension. The backend doesn't start without it:
+# process discovery, conformance, OCEL and the other mining algorithms run in
+# it. maturin comes from the lock; --locked makes cargo use
+# rust_accel/Cargo.lock as is.
 COPY rust_accel/ ./rust_accel/
 RUN cd rust_accel \
     && maturin build --release --locked --interpreter python \
@@ -84,8 +87,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FLOWMINER_VERSION=${VERSION}
 
 # Runtime-only system packages. libpq5 is the client library
-# psycopg2-binary links against. graphviz is used by pm4py to
-# render BPMN / Petri nets to PNG/SVG. procps ships pgrep which
+# psycopg2-binary links against. graphviz ships the `dot` binary the MCP
+# server uses for get_dfg(format="png") (app/mcp/render.py). procps ships pgrep which
 # the worker/beat compose healthchecks shell out to — without it,
 # the slim Python image misses pgrep entirely and the healthcheck
 # exits 127, which Docker reports as "unhealthy" even though the

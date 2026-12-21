@@ -44,11 +44,14 @@ prod:
 	docker compose -f docker-compose.yml -f docker-compose.build.yml up --build -d
 
 # Local (non-Docker) setup. Installs the same pinned, hash-checked
-# packages as the backend image (requirements.lock targets Linux and
-# Python 3.11; on other systems use `make dev`), and the frontend
-# packages from package-lock.json.
+# packages as the backend image plus the test-only ones (requirements.lock
+# and requirements-dev.lock target Linux and Python 3.11; on other systems
+# use `make dev`), builds the Rust extension the backend needs (rustup
+# toolchain required), and the frontend packages from package-lock.json.
 setup:
-	cd backend && pip install --require-hashes --no-deps -r requirements.lock && pip check
+	cd backend && pip install --require-hashes --no-deps -r requirements.lock -r requirements-dev.lock && pip check
+	cd backend/rust_accel && rm -rf target/wheels && maturin build --release --locked --interpreter python \
+		&& pip install --no-deps --force-reinstall target/wheels/*.whl
 	cd frontend && npm ci
 
 # Database
@@ -112,14 +115,17 @@ test-frontend:
 # ── Backend dependency lock ──────────────────────────────────────────
 # backend/requirements.txt names the direct dependencies with loose ranges.
 # backend/requirements.lock pins every package to one version with hashes,
-# and the Dockerfile and CI install only from it. Needs uv
-# (https://docs.astral.sh/uv/).
+# and the Dockerfile installs only from it. backend/requirements-dev.txt adds
+# the test-only packages (pm4py, the parity oracle), constrained to the prod
+# pins, and locks to backend/requirements-dev.lock; CI and `make setup`
+# install both locks. Needs uv (https://docs.astral.sh/uv/).
 #
-#   make lock-backend                  re-resolve after editing requirements.txt;
-#                                      pins that still satisfy it don't move
+#   make lock-backend                  re-resolve both locks after editing a
+#                                      requirements file; pins that still
+#                                      satisfy it don't move
 #   make lock-backend upgrade=1        move every package to its newest allowed version
 #   make lock-backend package=fastapi  move one package
-#   make lock-check                    fail if the lock is stale, or if arm64
+#   make lock-check                    fail if a lock is stale, or if arm64
 #                                      would resolve differently from amd64
 #
 # The lock targets Python 3.11.18 on manylinux, the same as the base image in
@@ -135,6 +141,10 @@ lock-backend:
 		--python-platform x86_64-manylinux_2_28 \
 		$(if $(upgrade),--upgrade,) $(if $(package),--upgrade-package $(package),) \
 		-o requirements.lock
+	cd backend && uv pip compile requirements-dev.txt $(LOCK_FLAGS) \
+		--python-platform x86_64-manylinux_2_28 \
+		$(if $(upgrade),--upgrade,) $(if $(package),--upgrade-package $(package),) \
+		-o requirements-dev.lock
 
 lock-check:
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
@@ -147,5 +157,12 @@ lock-check:
 			echo "requirements.lock is out of date for $$plat. Run 'make lock-backend' and commit it."; \
 			exit 1; \
 		fi; \
+		cp requirements-dev.lock "$$tmp/$$plat-dev.lock"; \
+		uv pip compile requirements-dev.txt $(LOCK_FLAGS) \
+			--python-platform $$plat -o "$$tmp/$$plat-dev.lock" || exit 1; \
+		if ! diff -u requirements-dev.lock "$$tmp/$$plat-dev.lock"; then \
+			echo "requirements-dev.lock is out of date for $$plat. Run 'make lock-backend' and commit it."; \
+			exit 1; \
+		fi; \
 	done; \
-	echo "requirements.lock is up to date for amd64 and arm64."
+	echo "requirements.lock and requirements-dev.lock are up to date for amd64 and arm64."

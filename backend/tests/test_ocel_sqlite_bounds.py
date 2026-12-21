@@ -74,7 +74,7 @@ def test_not_a_database(tmp_path):
 
 
 def test_a_sqlite_ocel_written_by_pm4py_still_reads(tmp_path):
-    import pm4py
+    pm4py = pytest.importorskip("pm4py")
 
     ocel = _read_ocel(str(SAMPLE))
     out = tmp_path / "sample.sqlite"

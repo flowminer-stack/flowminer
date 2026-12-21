@@ -11,8 +11,9 @@ import random
 from datetime import timedelta
 
 import pandas as pd
-import pm4py
 import pytest
+
+pm4py = pytest.importorskip("pm4py")
 
 from tests.audit.analytics_discovery_helpers import call, discovered_dfg, get_json, pm4py_frame
 from tests.audit.analytics_support import running_example_df

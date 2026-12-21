@@ -22,8 +22,9 @@ from collections import Counter
 from datetime import timedelta
 
 import pandas as pd
-import pm4py
 import pytest
+
+pm4py = pytest.importorskip("pm4py")
 
 from tests.audit.analytics_discovery_helpers import (
     call,
