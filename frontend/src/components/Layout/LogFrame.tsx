@@ -103,7 +103,7 @@ const SUBVIEWS: Partial<Record<LogTabId, { id: LogSubviewId; label: string; to: 
   ],
   cases: [
     { id: 'all-cases', label: 'All cases', to: (id) => `/process/${id}?tab=cases` },
-    { id: 'at-risk', label: 'At risk', to: (id) => `/cases-at-risk/${id}` },
+    { id: 'at-risk', label: 'Cases at risk', to: (id) => `/cases-at-risk/${id}` },
     { id: 'outliers', label: 'Outliers', to: (id) => `/process/${id}?tab=analysis&analysis=density-clusters` },
     { id: 'tagged', label: 'Tagged', to: (id) => `/process/${id}?tab=analysis&analysis=case-tags` },
   ],

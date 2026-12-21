@@ -15,7 +15,18 @@ const WINDOW_OPTIONS = [
   { label: '1y', value: '365' },
 ];
 
+// Readable names for the usage kinds the server records.
+const KIND_LABEL: Record<string, string> = {
+  llm_tokens: 'AI tokens',
+  mining_minutes: 'Analysis minutes',
+  connector_sync: 'Connector syncs',
+  event_ingested: 'Events loaded',
+  task_event: 'Task events',
+  api_call: 'API calls',
+};
+
 function formatKind(kind: string): string {
+  if (KIND_LABEL[kind]) return KIND_LABEL[kind];
   const words = kind.replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -168,8 +179,9 @@ export default function UsageAdminPage({ embedded = false }: { embedded?: boolea
                   return (
                     <tr key={row.kind}>
                       <th scope="row">
-                        <span className="font-medium text-fg">{formatKind(row.kind)}</span>
-                        <span className="ml-2 font-mono text-[12px] font-normal text-fg-muted">{row.kind}</span>
+                        <span className="font-medium text-fg" title={row.kind}>
+                          {formatKind(row.kind)}
+                        </span>
                       </th>
                       <td className={num}>{row.total.toLocaleString()}</td>
                       <td className={`${num} text-fg-secondary`}>{(share * 100).toFixed(1)}%</td>

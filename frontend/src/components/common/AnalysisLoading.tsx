@@ -31,7 +31,7 @@ export default function AnalysisLoading({
         )}
         {slow && !verySlow && (
           <p className="mt-2 max-w-xs text-[11px] text-fg-faint">
-            Still working — this analysis can be slow on logs with long traces.
+            Still working. This analysis can be slow on logs with long traces.
           </p>
         )}
         {verySlow && (

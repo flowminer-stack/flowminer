@@ -785,7 +785,9 @@ export default function CommandPalette() {
     ? `Choose a log to open ${picker.analysis.label}`
     : picker?.ask
       ? 'Choose a log to ask about'
-      : 'Choose the log analyses open in';
+      : picker?.sla
+        ? 'Choose a log to change its SLA target'
+        : 'Choose the log that analyses open in';
 
   let rowCursor = 0;
 

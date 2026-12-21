@@ -102,9 +102,9 @@ function SeverityCard({
     severe: 'Severe',
   }[severity];
   const tooltip = {
-    minor: '|Δ| < 5% — negligible frequency mismatch between log and model.',
-    moderate: '5% ≤ |Δ| < 15% — noticeable deviation in variant frequency.',
-    severe: '|Δ| ≥ 15% — material deviation; variants behave very differently from the model.',
+    minor: '|Δ| < 5%. A negligible frequency mismatch between log and model.',
+    moderate: '5% ≤ |Δ| < 15%. A noticeable deviation in variant frequency.',
+    severe: '|Δ| ≥ 15%. A material deviation, where variants behave very differently from the model.',
   }[severity];
   const share = total > 0 ? ((count / total) * 100).toFixed(0) : '0';
   return (
@@ -391,7 +391,7 @@ export default function StochasticConformancePanel({
       <div>
         <h3 className="mb-3 text-[13px] font-medium text-fg-secondary">
           Variant severity breakdown
-          <HintTooltip text="All variants — not just the top deviating ones — are bucketed by how far their log frequency deviates from the model probability.">
+          <HintTooltip text="All variants, including the ones that deviate least, are bucketed by how far their log frequency deviates from the model probability.">
             <AlertTriangle size={13} className="ml-1 inline text-fg-faint" />
           </HintTooltip>
         </h3>

@@ -176,7 +176,7 @@ export default function ColumnMapper({
                   aria-describedby={conf.text ? `${id}-conf` : undefined}
                   controlClassName="h-[38px] font-mono"
                 >
-                  <option value="">— Not mapped —</option>
+                  <option value="">Not mapped</option>
                   {columns.map((c) => (
                     <option key={c} value={c}>
                       {c}

@@ -127,7 +127,7 @@ DEMO_PROJECTS: tuple[DemoProjectSpec, ...] = (
             "the orders header and lineitem detail consolidated on orderkey, "
             "unpivoted into an Order Placed → Committed → Shipped → Received "
             "lifecycle. Shows the log-join (automatic consolidation) engine's "
-            "output on a benchmark relational schema — regenerate at any scale "
+            "output on a benchmark relational schema. Regenerate it at any scale "
             "with backend/scripts/build_demo_datasets.py --tpch."
         ),
         logs=(
@@ -144,8 +144,8 @@ DEMO_PROJECTS: tuple[DemoProjectSpec, ...] = (
     DemoProjectSpec(
         name="Demo · SAP P2P (BPI Challenge 2019)",
         description=(
-            "The full real-world SAP procure-to-pay log from BPI Challenge 2019 "
-            "— a Dutch coatings multinational's purchasing process: 1,595,923 "
+            "The full real-world SAP procure-to-pay log from BPI Challenge 2019, "
+            "the purchasing process of a Dutch coatings multinational, with 1,595,923 "
             "events across 251,734 purchase-order cases and 42 activities. A "
             "serious test of discovery, variants, and conformance on large, "
             "messy real data. Source: van Dongen, B.F. (2019), BPI Challenge "
@@ -355,6 +355,10 @@ async def _warm_existing_demo_project(db: AsyncSession, project: Project, spec: 
     the parsed object into ``_ocel_store`` so OCPM works immediately. Any
     failure is logged and swallowed — a cold lazy reload still covers it.
     """
+    # Copy edits to a demo description reach projects seeded before them.
+    if spec.description and project.description != spec.description:
+        project.description = spec.description
+        await db.commit()
     ocel_specs = [s for s in spec.logs if s.log_type is LogType.ocel]
     if not ocel_specs:
         return

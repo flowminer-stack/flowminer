@@ -279,7 +279,7 @@ def _check_encryption() -> ComponentStatus:
         if _secret_box._FERNET is None:
             return ComponentStatus(
                 ok=False,
-                detail="no encryption key available — set FLOWMINER_ENCRYPTION_KEY or SECRET_KEY",
+                detail="No encryption key available. Set FLOWMINER_ENCRYPTION_KEY or SECRET_KEY.",
             )
         return ComponentStatus(
             ok=True,
@@ -305,21 +305,21 @@ def _check_llm_provider() -> ComponentStatus:
         provider = cfg.provider
         # Translate the source codes to a one-line phrase.
         source_phrase = {
-            "db": "configured via Settings UI",
-            "env": "configured via env var",
+            "db": "set in Settings",
+            "env": "set in the server environment",
             "unset": "not set",
         }
         if provider == "null":
             return ComponentStatus(
                 ok=True,
-                detail="null — fallback (templated responses, no real LLM)",
+                detail="No language model set, so answers use templates",
             )
         if provider == "ollama":
             # Ollama doesn't need an api key; provider source is what matters.
             return ComponentStatus(
                 ok=True,
                 detail=(
-                    f"ollama — {source_phrase.get(cfg.provider_source, 'unknown source')}"
+                    f"Ollama, {source_phrase.get(cfg.provider_source, 'unknown source')}"
                 ),
             )
         # Hosted providers — needs a key to be considered ok.
@@ -327,13 +327,13 @@ def _check_llm_provider() -> ComponentStatus:
             return ComponentStatus(
                 ok=True,
                 detail=(
-                    f"{provider} — "
+                    f"{provider.capitalize() if provider.islower() else provider}, "
                     f"{source_phrase.get(cfg.api_key_source, 'configured')}"
                 ),
             )
         return ComponentStatus(
             ok=False,
-            detail=f"{provider} — no API key set",
+            detail=f"{provider.capitalize() if provider.islower() else provider}, no API key set",
         )
     except Exception as exc:
         return ComponentStatus(ok=False, detail=_truncate_error(exc))
