@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 
 pub mod alpha;
 pub mod bpmn;
+pub(crate) mod cuts;
 pub mod heuristics;
 pub mod imf;
 pub(crate) mod log;
