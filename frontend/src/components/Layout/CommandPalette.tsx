@@ -83,7 +83,7 @@ type Load<T> = { status: 'idle' | 'loading' | 'ok' | 'error'; data: T };
 const LIMIT = { pages: 5, projects: 5, logs: 6, dashboards: 5, activities: 5, sources: 50 };
 const SEARCH_DEBOUNCE_MS = 200;
 /** Sections that hold real matches, as opposed to suggestions and Ask AI. */
-const DIRECT_SECTIONS = new Set(['analyses', 'pages', 'settings', 'projects', 'logs', 'dashboards', 'activities']);
+const DIRECT_SECTIONS = new Set(['analyses', 'pages', 'settings', 'projects', 'logs', 'dashboards', 'activities', 'ocel-only']);
 
 function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
@@ -580,7 +580,27 @@ export default function CommandPalette() {
       .slice(0, LIMIT.pages)
       .map(pageRow);
     const commandRows = rankMatches(q, commands, (c) => ({ label: c.label, keywords: c.keywords, description: c.detail })).map(commandRow);
-    const analyses = rankMatches(q, allItems, (r) => itemFields(r.item)).map((r) => analysisRow(r.item, r.group, ''));
+    // On a standard log the object-centric analyses can't run, so they are
+    // not offered as results. A search that finds one says why instead.
+    const onStandardLog = !!targetLogId;
+    const searchable = onStandardLog ? allItems.filter((r) => r.item.kind !== 'ocel') : allItems;
+    const analyses = rankMatches(q, searchable, (r) => itemFields(r.item)).map((r) => analysisRow(r.item, r.group, ''));
+    const ocelOnly: Row[] = onStandardLog
+      ? rankMatches(
+          q,
+          allItems.filter((r) => r.item.kind === 'ocel'),
+          (r) => itemFields(r.item),
+        )
+          .slice(0, 2)
+          .map((r) => ({
+            id: `ocel-only-${r.item.key}`,
+            label: `${r.item.label} needs an object-centric log`,
+            detail: `${targetLog?.name ?? 'This log'} is a standard event log. Open the list of object-centric logs.`,
+            icon: r.item.icon,
+            tone: 'muted' as const,
+            onSelect: () => go('/ocpm'),
+          }))
+      : [];
 
     // The best kind of match goes first: an exact page or action name beats a
     // keyword hit on an analysis.
@@ -593,10 +613,11 @@ export default function CommandPalette() {
       .filter((sct) => sct.rows.length > 0)
       .sort((x, y) => best(y.rows) - best(x.rows));
     out.push(...ordered);
+    if (ocelOnly.length) out.push({ id: 'ocel-only', label: 'Object-centric logs only', rows: ocelOnly });
 
     // Nothing in the app's own lists: suggest the nearest ones and the catalogue.
-    if (!pages.length && !commandRows.length && !analyses.length) {
-      const near = closestMatches(q, allItems, (r) => itemFields(r.item), 4).map((r) =>
+    if (!pages.length && !commandRows.length && !analyses.length && !ocelOnly.length) {
+      const near = closestMatches(q, searchable, (r) => itemFields(r.item), 4).map((r) =>
         analysisRow(r.item, r.group, 'near-'),
       );
       const nearCommands = closestMatches(q, commands, (c) => ({ label: c.label, keywords: c.keywords }), 2).map(commandRow);
@@ -604,7 +625,7 @@ export default function CommandPalette() {
       if (rows.length) out.push({ id: 'closest', label: 'Did you mean', rows });
       else {
         // Nothing close either: offer the usual starting points.
-        const starts = allItems.filter((r) => r.item.recommended).map((r) => analysisRow(r.item, r.group, 'start-'));
+        const starts = searchable.filter((r) => r.item.recommended).map((r) => analysisRow(r.item, r.group, 'start-'));
         if (starts.length) out.push({ id: 'closest', label: 'Good places to start', rows: starts });
       }
       out.push({

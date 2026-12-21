@@ -320,7 +320,7 @@ export default function OCPMPage() {
                   { label: 'Object-centric logs', to: '/ocpm' },
                 ]
               : [{ label: 'Object-centric logs', to: '/ocpm' }]
-            : undefined
+            : [{ label: 'Projects', to: '/projects' }, { label: 'Object-centric logs' }]
         }
         subtitle={
           summary ? (

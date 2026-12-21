@@ -54,7 +54,15 @@ export const NAV_SECTIONS: NavSection[] = [
     label: 'Workspace',
     placement: 'workspace',
     items: [
-      { label: 'Projects', path: '/projects', icon: FolderKanban, keywords: ['home', 'upload', 'logs'], count: 'projects' },
+      {
+        label: 'Projects',
+        path: '/projects',
+        icon: FolderKanban,
+        keywords: ['home', 'upload', 'logs'],
+        count: 'projects',
+        // Object-centric logs live in projects too; their list has no row of its own.
+        alsoActiveOn: ['/ocpm'],
+      },
       { label: 'Overview', path: '/overview', icon: Home, keywords: ['executive', 'rollup', 'kpi', 'summary'] },
       {
         label: 'Inbox',

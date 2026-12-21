@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense, type CSSProperties } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { type Core } from 'cytoscape';
 import { FileCode2, Minus, Plus, Play, SlidersHorizontal, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -156,7 +156,26 @@ function PanelCard({ title, onClose, children }: { title: React.ReactNode; onClo
 
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
+/**
+ * An object-centric log has no process map here: a typed or old
+ * /process/:id link to one goes to its OCEL view instead of failing with
+ * 400s. The map's requests wait for the log's type, which is usually cached.
+ */
 export default function ProcessViewPage() {
+  const { eventLogId } = useParams<{ eventLogId: string }>();
+  const { eventLog, loading, error } = useEventLogData(eventLogId);
+  if (eventLog?.log_type === 'ocel' && eventLogId) return <Navigate to={`/ocpm/${eventLogId}`} replace />;
+  if (!eventLog && loading && !error) {
+    return (
+      <div role="status" className="flex min-h-[40vh] items-center justify-center">
+        <LoadingSpinner size="md" text="Opening the log…" />
+      </div>
+    );
+  }
+  return <ProcessView />;
+}
+
+function ProcessView() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
 
