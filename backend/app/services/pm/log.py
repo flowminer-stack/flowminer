@@ -166,10 +166,19 @@ def _ts_ns(s: pd.Series) -> np.ndarray:
 
 
 def _encode(df: pd.DataFrame) -> dict:
-    """Case and activity codes in sorted label order, and ns timestamps."""
+    """Case and activity codes in sorted label order, and ns timestamps.
+
+    An event without a case id or an activity can't be placed in a trace
+    and is left out (its code would be -1, which the native functions use
+    as an index). ``rows`` is the mask of the rows kept, None for all."""
     case_codes, _ = _codes(df[CASE_COL])
     act_codes, act_labels = _codes(df[ACTIVITY_COL])
-    return {"case_codes": case_codes, "act_codes": act_codes, "act_labels": act_labels, "ts_ns": _ts_ns(df[TIMESTAMP_COL])}
+    ts = _ts_ns(df[TIMESTAMP_COL])
+    rows = None
+    if len(case_codes) and (case_codes.min() < 0 or act_codes.min() < 0):
+        rows = (case_codes >= 0) & (act_codes >= 0)
+        case_codes, act_codes, ts = case_codes[rows], act_codes[rows], ts[rows]
+    return {"case_codes": case_codes, "act_codes": act_codes, "act_labels": act_labels, "ts_ns": ts, "rows": rows}
 
 
 # ── organisational mining ────────────────────────────────────────────
@@ -220,6 +229,8 @@ def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
     sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
     res_codes, res_labels = _codes(sub[RESOURCE_COL])
     p = _encode(sub)
+    if p["rows"] is not None:
+        res_codes = res_codes[p["rows"]]
     raw = _rs.compute_sna(p["case_codes"], p["act_codes"], res_codes, res_labels, p["ts_ns"], network_type)
     result = {
         "resources": list(raw["resources"]),

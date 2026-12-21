@@ -43,9 +43,17 @@ def _encode(df: pd.DataFrame) -> dict:
     Returns a dict with numpy arrays ready to pass straight into the
     Rust module: int32 case/activity codes, the activity label list,
     and int64 nanosecond timestamps.
+
+    An event without a case id or an activity can't be placed in a trace
+    and is left out (its category code would be -1, which the native
+    functions use as an index). ``rows`` is then the boolean mask of the
+    frame rows that were kept, for callers that pass further columns; it is
+    None when every row was kept.
     """
     case_cat = df[CASE_COL].astype("category")
     act_cat = df[ACTIVITY_COL].astype("category")
+    case_codes = case_cat.cat.codes.values.astype(np.int32)
+    act_codes = act_cat.cat.codes.values.astype(np.int32)
 
     # Normalise timestamps to nanoseconds regardless of pandas version.
     # pandas ≥ 2.0 may use datetime64[us] → .astype(int64) gives µs.
@@ -57,12 +65,28 @@ def _encode(df: pd.DataFrame) -> dict:
         raw_ts = raw_ts * 1_000_000
     # else: already nanoseconds (pandas < 2.0 default)
 
+    rows = None
+    if len(case_codes) and (case_codes.min() < 0 or act_codes.min() < 0):
+        rows = (case_codes >= 0) & (act_codes >= 0)
+        case_codes, act_codes, raw_ts = case_codes[rows], act_codes[rows], raw_ts[rows]
+
     return {
-        "case_codes": case_cat.cat.codes.values.astype(np.int32),
-        "act_codes": act_cat.cat.codes.values.astype(np.int32),
+        "case_codes": case_codes,
+        "act_codes": act_codes,
         "act_labels": act_cat.cat.categories.tolist(),
         "ts_ns": raw_ts,
+        "rows": rows,
     }
+
+
+def _side_codes(df: pd.DataFrame, col: str, p: dict) -> tuple[np.ndarray, list]:
+    """Category codes (-1 for missing) and labels of another column, for
+    the rows ``_encode`` kept."""
+    cat = df[col].astype("category")
+    codes = cat.cat.codes.values.astype(np.int32)
+    if p["rows"] is not None:
+        codes = codes[p["rows"]]
+    return codes, cat.cat.categories.tolist()
 
 
 # ── public API ───────────────────────────────────────────────────────
@@ -267,9 +291,7 @@ def compute_handover_network(df: pd.DataFrame) -> dict | None:
     if df[TIMESTAMP_COL].isna().any():
         return None
     p = _encode(df)
-    res_cat = df[resource_col].astype("category")
-    res_codes = res_cat.cat.codes.values.astype(np.int32)  # -1 for NaN
-    res_labels = res_cat.cat.categories.tolist()
+    res_codes, res_labels = _side_codes(df, resource_col, p)  # -1 for NaN
     result = _rs.compute_handover_network(
         p["case_codes"], res_codes, res_labels, p["ts_ns"],
     )
@@ -369,9 +391,7 @@ def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
     if resource_col not in df.columns:
         return None
     p = _encode(df)
-    res_cat = df[resource_col].astype("category")
-    res_codes = res_cat.cat.codes.values.astype(np.int32)  # -1 for NaN
-    res_labels = res_cat.cat.categories.tolist()
+    res_codes, res_labels = _side_codes(df, resource_col, p)  # -1 for NaN
     batches = list(_rs.compute_batches(
         p["case_codes"], p["act_codes"], p["act_labels"],
         res_codes, res_labels, p["ts_ns"],
