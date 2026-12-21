@@ -8,7 +8,7 @@ the API reads.
 ``app.services.conformance_jobs`` holds the status record that deduplicates
 requests and reports progress.
 
-Heavy imports (pandas, pm4py) happen inside the task, so registering this
+Heavy imports (pandas, the process-mining core) happen inside the task, so registering this
 module costs the beat scheduler nothing.
 """
 

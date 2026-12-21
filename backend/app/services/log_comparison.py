@@ -126,7 +126,7 @@ def _int(frame: pd.DataFrame, key, col: str) -> int:
 def compare_logs(df_a: pd.DataFrame, df_b: pd.DataFrame) -> dict:
     """KPIs, activities, paths and variants of two logs, side by side.
 
-    Frames use the pm4py column names. Returns ``kpis_a``, ``kpis_b``,
+    Frames use the standard column names. Returns ``kpis_a``, ``kpis_b``,
     ``nodes``, ``edges``, ``variants``, ``shared_variant_share_a``/``_b``,
     ``variants_only_in_a``/``_b`` and ``share_change_threshold``.
     """

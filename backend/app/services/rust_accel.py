@@ -720,27 +720,7 @@ def discover_inductive_net(df: pd.DataFrame):
         return None
     from app.services.pm.discovery import discover_petri_net_inductive
 
-    net, im, fm = discover_petri_net_inductive(df)
-    # INTEGRATION: conformance.py still hands this net to pm4py, whose
-    # alignments check the net's class. Until the conformance track lands,
-    # copy it into pm4py objects; delete this block with the other pm4py
-    # fallbacks in this module.
-    try:
-        from pm4py.objects.petri_net.obj import Marking as _PM, PetriNet as _PN
-        from pm4py.objects.petri_net.utils.petri_utils import add_arc_from_to as _arc
-    except ImportError:
-        return net, im, fm
-    out = _PN(net.name)
-    nodes = {}
-    for p in net.places:
-        nodes[p] = _PN.Place(p.name)
-        out.places.add(nodes[p])
-    for t in net.transitions:
-        nodes[t] = _PN.Transition(t.name, t.label)
-        out.transitions.add(nodes[t])
-    for a in net.arcs:
-        _arc(nodes[a.source], nodes[a.target], out, a.weight)
-    return out, _PM({nodes[p]: n for p, n in im.items()}), _PM({nodes[p]: n for p, n in fm.items()})
+    return discover_petri_net_inductive(df)
 
 
 def parse_xes(file_path: str) -> pd.DataFrame | None:

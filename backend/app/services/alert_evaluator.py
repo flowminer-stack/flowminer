@@ -47,7 +47,7 @@ class AlertEvaluator:
 
         Args:
             alert: An Alert ORM instance with .metric, .condition, .threshold.
-            df:    A normalised event-log DataFrame (pm4py column names).
+            df:    A normalised event-log DataFrame (standard column names).
 
         Returns:
             {

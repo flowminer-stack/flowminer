@@ -1,9 +1,8 @@
 """Status records for background alignment jobs.
 
 Alignment-based conformance is exact, but on a mid-size log it runs for many
-minutes (sepsis, 846 variants: about 8) and pm4py holds the GIL the whole
-time. Run inside the API process, even in a thread, it froze every other
-request (U-001, S-012). It now runs only in the Celery worker
+minutes on a log far from its model. Run inside the API process it used to
+hold the GIL and froze every other request (U-001, S-012). It now runs only in the Celery worker
 (``app.workers.conformance_tasks``).
 
 This module keeps one status record per log and result key, so a second
@@ -39,8 +38,8 @@ DONE = "done"
 FAILED = "failed"
 
 # The Celery task stops itself after SOFT_TIME_LIMIT seconds and is killed
-# after HARD_TIME_LIMIT. pm4py's own alignment budget is 10 minutes, so a
-# normal run ends well before either.
+# after HARD_TIME_LIMIT. The alignment budget itself is 10 minutes
+# (conformance.ALIGNMENT_TIME_S), so a normal run ends well before either.
 SOFT_TIME_LIMIT = 15 * 60
 HARD_TIME_LIMIT = SOFT_TIME_LIMIT + 60
 
