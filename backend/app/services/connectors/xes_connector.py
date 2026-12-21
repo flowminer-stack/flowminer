@@ -9,12 +9,12 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
-import pm4py
 
 from app.services.connectors.base import BaseConnector
 from app.services.connectors.csv_connector import RESOLVED_PATH_KEY, _checked_path
 from app.services.connectors.net_policy import resolve_project_file
 from app.services.ingestion import IngestionService
+from app.services.pm.log import read_xes
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class XesConnector(BaseConnector):
         # size so a crafted gzip can't blow out the process.
         try:
             _ingestion._assert_xes_within_bomb_cap(file_path)
-            df = pm4py.read_xes(file_path)
+            df = read_xes(file_path)
             if df.empty:
                 return {
                     "success": False,
@@ -83,10 +83,10 @@ class XesConnector(BaseConnector):
         file_path = _checked_path(config)
         source = Path(file_path)
 
-        # Parse XES file with pm4py, guarded against gzip bombs.
+        # Parse the XES file, guarded against gzip bombs.
         try:
             _ingestion._assert_xes_within_bomb_cap(file_path)
-            df = pm4py.read_xes(file_path)
+            df = read_xes(file_path)
         except Exception as e:
             logger.error(f"Error parsing XES file {file_path}: {e}")
             raise ValueError(f"Failed to parse XES file: {e}")
@@ -124,7 +124,7 @@ class XesConnector(BaseConnector):
 
         try:
             _ingestion._assert_xes_within_bomb_cap(file_path)
-            df = pm4py.read_xes(file_path)
+            df = read_xes(file_path)
 
             columns = []
             for col_name, dtype in df.dtypes.items():

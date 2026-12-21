@@ -3,3 +3,241 @@ case overlap, filters, SNA, organizational roles, declarative models.
 
 Owner: misc track. Rust side lives in ``rust_accel/src/misc/``.
 """
+
+from __future__ import annotations
+
+import gzip
+import os
+
+import numpy as np
+import pandas as pd
+
+import flowminer_accel as _rs
+
+CASE_COL = "case:concept:name"
+ACTIVITY_COL = "concept:name"
+TIMESTAMP_COL = "time:timestamp"
+RESOURCE_COL = "org:resource"
+
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+# ── XES ──────────────────────────────────────────────────────────────
+
+
+def _xes_bytes(source) -> bytes:
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        raw = bytes(source)
+    else:
+        with open(os.fspath(source), "rb") as fh:
+            raw = fh.read()
+    if raw[:2] == _GZIP_MAGIC:
+        raw = gzip.decompress(raw)
+    return raw
+
+
+def read_xes(source) -> pd.DataFrame:
+    """Read an XES or gzipped XES file (path or bytes) into a frame.
+
+    One row per event, in file order. Event attributes keep their XES keys
+    (``concept:name``, ``time:timestamp``, ``org:resource``,
+    ``lifecycle:transition``...); trace attributes come as ``case:<key>``.
+    Types follow the XES element: ``date`` is ``datetime64[ns, UTC]``,
+    ``int`` is ``int64`` (``float64`` if some events lack it), ``float`` is
+    ``float64``, ``boolean`` is ``bool`` (``object`` with NaN if some events
+    lack it), ``string``/``id`` are ``object`` with NaN for missing values.
+    ``list``, ``container`` and nested attributes come back as dicts
+    ``{"value": ..., "children": ...}``.
+
+    Unlike pm4py 2.7.22.4, a timestamp's UTC offset is applied
+    (``10:00+01:00`` reads as 09:00 UTC; pm4py drops the offset) and
+    nanoseconds are kept.
+    """
+    parsed = _rs.xes_read(_xes_bytes(source))
+    n = parsed["n_rows"]
+    data: dict[str, pd.Series] = {}
+    for col in parsed["columns"]:
+        kind, values = col["kind"], col["data"]
+        if kind == "date":
+            s = pd.Series(np.asarray(values, dtype="int64").view("datetime64[ns]")).dt.tz_localize("UTC")
+        elif kind == "object":
+            s = pd.Series(values, dtype=object)
+        else:
+            s = pd.Series(values)
+        data[col["name"]] = s
+    return pd.DataFrame(data, index=pd.RangeIndex(n))
+
+
+def _column_for_xes(s: pd.Series):
+    """(kind, data, missing) for ``_rs.xes_write``."""
+    missing = s.isna().to_numpy()
+    if pd.api.types.is_bool_dtype(s.dtype):
+        return "bool", s.fillna(False).astype(bool).to_numpy(), missing
+    if pd.api.types.is_integer_dtype(s.dtype):
+        return "int", s.fillna(0).astype("int64").to_numpy(), missing
+    if pd.api.types.is_float_dtype(s.dtype):
+        return "float", s.astype("float64").to_numpy(), None
+    if pd.api.types.is_datetime64_any_dtype(s.dtype):
+        naive = s.dt.tz_convert("UTC").dt.tz_localize(None) if s.dt.tz is not None else s
+        ns = naive.to_numpy(dtype="datetime64[ns]").view("int64")
+        return "date", np.ascontiguousarray(ns), missing
+    values = s.astype(str).astype(object).where(~missing, None).tolist()
+    return "str", values, None
+
+
+def write_xes(df: pd.DataFrame, path, case_id_key: str = CASE_COL) -> None:
+    """Write a frame as IEEE XES.
+
+    Rows are grouped into traces by ``case_id_key`` in order of first
+    appearance, keeping row order inside a trace (call
+    :func:`format_dataframe` first to sort by case and time). Columns
+    starting with ``case:`` become trace attributes; the case id is written
+    as the trace's ``concept:name``. Missing values are left out. Columns
+    starting with ``@@`` (pm4py helpers) are skipped.
+    """
+    if case_id_key not in df.columns:
+        raise ValueError(f"case id column {case_id_key!r} is missing")
+    cases = df[case_id_key].astype(str)
+    order = np.argsort(pd.factorize(cases, sort=False)[0], kind="stable")
+    frame = df.iloc[order].reset_index(drop=True)
+    codes = pd.factorize(frame[case_id_key].astype(str), sort=False)[0]
+    starts = np.flatnonzero(np.r_[True, codes[1:] != codes[:-1]]) if len(codes) else np.array([], dtype=int)
+
+    columns = []
+    for name in frame.columns:
+        if str(name).startswith("@@") or (name == CASE_COL and name != case_id_key):
+            continue
+        key = CASE_COL if name == case_id_key else str(name)
+        s = frame[name].astype(str) if name == case_id_key else frame[name]
+        kind, data, missing = _column_for_xes(s)
+        columns.append((key, kind, data, missing))
+    out = _rs.xes_write(len(frame), [int(x) for x in starts], columns)
+    with open(os.fspath(path), "wb") as fh:
+        fh.write(out)
+
+
+def format_dataframe(
+    df: pd.DataFrame,
+    case_id: str = CASE_COL,
+    activity_key: str = ACTIVITY_COL,
+    timestamp_key: str = TIMESTAMP_COL,
+) -> pd.DataFrame:
+    """Add the standard columns and sort, like ``pm4py.format_dataframe``.
+
+    Returns a new frame with ``case:concept:name`` and ``concept:name`` as
+    strings and ``time:timestamp`` as UTC datetimes, copied from the given
+    columns (which stay as they are; a different column already holding a
+    standard name is replaced). Rows missing a case, activity or timestamp
+    are dropped, and rows are stable-sorted by case and time. pm4py also
+    adds ``@@index`` and ``@@case_index`` helper columns; these are not
+    added.
+    """
+    out = df.copy()
+    ts = out[timestamp_key]
+    if not pd.api.types.is_datetime64_any_dtype(ts):
+        ts = pd.to_datetime(ts, utc=True, errors="coerce", format="mixed")
+    elif getattr(ts.dt, "tz", None) is None:
+        ts = ts.dt.tz_localize("UTC")
+    else:
+        ts = ts.dt.tz_convert("UTC")
+    keep = out[case_id].notna() & out[activity_key].notna() & ts.notna()
+    case_vals = out[case_id].astype(str)
+    act_vals = out[activity_key].astype(str)
+    out[CASE_COL] = case_vals
+    out[ACTIVITY_COL] = act_vals
+    out[TIMESTAMP_COL] = ts
+    out = out[keep.to_numpy()]
+    return out.sort_values([CASE_COL, TIMESTAMP_COL], kind="mergesort").reset_index(drop=True)
+
+
+# ── encoding helper ──────────────────────────────────────────────────
+
+
+def _codes(s: pd.Series) -> tuple[np.ndarray, list]:
+    """int32 category codes (-1 for missing) and the labels, as strings."""
+    cat = s.astype("category")
+    return cat.cat.codes.to_numpy().astype(np.int32), [str(x) for x in cat.cat.categories]
+
+
+def _ts_ns(s: pd.Series) -> np.ndarray:
+    if not pd.api.types.is_datetime64_any_dtype(s):
+        s = pd.to_datetime(s, utc=True, format="mixed")
+    return s.dt.as_unit("ns").astype("int64").to_numpy(np.int64)
+
+
+def _encode(df: pd.DataFrame) -> dict:
+    """Case and activity codes in sorted label order, and ns timestamps."""
+    case_codes, _ = _codes(df[CASE_COL])
+    act_codes, act_labels = _codes(df[ACTIVITY_COL])
+    return {"case_codes": case_codes, "act_codes": act_codes, "act_labels": act_labels, "ts_ns": _ts_ns(df[TIMESTAMP_COL])}
+
+
+# ── organisational mining ────────────────────────────────────────────
+
+
+def discover_organizational_roles(
+    df: pd.DataFrame,
+    activity_key: str = ACTIVITY_COL,
+    resource_key: str = RESOURCE_COL,
+    threshold: float = 0.65,
+) -> list[dict]:
+    """Roles: groups of activities done by a similar mix of resources.
+
+    Same roles as ``pm4py.discover_organizational_roles`` (activity sets and
+    per-resource event counts). Events without a resource are ignored.
+    Returns ``[{"activities": [...], "resources": {name: events}}]`` with
+    the roles ordered by event count, largest first; pm4py's order is an
+    artefact of its internals.
+    """
+    if resource_key not in df.columns or df.empty:
+        return []
+    acts, act_labels = _codes(df[activity_key])
+    res, res_labels = _codes(df[resource_key])
+    roles = list(_rs.discover_roles(acts, act_labels, res, res_labels, threshold))
+    roles.sort(key=lambda r: (-sum(r["resources"].values()), r["activities"]))
+    return roles
+
+
+def discover_sna(df: pd.DataFrame, network_type: str = "handover") -> dict:
+    """Social network matrix: ``{"resources", "matrix", "network_type"}``.
+
+    ``handover`` is pm4py's handover-of-work share (consecutive steps by
+    the row resource and then the column resource, over all consecutive
+    steps). ``working_together`` is the share of cases in which both worked
+    and ``subcontracting`` counts every A -> B -> A run per case; pm4py
+    divides those by events and counts a resource's first run only. Events
+    without a resource are dropped first (pm4py raised on them).
+    """
+    if network_type not in ("handover", "working_together", "subcontracting"):
+        raise ValueError(f"Unknown network_type: {network_type}")
+    empty = {"resources": [], "matrix": [], "network_type": network_type}
+    if RESOURCE_COL not in df.columns:
+        return empty
+    has_res = df[RESOURCE_COL].notna()
+    sub = df if bool(has_res.all()) else df[has_res.to_numpy()]
+    if sub.empty:
+        return empty
+    sub = sub.assign(**{RESOURCE_COL: sub[RESOURCE_COL].astype(str)})
+    res_codes, res_labels = _codes(sub[RESOURCE_COL])
+    p = _encode(sub)
+    raw = _rs.compute_sna(p["case_codes"], p["act_codes"], res_codes, res_labels, p["ts_ns"], network_type)
+    result = {
+        "resources": list(raw["resources"]),
+        "matrix": [list(row) for row in raw["matrix"]],
+        "network_type": raw["network_type"],
+    }
+    if network_type != "handover" and len(sub) != len(df):
+        # Per-case shares: the divisor is every case of the log, not only
+        # the cases with a resource.
+        scale = sub[CASE_COL].nunique() / max(df[CASE_COL].nunique(), 1)
+        result["matrix"] = [[v * scale for v in row] for row in result["matrix"]]
+    return result
+
+
+def get_case_overlap(df: pd.DataFrame) -> list[int]:
+    """For each case (sorted by case id), how many cases (itself included)
+    were open at some point of its lifetime, like ``pm4py.get_case_overlap``."""
+    if df.empty:
+        return []
+    p = _encode(df)
+    return [int(x) for x in _rs.compute_case_overlap(p["case_codes"], p["ts_ns"])["overlaps"]]

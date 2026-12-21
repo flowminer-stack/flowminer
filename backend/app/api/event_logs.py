@@ -611,13 +611,15 @@ def _build_xes_file(
     path to a freshly-written temp .xes file. ``redact_columns`` (from
     ``_redaction_columns``) pseudonymises the columns the caller may not see.
 
-    Blocking (pandas + pm4py) — call via ``run_in_threadpool``. The caller is
-    responsible for deleting the returned temp file (we attach a BackgroundTask).
+    Blocking (pandas + the Rust XES writer), so call it via
+    ``run_in_threadpool``. The caller deletes the returned temp file (we
+    attach a BackgroundTask).
     """
     import tempfile
 
     import pandas as pd
-    import pm4py
+
+    from app.services.pm.log import format_dataframe, write_xes
 
     df = _load_raw_frame(file_path, [case_col, activity_col], redact_columns)
     missing = [c for c in (case_col, activity_col, timestamp_col) if c not in df.columns]
@@ -634,7 +636,7 @@ def _build_xes_file(
     if resource_col and resource_col in df.columns and resource_col != "org:resource":
         df = df.rename(columns={resource_col: "org:resource"})
 
-    formatted = pm4py.format_dataframe(
+    formatted = format_dataframe(
         df,
         case_id=case_col,
         activity_key=activity_col,
@@ -643,7 +645,7 @@ def _build_xes_file(
 
     fd, tmp_path = tempfile.mkstemp(suffix=".xes")
     os.close(fd)
-    pm4py.write_xes(formatted, tmp_path)
+    write_xes(formatted, tmp_path)
     return tmp_path
 
 

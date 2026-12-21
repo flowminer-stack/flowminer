@@ -95,7 +95,9 @@ def test_sna_handover_keeps_pm4py_shares_off_the_diagonal():
 def test_sna_handover_clears_the_diagonal_on_the_rust_path(monkeypatch):
     from app.services.mining import org_mining
 
-    monkeypatch.setattr(org_mining, "_rs_sna", lambda df, nt: {
+    from app.services.pm import log as pm_log
+
+    monkeypatch.setattr(pm_log, "discover_sna", lambda df, nt: {
         "resources": ["a", "b"], "matrix": [[0.5, 0.5], [0.0, 0.0]], "network_type": nt,
     })
     df = _events([("1", "A", 0, "a")])

@@ -363,17 +363,9 @@ def get_case_overlap(df: pd.DataFrame) -> dict:
     The per-case numbers were labelled "concurrent cases over time" before
     (A-208); on a log where at most 6 cases are ever open they said 11.
     """
-    rs_result = _rs_case_overlap(df)
-    if rs_result is not None:
-        overlap_list = [int(x) for x in rs_result.get("overlaps") or []]
-    else:
-        import pm4py
-        overlap_list = [int(x) for x in pm4py.get_case_overlap(
-            df.copy(deep=False),  # pm4py may add columns; not to the caller's frame
-            activity_key=ACTIVITY_COL,
-            timestamp_key=TIMESTAMP_COL,
-            case_id_key=CASE_COL,
-        )]
+    from app.services.pm.log import get_case_overlap as _case_overlap
+
+    overlap_list = _case_overlap(df)
 
     out = _concurrency(df)
     out["overlaps"] = overlap_list

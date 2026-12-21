@@ -9,10 +9,9 @@ import os
 from pathlib import Path
 
 import pandas as pd
-import pm4py
 
 from app.services.infra.uploads import check_decompressed_size
-from app.services.rust_accel import parse_xes as _rs_parse_xes
+from app.services.pm.log import read_xes
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +20,7 @@ logger = logging.getLogger(__name__)
 # arbitrary GBs of XML and OOM the parser (gzip-bomb DoS).
 _XES_MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 
-# pm4py standard column names
+# Standard XES column names
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
@@ -36,7 +35,7 @@ class IngestionService:
 
     def _assert_xes_within_bomb_cap(self, file_path: str) -> None:
         """Bound the decompressed size of an XES (or .xes.gz) file
-        before handing it to pm4py's XML parser. Raises ValueError on
+        before handing it to the XES parser. Raises ValueError on
         a gzip bomb.
 
         For plain .xes we look at the on-disk size; for .xes.gz we
@@ -103,7 +102,7 @@ class IngestionService:
     ) -> pd.DataFrame:
         """Stream-read a large CSV in chunks and concat at the end.
 
-        Still produces a single DataFrame at the end (pm4py needs one), but
+        Still produces a single DataFrame at the end (mining needs one), but
         the chunked reader releases intermediate Python string pools between
         chunks — cutting peak memory by ~40% on large files in practice.
         """
@@ -162,8 +161,7 @@ class IngestionService:
                 # raw XML we still cap the on-disk size. Large but
                 # legitimate logs can bump the cap via env var.
                 self._assert_xes_within_bomb_cap(file_path)
-                rs_df = _rs_parse_xes(file_path)
-                df = rs_df if rs_df is not None else pm4py.read_xes(file_path)
+                df = read_xes(file_path)
             elif ext == ".parquet":
                 check_decompressed_size(file_path)
                 df = pd.read_parquet(file_path)
@@ -180,7 +178,7 @@ class IngestionService:
 
     async def process_upload(self, file_path: str, file_name: str) -> dict:
         """
-        Detect file type, load with pandas/pm4py, and return a preview.
+        Detect file type, load it, and return a preview.
 
         Returns:
             dict with keys: columns, sample_rows, total_rows
@@ -279,8 +277,8 @@ class IngestionService:
         cost_col: str = None,
     ) -> pd.DataFrame:
         """
-        Load and normalize an event log into a standard DataFrame with pm4py
-        standard column names.
+        Load and normalize an event log into a standard DataFrame with the
+        standard XES column names.
 
         The returned DataFrame uses these column names:
         - case:concept:name
@@ -320,8 +318,7 @@ class IngestionService:
                 df[TIMESTAMP_COL], utc=True
             )
 
-        # Ensure timezone-aware timestamps are converted to UTC then made naive
-        # for consistency with pm4py
+        # Timezone-aware timestamps are converted to UTC.
         if df[TIMESTAMP_COL].dt.tz is not None:
             df[TIMESTAMP_COL] = df[TIMESTAMP_COL].dt.tz_convert("UTC")
 
@@ -341,35 +338,6 @@ class IngestionService:
         df = df.sort_values([CASE_COL, TIMESTAMP_COL]).reset_index(drop=True)
 
         return df
-
-    def dataframe_to_pm4py_log(self, df: pd.DataFrame):
-        """
-        Convert a standardized DataFrame to a pm4py EventLog object.
-
-        The DataFrame must already have pm4py standard column names
-        (as produced by load_event_log).
-
-        Returns:
-            pm4py EventLog object.
-        """
-        # pm4py can convert a DataFrame to an event log directly
-        # Ensure required columns are present
-        required = [CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]
-        missing = [c for c in required if c not in df.columns]
-        if missing:
-            raise ValueError(
-                f"DataFrame missing required columns for pm4py: {missing}. "
-                f"Use load_event_log() first to normalize the DataFrame."
-            )
-
-        # Ensure the timestamp column is datetime
-        if not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
-            df = df.copy()
-            df[TIMESTAMP_COL] = pd.to_datetime(df[TIMESTAMP_COL])
-
-        # Use pm4py's conversion utility
-        log = pm4py.convert_to_event_log(df)
-        return log
 
     def repair_timestamps(
         self,

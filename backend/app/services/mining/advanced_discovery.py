@@ -25,7 +25,7 @@ from app.services.rust_accel import (
 
 logger = logging.getLogger(__name__)
 
-# Above this many distinct cases, the unbounded pm4py/sklearn paths
+# Above this many distinct cases, the unbounded sklearn and mining paths
 # (KMeans clustering, ILP miner, correlation mining, feature extraction)
 # become prohibitively slow / memory-hungry. Past the cap we run on a
 # deterministic sample of this many cases instead of the full log.
@@ -46,8 +46,8 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame
     The sample is deterministic (no RNG) so repeated runs on the same log
     yield identical results.
     """
-    # Every caller hands the frame to pm4py, which may add helper columns to
-    # it; a shallow copy keeps the caller's frame (often the cached log) as is.
+    # A shallow copy keeps the caller's frame (often the cached log) as is
+    # if a caller adds helper columns.
     if CASE_COL not in df.columns:
         return df.copy(deep=False), {"sampled": False, "cases_used": None, "cases_in_log": None}
     n_cases = int(df[CASE_COL].nunique())
@@ -73,7 +73,8 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame
 
 def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
     """
-    Cluster the event log into n_clusters groups using KMeans on pm4py features.
+    Cluster the event log into n_clusters groups using KMeans on trace profiles
+    (activities, steps and low-cardinality attributes; see ``pm.advanced``).
 
     Returns:
         dict with key: clusters (list of {cluster_id, case_count, avg_duration,
@@ -83,25 +84,15 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
         ImportError: if scikit-learn is not installed.
     """
     from sklearn.cluster import KMeans
-    import pm4py
+    from app.services.pm.advanced import cluster_log as _cluster_log
 
     df, sampling = _sample_cases_if_large(df, "cluster_log")
 
     clusterer = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-    clustered_logs = pm4py.cluster_log(
-        df,
-        sklearn_clusterer=clusterer,
-        activity_key=ACTIVITY_COL,
-        timestamp_key=TIMESTAMP_COL,
-        case_id_key=CASE_COL,
-    )
+    clustered_logs = _cluster_log(df, clusterer)
 
     clusters = []
-    for idx, cluster_log in enumerate(clustered_logs):
-        try:
-            cluster_df = pm4py.convert_to_dataframe(cluster_log)
-        except Exception:
-            cluster_df = cluster_log if isinstance(cluster_log, pd.DataFrame) else pd.DataFrame()
+    for idx, cluster_df in enumerate(clustered_logs):
 
         case_count = int(cluster_df[CASE_COL].nunique()) if not cluster_df.empty else 0
 
@@ -232,17 +223,12 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
     ILP Miner produces more precise Petri nets than Inductive Miner on
     logs with complex concurrency, at the cost of higher runtime.
     """
-    import pm4py
+    from app.services.pm.advanced import discover_petri_net_ilp
 
     df, sampling = _sample_cases_if_large(df, "run_discovery_ilp")
 
     try:
-        net, im, fm = pm4py.discover_petri_net_ilp(
-            df,
-            activity_key=ACTIVITY_COL,
-            timestamp_key=TIMESTAMP_COL,
-            case_id_key=CASE_COL,
-        )
+        net, im, fm = discover_petri_net_ilp(df)
     except Exception as e:
         logger.error("ILP miner failed: %s", e)
         raise
@@ -471,20 +457,18 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
 def run_correlation_mining(df: pd.DataFrame) -> dict:
     """Correlation-miner discovery for logs without explicit case IDs.
 
-    Attempts to reconstruct cases from timestamps and attributes using
-    pm4py's correlation-mining plugin. Useful for raw logs where the
+    Estimates a DFG from activity names and timestamps alone (Pourmirza et
+    al.'s correlation miner, ``pm.advanced.discover_correlation_dfg``). Useful for raw logs where the
     case column is unreliable or missing.
     """
-    import pm4py
+    from app.services.pm.advanced import discover_correlation_dfg
 
     # Only samples when an explicit case column is present and exceeds the
     # cap; for genuinely case-less logs the helper returns df unchanged.
     df, sampling = _sample_cases_if_large(df, "run_correlation_mining")
 
     try:
-        # The correlation miner is a separate pm4py submodule
-        from pm4py.algo.discovery.correlation_mining import algorithm as cm
-        dfg, perf = cm.apply(df)
+        dfg, perf = discover_correlation_dfg(df)
         nodes = sorted({n for pair in dfg for n in pair})
         edges = [
             {"source": s, "target": t, "frequency": int(v)}
@@ -515,17 +499,11 @@ def get_features(df: pd.DataFrame) -> dict:
     Returns:
         dict with keys: columns (list[str]), rows (list[dict]), total_cases (int)
     """
-    import pm4py
+    from app.services.pm.advanced import extract_features_dataframe
 
     df, sampling = _sample_cases_if_large(df, "get_features")
 
-    features_df = pm4py.extract_features_dataframe(
-        df,
-        activity_key=ACTIVITY_COL,
-        case_id_key=CASE_COL,
-        timestamp_key=TIMESTAMP_COL,
-        include_case_id=True,
-    )
+    features_df = extract_features_dataframe(df, include_case_id=True)
     case_ids = features_df.pop(CASE_COL) if CASE_COL in features_df.columns else None
 
     # pm4py keeps the LAST event's value of a numeric event attribute, so
