@@ -708,43 +708,39 @@ def discover_inductive_tree(df: pd.DataFrame):
 
 
 def discover_inductive_net(df: pd.DataFrame):
-    """Inductive-Miner Petri net via the Rust IM, or ``None`` if unavailable.
+    """Inductive-Miner Petri net (IM, noise threshold 0), or ``None`` if the
+    extension is unavailable.
 
-    Builds the IM process tree in Rust, then runs pm4py's OWN
-    ``fold`` → ``tree_sort`` → ``convert_to_petri_net`` pipeline (the exact
-    steps ``pm4py.discover_petri_net_inductive`` performs after discovering the
-    tree). Because the Rust tree is byte-identical to pm4py's, the resulting
-    ``(net, initial_marking, final_marking)`` matches pm4py's — only the
-    (43s → 0.45s on BPIC2019) tree-discovery step is replaced. IM semantics
-    only (noise_threshold == 0); callers keep pm4py for the IMf path.
+    Built by ``app.services.pm.discovery``: the Rust IM tree, folded and
+    sorted like pm4py's, then the Rust tree-to-net conversion. The net is
+    isomorphic to ``pm4py.discover_petri_net_inductive`` (see
+    ``tests/pm_parity/test_discovery.py``).
     """
     if not RUST_AVAILABLE:
         return None
-    raw = discover_inductive_tree(df)
-    if raw is None:
-        return None
-    import pm4py
-    from pm4py.objects.process_tree.obj import Operator, ProcessTree
-    from pm4py.objects.process_tree.utils.generic import fold, tree_sort
+    from app.services.pm.discovery import discover_petri_net_inductive
 
-    ops = {"->": Operator.SEQUENCE, "X": Operator.XOR, "+": Operator.PARALLEL, "*": Operator.LOOP}
-
-    def _build(node):
-        if node is None:
-            return ProcessTree()  # tau / silent
-        if isinstance(node, str):
-            return ProcessTree(label=node)
-        sym, children = node
-        t = ProcessTree(operator=ops[sym])
-        for c in children:
-            ch = _build(c)
-            ch.parent = t
-            t.children.append(ch)
-        return t
-
-    tree = fold(_build(raw))
-    tree_sort(tree)
-    return pm4py.convert_to_petri_net(tree)
+    net, im, fm = discover_petri_net_inductive(df)
+    # INTEGRATION: conformance.py still hands this net to pm4py, whose
+    # alignments check the net's class. Until the conformance track lands,
+    # copy it into pm4py objects; delete this block with the other pm4py
+    # fallbacks in this module.
+    try:
+        from pm4py.objects.petri_net.obj import Marking as _PM, PetriNet as _PN
+        from pm4py.objects.petri_net.utils.petri_utils import add_arc_from_to as _arc
+    except ImportError:
+        return net, im, fm
+    out = _PN(net.name)
+    nodes = {}
+    for p in net.places:
+        nodes[p] = _PN.Place(p.name)
+        out.places.add(nodes[p])
+    for t in net.transitions:
+        nodes[t] = _PN.Transition(t.name, t.label)
+        out.transitions.add(nodes[t])
+    for a in net.arcs:
+        _arc(nodes[a.source], nodes[a.target], out, a.weight)
+    return out, _PM({nodes[p]: n for p, n in im.items()}), _PM({nodes[p]: n for p, n in fm.items()})
 
 
 def parse_xes(file_path: str) -> pd.DataFrame | None:
