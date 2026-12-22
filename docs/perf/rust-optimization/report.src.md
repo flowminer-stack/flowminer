@@ -754,6 +754,45 @@ caught it; the hash now folds the top half down before and after multiplying.
 What is left of this request is scikit-learn's DBSCAN itself (0.6 s on BPIC 2019, 1.2 s
 and 1.2 GB on BPIC 2018).
 
+### 47. Decision rules from codes, trees fitted on distinct rows (round 9)
+
+Decision rules were the slowest request left on the 9.6M-event log, 12.5 s. The function
+took a sorted copy of the whole frame, then handed pandas a frame per activity twice (once
+for the splits, once for the joins) and turned every text attribute into category codes
+per activity by hashing its strings again.
+
+It now works on arrays. The rows are put in case and time order as a permutation
+(`log_order`), next and previous activity are two shifted code arrays, the rows of an
+activity are one slice of a stable argsort, and a text attribute is ranked once for the
+whole log, from which the category codes of a group are the dense ranks of the values
+present. `tree.score` is replaced by the leaf of every row and the most common class of
+each leaf, which is what it computes after validating its input twice. That took 6.4M
+events from 8.3 s to 3.6 s, of which 2.2 s were scikit-learn fitting the trees.
+
+The second step is about those 2.2 s. Rows of one activity that agree in every attribute
+and in the class are merged into one row with a weight, when that at least halves the
+table. A tree fitted with weights is the same tree: its class counts are sums of whole
+numbers either way, so every impurity is the same float. One thing is not automatic. The
+plain tree is told the smallest leaf in rows (`min_samples_leaf`), the weighted one in
+weight (`min_weight_fraction_leaf`), and the bound has to sit a quarter row under the row
+count, not half a row. With half a row a node of `2 * min_leaf - 1` rows is searched for
+a split where the plain tree does not search. No split exists there, so the node is a
+leaf in both, but the search draws random numbers for the order of the features, and a
+later tie between two features then went the other way: 2 different trees in 11,266 on
+generated logs. With a quarter row, 0 in 22,674.
+
+`tests/test_decision_rules_coded.py` compares the coded route with the frame route (kept
+as the fallback for logs with missing values, numeric case ids, boolean or nullable
+attributes) on 80 generated logs, plus the two that exposed the bound. The comparison
+depends on how scikit-learn 1.9 builds a tree; if an upgrade changes that, this test fails
+before a user sees a different rule.
+
+How much the weights save depends on the attributes. BPIC 2019 has a resource and a
+document number, and its real duplication is modest: 0.88 s to 0.58 s. The x4 and x6 logs
+repeat every case, which flatters this step, so read their rows with that in mind.
+
+{{table before now only=mining.decision_rules}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,

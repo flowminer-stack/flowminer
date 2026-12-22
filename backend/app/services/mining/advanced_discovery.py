@@ -394,6 +394,19 @@ def discover_decision_rules(df: pd.DataFrame) -> dict:
       tree predicts which predecessor the case came from.
     Rules are serialised as readable text blocks.
     """
+    rules = _decision_rules_coded(df)
+    if rules is None:
+        rules = _decision_rules_frames(df)
+    if isinstance(rules, dict):
+        return rules
+    rules.sort(key=lambda r: -r["training_accuracy"])
+    return {"rules": rules[:50], "activity_count": len(rules)}
+
+
+def _decision_rules_frames(df: pd.DataFrame):
+    """The rules of ``discover_decision_rules`` in the order they are found,
+    with a pandas frame per activity. ``_decision_rules_coded`` gives the
+    same from integer codes; this is the route for every log it declines."""
     # sort_values returns a new frame; it needs no second copy.
     sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     by_case = _encoding.groupby(sorted_df, CASE_COL, sort=False)[0][ACTIVITY_COL]
@@ -445,8 +458,200 @@ def discover_decision_rules(df: pd.DataFrame) -> dict:
             "sample_count": int(len(grp)),
         })
 
-    rules.sort(key=lambda r: -r["training_accuracy"])
-    return {"rules": rules[:50], "activity_count": len(rules)}
+    return rules
+
+
+def _local_codes(values: np.ndarray) -> np.ndarray:
+    """Dense ranks of ``values`` among the distinct ones present, in the
+    integer type pandas gives the codes of a category that size."""
+    present, inverse = np.unique(values, return_inverse=True)
+    width = np.int8 if len(present) < 128 else np.int16 if len(present) < 32768 else np.int32
+    return inverse.astype(width)
+
+
+def _fit_rule_coded(columns: list[np.ndarray], y: np.ndarray, class_names: list[str], attr_cols: list[str]):
+    """``_fit_rule`` for a table that is numbers already: one array per
+    attribute and the classes as codes in the sorted order of their names."""
+    from sklearn.tree import DecisionTreeClassifier, export_text
+
+    n = len(y)
+    min_leaf = max(5, n // 20)
+    # Rows that agree in every attribute and in the class are one row with a
+    # weight. The tree comes out the same: its class counts are sums of whole
+    # numbers either way, and the smallest leaf, counted in rows before, is
+    # counted in weight. The bound is a quarter row lower. That keeps both
+    # of the tree's tests where they were: a side needs ``min_leaf`` rows,
+    # and a node under ``2 * min_leaf`` rows is a leaf without a search for
+    # a split. The second matters because a search draws random numbers
+    # for the order of the features, which later ties are broken by.
+    weights = None
+    key = y.astype(np.int64)
+    span = int(key.max()) + 1 if n else 1
+    for col in columns:
+        low, high = (int(col.min()), int(col.max())) if col.dtype.kind == "i" else (0, 2**62)
+        if high - low < 2**40:
+            ids = col.astype(np.int64) - low
+            width = high - low + 1
+        else:
+            ids = np.unique(col, return_inverse=True)[1]
+            width = int(ids.max()) + 1
+        if span * width >= 2**62:
+            key = None
+            break
+        key = key * width + ids
+        span *= width
+    if key is not None:
+        _distinct, first, counts = np.unique(key, return_index=True, return_counts=True)
+        if 2 * len(first) <= n:
+            columns = [col[first] for col in columns]
+            y = y[first]
+            weights = counts
+
+    # The tree works on float32. Every column goes there by way of the type
+    # the frame of all of them would have had, as ``DataFrame.to_numpy`` does.
+    common = np.result_type(*[c.dtype for c in columns])
+    X = np.empty((len(y), len(columns)), dtype=np.float32)
+    for j, col in enumerate(columns):
+        X[:, j] = col.astype(common, copy=False)
+    if weights is None:
+        tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=min_leaf, random_state=0)
+        tree.fit(X, y)
+    else:
+        tree = DecisionTreeClassifier(max_depth=3, min_weight_fraction_leaf=(min_leaf - 0.25) / n, random_state=0)
+        tree.fit(X, y, sample_weight=weights.astype(np.float64))
+    text = export_text(tree, feature_names=attr_cols, class_names=class_names, max_depth=3)
+    importances = [
+        {"feature": attr_cols[i], "importance": round(float(v), 3)}
+        for i, v in sorted(enumerate(tree.feature_importances_), key=lambda p: -p[1]) if v > 0
+    ][:5]
+    # ``tree.score``: the share of rows whose leaf's most common class is
+    # their own. The leaf of each row is all it takes.
+    leaf_class = np.argmax(tree.tree_.value[:, 0, :], axis=1)
+    hits = leaf_class[tree.tree_.apply(X)] == y
+    if weights is None:
+        return text, float(np.average(hits)), importances
+    return text, int(weights[hits].sum()) / n, importances
+
+
+def _decision_rules_coded(df: pd.DataFrame):
+    """What ``_decision_rules_frames`` returns, without a sorted copy of the
+    log and a frame per activity. None when the log is not plain enough:
+    case ids and activities must be ``str`` without gaps, timestamps
+    datetimes without gaps, and every numeric attribute a numpy integer or
+    float column."""
+    import bisect
+
+    import flowminer_accel as _rs
+
+    n = len(df)
+    ts = df[TIMESTAMP_COL] if TIMESTAMP_COL in df.columns else None
+    if n == 0 or ts is None or not pd.api.types.is_datetime64_any_dtype(ts) or ts.isna().any():
+        return None
+    cc = _encoding.column_codes(df, CASE_COL)
+    ac = _encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None:
+        return None
+    labels = ac.sorted_uniques.tolist()
+    if _CASE_ENDS in labels:
+        return None  # the frame route merges that activity with the end of a case
+
+    skip_cols = {CASE_COL, ACTIVITY_COL, TIMESTAMP_COL, "prev_activity", "next_activity"}
+    attr_cols = [c for c in df.columns if c not in skip_cols and _encoding.nunique(df, c) > 1]
+    if not attr_cols:
+        return {"rules": [], "reason": "no usable case attributes"}
+
+    # Rows in (case, time) order, ties in file order: the stable sort.
+    order = _rs.log_order(
+        cc.sorted_codes.astype(np.int32, copy=False),
+        np.ascontiguousarray(ts.to_numpy(dtype="datetime64[ns]").view("int64")),
+    )
+    case = cc.sorted_codes[order]
+    act = ac.sorted_codes[order].astype(np.int64)
+    n_act = len(labels)
+    same = case[1:] == case[:-1]
+    nxt = np.full(n, n_act, dtype=np.int64)  # n_act stands for the end of the case
+    nxt[:-1][same] = act[1:][same]
+    prv = np.full(n, -1, dtype=np.int64)
+    prv[1:][same] = act[:-1][same]
+
+    # One array per attribute, in log order. A numeric column as it is with
+    # -1 for a gap. Any other column as the rank of its text among all
+    # texts; ``_local_codes`` turns that into the category codes of a group.
+    attrs: list[tuple[np.ndarray, bool]] = []
+    for col in attr_cols:
+        s = df[col]
+        if pd.api.types.is_numeric_dtype(s):
+            if not isinstance(s.dtype, np.dtype) or s.dtype.kind not in "if":
+                return None
+            values = s.to_numpy()
+            if values.dtype.kind == "f":
+                values = np.where(np.isnan(values), values.dtype.type(-1), values)
+            attrs.append((values[order], False))
+        else:
+            coded = _encoding.column_codes(df, col)
+            ranks = coded.sorted_codes if coded is not None else pd.Categorical(s.astype(str)).codes
+            attrs.append((np.asarray(ranks)[order], True))
+
+    by_act = np.argsort(act, kind="stable")
+    ends = np.cumsum(np.bincount(act, minlength=n_act))
+
+    def table(rows):
+        return [_local_codes(v[rows]) if is_text else v[rows] for v, is_text in attrs]
+
+    rules: list[dict] = []
+    for a in range(n_act):
+        rows = by_act[(ends[a - 1] if a else 0):ends[a]]
+        if not len(rows):
+            continue
+        classes, y = np.unique(nxt[rows], return_inverse=True)
+        if len(classes) < 2 or len(rows) < 20:
+            continue
+        names = [labels[c] for c in classes.tolist() if c < n_act]
+        if classes[-1] == n_act:
+            # The end of a case takes its place among the names by its text.
+            at = bisect.bisect_left(names, _CASE_ENDS)
+            names.insert(at, _CASE_ENDS)
+            place = np.arange(len(classes))
+            place[at:-1] += 1
+            place[-1] = at
+            y = place[y]
+        try:
+            text, acc, importances = _fit_rule_coded(table(rows), y, names, attr_cols)
+        except Exception:
+            continue
+        rules.append({
+            "kind": "split",
+            "activity": labels[a],
+            "successors": names,
+            "predecessors": [],
+            "rule_text": text,
+            "training_accuracy": round(acc, 3),
+            "feature_importances": importances,
+            "sample_count": int(len(rows)),
+        })
+
+    for a in range(n_act):
+        rows = by_act[(ends[a - 1] if a else 0):ends[a]]
+        rows = rows[prv[rows] >= 0]
+        if not len(rows):
+            continue
+        classes, first, y = np.unique(prv[rows], return_index=True, return_inverse=True)
+        if len(classes) < 2 or len(rows) < 20:
+            continue
+        try:
+            text, acc, importances = _fit_rule_coded(table(rows), y, [labels[c] for c in classes.tolist()], attr_cols)
+        except Exception:
+            continue
+        rules.append({
+            "kind": "join",
+            "activity": labels[a],
+            "predecessors": [labels[c] for c in classes[np.argsort(first, kind="stable")].tolist()],
+            "rule_text": text,
+            "training_accuracy": round(acc, 3),
+            "feature_importances": importances,
+            "sample_count": int(len(rows)),
+        })
+    return rules
 
 
 def digital_twin_parameters(df: pd.DataFrame) -> dict:
