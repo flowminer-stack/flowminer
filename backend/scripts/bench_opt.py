@@ -66,6 +66,15 @@ FILE_TASKS = {
         "out = os.path.join(tempfile.mkdtemp(dir=os.environ.get('BENCH_TMP')), 'out.json')",
         "write_ocel2_json(ocel, out)\nos.remove(out)",
     ),
+    # What MiningEngine does for a log it has parsed before.
+    "load.sidecar": (
+        "import pandas as pd\n"
+        "try:\n"
+        "    from app.services.pm.parquet import read_parquet\n"
+        "except ImportError:\n"
+        "    read_parquet = pd.read_parquet",
+        "df = read_parquet(path)",
+    ),
     # ocel_store refuses very large files; the reader itself is what is measured.
     "ocel.read": ("from app.services.pm.ocel import read_ocel", "ocel = read_ocel(path)"),
 }
@@ -86,7 +95,13 @@ path = spec["path"]
 n_events = None
 if spec["kind"] == "flat":
     import pandas as pd
-    df = pd.read_parquet(path)
+    # The way the app loads a log (MiningEngine reads its parquet sidecar):
+    # pd.read_parquet before this work, the row-group reader after it.
+    try:
+        from app.services.pm.parquet import read_parquet as _load
+    except ImportError:
+        _load = pd.read_parquet
+    df = _load(path)
     if spec.get("needs") and spec["needs"] not in df.columns:
         print(json.dumps({"status": "skipped", "reason": "log has no " + spec["needs"]})); sys.exit(0)
     n_events = len(df)
@@ -99,7 +114,7 @@ t1 = time.perf_counter(); r1 = resource.getrusage(resource.RUSAGE_SELF)
 print(json.dumps({
     "status": "ok", "wall_s": t1 - t0,
     "cpu_s": (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime),
-    "peak_rss_mb": r1.ru_maxrss / 1024, "rss_before_mb": rss0, "events": n_events,
+    "peak_rss_mb": r1.ru_maxrss / 1024, "rss_before_mb": rss0, "rss_after_mb": rss_now_mb(), "events": n_events,
 }))
 """
 
@@ -142,6 +157,8 @@ def jobs(only: list[str] | None, logs: list[str] | None, py: str) -> list[tuple[
                                         "needs": t.get("needs")}))
     for task, (setup, code) in FILE_TASKS.items():
         files = OCEL_FILES if task.startswith("ocel") else XES_FILES
+        if task.startswith("load"):
+            files = {log: (x6(py) if log == "bpic2019x6" else bs.CACHE / f"{log}.parquet") for log in FLAT_LOGS}
         for log, path in files.items():
             if path.exists():
                 out.append((task, log, {"kind": "file", "path": str(path), "setup": setup, "code": code}))
