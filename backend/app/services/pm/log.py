@@ -97,13 +97,26 @@ def _column_for_xes(s: pd.Series):
         # objects where they are.
         return "obj", s.to_numpy(), None
     missing = s.isna().to_numpy()
+    # A plain numpy column is handed over as it is. (fillna and astype
+    # copied every numeric column, 20 MB each on 2.5M rows, and all the
+    # copies lived until the file was written.)
+    plain = isinstance(s.dtype, np.dtype)
     if pd.api.types.is_bool_dtype(s.dtype):
-        return "bool", s.fillna(False).astype(bool).to_numpy(), missing
+        return "bool", s.to_numpy() if plain else s.fillna(False).astype(bool).to_numpy(), missing
     if pd.api.types.is_integer_dtype(s.dtype):
+        if plain:
+            return "int", np.ascontiguousarray(s.to_numpy(), dtype="int64"), missing
         return "int", s.fillna(0).astype("int64").to_numpy(), missing
     if pd.api.types.is_float_dtype(s.dtype):
+        if plain:
+            return "float", np.ascontiguousarray(s.to_numpy(), dtype="float64"), None
         return "float", s.astype("float64").to_numpy(), None
     if pd.api.types.is_datetime64_any_dtype(s.dtype):
+        arr = s.array
+        if getattr(arr, "unit", None) == "ns" and hasattr(arr, "asi8"):
+            # ns since the epoch in UTC, which is what a tz-aware column
+            # stores; NaT is the smallest int64 either way.
+            return "date", np.ascontiguousarray(arr.asi8), missing
         naive = s.dt.tz_convert("UTC").dt.tz_localize(None) if s.dt.tz is not None else s
         ns = naive.to_numpy(dtype="datetime64[ns]").view("int64")
         return "date", np.ascontiguousarray(ns), missing

@@ -1548,16 +1548,24 @@ impl Cells<'_> {
         }
     }
 
-    /// Append the escaped value of row `i`, which is not missing.
-    fn write(&self, py: Python<'_>, i: usize, out: &mut Vec<u8>) -> PyResult<()> {
+    /// Append the escaped value of row `i`, which is not missing. Without
+    /// `py` (on a thread that does not hold the GIL) a cell that needs
+    /// Python to be turned into text is not written and false comes back.
+    fn write(&self, py: Option<Python<'_>>, i: usize, out: &mut Vec<u8>) -> PyResult<bool> {
         match self {
             Cells::Str(v) => escape_into(out, v[i].as_deref().unwrap_or("")),
             Cells::Obj(v, _) => {
                 let obj = &v[i];
-                match unsafe { crate::discovery::log::text_of(obj.as_ptr()) } {
-                    Some(t) => escape_text(out, &t)?,
+                match (unsafe { crate::discovery::log::text_of(obj.as_ptr()) }, py) {
+                    (Some(t), _) => escape_text(out, &t)?,
                     // Not a plain str (a bool, a number, a str subclass): its str().
-                    None => escape_into(out, obj.bind(py).str()?.to_str()?),
+                    (None, Some(py)) => escape_into(out, obj.bind(py).str()?.to_str()?),
+                    // True and False are two objects known by address: a
+                    // boolean attribute that some events lack is a column
+                    // of those and NaN.
+                    (None, None) if obj.as_ptr() == unsafe { pyo3::ffi::Py_True() } => out.extend_from_slice(b"True"),
+                    (None, None) if obj.as_ptr() == unsafe { pyo3::ffi::Py_False() } => out.extend_from_slice(b"False"),
+                    (None, None) => return Ok(false),
                 }
             }
             Cells::Int(v, _) => {
@@ -1569,8 +1577,55 @@ impl Cells<'_> {
             Cells::Bool(v, _) => out.extend_from_slice(if v[i] { b"true" } else { b"false" }),
             Cells::Date(v, _) => write_datetime_ns(out, v[i]),
         }
-        Ok(())
+        Ok(true)
     }
+}
+
+/// The traces `bounds[k]..bounds[k + 1]` as XML, appended to `out`. False
+/// when a cell needed Python and `py` was not given; `out` is then of no
+/// use.
+fn write_traces(
+    py: Option<Python<'_>>,
+    bounds: &[usize],
+    order: Option<&[i64]>,
+    trace_cols: &[(Vec<u8>, Cells)],
+    event_cols: &[(Vec<u8>, Cells)],
+    out: &mut Vec<u8>,
+) -> PyResult<bool> {
+    let row = |r: usize| order.map_or(r, |o| o[r] as usize);
+    for w in bounds.windows(2) {
+        let (s, e) = (w[0], w[1]);
+        if s >= e {
+            continue;
+        }
+        out.extend_from_slice(b"\t<trace>\n");
+        let first = row(s);
+        for (lead, cells) in trace_cols {
+            if !cells.missing(first) {
+                out.extend_from_slice(lead);
+                if !cells.write(py, first, out)? {
+                    return Ok(false);
+                }
+                out.extend_from_slice(b"\"/>\n");
+            }
+        }
+        for r in s..e {
+            let i = row(r);
+            out.extend_from_slice(b"\t\t<event>\n");
+            for (lead, cells) in event_cols {
+                if !cells.missing(i) {
+                    out.extend_from_slice(lead);
+                    if !cells.write(py, i, out)? {
+                        return Ok(false);
+                    }
+                    out.extend_from_slice(b"\"/>\n");
+                }
+            }
+            out.extend_from_slice(b"\t\t</event>\n");
+        }
+        out.extend_from_slice(b"\t</trace>\n");
+    }
+    Ok(true)
 }
 
 /// Where the document goes: a file, a chunk at a time, or memory.
@@ -1590,6 +1645,17 @@ impl Sink {
             Sink::Memory(m) => m.extend_from_slice(buf),
         }
         buf.clear();
+        Ok(())
+    }
+
+    /// Append the buffers, in order.
+    fn put_all(&mut self, bufs: &[Vec<u8>]) -> std::io::Result<()> {
+        for b in bufs {
+            match self {
+                Sink::File(f) => f.write_all(b)?,
+                Sink::Memory(m) => m.extend_from_slice(b),
+            }
+        }
         Ok(())
     }
 }
@@ -1674,8 +1740,6 @@ pub fn xes_write<'py>(
             event_cols.push((lead, cells));
         }
     }
-    let row = |r: usize| order.map_or(r, |o| o[r] as usize);
-
     let mut sink = match &path {
         Some(p) => Sink::File(std::fs::File::create(p)?),
         None => Sink::Memory(Vec::with_capacity(n_rows * 200 + 1024)),
@@ -1694,35 +1758,79 @@ pub fn xes_write<'py>(
     out.extend_from_slice(b"\t<classifier name=\"Activity\" keys=\"concept:name\"/>\n");
     let mut bounds = trace_starts;
     bounds.push(n_rows);
-    for w in bounds.windows(2) {
-        let (s, e) = (w[0], w[1]);
-        if s >= e {
-            continue;
+    sink.take(&mut out, true)?;
+    // Runs of traces of a few thousand rows each are turned into XML side
+    // by side and written in order. This thread keeps the GIL throughout,
+    // so the Python strs the others read in place cannot change under
+    // them. A run with a cell that needs Python (a number or a bool in an
+    // object column) is done here instead.
+    const RUN_ROWS: usize = 4096;
+    let mut runs: Vec<(usize, usize)> = Vec::new(); // bounds[a..=b]
+    let mut start = 0usize;
+    for k in 1..bounds.len() {
+        if bounds[k].saturating_sub(bounds[start]) >= RUN_ROWS || k == bounds.len() - 1 {
+            runs.push((start, k));
+            start = k;
         }
-        out.extend_from_slice(b"\t<trace>\n");
-        let first = row(s);
-        for (lead, cells) in &trace_cols {
-            if !cells.missing(first) {
-                out.extend_from_slice(lead);
-                cells.write(py, first, &mut out)?;
-                out.extend_from_slice(b"\"/>\n");
+    }
+    // A group of runs is turned into XML while the group before it is
+    // written by another thread: copying 2 GB into the page cache takes
+    // longer than producing it. Two sets of buffers go back and forth.
+    let n_bufs = rayon::current_num_threads().max(1);
+    let (to_writer, from_main) = std::sync::mpsc::sync_channel::<(Vec<Vec<u8>>, usize)>(0);
+    let (to_main, from_writer) = std::sync::mpsc::channel::<Vec<Vec<u8>>>();
+    let (mut sink, written) = std::thread::scope(|threads| {
+        let writer = threads.spawn(move || {
+            let mut result = Ok(());
+            for (bufs, used) in from_main {
+                if result.is_ok() {
+                    result = sink.put_all(&bufs[..used]);
+                }
+                let _ = to_main.send(bufs);
             }
-        }
-        for r in s..e {
-            let i = row(r);
-            out.extend_from_slice(b"\t\t<event>\n");
-            for (lead, cells) in &event_cols {
-                if !cells.missing(i) {
-                    out.extend_from_slice(lead);
-                    cells.write(py, i, &mut out)?;
-                    out.extend_from_slice(b"\"/>\n");
+            (sink, result)
+        });
+        let mut spare: Vec<Vec<Vec<u8>>> = vec![(0..n_bufs).map(|_| Vec::new()).collect(); 2];
+        let mut rendered: PyResult<()> = Ok(());
+        for group in runs.chunks(n_bufs) {
+            use rayon::prelude::*;
+            let mut bufs = match spare.pop() {
+                Some(b) => b,
+                None => match from_writer.recv() {
+                    Ok(b) => b,
+                    Err(_) => break,
+                },
+            };
+            let done: Vec<PyResult<bool>> = group
+                .par_iter()
+                .zip(bufs.par_iter_mut())
+                .map(|(&(a, b), buf)| {
+                    buf.clear();
+                    write_traces(None, &bounds[a..=b], order, &trace_cols, &event_cols, buf)
+                })
+                .collect();
+            for ((&(a, b), ok), buf) in group.iter().zip(done).zip(bufs.iter_mut()) {
+                let ok = match ok {
+                    Ok(true) => Ok(()),
+                    Ok(false) => {
+                        buf.clear();
+                        write_traces(Some(py), &bounds[a..=b], order, &trace_cols, &event_cols, buf).map(|_| ())
+                    }
+                    Err(e) => Err(e),
+                };
+                if rendered.is_ok() {
+                    rendered = ok;
                 }
             }
-            out.extend_from_slice(b"\t\t</event>\n");
+            if rendered.is_err() || to_writer.send((bufs, group.len())).is_err() {
+                break;
+            }
         }
-        out.extend_from_slice(b"\t</trace>\n");
-        sink.take(&mut out, false)?;
-    }
+        drop(to_writer);
+        let (sink, written) = writer.join().expect("the XES writing thread does not panic");
+        (sink, rendered.and(written.map_err(PyErr::from)))
+    });
+    written?;
     out.extend_from_slice(b"</log>\n");
     sink.take(&mut out, true)?;
     Ok(match sink {
