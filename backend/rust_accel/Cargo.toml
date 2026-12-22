@@ -18,6 +18,7 @@ serde_json = "1"
 microlp = "0.9"
 rayon = "1"
 flate2 = "1"
+memchr = "2"
 
 [build-dependencies]
 pyo3-build-config = "0.25"

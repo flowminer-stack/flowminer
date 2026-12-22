@@ -825,6 +825,263 @@ fn parse<R: std::io::BufRead>(mut reader: Reader<R>) -> Result<Parsed, String> {
     Ok(Parsed { n_rows, event_cols: events.cols, trace_cols: traces.cols })
 }
 
+// ── parsing on all cores ─────────────────────────────────────────────
+//
+// A trace is self-contained: nothing the parser knows carries over from
+// one `<trace>` to the next except the row count. So the document is cut
+// at trace starts into pieces of a few megabytes, the pieces are parsed
+// on all cores while the file is still being read and decompressed, and
+// their columns are joined in document order. The result is the one the
+// single pass gives.
+
+const PIECE: usize = 4 << 20;
+
+/// A piece after the first starts inside the root element; this opens
+/// one for it, so the document's closing tag has something to close.
+const ROOT: &[u8] = b"<log>";
+
+/// Where the last `<trace` start tag of `buf` begins, if it sits right
+/// after the end of another tag (so not inside a value or text).
+fn last_trace_start(buf: &[u8]) -> Option<usize> {
+    for at in memchr::memmem::rfind_iter(buf, b"<trace") {
+        if at == 0 {
+            return None;
+        }
+        let after = buf.get(at + 6).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+            continue;
+        }
+        let before = buf[..at].iter().rev().find(|c| !c.is_ascii_whitespace());
+        if before == Some(&b'>') {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// A comment or CDATA section can hold anything, a `<trace` included. True
+/// when `buf`, which starts outside any such section, may end inside one:
+/// its last opener has no closer after it. (An opener that itself sits
+/// inside the other kind of section also reads as open; the caller then
+/// stops cutting, which is always safe.)
+fn ends_in_opaque_section(buf: &[u8]) -> bool {
+    let open = |opener: &[u8], closer: &[u8]| match memchr::memmem::rfind(buf, opener) {
+        Some(at) => memchr::memmem::find(&buf[at + opener.len()..], closer).is_none(),
+        None => false,
+    };
+    open(b"<!--", b"-->") || open(b"<![CDATA[", b"]]>")
+}
+
+impl Column {
+    /// Append the values of `other`, a later piece of the same column,
+    /// whose rows start at `offset`.
+    fn append(&mut self, mut other: Column, offset: u32) {
+        self.kinds |= other.kinds;
+        self.rows.extend(other.rows.iter().map(|r| r + offset));
+        self.ends.extend(other.ends.iter().map(|r| r + offset));
+        let theirs = std::mem::replace(&mut other.data, Data::Empty);
+        let ours = std::mem::replace(&mut self.data, Data::Empty);
+        self.data = match (ours, theirs) {
+            (ours, Data::Empty) => ours,
+            (Data::Empty, Data::Sym(v)) => {
+                self.strs = std::mem::take(&mut other.strs);
+                self.dict = std::mem::take(&mut other.dict);
+                Data::Sym(v)
+            }
+            (Data::Empty, theirs) => theirs,
+            (Data::Sym(mut a), Data::Sym(b)) => {
+                let map: Vec<u32> = other.strs.iter().map(|s| self.intern(s)).collect();
+                a.extend(b.into_iter().map(|id| map[id as usize]));
+                Data::Sym(a)
+            }
+            (Data::Int(mut a), Data::Int(b)) => {
+                a.extend(b);
+                Data::Int(a)
+            }
+            (Data::Float(mut a), Data::Float(b)) => {
+                a.extend(b);
+                Data::Float(a)
+            }
+            (Data::Bool(mut a), Data::Bool(b)) => {
+                a.extend(b);
+                Data::Bool(a)
+            }
+            (Data::Date(mut a), Data::Date(b)) => {
+                a.extend(b);
+                Data::Date(a)
+            }
+            (ours, theirs) => {
+                // Two kinds: both sides as tagged values.
+                self.data = ours;
+                other.data = theirs;
+                let tail = std::mem::take(other.mix());
+                let all = self.mix();
+                all.extend(tail);
+                std::mem::replace(&mut self.data, Data::Empty)
+            }
+        };
+    }
+}
+
+/// The worker threads allocate each piece in their own malloc arena, and
+/// glibc keeps what they free. Hand it back, or the process holds several
+/// hundred MB it no longer uses while the Python columns are built.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
+/// The pieces joined so far, in document order.
+#[derive(Default)]
+struct Joined {
+    events: Columns,
+    traces: Columns,
+    n_rows: u32,
+}
+
+impl Joined {
+    fn add(&mut self, piece: Parsed) {
+        for c in piece.event_cols {
+            let name = c.name.clone();
+            self.events.get(&name).append(c, self.n_rows);
+        }
+        for c in piece.trace_cols {
+            let name = c.name.clone();
+            self.traces.get(&name).append(c, self.n_rows);
+        }
+        self.n_rows += piece.n_rows;
+    }
+}
+
+/// Parse a document read from `src`, in pieces on all cores.
+fn parse_pieces<R: std::io::Read + Send>(mut src: R, piece_bytes: usize) -> Result<Parsed, String> {
+    let piece_bytes = piece_bytes.max(16);
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    let done: Mutex<Vec<(usize, Result<Parsed, String>)>> = Mutex::new(Vec::new());
+    // Pieces are joined as soon as every earlier one is, so finished pieces
+    // do not pile up next to the columns they end up in.
+    let mut joined = Joined::default();
+    let mut next_join = 0usize;
+    let mut failed: Option<String> = None;
+    let mut drain = |joined: &mut Joined, next_join: &mut usize, failed: &mut Option<String>| loop {
+        let ready = {
+            let mut d = done.lock().unwrap();
+            match d.iter().position(|p| p.0 == *next_join) {
+                Some(i) => d.swap_remove(i).1,
+                None => break,
+            }
+        };
+        *next_join += 1;
+        match ready {
+            Ok(p) if failed.is_none() => joined.add(p),
+            Ok(_) => {}
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    };
+    let in_flight = AtomicUsize::new(0);
+    let max_in_flight = 2 * rayon::current_num_threads().max(1);
+    let mut seq = 0usize;
+    let mut carry: Vec<u8> = Vec::new();
+    let mut tail: Option<Result<Parsed, String>> = None;
+    let mut read_error: Option<String> = None;
+
+    rayon::scope(|scope| {
+        let done = &done;
+        let in_flight = &in_flight;
+        loop {
+            // Top the buffer up to a piece and a bit.
+            let before = carry.len();
+            carry.resize(before + piece_bytes, 0);
+            let mut filled = before;
+            let mut eof = false;
+            while filled < carry.len() {
+                match src.read(&mut carry[filled..]) {
+                    Ok(0) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        read_error = Some(format!("cannot read the XES file: {e}"));
+                        eof = true;
+                        break;
+                    }
+                }
+            }
+            carry.truncate(filled);
+            if read_error.is_some() {
+                break;
+            }
+            let cut = if eof { None } else { last_trace_start(&carry) };
+            let opaque = cut.is_some_and(|c| ends_in_opaque_section(&carry[..c]));
+            if eof || opaque {
+                // The rest in one pass: what is buffered, then the source.
+                let head = std::mem::take(&mut carry);
+                let open: &[u8] = if seq == 0 { b"" } else { ROOT };
+                let rest = std::io::Read::chain(open, std::io::Read::chain(std::io::Cursor::new(head), &mut src));
+                tail = Some(parse(Reader::from_reader(std::io::BufReader::with_capacity(1 << 20, rest))));
+                break;
+            }
+            let Some(cut) = cut else {
+                continue; // no trace start in sight yet: read on
+            };
+            let rest = carry.split_off(cut);
+            let piece = std::mem::replace(&mut carry, rest);
+            let id = seq;
+            seq += 1;
+            let work = move || {
+                let open: &[u8] = if id == 0 { b"" } else { ROOT };
+                (id, parse(Reader::from_reader(std::io::Read::chain(open, piece.as_slice()))))
+            };
+            if in_flight.load(Ordering::Relaxed) >= max_in_flight {
+                // The cores are behind: parse this piece here instead of
+                // reading further ahead.
+                let r = work();
+                done.lock().unwrap().push(r);
+            } else {
+                in_flight.fetch_add(1, Ordering::Relaxed);
+                scope.spawn(move |_| {
+                    let r = work();
+                    done.lock().unwrap().push(r);
+                    in_flight.fetch_sub(1, Ordering::Relaxed);
+                });
+            }
+            drain(&mut joined, &mut next_join, &mut failed);
+            if failed.is_some() {
+                break;
+            }
+        }
+    });
+    if let Some(e) = read_error {
+        return Err(e);
+    }
+    drain(&mut joined, &mut next_join, &mut failed);
+    release_freed_memory();
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    if let Some(t) = tail {
+        let t = t?;
+        if next_join == 0 {
+            return Ok(t); // the whole document in one pass
+        }
+        joined.add(t);
+    }
+    Ok(Parsed { n_rows: joined.n_rows, event_cols: joined.events.cols, trace_cols: joined.traces.cols })
+}
+
 fn val_to_py(py: Python<'_>, v: &Val) -> PyResult<PyObject> {
     Ok(match v {
         Val::Str(s) => s.into_pyobject(py)?.into_any().unbind(),
@@ -1001,6 +1258,7 @@ fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed) -> PyResult<Bound<'py, PyD
     for (_, _, _, c) in order {
         cols.append(column_to_py(py, c, n)?)?;
     }
+    release_freed_memory();
     let out = PyDict::new(py);
     out.set_item("n_rows", n)?;
     out.set_item("columns", cols)?;
@@ -1014,9 +1272,13 @@ fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed) -> PyResult<Bound<'py, PyD
 /// attributes. `kind` is `int` / `float` / `bool` (numpy arrays),
 /// `date` (int64 ns, `i64::MIN` for missing) or `object` (an object array
 /// with NaN for missing).
+///
+/// `piece_bytes` is the size of the pieces parsed in parallel; tests pass
+/// a tiny one to put a cut between every two traces.
 #[pyfunction]
-pub fn xes_read<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict>> {
-    let parsed = py.allow_threads(|| parse(Reader::from_reader(data))).map_err(PyValueError::new_err)?;
+#[pyo3(signature = (data, piece_bytes=PIECE))]
+pub fn xes_read<'py>(py: Python<'py>, data: &[u8], piece_bytes: usize) -> PyResult<Bound<'py, PyDict>> {
+    let parsed = py.allow_threads(|| parse_pieces(data, piece_bytes)).map_err(PyValueError::new_err)?;
     parsed_to_py(py, parsed)
 }
 
@@ -1024,7 +1286,8 @@ pub fn xes_read<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyDict
 /// decompressed) as it is parsed, so neither the file nor the XML text is
 /// ever in memory as a whole.
 #[pyfunction]
-pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf) -> PyResult<Bound<'py, PyDict>> {
+#[pyo3(signature = (path, piece_bytes=PIECE))]
+pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf, piece_bytes: usize) -> PyResult<Bound<'py, PyDict>> {
     use std::io::{BufReader, Read, Seek};
     let parsed = py
         .allow_threads(|| -> Result<Parsed, String> {
@@ -1034,10 +1297,9 @@ pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf) -> PyResult
             file.rewind().map_err(|e| e.to_string())?;
             if got == 2 && magic == [0x1f, 0x8b] {
                 // MultiGzDecoder reads every member, like Python's gzip.
-                let gz = flate2::read::MultiGzDecoder::new(BufReader::with_capacity(1 << 16, file));
-                parse(Reader::from_reader(BufReader::with_capacity(1 << 20, gz)))
+                parse_pieces(flate2::read::MultiGzDecoder::new(BufReader::with_capacity(1 << 16, file)), piece_bytes)
             } else {
-                parse(Reader::from_reader(BufReader::with_capacity(1 << 20, file)))
+                parse_pieces(file, piece_bytes)
             }
         })
         .map_err(PyValueError::new_err)?;

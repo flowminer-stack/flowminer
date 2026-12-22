@@ -82,6 +82,7 @@ name = "flowminer-accel"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "memchr",
  "microlp",
  "numpy",
  "pyo3",

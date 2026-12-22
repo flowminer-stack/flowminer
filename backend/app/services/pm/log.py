@@ -72,11 +72,20 @@ def read_xes(source) -> pd.DataFrame:
         else:
             s = pd.Series(values)
         data[col["name"]] = s
-    return pd.DataFrame(data, index=pd.RangeIndex(n))
+    del parsed
+    # The columns are the arrays Rust made, owned by nothing else: the frame
+    # takes them as they are. Copying them into per-dtype blocks would hold
+    # every text column twice, 1 GB for the 45 text columns of BPIC 2018.
+    return pd.DataFrame(data, index=pd.RangeIndex(n), copy=False)
 
 
 # Whether this build reads Python strings in place (not from Python 3.14 on).
 _STR_IN_PLACE = _rs.log_factorize_str(np.array(["a"], dtype=object), False) is not None
+
+
+# What infer_dtype calls object columns whose cells astype(str) turns into
+# str(cell). Not "mixed" or "bytes": astype(str) decodes bytes.
+_WRITTEN_IN_PLACE = frozenset({"string", "boolean", "integer", "floating", "mixed-integer-float", "mixed-integer"})
 
 
 def _column_for_xes(s: pd.Series):
@@ -94,8 +103,10 @@ def _column_for_xes(s: pd.Series):
         return "date", np.ascontiguousarray(ns), missing
     if not _STR_IN_PLACE:
         return "str", s.astype(str).astype(object).where(~missing, None).tolist(), None
-    if s.dtype == object and pd.api.types.infer_dtype(s, skipna=True) == "string":
-        # Text already: Rust reads the str objects where they are.
+    if s.dtype == object and pd.api.types.infer_dtype(s, skipna=True) in _WRITTEN_IN_PLACE:
+        # Rust reads the str objects where they are, and writes str(x) for
+        # a cell that is a bool or a number, which is what astype(str)
+        # would have made of it, without a new str per cell.
         return "obj", s.to_numpy(), missing
     return "obj", s.astype(str).to_numpy(dtype=object), missing
 
@@ -152,22 +163,37 @@ def format_dataframe(
     adds ``@@index`` and ``@@case_index`` helper columns; these are not
     added.
     """
-    out = df.copy()
-    ts = out[timestamp_key]
+    ts = df[timestamp_key]
     if not pd.api.types.is_datetime64_any_dtype(ts):
         ts = pd.to_datetime(ts, utc=True, errors="coerce", format="mixed")
     elif getattr(ts.dt, "tz", None) is None:
         ts = ts.dt.tz_localize("UTC")
     else:
         ts = ts.dt.tz_convert("UTC")
-    keep = out[case_id].notna() & out[activity_key].notna() & ts.notna()
-    case_vals = out[case_id].astype(str)
-    act_vals = out[activity_key].astype(str)
-    out[CASE_COL] = case_vals
-    out[ACTIVITY_COL] = act_vals
-    out[TIMESTAMP_COL] = ts
-    out = out[keep.to_numpy()]
-    return out.sort_values([CASE_COL, TIMESTAMP_COL], kind="mergesort").reset_index(drop=True)
+    keep = (df[case_id].notna() & df[activity_key].notna() & ts.notna()).to_numpy()
+    case_vals = df[case_id].astype(str)
+    act_vals = df[activity_key].astype(str)
+    # The rows to keep, in their final order (by case, then time, ties in
+    # frame order), worked out first: the frame is then copied once, row by
+    # row into place, instead of copied, filtered and sorted in three steps.
+    rows = np.flatnonzero(keep)
+    case_rank = pd.factorize(case_vals.to_numpy()[rows], sort=True)[0]
+    stamps = ts.to_numpy(dtype="datetime64[ns]").view(np.int64)[rows]
+    rows = rows[np.lexsort((stamps, case_rank))]
+    if df.columns.is_unique:
+        # Column by column, each array taken once and handed to the new
+        # frame as it is. DataFrame.take first gathers the columns of one
+        # dtype into a block, a second copy of a wide text log.
+        out = pd.DataFrame(
+            {name: df[name].array.take(rows) for name in df.columns},
+            index=pd.RangeIndex(len(rows)), copy=False,
+        )
+    else:
+        out = df.take(rows).reset_index(drop=True)
+    out[CASE_COL] = case_vals.to_numpy()[rows]
+    out[ACTIVITY_COL] = act_vals.to_numpy()[rows]
+    out[TIMESTAMP_COL] = ts.array[rows]
+    return out
 
 
 # ── encoding helper ──────────────────────────────────────────────────
