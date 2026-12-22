@@ -9,6 +9,62 @@ FlowMiner uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-22
+
+FlowMiner's process mining now runs on its own Rust engine instead of pm4py,
+an AI agent can find your process in a database, and every process view is
+redrawn.
+
+### Upgrade notes
+
+- **Migrations.** Three migrations run on upgrade. They add per-log settings,
+  the runs of the discovery agent and the project's business description.
+- **Rust extension required.** The images include it. Running the backend from
+  source now needs `maturin develop` in `backend/rust_accel`.
+- **Sample data.** The farm payments log replaces the sepsis log, whose terms
+  forbid commercial use. In demo mode the old Sepsis project is deleted.
+- **Moved pages.** The admin pages are tabs in Settings. Old links redirect.
+
+### Added
+
+- **Find my process.** Pick a connected system or upload files. The agent reads
+  the tables and proposes the case, the steps, the times and the joins, for you
+  to check before the log is built. A short description of your business helps
+  it. It works with every connector.
+- **Log builder** reads SQLite databases, combines the events of several tables
+  into one log, and follows ids kept as a list inside one cell.
+- **Step roles.** Mark a step as routine, a move between units, a return or the
+  end of the case, and waiting times, rework and savings follow.
+- **Compare logs** is one page, as a table or two logs in detail.
+- **Initiatives and KPIs** across every project.
+
+### Changed
+
+- **Process map.** Lines go around the steps, work runs from Start to End, and
+  two steps that swap work share one line. Large logs open on the map instead
+  of the City view.
+- **City view** follows the map's streets, and every building can be cleared.
+  Buildings in front of the selected one turn to glass.
+- **Variants** show cases step by step, loops included, and mark what makes
+  each variant different. Happy path compares with the steps most cases share.
+- **Replay** moves cases along the map and covers the whole log. A very large
+  log is thinned to an even sample of cases.
+- **Object-centric map** comes first on its page, with one line per type.
+- **No pm4py at run time.** Discovery, conformance, BPMN, PNML, XES and the
+  object-centric algorithms run in Rust.
+- **Navigation.** Log pages share one frame, Ctrl K finds every page, and pages
+  scroll as one document.
+- The theme follows the system setting by default.
+
+### Fixed
+
+- Imports read XES files with nested attributes and the ways real systems write
+  logs, and refuse a time column that has no dates.
+- Findings no longer hang on a resource that appears once or twice.
+- Events without a case, step or time no longer crash several analyses.
+- Drift ignores the last, unfinished period and compares windows of similar size.
+- The causal map listed unlinked steps as if they were results.
+
 ## [0.4.0] — 2026-12-20
 
 The redesign finished on every page, a much better Ask AI, a working
@@ -418,7 +474,8 @@ Extracted from the internal monorepo.
 - SMTP alert hooks (optional).
 - Role-based access control with JWT authentication.
 
-[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/flowminer-stack/flowminer/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/flowminer-stack/flowminer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/flowminer-stack/flowminer/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/flowminer-stack/flowminer/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/flowminer-stack/flowminer/compare/v0.2.0...v0.3.0
