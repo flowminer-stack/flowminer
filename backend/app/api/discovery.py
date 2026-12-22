@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import assert_project_access, get_current_active_user
 from app.config import settings
 from app.database import async_session, get_db
-from app.models import Connector, ConnectorStatus, DiscoveryRun, EventLog, EventLogStatus, LogType, SourceType, User
+from app.models import Connector, ConnectorStatus, DiscoveryRun, EventLog, EventLogStatus, LogType, Project, SourceType, User
 from app.services.ai import llm
 from app.services.process_finder import runner
 from app.services.process_finder.plan import Plan
@@ -41,6 +41,8 @@ class StartRequest(BaseModel):
     connector_id: UUID | None = None
     files: list[SourceFile] = Field([], max_length=50)
     goal: str | None = Field(None, max_length=1000)
+    # What the company does. Kept on the project; left out, it stays as it is.
+    business: str | None = Field(None, max_length=2000)
     # Off: the model sees names, types and counts, but no values.
     share_values: bool = True
 
@@ -105,16 +107,27 @@ def _require_model() -> None:
 
 
 @router.get("/status")
-async def discovery_status(_user: User = Depends(get_current_active_user)):
-    """Whether a model is set up, and whether it runs on this server."""
-    return {"configured": llm.is_llm_configured(), "local": llm.current_provider() == "ollama"}
+async def discovery_status(project_id: UUID | None = None, db: AsyncSession = Depends(get_db),
+                           user: User = Depends(get_current_active_user)):
+    """Whether a model is set up, whether it runs on this server, and what the
+    user said about their company, here or in their last project."""
+    business = None
+    if project_id:
+        await assert_project_access(project_id, db, user)
+        project = await db.get(Project, project_id)
+        business = project.business_context if project else None
+        if business is None:
+            business = (await db.execute(
+                select(Project.business_context)
+                .where(Project.created_by == user.id, Project.business_context.is_not(None), Project.business_context != "")
+                .order_by(Project.updated_at.desc()).limit(1))).scalar_one_or_none()
+    return {"configured": llm.is_llm_configured(), "local": llm.current_provider() == "ollama", "business": business}
 
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
 async def start_run(body: StartRequest, db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_active_user)):
     await assert_project_access(body.project_id, db, user)
-    _require_model()
     if bool(body.connector_id) == bool(body.files):
         raise HTTPException(status_code=422, detail="Give either a connection or uploaded files.")
     if body.connector_id:
@@ -123,9 +136,13 @@ async def start_run(body: StartRequest, db: AsyncSession = Depends(get_db),
             raise HTTPException(status_code=404, detail="Connection not found")
         from app.services.connectors.sync_runner import connector_service
 
-        if not connector_service(connector).supports_discovery:
+        service = connector_service(connector)
+        if not service.supports_discovery:
             raise HTTPException(status_code=422, detail="This kind of connection has a fixed mapping, so there is nothing to discover.")
+        if not service.known_plan or (body.goal or "").strip():
+            _require_model()
     else:
+        _require_model()
         from app.api.log_builder import _validate_staging_path
 
         for f in body.files:
@@ -135,6 +152,9 @@ async def start_run(body: StartRequest, db: AsyncSession = Depends(get_db),
         status="queued", files=[f.model_dump() for f in body.files] or None,
         goal=(body.goal or "").strip() or None, share_values=body.share_values, steps=[])
     db.add(run)
+    if body.business is not None:
+        project = await db.get(Project, body.project_id)
+        project.business_context = body.business.strip()
     await db.commit()
     await db.refresh(run)
     await _start(run)

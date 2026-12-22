@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
+from app.services.connectors.record_source import RecordSource
 from app.services.connectors.net_policy import resolve_project_file
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ def _checked_path(config: dict) -> str:
     return path
 
 
-class CsvConnector(BaseConnector):
+class CsvConnector(RecordSource, BaseConnector):
     """Connector for CSV file data sources."""
 
     meta = ConnectorMeta(id="csv_watch", label="CSV Watch", category="file", mapping_mode="manual")
@@ -56,6 +57,24 @@ class CsvConnector(BaseConnector):
             config.get("file_path", ""), project_id, suffixes=CSV_SUFFIXES
         )
         return config
+
+    search_rows = None  # it is a local file, so look through all of it
+
+    async def resources(self, config: dict) -> list[dict]:
+        return [{"name": Path(_checked_path(config)).stem}]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> pd.DataFrame:
+        import asyncio
+
+        def _run() -> pd.DataFrame:
+            how = {"sep": config.get("delimiter") or ",", "nrows": limit, "low_memory": False}
+            try:
+                df = pd.read_csv(_checked_path(config), encoding=config.get("encoding") or "utf-8", **how)
+            except UnicodeDecodeError:
+                df = pd.read_csv(_checked_path(config), encoding="latin-1", **how)
+            return df
+
+        return await asyncio.to_thread(_run)
 
     async def test_connection(self, config: dict) -> dict:
         """

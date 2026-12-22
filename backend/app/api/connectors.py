@@ -508,6 +508,7 @@ async def list_connector_registry(
                     "supports_incremental": meta.supports_incremental,
                     # The discovery agent can look through all its tables.
                     "supports_discovery": service.supports_discovery,
+                    "known_plan": service.known_plan,
                     "supports_write_back": meta.supports_write_back,
                     "write_back_label": meta.write_back_label,
                     "config_schema": schema,

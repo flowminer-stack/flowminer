@@ -7,7 +7,8 @@ import type { Connector, DiscoveryPlan, DiscoveryRun } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { Button, ButtonLink, Card, CardBody, CardHeader, Input, Page, PageHeader, Pill, Textarea } from '@/components/ui';
 import { Callout } from '@/components/patterns';
-import { useRegistry, stepPath } from '@/components/Connectors/flow/useFlowData';
+import { nextStep, useRegistry, stepPath } from '@/components/Connectors/flow/useFlowData';
+import { stepsFor } from '@/components/Connectors/catalog';
 import { SourceMark } from '@/components/Connectors/WizardShell';
 import { useWriteLock } from '@/store/authStore';
 import { useUIStore } from '@/store';
@@ -48,6 +49,7 @@ function StartView({ projectId }: { projectId: string }) {
   const { registry } = useRegistry();
   const [connectors, setConnectors] = useState<Connector[] | null>(null);
   const [model, setModel] = useState<{ configured: boolean; local: boolean } | null>(null);
+  const [business, setBusiness] = useState('');
   const [earlier, setEarlier] = useState<DiscoveryRun[]>([]);
   const [picked, setPicked] = useState<Picked>({ files: [] });
   const [goal, setGoal] = useState('');
@@ -59,7 +61,10 @@ function StartView({ projectId }: { projectId: string }) {
   useEffect(() => {
     connectorsApi.list(projectId).then(setConnectors).catch(() => setConnectors([]));
     discovery.list(projectId).then(setEarlier).catch(() => undefined);
-    discovery.status().then(setModel).catch(() => setModel({ configured: true, local: false }));
+    discovery.status(projectId).then((s) => {
+      setModel(s);
+      setBusiness((b) => b || s.business || '');
+    }).catch(() => setModel({ configured: true, local: false }));
   }, [projectId]);
 
   const usable = (connectors ?? []).filter((c) => registry?.find((r) => r.id === c.connector_type)?.supports_discovery);
@@ -67,6 +72,12 @@ function StartView({ projectId }: { projectId: string }) {
   const connector = picked.files.length
     ? undefined
     : (picked.connector ?? usable.find((c) => c.id === wanted) ?? (usable.length === 1 ? usable[0] : undefined));
+
+  const entry = connector && registry?.find((r) => r.id === connector.connector_type);
+  const known = !!entry?.known_plan;
+  const byHand = connector
+    ? stepPath(projectId, connector.connector_type, connector.id, nextStep(stepsFor(entry || undefined, connector.connector_type), 'connect'))
+    : `/builder/${projectId}`;
 
   const upload = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -94,6 +105,7 @@ function StartView({ projectId }: { projectId: string }) {
         project_id: projectId,
         ...(connector ? { connector_id: connector.id } : { files: picked.files }),
         goal: goal.trim() || undefined,
+        business: known ? undefined : business.trim(),
         share_values: share,
       });
       navigate(`/projects/${projectId}/discover/${run.id}`);
@@ -105,6 +117,15 @@ function StartView({ projectId }: { projectId: string }) {
 
   const ready = !!connector || picked.files.length > 0;
 
+  // Straight from connecting a system whose steps are known: nothing to ask.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!params.has('new') || !known || lock || started.current) return;
+    started.current = true;
+    void start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known, lock]);
+
   return (
     <Page width="narrow" gap="md">
       <PageHeader
@@ -112,10 +133,10 @@ function StartView({ projectId }: { projectId: string }) {
         title="Find my process"
         subtitle="AI looks through your tables, works out how they fit together and shows you the process. You check it before anything is saved."
       />
-      {model && !model.configured && (
+      {model && !model.configured && !known && (
         <Callout tone="warning" action={<ButtonLink to="/settings" size="sm" variant="secondary">Open settings</ButtonLink>}>
           No AI model is set up yet. Add one in settings, or{' '}
-          <Link to={`/builder/${projectId}`} className="underline underline-offset-2">map the tables yourself</Link>.
+          <Link to={byHand} className="underline underline-offset-2">map the tables yourself</Link>.
         </Callout>
       )}
       {error && <Callout tone="warning">{error}</Callout>}
@@ -166,8 +187,21 @@ function StartView({ projectId }: { projectId: string }) {
         </CardBody>
       </Card>
 
-      <Card>
+      {known && <Callout tone="info">{entry?.label} already keeps its history as steps. You get your process to check in a few seconds.</Callout>}
+      {!known && <Card>
         <CardBody className="flex flex-col gap-3">
+          <label htmlFor="business" className="text-[14px] font-medium text-fg">
+            What does your company do? <span className="font-normal text-fg-muted">Optional, a sentence is enough</span>
+          </label>
+          <Textarea
+            id="business"
+            rows={2}
+            maxLength={2000}
+            value={business}
+            onChange={(e) => setBusiness(e.target.value)}
+            placeholder="For example: we are a mid-size logistics company shipping shoes from suppliers to retail stores"
+          />
+          <span className="-mt-1.5 text-[12.5px] text-fg-muted">It helps the AI pick the right process and name the steps in your words. Saved for next time.</span>
           <label htmlFor="goal" className="text-[14px] font-medium text-fg">
             What would you like to see? <span className="font-normal text-fg-muted">Optional</span>
           </label>
@@ -189,12 +223,15 @@ function StartView({ projectId }: { projectId: string }) {
             </span>
           </label>
         </CardBody>
-      </Card>
+      </Card>}
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <span className="text-[13px] text-fg-muted">It only reads, and usually takes a few minutes.</span>
-        <Button variant="primary" size="lg" lockReason={lock} disabled={!ready || !!busy || model?.configured === false} icon={<Sparkles size={15} />} onClick={start}>
-          {busy === 'start' ? 'Starting…' : 'Find my process'}
+        <span className="text-[13px] text-fg-muted">
+          It only reads{!known && ', and usually takes a few minutes'}.{' '}
+          {connector && <Link to={byHand} className="underline underline-offset-2">Set it up by hand</Link>}
+        </span>
+        <Button variant="primary" size="lg" lockReason={lock} disabled={!ready || !!busy || (model?.configured === false && !known)} icon={<Sparkles size={15} />} onClick={start}>
+          {busy === 'start' ? 'Starting…' : known ? 'Show my process' : 'Find my process'}
         </Button>
       </div>
 
@@ -404,11 +441,15 @@ function Review({ run, plan, onChange, onAsk, busy }: {
   const others = run.proposal?.other_processes ?? [];
   const left = plan.hidden_steps.filter((s) => !report.steps.some((x) => x.step === s));
 
+  const guessed = Object.keys(plan.guessed ?? {}).filter((c) => plan.labels[c] && !hidden.has(c));
+
   const rename = (step: string, name: string) => {
     const labels = { ...plan.labels };
     if (!name || name === step) delete labels[step];
     else labels[step] = name;
-    onChange({ ...plan, labels });
+    // A name the user typed is no guess.
+    const { [step]: _named, ...rest } = plan.guessed ?? {};
+    onChange({ ...plan, labels, guessed: rest });
   };
   const toggle = (step: string) =>
     onChange({ ...plan, hidden_steps: hidden.has(step) ? plan.hidden_steps.filter((s) => s !== step) : [...plan.hidden_steps, step] });
@@ -431,6 +472,14 @@ function Review({ run, plan, onChange, onAsk, busy }: {
             ))}
           </CardBody>
         </Card>
+      )}
+      {guessed.length > 0 && (
+        <Callout
+          tone="warning"
+          action={<Button size="sm" variant="secondary" onClick={() => onChange({ ...plan, guessed: {} })}>The names are right</Button>}
+        >
+          {guessed.length === 1 ? 'One step name is a guess' : `${guessed.length} step names are guesses`}. Your data only has codes for them. Check the ones marked below.
+        </Callout>
       )}
       {report.warnings.map((w) => <Callout key={w} tone="warning">{w}</Callout>)}
 
@@ -493,6 +542,12 @@ function Review({ run, plan, onChange, onAsk, busy }: {
                       value={plan.labels[s.step] ?? s.step}
                       onChange={(e) => rename(s.step, e.target.value)}
                     />
+                    {plan.labels[s.step] && plan.labels[s.step] !== s.step && (
+                      <span className="max-w-[90px] truncate font-mono text-[12px] text-fg-muted" title={`In your data: ${s.step}`}>{s.step}</span>
+                    )}
+                    {guessed.includes(s.step) && (
+                      <Pill tone="warning" title={`Because ${plan.guessed![s.step].column} is ${plan.guessed![s.step].value}`}>Guess</Pill>
+                    )}
                     <span className="w-[96px] whitespace-nowrap text-right text-[12.5px] tabular-nums text-fg-muted">{Math.round((100 * s.cases) / report.cases_found)}% of cases</span>
                     <Button
                       variant="ghost"

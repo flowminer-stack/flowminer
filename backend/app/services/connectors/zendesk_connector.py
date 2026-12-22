@@ -15,6 +15,7 @@ import re
 
 from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import EventSource
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 # Zendesk subdomains are strict: letters, digits, hyphens only.
@@ -41,9 +42,10 @@ def _basic_auth_header(email: str, api_token: str) -> str:
     return f"Basic {encoded}"
 
 
-class ZendeskConnector(BaseConnector):
+class ZendeskConnector(EventSource, BaseConnector):
     """Connector for Zendesk Support — extracts ticket audit events."""
 
+    case_label = "ticket"
     meta = ConnectorMeta(
         id="zendesk",
         label="Zendesk",

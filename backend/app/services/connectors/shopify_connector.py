@@ -37,6 +37,7 @@ import pandas as pd
 
 from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import EventSource
 from app.services.connectors.http_base import (
     guarded_client,
     ApiKeyAuth,
@@ -190,9 +191,10 @@ def _extract_events(order: dict) -> list[dict]:
 # ─── Connector class ───────────────────────────────────────────────────────────
 
 
-class ShopifyConnector(BaseConnector):
+class ShopifyConnector(EventSource, BaseConnector):
     """Connector for Shopify — backfills order lifecycle events via Admin REST."""
 
+    case_label = "order"
     meta = ConnectorMeta(
         id="shopify",
         label="Shopify",

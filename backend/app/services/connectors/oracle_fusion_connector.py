@@ -27,6 +27,7 @@ import uuid
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import ALL, RecordSource
 from app.services.connectors.http_base import guarded_client, http_error_message, BasicAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
@@ -34,13 +35,36 @@ logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 
 
-class OracleFusionConnector(BaseConnector):
+class OracleFusionConnector(RecordSource, BaseConnector):
     meta = ConnectorMeta(
         id="oracle_fusion", label="Oracle Fusion", category="erp",
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("base_url",)
     object_field = "resource"
+
+    ids_per_request = 40
+
+    async def resources(self, config: dict) -> list[dict]:
+        names = ["purchaseRequisitions", "purchaseOrders", "receivingReceiptRequests", "invoices", "invoiceHolds",
+                 "payablesPayments", "salesOrdersForOrderHub", "shipments", "receivablesInvoices", "expenses",
+                 "supplierNegotiations", "suppliers"]
+        return [{"name": n} for n in dict.fromkeys([*names, config.get("resource") or names[1]])]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> list[dict]:
+        # Version 2 of the framework brought the IN operator.
+        params, version = {"onlyData": "true"}, {"REST-Framework-Version": "2"}
+        if where:
+            wanted = ",".join(str(v) if isinstance(v, int) else "'" + str(v).replace("'", "''") + "'" for v in where[1])
+            params["q"] = f"{where[0]} in ({wanted})"
+        async with guarded_client(timeout=60) as client:
+            headers = {**await BasicAuth(config["username"], config["password"]).headers(client),
+                       "Accept": "application/json", **version}
+            return await paginate(
+                client, f"{config['base_url'].rstrip('/')}/fscmRestApi/resources/11.13.18.05/{resource}",
+                paginator=OffsetPaginator("limit", "offset", more_field="hasMore"),
+                extract=lambda body: body.get("items", []),
+                headers=headers, base_params=params, page_size=500, max_records=limit or ALL)
 
     async def test_connection(self, config: dict) -> dict:
         base = config["base_url"].rstrip("/")

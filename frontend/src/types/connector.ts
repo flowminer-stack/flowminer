@@ -65,6 +65,8 @@ export interface ConnectorRegistryEntry {
   supports_incremental: boolean;
   /** The discovery agent can look through all its tables. */
   supports_discovery?: boolean;
+  /** The connector makes the events itself, so its log needs no search. */
+  known_plan?: boolean;
   config_schema: Record<string, unknown>;
   // Write-back (close-the-loop): whether this connector type can create a
   // ticket/issue/case in the external system, and a human label for it.

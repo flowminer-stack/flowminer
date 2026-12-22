@@ -40,12 +40,19 @@ class PlanTable(BaseModel):
     why: str | None = Field(None, description="One short sentence for the user: what this table adds")
 
 
+class Evidence(BaseModel):
+    column: str = Field(description="A column of the table the code is in")
+    value: str = Field(description="What it holds in the rows of this code and not in those of most other codes")
+
+
 class Plan(BaseModel):
     name: str = Field(description="The process in a few words, such as Order to cash")
     summary: str = Field("", description="One or two plain sentences on what the log shows")
     case_label: str = Field("case", description="What one case is, as people say it: sales order, claim. Not a column name.")
     tables: list[PlanTable] = Field(min_length=1)
     labels: dict[str, str] = Field({}, description="Readable names for codes: {'E0002': 'Release order'}")
+    guessed: dict[str, Evidence] = Field({}, description="The codes in labels whose name is your guess because no table "
+                                         "says it, each with the value in its rows that gave you the name")
     hidden_steps: list[str] = Field([], description="Steps to leave out, by the source's name")
 
 

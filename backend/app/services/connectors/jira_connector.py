@@ -14,6 +14,7 @@ import pandas as pd
 
 from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import EventSource
 from app.services.connectors.http_base import (
     guarded_client,
     http_error_message,
@@ -26,6 +27,7 @@ UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 CONNECTOR_DIR = os.path.join(UPLOAD_DIR, "connectors")
 
 _TIMEOUT = 30
+_FIELDS = "created,creator,status,resolutiondate,assignee,issuetype,priority"
 _DEFAULT_BATCH = 50  # Jira max is 100; 50 is safer with changelog expansion
 
 
@@ -35,9 +37,10 @@ def _basic_auth_header(email: str, api_token: str) -> str:
     return f"Basic {encoded}"
 
 
-class JiraConnector(BaseConnector):
+class JiraConnector(EventSource, BaseConnector):
     """Connector for Jira Cloud — extracts issue status-change events."""
 
+    case_label = "issue"
     meta = ConnectorMeta(
         id="jira",
         label="Jira",
@@ -73,40 +76,58 @@ class JiraConnector(BaseConnector):
         max_results = config.get("max_results", 1000)
         headers = self._headers(config)
 
-        jql = f"project={project_key} ORDER BY created ASC"
-        search_url = f"{base_url}/rest/api/3/search"
+        # The newest first, so a limit cuts off old issues and not current ones.
+        jql = f"project={project_key} ORDER BY created DESC"
+        # Jira Cloud took /search away in 2025. A Jira on your own server has
+        # only that one.
+        cloud, old = f"{base_url}/rest/api/3/search/jql", f"{base_url}/rest/api/2/search"
+        search_url = cloud
 
         issues: list[dict] = []
-        start_at = 0
-        batch = min(_DEFAULT_BATCH, max_results)
-
+        token = None
         while len(issues) < max_results:
-            params = {
-                "jql": jql,
-                "startAt": start_at,
-                "maxResults": min(batch, max_results - len(issues)),
-                "expand": "changelog",
-            }
-            for attempt in range(2):
-                resp = await client.get(search_url, headers=headers, params=params, timeout=_TIMEOUT, follow_redirects=False)
-                if resp.status_code == 429 and attempt == 0:
-                    retry_after = int(resp.headers.get("Retry-After", 5))
-                    logger.warning(f"JiraConnector: rate limited, retrying in {retry_after}s")
-                    await asyncio.sleep(retry_after)
-                    continue
-                break
-
+            params = {"jql": jql, "maxResults": min(_DEFAULT_BATCH, max_results - len(issues)),
+                      "expand": "changelog", "fields": _FIELDS}
+            if search_url == old:
+                params["startAt"] = len(issues)
+            elif token:
+                params["nextPageToken"] = token
+            resp = await request_with_retries(
+                client, "GET", search_url, headers=headers, params=params, timeout=_TIMEOUT, follow_redirects=False)
+            if resp.status_code in (404, 405) and search_url == cloud and not issues:
+                search_url = old
+                continue
             resp.raise_for_status()
             data = resp.json()
             page = data.get("issues", [])
+            for issue in page:
+                await self._whole_changelog(client, base_url, headers, issue)
             issues.extend(page)
             await report_rows(len(issues))
-
-            if len(page) == 0 or start_at + len(page) >= data.get("total", 0):
+            token = data.get("nextPageToken")
+            if not page or (search_url == cloud and not token) or (
+                    search_url == old and len(issues) >= data.get("total", 0)):
                 break
-            start_at += len(page)
-
         return issues
+
+    async def _whole_changelog(self, client: httpx.AsyncClient, base_url: str, headers: dict, issue: dict) -> None:
+        """A search gives only the first changes of an issue with many."""
+        log = issue.get("changelog") or {}
+        if log.get("total", 0) <= len(log.get("histories", [])):
+            return
+        histories: list[dict] = []
+        while True:
+            resp = await request_with_retries(
+                client, "GET", f"{base_url}/rest/api/3/issue/{issue['id']}/changelog", headers=headers,
+                params={"startAt": len(histories), "maxResults": 100}, timeout=_TIMEOUT, follow_redirects=False)
+            if resp.status_code == 404:  # an older server: keep what the search gave
+                return
+            resp.raise_for_status()
+            values = resp.json().get("values", [])
+            histories += values
+            if not values or len(histories) >= resp.json().get("total", 0):
+                break
+        log["histories"] = histories
 
     @staticmethod
     def _extract_events(issue: dict) -> list[dict]:

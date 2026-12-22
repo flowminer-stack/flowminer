@@ -285,6 +285,9 @@ class BaseConnector(ABC):
     # text, and every call only reads.
 
     supports_discovery: ClassVar[bool] = False
+    # True where the connector makes the events itself, so ``ready_plan`` can
+    # say what the log is and no search is needed.
+    known_plan: ClassVar[bool] = False
 
     async def list_objects(self, config: dict) -> list[dict]:
         """Every table: ``{name, label, columns, row_count, foreign_keys}``.

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from app.services.ai import llm
 from app.services.ai.prompt_safety import with_data_rule, wrap_log_data
 from app.services.process_finder.hints import find_hints
-from app.services.process_finder.plan import Plan, Proposal
+from app.services.process_finder.plan import Evidence, Plan, Proposal, split_ref
 from app.services.process_finder.source import LIST_IDS, Source, ids_in, rows_with
 from app.services.process_finder.trial import try_plan
 from app.services.infra.id_lists import LIST_SEP, readable
@@ -41,6 +41,7 @@ _PERSONAL_NAME = re.compile(
     r"street|address|password|secret|token|salary|credit_?card", re.I)
 _PERSONAL_VALUE = re.compile(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", re.I)
 HIDDEN = "(hidden)"
+_WORD = re.compile(r"[^\W\d_]{4,}")
 
 SYSTEM = with_data_rule("""\
 You turn the tables of a business system into an event log for process mining. The person you work for \
@@ -70,8 +71,13 @@ Rules for a good log:
 - Leave out dates that are plans or deadlines, and technical dates such as updated_at or imported_at.
 - Step names are short and start with a verb: "Approve order". Use the language of the data's readable names.
 - When a table explains the codes, join it and use its readable column as name_column. Otherwise use labels.
-- Give labels to codes only when the data or common knowledge of that system tells you what they mean. Say in a \
-question what you could not find out.
+- When no table explains a code, you may name it only from evidence in its rows: a reason, a place, a document that \
+the other codes of that table mostly don't have. Read such rows with find_rows. Put the code in guessed with that column \
+and value. It is checked against the data, and a name without such evidence is removed. The person sees the names as \
+guesses. The name of the table and the order of the codes are not evidence. Leave the other codes as they are and ask \
+what they mean. A wrong name is worse than a code.
+- What the person says about their company tells you which process matters, what one case is and which words they use. \
+It does not change what is in the data. If the two disagree, follow the data and say so in the summary.
 - Write for the person, not for a database administrator. No jargon in name, summary, why and questions.
 - Ask at most three questions, only where the answer would change the log. Suggest the best log anyway. Every option \
 is a button, so it must be something you can do right away without more input.
@@ -141,6 +147,11 @@ class Toolbox:
         self.result: tuple[Proposal, dict] | None = None
         self._sent_back = False
         self._saw_all = False
+        self._read: set[str] = set()  # every value the model was shown
+        self._by_code: dict[tuple[str, str], pd.DataFrame] = {}
+        # Names the person gave: in a request, or left in the plan as they are.
+        self.said = ""
+        self.confirmed: dict[str, str] = {}
         self._started = time.monotonic()
 
     async def step(self, text: str) -> None:
@@ -209,6 +220,7 @@ class Toolbox:
                 col["links_to"] = known["ref_table"]
             if self.share_values:
                 seen = dict.fromkeys(_show(v, name) for v in values.head(50))
+                self._read.update(v.casefold() for v in list(seen)[:4] if v)
                 col["examples"] = [v for v in seen if v][:4]
             columns.append(col)
         return {"table": table, "rows_in_sample": len(df), "columns": columns}
@@ -228,6 +240,7 @@ class Toolbox:
         for value, n in counts.head(60).items():
             key = _show(value, column)
             shown[key] = shown.get(key, 0) + int(n)
+        self._read.update(k.casefold() for k in shown if k)
         return {"different": len(counts), "values": shown}
 
     async def _tool_find_rows(self, table: str, column: str, value: str) -> dict:
@@ -237,8 +250,9 @@ class Toolbox:
         sample = rows_with(await self.source.sample(table), column, [value])
         rows = sample if len(sample) >= 5 else await self.source.lookup(table, column, [value])
         await self.step(f"Looked up {column} {value} in {table}" if not _is_personal(column) else f"Looked up a row in {table}")
-        return {"found": len(rows), "rows": [
-            {k: s for k, v in r.items() if (s := _show(v, k)) is not None} for r in rows.head(8).to_dict("records")]}
+        out = [{k: s for k, v in r.items() if (s := _show(v, k)) is not None} for r in rows.head(8).to_dict("records")]
+        self._read.update(v.casefold() for r in out for v in r.values())
+        return {"found": len(rows), "rows": out}
 
     async def _tool_check_link(self, table: str, column: str, other_table: str, other_column: str) -> dict:
         ids = ids_in(await self._column(table, column))
@@ -254,15 +268,66 @@ class Toolbox:
         return {"ids_checked": len(ids), "found": hit, "share": round(hit / len(ids), 2),
                 "rows_per_id": round(len(rows) / max(1, len(there)), 1)}
 
+    def _backed(self, code: str, name: str) -> bool:
+        """The data, the code itself or the person gives this name."""
+        words = {w[:4] for w in _WORD.findall(name.casefold())}
+        return (name.casefold() in self._read or name.casefold() in self.said or self.confirmed.get(code) == name
+                or code.casefold() in name.casefold() or bool(words & {w[:4] for w in _WORD.findall(code.casefold())}))
+
+    async def _check_names(self, plan: Plan) -> list[str]:
+        """Keep a guessed name only with evidence that holds in the data.
+        Returns the codes that lost theirs. A model says that it guesses, but
+        not always, and not always for a reason."""
+        guesses = {c: n for c, n in plan.labels.items() if n != c and not self._backed(c, n)}
+        plan.guessed = {c: e for c, e in plan.guessed.items() if c in guesses}
+        dropped = []
+        for code in guesses:
+            if code not in plan.guessed or not await self._holds(plan, code, plan.guessed[code]):
+                plan.guessed.pop(code, None)
+                del plan.labels[code]
+                dropped.append(code)
+        return dropped
+
+    async def _holds(self, plan: Plan, code: str, evidence: Evidence) -> bool:
+        for t in plan.tables:
+            for column in {e.name_column for e in t.events if e.name_column}:
+                table, column = split_ref(t, column)
+                rows = await self._rows_by_code(table, column, code)
+                _, of = split_ref(t, evidence.column)
+                if table != t.table or of not in rows.columns or column not in rows.columns:
+                    continue
+                has = rows[of].astype("string").str.casefold() == evidence.value.casefold()
+                share = has.fillna(False).astype(float).groupby(rows[column].astype("string")).mean()
+                if code in share.index and share[code] >= 0.5:
+                    others = share.drop(code)
+                    return not len(others) or (others >= 0.5).mean() <= 0.5
+        return False
+
+    async def _rows_by_code(self, table: str, column: str, code: str) -> pd.DataFrame:
+        """Rows of every code of a table, the given one included."""
+        rows = self._by_code.get((table, column))
+        if rows is None:
+            rows = await self.source.sample(table)
+        if column in rows.columns and code not in set(rows[column].astype("string")):
+            found = await self.source.lookup(table, column, [code])
+            rows = pd.concat([rows, found.head(200)], ignore_index=True)
+        self._by_code[(table, column)] = rows
+        return rows
+
     async def _try(self, plan: Plan) -> dict:
+        dropped = await self._check_names(plan)
         report = await try_plan(self.source, plan)
         await self.step(f"Tried it on {report['cases_found']} cases: {report['step_count']} steps, "
                         f"{report['events_per_case']} events per case")
+        report["unnamed"] = dropped
         self.tried = plan, report
         return report
 
     def _for_model(self, report: dict) -> dict:
-        out = {k: v for k, v in report.items() if k != "case_ids"}
+        out = {k: v for k, v in report.items() if k not in ("case_ids", "unnamed")}
+        if report.get("unnamed"):
+            out["names_removed"] = {"codes": report["unnamed"], "why": "guessed has no column and value that sets them apart. "
+                                    "Find better evidence, or leave them as codes and ask."}
         out.update(steps=report["steps"][:80], examples=report["examples"][:3])
         if not self.share_values:
             out.pop("examples")
@@ -299,8 +364,9 @@ class Toolbox:
         return {"ok": True}
 
 
-def _user_message(goal: str | None, current: dict | None, request: str | None) -> str:
-    parts = [f"The user would like to see: {goal}" if goal else "The user gave no goal. Pick the most useful process."]
+def _user_message(goal: str | None, current: dict | None, request: str | None, business: str | None = None) -> str:
+    parts = [f"What the person says about their company: {business}"] if business else []
+    parts += [f"The user would like to see: {goal}" if goal else "The user gave no goal. Pick the most useful process."]
     if current:
         parts.append("You suggested this plan before:\n" + wrap_log_data(json.dumps(current, ensure_ascii=False)))
     if request:
@@ -309,11 +375,14 @@ def _user_message(goal: str | None, current: dict | None, request: str | None) -
 
 
 async def discover(box: Toolbox, *, goal: str | None = None, current: dict | None = None,
-                   request: str | None = None) -> tuple[Proposal, dict]:
+                   request: str | None = None, business: str | None = None) -> tuple[Proposal, dict]:
     """Let the model work until it submits. Returns the proposal and what the
     trial of its plan showed."""
     if not llm.is_llm_configured():
         raise DiscoveryFailed("No AI model is set up. Add one under Settings, or map the tables yourself.")
+    box.said = (request or "").casefold()
+    if current:
+        box.confirmed = {c: n for c, n in current.get("labels", {}).items() if c not in (current.get("guessed") or {})}
     loop = asyncio.get_running_loop()
 
     def run_tool(name: str, args: dict) -> dict:
@@ -331,7 +400,7 @@ async def discover(box: Toolbox, *, goal: str | None = None, current: dict | Non
 
     try:
         await asyncio.to_thread(
-            llm.call_with_tools, SYSTEM, _user_message(goal, current, request), TOOLS,
+            llm.call_with_tools, SYSTEM, _user_message(goal, current, request, business), TOOLS,
             temperature=0.1, max_turns=MAX_TURNS, tool_runner=run_tool,
             model=llm.model_for("discovery"),  # the main model unless one is set for this
             max_result_chars=MAX_RESULT_CHARS, max_tokens=8000,

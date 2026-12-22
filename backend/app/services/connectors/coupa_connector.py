@@ -16,6 +16,7 @@ import uuid
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import ALL, RecordSource
 from app.services.connectors.http_base import guarded_client, http_error_message, ApiKeyAuth, OffsetPaginator, paginate
 from app.services.connectors.transform import apply_mapping, spec_from_config
 
@@ -23,13 +24,36 @@ logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 
 
-class CoupaConnector(BaseConnector):
+class CoupaConnector(RecordSource, BaseConnector):
     meta = ConnectorMeta(
         id="coupa", label="Coupa", category="procurement",
         mapping_mode="auto", supports_incremental=True,
     )
     url_fields = ("instance_url",)
     object_field = "resource"
+
+    ids_per_request = 50
+
+    async def resources(self, config: dict) -> list[dict]:
+        names = ["requisitions", "purchase_orders", "invoices", "approvals", "receiving_transactions",
+                 "expense_reports", "contracts", "suppliers"]
+        return [{"name": n} for n in dict.fromkeys([*names, config.get("resource") or names[1]])]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> list[dict]:
+        params = {}
+        if where:
+            # supplier.name is written supplier[name] here.
+            first, *rest = where[0].split(".")
+            field = first + "".join(f"[{p}]" for p in rest)
+            params[f"{field}[in]"] = ",".join(str(v) for v in where[1])
+        async with guarded_client(timeout=60) as client:
+            headers = {**await ApiKeyAuth("X-COUPA-API-KEY", config["api_key"]).headers(client),
+                       "Accept": "application/json"}
+            return await paginate(
+                client, f"{config['instance_url'].rstrip('/')}/api/{resource}",
+                paginator=OffsetPaginator("limit", "offset"),
+                extract=lambda body: body if isinstance(body, list) else [],
+                headers=headers, base_params=params, page_size=50, max_records=limit or ALL)
 
     async def test_connection(self, config: dict) -> dict:
         try:

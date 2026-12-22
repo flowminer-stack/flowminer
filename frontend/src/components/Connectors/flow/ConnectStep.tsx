@@ -353,7 +353,10 @@ function ConnectForm() {
     : CHECK_NAMES.map(([id, l]) => ({ id, label: l, status: 'pending' as const, message: null, hint: null }));
 
   const next = nextStep(steps, 'connect');
-  const nextLabel = next === 'data' ? 'Save and pick data' : next === 'map' ? 'Save and map columns' : 'Save and start first sync';
+  // A new source goes to the AI first. Picking and mapping by hand is a link
+  // on that page.
+  const toDiscover = !editing && !!entry?.supports_discovery;
+  const nextLabel = toDiscover ? (entry?.known_plan ? 'Save and show my process' : 'Save and find my process') : next === 'data' ? 'Save and pick data' : next === 'map' ? 'Save and map columns' : 'Save and start first sync';
   // On an edit, a name-only change needs no test.
   const needsTest = !editing || configDirty;
   const canSave = canWrite && !!name.trim() && (!needsTest || passed) && !saving;
@@ -384,7 +387,7 @@ function ConnectForm() {
         navigate(dataPath(projectId));
         return;
       }
-      navigate(stepPath(projectId, ctype, saved.id, next));
+      navigate(toDiscover ? `/projects/${projectId}/discover?connector=${saved.id}&new=1` : stepPath(projectId, ctype, saved.id, next));
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not save this source.'));
       setSaving(false);

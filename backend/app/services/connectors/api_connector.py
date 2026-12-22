@@ -6,6 +6,7 @@ Fetches JSON from any URL, handles pagination, and converts the result to CSV.
 import asyncio
 import logging
 import os
+import re
 import uuid
 
 import httpx
@@ -13,6 +14,7 @@ import pandas as pd
 
 from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import RecordSource
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
@@ -80,7 +82,7 @@ def _build_auth_headers(config: dict) -> dict:
     return {}
 
 
-class ApiConnector(BaseConnector):
+class ApiConnector(RecordSource, BaseConnector):
     """Generic REST API connector with offset/page/cursor pagination support."""
 
     meta = ConnectorMeta(id="api_endpoint", label="REST API", category="api", mapping_mode="manual")
@@ -125,8 +127,9 @@ class ApiConnector(BaseConnector):
 
         return response  # return last response even if still 429
 
-    async def _fetch_all_records(self, config: dict) -> list[dict]:
-        """Fetch all records, handling pagination transparently."""
+    async def _fetch_all_records(self, config: dict, limit: int | None = None) -> list[dict]:
+        """Fetch all records, or pages until there are ``limit``, handling
+        pagination transparently."""
         pagination = config.get("pagination") or {}
         pag_type = pagination.get("type", "none")
         data_path = config.get("data_path", "")
@@ -148,6 +151,8 @@ class ApiConnector(BaseConnector):
                         break
                     records.extend(page_data)
                     await report_rows(len(records))
+                    if limit and len(records) >= limit:
+                        break
                     if len(page_data) < page_size:
                         break
                     offset += page_size
@@ -165,6 +170,8 @@ class ApiConnector(BaseConnector):
                         break
                     records.extend(page_data)
                     await report_rows(len(records))
+                    if limit and len(records) >= limit:
+                        break
                     if len(page_data) < page_size:
                         break
                     page += 1
@@ -183,6 +190,8 @@ class ApiConnector(BaseConnector):
                         break
                     records.extend(page_data)
                     await report_rows(len(records))
+                    if limit and len(records) >= limit:
+                        break
                     cursor = _extract_by_path(body, next_path)
                     if not cursor:
                         break
@@ -196,7 +205,19 @@ class ApiConnector(BaseConnector):
                 elif isinstance(page_data, dict):
                     records = [page_data]
 
-        return records
+        return records[:limit]
+
+    async def resources(self, config: dict) -> list[dict]:
+        from urllib.parse import urlsplit
+
+        if not config.get("url"):
+            raise ValueError("Config must include 'url'.")
+        parts = [p for p in urlsplit(config["url"]).path.split("/") if p]
+        name = re.sub(r"\W+", "_", parts[-1].rsplit(".", 1)[0]).strip("_") if parts else ""
+        return [{"name": name or "records"}]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> list[dict]:
+        return await self._fetch_all_records(config, limit)
 
     # ------------------------------------------------------------------
     # BaseConnector interface

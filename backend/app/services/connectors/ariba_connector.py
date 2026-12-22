@@ -21,6 +21,7 @@ import uuid
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import ALL, RecordSource
 from app.services.connectors.http_base import (
     guarded_client,
     http_error_message,
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 
 
-class AribaConnector(BaseConnector):
+class AribaConnector(RecordSource, BaseConnector):
     meta = ConnectorMeta(
         id="ariba", label="SAP Ariba", category="procurement",
         mapping_mode="auto", supports_incremental=True,
@@ -56,6 +57,19 @@ class AribaConnector(BaseConnector):
                 ApiKeyAuth("apiKey", config["api_key"]),
             ]
         )
+
+    async def resources(self, config: dict) -> list[dict]:
+        names = (await self.get_schema(config))["views"]
+        return [{"name": n} for n in dict.fromkeys([*names, config.get("view") or names[0]])]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> list[dict]:
+        async with guarded_client(timeout=60) as client:
+            headers = {**await self._auth(config).headers(client), "Accept": "application/json"}
+            return await paginate(
+                client, f"{config['base_url'].rstrip('/')}/api/analytics-reporting-view/v1/views/{resource}",
+                paginator=TokenPaginator(token_param="pageToken", next_field="PageToken", limit_param="limit"),
+                extract=lambda body: body.get("Records", body.get("items", [])),
+                headers=headers, base_params={"realm": config["realm"]}, page_size=100, max_records=limit or ALL)
 
     async def test_connection(self, config: dict) -> dict:
         try:

@@ -169,7 +169,7 @@ async def run_checks(service, config: dict, *, project_id=None, secrets: list[st
         pick_table = None if pick_query else (config.get("table") or None)
     if not pick_table and not pick_query and service.object_field and config.get(service.object_field):
         pick_table = config.get(service.object_field)
-    if not pick_table and not pick_query and tables and getattr(service, "object_field", None) == "table":
+    if not pick_table and not pick_query and tables and getattr(service, "object_field", None):
         best = next((t for t in tables if t.get("looks_like_event_log")), tables[0])
         pick_table = best["name"]
     try:

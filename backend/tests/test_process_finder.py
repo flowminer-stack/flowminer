@@ -269,3 +269,24 @@ def test_salesforce(monkeypatch, tmp_path):
     log = pd.read_csv(run(extract_log(config, src.service, p.model_dump())))
     assert len(log) == 6 and "LIMIT" not in asked[-1]
     assert module._literal("O'Neil\\", "string") == "'O\\'Neil\\\\'"
+
+
+def test_a_guessed_name_needs_evidence_in_the_data(monkeypatch):
+    rows = pd.DataFrame({
+        "id": range(12), "st": ["10", "20", "30", "40"] * 3, "at": ["2026-01-01"] * 12,
+        "why": [None, "NO_SHOW", None, None] * 3, "site": ["A"] * 12})
+
+    class One:
+        async def sample(self, table):
+            return rows
+
+    box = Toolbox(One())
+    box._read, box.said = {"goods received"}, "call 40 weigh the crate please"
+    plan = Plan.model_validate({"name": "x", "tables": [{"table": "t", "case_id_column": "id", "events": [
+        {"name_column": "st", "time_column": "at"}]}], "labels": {
+        "10": "Goods received", "20": "Miss visit", "30": "Close visit", "40": "Weigh the crate", "order_paid": "Pay order"},
+        "guessed": {"20": {"column": "why", "value": "no_show"}, "30": {"column": "site", "value": "A"},
+                    "10": {"column": "site", "value": "A"}}})
+    # Every code has site A, so that says nothing about 30.
+    assert run(box._check_names(plan)) == ["30"]
+    assert set(plan.labels) == {"10", "20", "40", "order_paid"} and set(plan.guessed) == {"20"}

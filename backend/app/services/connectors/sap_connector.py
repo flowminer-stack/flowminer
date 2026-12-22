@@ -31,15 +31,19 @@ Config keys:
     they reconstruct a process far better than a single entity snapshot.
 """
 
+import asyncio
 import logging
 import os
 import re
 import uuid
 
+import httpx
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
-from app.services.connectors.http_base import guarded_client, http_error_message
+from app.services.connectors.http_base import guarded_client, http_error_message, request_with_retries
+from app.services.connectors.progress import report_rows
+from app.services.connectors.record_source import RecordSource
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
@@ -49,25 +53,155 @@ UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 _ENTITY_SET_RE = re.compile(r"<EntitySet\b[^>]*\bName=\"([A-Za-z_][A-Za-z0-9_.]{0,127})\"")
 
 
-class SAPConnector(BaseConnector):
+_DATE = re.compile(r"^/Date\((-?\d+)(?:[+-]\d+)?\)/$")
+_DURATION = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$")
+_COUNTED = 60
+_PAGE = 1000
+
+
+def _plain_value(value):
+    """OData V2 writes a date as /Date(ms)/ and a time of day as PT8H30M."""
+    if not isinstance(value, str):
+        return value
+    if m := _DATE.match(value):
+        return str(pd.Timestamp(int(m[1]), unit="ms"))
+    if value != "PT" and (m := _DURATION.match(value)):
+        return ":".join(f"{int(p or 0):02}" for p in m.groups())
+    return value
+
+
+def _literal(value, edm_type: str) -> str:
+    text = str(value).replace("'", "''")
+    if edm_type == "Edm.Guid":
+        return f"guid'{text}'"
+    if re.search(r"Int|Decimal|Double|Single|Byte", edm_type):
+        float(value)  # ValueError: not a number, so no filter
+        return str(value)
+    return f"'{text}'"
+
+
+def read_metadata(xml: bytes) -> list[dict]:
+    """The entity sets of a service with their columns and links."""
+    from lxml import etree
+
+    root = etree.fromstring(xml, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False))
+    of = lambda node, tag: [n for n in node.iter() if isinstance(n.tag, str) and etree.QName(n).localname == tag]  # noqa: E731
+    label = lambda n: next((v for k, v in n.attrib.items() if k.endswith("}label")), None)  # noqa: E731
+    last = lambda name: (name or "").rsplit(".", 1)[-1]  # noqa: E731
+    sets = [(s.get("Name"), last(s.get("EntityType"))) for s in of(root, "EntitySet")]
+    set_of = {}
+    for name, kind in sets:
+        set_of.setdefault(kind, name)
+    links: dict[str, list[dict]] = {}
+    for a in of(root, "Association"):  # V2
+        kind = {e.get("Role"): last(e.get("Type")) for e in of(a, "End")}
+        main, dependent = of(a, "Principal"), of(a, "Dependent")
+        if main and dependent:
+            ref, own = of(main[0], "PropertyRef"), of(dependent[0], "PropertyRef")
+            if len(ref) == len(own) == 1:
+                links.setdefault(kind.get(dependent[0].get("Role")), []).append({
+                    "column": own[0].get("Name"), "ref_table": set_of.get(kind.get(main[0].get("Role"))),
+                    "ref_column": ref[0].get("Name")})
+    types = {}
+    for t in of(root, "EntityType"):
+        types[t.get("Name")] = [
+            {"name": p.get("Name"), "type": p.get("Type"), "label": label(p)}
+            for p in of(t, "Property") if (p.get("Type") or "").startswith("Edm.") and p.get("Type") != "Edm.Binary"]
+        for nav in of(t, "NavigationProperty"):  # V4
+            pairs = of(nav, "ReferentialConstraint")
+            target = last((nav.get("Type") or "").removeprefix("Collection(").rstrip(")"))
+            if len(pairs) == 1 and pairs[0].get("Property"):
+                links.setdefault(t.get("Name"), []).append({
+                    "column": pairs[0].get("Property"), "ref_table": set_of.get(target),
+                    "ref_column": pairs[0].get("ReferencedProperty")})
+    return [{"name": name, "label": None, "row_count": None, "columns": types.get(kind) or [],
+             "foreign_keys": [k for k in links.get(kind, []) if k["ref_table"]]} for name, kind in sets if types.get(kind)]
+
+
+class SAPConnector(RecordSource, BaseConnector):
 
     meta = ConnectorMeta(id="sap", label="SAP", category="erp", mapping_mode="manual")
     url_fields = ("base_url",)
     host_fields = ("ashost",)
     object_field = "entity_set"
 
+    ids_per_request = 20
+    picks_columns = True
+
+    def __init__(self):
+        super().__init__()
+        self._sets: dict[str, dict] | None = None
+
+    async def _odata(self, client, config: dict, url: str, params: dict | None = None, accept: str = "application/json"):
+        resp = await request_with_retries(
+            client, "GET", url, params=params, headers={"Accept": accept},
+            auth=(config["username"], config["password"]) if config.get("username") else None)
+        resp.raise_for_status()
+        return resp
+
+    async def declared(self, config: dict) -> list[dict]:
+        if self._sets is None:
+            if not config.get("base_url"):
+                raise ValueError("The search needs the address of an OData service. An RFC connection has no list of tables to look through.")
+            base = config["base_url"].rstrip("/")
+            async with guarded_client(timeout=120) as client:
+                found = read_metadata((await self._odata(client, config, f"{base}/$metadata", accept="application/xml")).content)
+                gate = asyncio.Semaphore(6)
+
+                async def count(t: dict) -> None:
+                    async with gate:
+                        try:
+                            t["row_count"] = int((await self._odata(client, config, f"{base}/{t['name']}/$count", accept="*/*")).text.strip("\ufeff \n"))
+                        except (httpx.HTTPError, ValueError):
+                            pass  # not every service counts
+
+                await asyncio.gather(*(count(t) for t in found[:_COUNTED]))
+            self._sets = {t["name"]: t for t in found}
+        return list(self._sets.values())
+
+    async def describe_object(self, config: dict, table: str) -> list[dict]:
+        await self._known(config, table)
+        return self._sets[table]["columns"]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None, columns=None) -> list[dict]:
+        await self._known(config, resource)
+        base = config["base_url"].rstrip("/")
+        params: dict = {"$format": "json", "$select": ",".join(columns or [c["name"] for c in self._sets[resource]["columns"]])}
+        if where:
+            kind = next(c["type"] for c in self._sets[resource]["columns"] if c["name"] == where[0])
+            params["$filter"] = " or ".join(f"{where[0]} eq {_literal(v, kind)}" for v in where[1])
+        out: list[dict] = []
+        url, query = f"{base}/{resource}", {**params, "$top": min(_PAGE, limit or _PAGE), "$skip": 0}
+        async with guarded_client(timeout=120) as client:
+            while True:
+                body = (await self._odata(client, config, url, query)).json()
+                data = body.get("d", body)
+                page = data if isinstance(data, list) else data.get("results", data.get("value", []))
+                out += [{k: _plain_value(v) for k, v in r.items()} for r in page]
+                await report_rows(len(out))
+                if not page or (limit and len(out) >= limit):
+                    break
+                follow = (data.get("__next") or data.get("@odata.nextLink")) if isinstance(data, dict) else None
+                if follow:
+                    # The sign-in goes along, so only to the same server.
+                    follow = str(httpx.URL(f"{base}/").join(follow))
+                    if httpx.URL(follow).host != httpx.URL(base).host:
+                        raise ValueError("The OData service points to another server for the next page.")
+                    url, query = follow, None
+                elif query is None or len(page) >= query["$top"]:
+                    url, query = f"{base}/{resource}", {**params, "$top": min(_PAGE, limit - len(out)) if limit else _PAGE, "$skip": len(out)}
+                else:
+                    break
+        return out[:limit]
+
     async def test_connection(self, config: dict) -> dict:
         mode = config.get("mode", "odata")
-        if mode == "odata":
+        if mode in ("odata", "change_documents"):  # both go through OData
+            if not config.get("base_url"):
+                return {"success": False, "message": "Enter the OData address."}
             try:
                 async with guarded_client() as client:
-                    resp = await client.get(
-                        config["base_url"],
-                        auth=(config["username"], config["password"]),
-                        headers={"Accept": "application/json"},
-                        params={"$top": 1},
-                    )
-                    resp.raise_for_status()
+                    await self._odata(client, config, f"{config['base_url'].rstrip('/')}/$metadata", accept="application/xml")
                 return {"success": True, "message": "Connected to SAP OData"}
             except Exception as e:
                 return {"success": False, "message": http_error_message(e)}

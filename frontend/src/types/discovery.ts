@@ -27,6 +27,9 @@ export interface DiscoveryPlan {
   tables: PlanTable[];
   /** Names to show in place of the source's own. */
   labels: Record<string, string>;
+  /** Codes whose name is a guess of the AI, and the value in their rows it
+   *  is based on. */
+  guessed?: Record<string, { column: string; value: string }>;
   /** Steps left out, by the source's name. */
   hidden_steps: string[];
 }
@@ -76,6 +79,8 @@ export interface DiscoveryStart {
   connector_id?: string;
   files?: { path: string; name: string }[];
   goal?: string;
+  /** What the company does. Kept on the project. */
+  business?: string;
   share_values?: boolean;
 }
 

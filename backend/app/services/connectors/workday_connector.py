@@ -22,6 +22,7 @@ import uuid
 import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import ALL, RecordSource
 from app.services.connectors.http_base import (
     guarded_client,
     http_error_message,
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
 
 
-class WorkdayConnector(BaseConnector):
+class WorkdayConnector(RecordSource, BaseConnector):
     meta = ConnectorMeta(
         id="workday", label="Workday", category="hcm",
         mapping_mode="auto", supports_incremental=True,
@@ -50,6 +51,20 @@ class WorkdayConnector(BaseConnector):
             client_id=config["client_id"],
             client_secret=config["client_secret"],
         )
+
+    async def resources(self, config: dict) -> list[dict]:
+        paths = (await self.get_schema(config))["endpoints"]
+        # The path is what the API needs; the last part of it is the name.
+        self._paths = {p.rsplit("/", 1)[-1]: p for p in [*paths, config.get("endpoint") or paths[0]]}
+        return [{"name": n} for n in self._paths]
+
+    async def read_records(self, config: dict, resource: str, *, limit=None, where=None) -> list[dict]:
+        async with guarded_client(timeout=60) as client:
+            headers = {**await self._auth(config).headers(client), "Accept": "application/json"}
+            return await paginate(
+                client, f"{config['base_url'].rstrip('/')}/ccx/api/{self._paths[resource]}",
+                paginator=OffsetPaginator("limit", "offset"), extract=lambda body: body.get("data", []),
+                headers=headers, page_size=100, max_records=limit or ALL)
 
     async def test_connection(self, config: dict) -> dict:
         try:

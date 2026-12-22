@@ -21,6 +21,7 @@ import pandas as pd
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta
 from app.services.connectors.column_roles import unique_columns
+from app.services.connectors.warehouse_tables import WarehouseTables
 
 logger = logging.getLogger(__name__)
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/tmp/flowminer/uploads")
@@ -83,6 +84,12 @@ def preview_sql(config: dict, *, table: str | None, query: str | None, limit: in
     return f"SELECT * FROM ({inner}) AS fm_preview LIMIT {int(limit)}"
 
 
+def _schema(config: dict) -> str:
+    """As Snowflake stores it: capitals, unless someone quoted it."""
+    name = config.get("schema") or "PUBLIC"
+    return name.upper() if name.islower() else name
+
+
 async def _check_account_host(config: dict) -> None:
     """The driver connects to ``<account>.snowflakecomputing.com``; check it."""
     from app.services.connectors.net_policy import acheck_host
@@ -90,7 +97,11 @@ async def _check_account_host(config: dict) -> None:
     await acheck_host(f"{_account(config)}.snowflakecomputing.com")
 
 
-class SnowflakeConnector(BaseConnector):
+# A search looks at tables nobody indexed. It should stop by itself.
+_LOOKUP_SECONDS = 60
+
+
+class SnowflakeConnector(WarehouseTables, BaseConnector):
 
     meta = ConnectorMeta(id="snowflake", label="Snowflake", category="warehouse", mapping_mode="manual")
     object_field = "table"
@@ -104,6 +115,74 @@ class SnowflakeConnector(BaseConnector):
         if config.get("account") not in (None, ""):
             check_host(f"{_account(config)}.snowflakecomputing.com", at_create=at_create)
         return config
+
+    async def _check(self, config: dict) -> None:
+        await _check_account_host(config)
+
+    def _open(self, config: dict):
+        import snowflake.connector
+
+        return snowflake.connector.connect(
+            account=config["account"], user=config["user"], password=config["password"],
+            warehouse=config.get("warehouse"), database=config.get("database"), schema=_schema(config))
+
+    def _rows(self, conn, sql: str, params=None) -> tuple[list[str], list[tuple]]:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        return [d[0] for d in cur.description], cur.fetchall()
+
+    def _catalog(self, config: dict) -> tuple[list[tuple], list[tuple]]:
+        conn = self._open(config)
+        try:
+            _, tables = self._rows(conn, "SELECT table_name, row_count FROM information_schema.tables "
+                                         "WHERE table_schema = %s ORDER BY table_name", (_schema(config),))
+            _, columns = self._rows(conn, "SELECT table_name, column_name, data_type FROM information_schema.columns "
+                                          "WHERE table_schema = %s ORDER BY table_name, ordinal_position", (_schema(config),))
+            return tables, columns
+        finally:
+            conn.close()
+
+    def _links(self, config: dict) -> list[tuple]:
+        conn = self._open(config)
+        try:
+            names, rows = self._rows(conn, "SHOW IMPORTED KEYS IN SCHEMA")
+            at = [[n.lower() for n in names].index(n) for n in ("fk_table_name", "fk_column_name", "pk_table_name", "pk_column_name")]
+            return [tuple(r[i] for i in at) for r in rows]
+        except Exception as e:  # they only help, so do without
+            logger.info("Snowflake links unavailable: %s", type(e).__name__)
+            return []
+        finally:
+            conn.close()
+
+    def _quoted(self, name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    def _from(self, config: dict, table: str) -> str:
+        return f"{self._quoted(_schema(config))}.{self._quoted(table)}"
+
+    def _where_in(self, column: str, values: list[str]):
+        return f"CAST({column} AS VARCHAR) IN ({', '.join(['%s'] * len(values))})", tuple(values)
+
+    def _where_contains(self, column: str, values: list[str]):
+        return " OR ".join([f"CONTAINS(CAST({column} AS VARCHAR), %s)"] * len(values)), tuple(values)
+
+    def _query(self, config: dict, sql: str, params=None) -> pd.DataFrame:
+        conn = self._open(config)
+        try:
+            cur = conn.cursor()
+            cur.execute(sql, params, timeout=_LOOKUP_SECONDS)
+            return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+        finally:
+            conn.close()
+
+    def _batches(self, config: dict, sql: str):
+        conn = self._open(config)
+        try:
+            cur = conn.cursor()
+            cur.execute(sql)
+            yield from cur.fetch_arrow_batches()
+        finally:
+            conn.close()
 
     async def test_connection(self, config: dict) -> dict:
         try:

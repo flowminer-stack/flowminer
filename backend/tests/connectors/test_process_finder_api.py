@@ -58,12 +58,17 @@ async def test_from_a_connection_to_a_log_that_refreshes(client, make_user, sour
     project = await make_project(client, token)
     connector = await _create(client, token, project, config=DB_CONFIG)
 
-    r = await client.post(API, headers=head, json={"project_id": project, "connector_id": connector["id"], "goal": "orders"})
+    r = await client.post(API, headers=head, json={"project_id": project, "connector_id": connector["id"], "goal": "orders",
+                                                     "business": "We ship shoes"})
     assert r.status_code == 202, r.text
     run = await _finished(client, token, r.json()["id"])
     assert run["status"] == "ready", run["error"]
     assert run["report"]["cases_found"] == 3 and run["steps"][0]["text"].startswith("Read the list")
-    assert "orders" in model[0]
+    assert "orders" in model[0] and "We ship shoes" in model[0]
+    # Remembered for the next search, and offered in a new project.
+    for p in (project, await make_project(client, token)):
+        r = await client.get("/api/v1/discovery/status", headers=head, params={"project_id": p})
+        assert r.json()["business"] == "We ship shoes"
 
     r = await client.post(f"{API}/{run['id']}/refine", headers=head, json={"message": "Only paid orders", "plan": PLAN})
     assert r.status_code == 202, r.text
@@ -128,3 +133,28 @@ async def test_who_may_and_without_a_model(client, make_user, source_db, model, 
     monkeypatch.setattr(llm, "is_llm_configured", lambda: False)
     r = await client.post(API, headers=auth_header(owner), json=body)
     assert r.status_code == 409 and "No AI model" in r.json()["detail"]
+
+
+async def test_a_known_system_needs_no_model(client, make_user, sessions, monkeypatch):
+    import httpx
+    import respx
+
+    from tests.connectors.test_discovery_sources import JIRA, _issue
+
+    monkeypatch.setattr(llm, "is_llm_configured", lambda: False)
+    _, token = await make_user()
+    head = auth_header(token)
+    project = await make_project(client, token)
+    config = {**JIRA, "url": "https://jira.example.com"}
+    r = await client.post("/api/v1/connectors", headers=head, json={
+        "project_id": project, "name": "Jira", "connector_type": "jira", "config": config})
+    assert r.status_code == 201, r.text
+    body = {"project_id": project, "connector_id": r.json()["id"]}
+    with respx.mock(assert_all_mocked=True) as mock:
+        mock.get("https://jira.example.com/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(200, json={"issues": [_issue(i) for i in range(20)]}))
+        run = await _finished(client, token, (await client.post(API, headers=head, json=body)).json()["id"])
+    assert run["status"] == "ready", run["error"]
+    assert run["proposal"]["plan"]["case_label"] == "issue" and run["report"]["cases_found"] == 20
+    # A wish takes the model.
+    assert (await client.post(API, headers=head, json={**body, "goal": "only bugs"})).status_code == 409

@@ -13,6 +13,7 @@ import pandas as pd
 
 from app.services.connectors.progress import report_rows
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
+from app.services.connectors.record_source import EventSource
 from app.services.connectors.http_base import guarded_client, http_error_message
 
 logger = logging.getLogger(__name__)
@@ -48,9 +49,10 @@ _ISSUE_TIMELINE_ACTIVITIES = {
 }
 
 
-class GitHubConnector(BaseConnector):
+class GitHubConnector(EventSource, BaseConnector):
     """Connector for GitHub — extracts PR and issue lifecycle events."""
 
+    case_label = "pull request"
     meta = ConnectorMeta(id="github", label="GitHub", category="devops", mapping_mode="auto", supports_write_back=True, write_back_label="Create GitHub issue")
 
     # ------------------------------------------------------------------
@@ -260,6 +262,13 @@ class GitHubConnector(BaseConnector):
     # ------------------------------------------------------------------
     # BaseConnector interface
     # ------------------------------------------------------------------
+
+    def ready_plan(self, config: dict) -> dict:
+        plan = super().ready_plan(config)
+        if config.get("event_type") == "issues":
+            plan.update(name="GitHub issues", case_label="issue", summary="Every issue with the steps it went through.")
+            plan["tables"][0]["why"] = "What happened to each issue, as GitHub recorded it."
+        return plan
 
     def get_default_column_mapping(self, config: dict) -> dict | None:
         return {

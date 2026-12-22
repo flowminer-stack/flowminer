@@ -8,10 +8,12 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Connector, DiscoveryRun, User
+from app.models import Connector, DiscoveryRun, Project, User
 from app.services.ai import llm
 from app.services.process_finder.agent import Cancelled, DiscoveryFailed, Toolbox, discover
+from app.services.process_finder.plan import Plan, Proposal
 from app.services.process_finder.source import ConnectorSource, Source, StagedSource
+from app.services.process_finder.trial import try_plan
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,22 @@ async def source_of(db: AsyncSession, run: DiscoveryRun) -> Source:
     return ConnectorSource(service, await sync_runner.checked_config(connector, service))
 
 
+def needs_no_model(source: Source, run: DiscoveryRun) -> bool:
+    """The first look at a system whose events are known. A wish or a change
+    takes the model."""
+    known = isinstance(source, ConnectorSource) and source.service.known_plan
+    return known and not run.goal and not run.request
+
+
+async def _known_plan(source: ConnectorSource, on_step) -> tuple[Proposal, dict]:
+    label = source.service.meta.label
+    await on_step(f"Reading the latest records from {label}")
+    plan = Plan.model_validate(source.service.ready_plan(source.config))
+    report = await try_plan(source, plan)
+    await on_step(f"{label} already keeps its history as steps, so there was nothing to search for")
+    return Proposal(plan=plan), report
+
+
 async def run_discovery(db: AsyncSession, run_id) -> None:
     """Never raises: the run records what went wrong."""
     run = await db.get(DiscoveryRun, run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(str(run_id)))
@@ -60,11 +78,17 @@ async def run_discovery(db: AsyncSession, run_id) -> None:
         await db.commit()
 
     try:
-        box = Toolbox(await source_of(db, run), share_values=run.share_values, on_step=on_step)
+        source = await source_of(db, run)
+        box = Toolbox(source, share_values=run.share_values, on_step=on_step)
         user = await db.get(User, run.created_by)
         with llm.usage_context(user=user, resource_id=str(run.id), resource_type="discovery"):
-            proposal, report = await discover(
-                box, goal=run.goal, request=run.request, current=(run.proposal or {}).get("plan"))
+            if needs_no_model(source, run):
+                proposal, report = await _known_plan(source, on_step)
+            else:
+                project = await db.get(Project, run.project_id)
+                proposal, report = await discover(
+                    box, goal=run.goal, request=run.request, current=(run.proposal or {}).get("plan"),
+                    business=project.business_context if project else None)
         await db.refresh(run, ["status"])
         if run.status != "running":
             return
