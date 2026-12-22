@@ -353,7 +353,7 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
     const diagram = layoutDiagram(model);
     body = (
       <>
-        <div className="relative min-h-[380px] flex-1 overflow-auto bg-surface-1" style={DOT_GRID_STYLE}>
+        <div className="relative flex min-h-[380px] flex-1 flex-col bg-surface-1" style={DOT_GRID_STYLE}>
           <FitWidth width={diagram.w} height={diagram.h}>
             <TreeDiagram diagram={diagram} />
           </FitWidth>
@@ -767,13 +767,17 @@ function StageBox({
 
 export default BPMNViewer;
 
-/** Below this the task names get too small to read, so the drawing scrolls. */
-const MIN_FIT = 0.55;
+/** Below this the task names get too small to read. */
+const READABLE = 0.7;
 
-/** Scales a fixed-size drawing down until it fits the width it has. */
+/**
+ * A fixed-size drawing, scaled down to the width it has when the text stays
+ * readable. A wider one scrolls, with a button to see it whole.
+ */
 function FitWidth({ width, height, children }: { width: number; height: number; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
+  const [whole, setWhole] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -781,11 +785,22 @@ function FitWidth({ width, height, children }: { width: number; height: number; 
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const scale = room > 0 ? Math.max(MIN_FIT, Math.min(1, room / width)) : 1;
+  const fit = room > 0 ? Math.min(1, room / width) : 1;
+  const wide = fit < READABLE;
+  const scale = wide && !whole ? 0.9 : fit;
   return (
-    <div ref={ref} className="flex min-h-full items-center">
-      <div className="mx-auto shrink-0" style={{ width: width * scale, height: height * scale }}>
-        <div style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}>{children}</div>
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      {wide && (
+        <div className="absolute left-3 top-3 z-10">
+          <Button size="sm" onClick={() => setWhole((w) => !w)}>
+            {whole ? 'Readable size' : 'Fit to width'}
+          </Button>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 overflow-auto">
+        <div className="m-auto shrink-0 overflow-hidden" style={{ width: width * scale, height: height * scale }}>
+          <div style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}>{children}</div>
+        </div>
       </div>
     </div>
   );
