@@ -101,11 +101,17 @@ def _encode_frame(df: pd.DataFrame) -> dict:
 def _side_codes(df: pd.DataFrame, col: str, p: dict) -> tuple[np.ndarray, list]:
     """Category codes (-1 for missing) and labels of another column, for
     the rows ``_encode`` kept."""
-    cat = df[col].astype("category")
-    codes = cat.cat.codes.values.astype(np.int32)
+    cc = _enc.column_codes(df, col)
+    if cc is not None:
+        # Plain str in every cell: the Rust coder's sorted numbering is the
+        # numbering of the category, and nothing is missing.
+        codes, labels = cc.sorted_codes, cc.sorted_uniques.tolist()
+    else:
+        cat = df[col].astype("category")
+        codes, labels = cat.cat.codes.values.astype(np.int32), cat.cat.categories.tolist()
     if p["rows"] is not None:
         codes = codes[p["rows"]]
-    return codes, cat.cat.categories.tolist()
+    return codes, labels
 
 
 # ── public API ───────────────────────────────────────────────────────
@@ -416,8 +422,15 @@ def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
         res_codes, res_labels, p["ts_ns"],
         float(merge_distance), int(min_batch_size),
     ))
-    # map case codes back to labels
-    case_cats = df[CASE_COL].astype("category").cat.categories
+    # Map case codes back to labels: one gather per batch. (Indexing the
+    # category index once per case of every batch was 1.4M calls on BPIC
+    # 2019, after turning the case column into a category a second time.)
+    cc = _enc.column_codes(df, CASE_COL) if p["rows"] is None else None
+    if cc is not None:
+        labels, plain = cc.sorted_uniques, True
+    else:
+        labels, plain = np.asarray(df[CASE_COL].astype("category").cat.categories, dtype=object), False
     for b in batches:
-        b["case_ids"] = [str(case_cats[c]) for c in b.pop("case_codes")]
+        ids = labels[np.asarray(b.pop("case_codes"), dtype=np.int64)].tolist()
+        b["case_ids"] = ids if plain else [str(c) for c in ids]
     return batches

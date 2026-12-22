@@ -129,16 +129,20 @@ def check_ltl(df: pd.DataFrame, formula: str) -> dict:
     """
     compiled, names = _compile_ltl(formula)
 
-    compliant = 0
-    total = 0
-    violations: list[dict] = []
-    for case_id, grp in df.sort_values(TIMESTAMP_COL, kind="stable").groupby(CASE_COL, sort=False):
-        acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
-        total += 1
-        if compiled(acts):
-            compliant += 1
-        elif len(violations) < 200:
-            violations.append({"case_id": str(case_id), "activities": acts})
+    counted = _ltl_by_variant(df, compiled)
+    if counted is not None:
+        total, compliant, violations = counted
+    else:
+        compliant = 0
+        total = 0
+        violations = []
+        for case_id, grp in df.sort_values(TIMESTAMP_COL, kind="stable").groupby(CASE_COL, sort=False):
+            acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
+            total += 1
+            if compiled(acts):
+                compliant += 1
+            elif len(violations) < 200:
+                violations.append({"case_id": str(case_id), "activities": acts})
 
     known = set(df[ACTIVITY_COL].astype(str).unique())
     return {
@@ -149,6 +153,53 @@ def check_ltl(df: pd.DataFrame, formula: str) -> dict:
         "sample_violations": violations,
         "unknown_activities": sorted(n for n in names if n not in known),
     }
+
+
+def _ltl_by_variant(df: pd.DataFrame, compiled) -> tuple[int, int, list[dict]] | None:
+    """``(cases, compliant cases, first 200 violating cases)`` with the
+    formula evaluated once per distinct trace instead of once per case
+    (a pandas group per case was 20 µs each, 5 s on 250,000 cases).
+
+    The cases are those of ``df.sort_values(time, kind="stable")
+    .groupby(case, sort=False)``: in order of first appearance in time
+    order, events in time order. None when the columns are not ones this
+    reads the same way (a categorical case column, a missing activity):
+    the caller then walks the groups.
+    """
+    if df.empty or df[CASE_COL].dtype != object or df[ACTIVITY_COL].dtype != object:
+        return None
+    if df[ACTIVITY_COL].isna().any() or not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
+        return None
+    # NaT last, as sort_values puts it.
+    by_time = np.argsort(df[TIMESTAMP_COL].to_numpy(dtype="datetime64[ns]"), kind="stable")
+    case_codes, case_ids = pd.factorize(df[CASE_COL].to_numpy()[by_time])
+    act_codes, act_values = pd.factorize(df[ACTIVITY_COL].to_numpy()[by_time])
+    if len(act_values) >= 1 << 31:
+        return None
+    has_case = case_codes >= 0  # a group key that is missing has no group
+    if not has_case.all():
+        case_codes, act_codes = case_codes[has_case], act_codes[has_case]
+    # Events case after case, each case's in time order.
+    grouped = np.argsort(case_codes, kind="stable")
+    acts = act_codes[grouped].astype(np.int32)
+    ends = np.cumsum(np.bincount(case_codes, minlength=len(case_ids))).tolist()
+    names = [str(a) for a in act_values.tolist()]
+    raw = acts.tobytes()
+    verdict: dict[bytes, bool] = {}
+    compliant = 0
+    violations: list[dict] = []
+    start = 0
+    for case, end in enumerate(ends):
+        key = raw[4 * start:4 * end]
+        ok = verdict.get(key)
+        if ok is None:
+            ok = verdict[key] = bool(compiled([names[c] for c in acts[start:end].tolist()]))
+        if ok:
+            compliant += 1
+        elif len(violations) < 200:
+            violations.append({"case_id": str(case_ids[case]), "activities": [names[c] for c in acts[start:end].tolist()]})
+        start = end
+    return len(ends), compliant, violations
 
 
 def _tokenize_ltl(formula: str) -> list[tuple[str, str]]:
