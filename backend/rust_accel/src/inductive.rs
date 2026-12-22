@@ -13,6 +13,7 @@
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(crate) use crate::discovery::cuts::{concurrency_cut, loop_cut, strict_sequence_cut, xor_cut};
@@ -258,14 +259,21 @@ pub(crate) fn split_on_candidate(uvcl: &Uvcl, cand: u32) -> (Uvcl, Uvcl) {
     (l_a, l_other)
 }
 
-pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
+/// `dfg` is `build_dfg(uvcl)`, which the caller has already.
+pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl, dfg: &Dfg) -> Option<u32> {
     // Removing every `a` from the traces keeps each edge not touching `a`
     // and joins the neighbours of each run of `a`s. One pass collects the
     // joins for all activities, so each candidate's graph is built without
     // projecting the log (same graph as `build_dfg` on the projection).
-    let full = Dense::from_dfg(&build_dfg(uvcl));
+    let full = Dense::from_dfg(dfg);
     let n = full.n;
-    let idx = |a: u32| full.ids.binary_search(&a).unwrap();
+    // Position of each activity among `full.ids`, by table: this is looked
+    // up for every event of the log.
+    let mut pos = vec![usize::MAX; full.ids.last().map_or(0, |&m| m as usize + 1)];
+    for (i, &v) in full.ids.iter().enumerate() {
+        pos[v as usize] = i;
+    }
+    let idx = |a: u32| pos[a as usize];
     // per removed activity: joined edges, new start and new end activities
     let mut bridge: Vec<FxHashSet<(usize, usize)>> = vec![FxHashSet::default(); n];
     let mut lead: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); n];
@@ -295,33 +303,35 @@ pub(crate) fn activity_concurrent_candidate(uvcl: &Uvcl) -> Option<u32> {
         }
     }
     let edges = &full.edges;
-    for a in 0..n {
-        // index of each remaining activity once `a` is gone
-        let re = |x: usize| if x < a { x } else { x - 1 };
-        let ids: Vec<u32> = full.ids.iter().enumerate().filter(|&(i, _)| i != a).map(|(_, &v)| v).collect();
-        let es = edges
-            .iter()
-            .filter(|&&(x, y)| x != a && y != a)
-            .chain(bridge[a].iter())
-            .map(|&(x, y)| (re(x), re(y)));
-        let mut start = Bits::new(n - 1);
-        for x in full.start.ones().filter(|&x| x != a).chain(lead[a].iter().copied()) {
-            start.set(re(x));
-        }
-        let mut end = Bits::new(n - 1);
-        for x in full.end.ones().filter(|&x| x != a).chain(trail[a].iter().copied()) {
-            end.set(re(x));
-        }
-        if dense_has_cut(&Dense::new(ids, es, start, end)) {
-            return Some(full.ids[a]);
-        }
-    }
-    None
+    // One cut search per activity, each on the log without it: the first
+    // activity that leaves a cut is the answer, found on all cores.
+    (0..n)
+        .into_par_iter()
+        .find_first(|&a| {
+            let re = |x: usize| if x < a { x } else { x - 1 };
+            let ids: Vec<u32> = full.ids.iter().enumerate().filter(|&(i, _)| i != a).map(|(_, &v)| v).collect();
+            let es = edges
+                .iter()
+                .filter(|&&(x, y)| x != a && y != a)
+                .chain(bridge[a].iter())
+                .map(|&(x, y)| (re(x), re(y)));
+            let mut start = Bits::new(n - 1);
+            for x in full.start.ones().filter(|&x| x != a).chain(lead[a].iter().copied()) {
+                start.set(re(x));
+            }
+            let mut end = Bits::new(n - 1);
+            for x in full.end.ones().filter(|&x| x != a).chain(trail[a].iter().copied()) {
+                end.set(re(x));
+            }
+            dense_has_cut(&Dense::new(ids, es, start, end))
+        })
+        .map(|a| full.ids[a])
 }
 
 /// projected log when splitting at end->start (strict) or any-start boundaries.
-pub(crate) fn tau_loop_project(uvcl: &Uvcl, strict: bool) -> Uvcl {
-    let dfg = build_dfg(uvcl);
+/// `dfg` is `build_dfg(uvcl)`, which the caller has already: building it is
+/// a pass over every event, and this is called twice per node.
+pub(crate) fn tau_loop_project(uvcl: &Uvcl, dfg: &Dfg, strict: bool) -> Uvcl {
     let start = &dfg.start;
     let end = &dfg.end;
     let mut proj: Uvcl = FxHashMap::default();
@@ -349,6 +359,8 @@ pub(crate) fn total(uvcl: &Uvcl) -> u64 {
 
 // ── the recursion ────────────────────────────────────────────────────
 
+/// The sublogs of a cut are mined on separate cores: they share nothing,
+/// and the children come back in the cut's order.
 fn apply(uvcl: &Uvcl) -> Tree {
     // 1. empty-trace handling (IMUVCL.apply special case)
     let empty: Variant = Vec::new();
@@ -373,31 +385,31 @@ fn apply(uvcl: &Uvcl) -> Tree {
     // 3. cuts (XOR, StrictSequence, Concurrency, Loop)
     let dfg = build_dfg(uvcl);
     if let Some(groups) = xor_cut(&dfg) {
-        return Tree::Node(Op::Xor, xor_project(uvcl, &groups).iter().map(apply).collect());
+        return Tree::Node(Op::Xor, xor_project(uvcl, &groups).par_iter().map(apply).collect());
     }
     if let Some(groups) = strict_sequence_cut(&dfg) {
-        return Tree::Node(Op::Seq, sequence_project(uvcl, &groups).iter().map(apply).collect());
+        return Tree::Node(Op::Seq, sequence_project(uvcl, &groups).par_iter().map(apply).collect());
     }
     if let Some(groups) = concurrency_cut(&dfg) {
-        return Tree::Node(Op::Par, concurrency_project(uvcl, &groups).iter().map(apply).collect());
+        return Tree::Node(Op::Par, concurrency_project(uvcl, &groups).par_iter().map(apply).collect());
     }
     if let Some(groups) = loop_cut(&dfg) {
-        return Tree::Node(Op::Loop, loop_project(uvcl, &groups).iter().map(apply).collect());
+        return Tree::Node(Op::Loop, loop_project(uvcl, &groups).par_iter().map(apply).collect());
     }
     // 4. fall-throughs (EmptyTraces already handled above)
     if let Some(cand) = activity_once_per_trace_candidate(uvcl) {
         let (l_a, l_other) = split_on_candidate(uvcl, cand);
         return Tree::Node(Op::Par, vec![apply(&l_a), apply(&l_other)]);
     }
-    if let Some(cand) = activity_concurrent_candidate(uvcl) {
+    if let Some(cand) = activity_concurrent_candidate(uvcl, &dfg) {
         let (l_a, l_other) = split_on_candidate(uvcl, cand);
         return Tree::Node(Op::Par, vec![apply(&l_a), apply(&l_other)]);
     }
-    let strict_proj = tau_loop_project(uvcl, true);
+    let strict_proj = tau_loop_project(uvcl, &dfg, true);
     if total(&strict_proj) > total(uvcl) {
         return Tree::Node(Op::Loop, vec![apply(&strict_proj), Tree::Leaf(None)]);
     }
-    let loose_proj = tau_loop_project(uvcl, false);
+    let loose_proj = tau_loop_project(uvcl, &dfg, false);
     if total(&loose_proj) > total(uvcl) {
         return Tree::Node(Op::Loop, vec![apply(&loose_proj), Tree::Leaf(None)]);
     }
