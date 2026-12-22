@@ -14,6 +14,7 @@ from app.services.ingestion import (
     COST_COL,
 )
 from app.services.pm import encoding as _encoding
+from app.services.pm import exactstats as _exact
 
 logger = logging.getLogger(__name__)
 
@@ -313,9 +314,13 @@ def _fit_rule(X_frame: pd.DataFrame, y: np.ndarray, attr_cols: list[str]):
         if not pd.api.types.is_numeric_dtype(X_frame[col]):
             X_frame[col] = X_frame[col].astype(str).astype("category").cat.codes
     X = X_frame.fillna(-1).to_numpy()
+    # The classes as numbers, in sorted order: what the tree makes of the
+    # names itself, by sorting every name (np.unique on an object array).
+    # Here the names are hashed and only the distinct ones sorted.
+    y, class_names = pd.factorize(np.asarray(y, dtype=object), sort=True)
     tree = DecisionTreeClassifier(max_depth=3, min_samples_leaf=max(5, len(y) // 20), random_state=0)
     tree.fit(X, y)
-    text = export_text(tree, feature_names=attr_cols, max_depth=3)
+    text = export_text(tree, feature_names=attr_cols, class_names=list(class_names), max_depth=3)
     importances = [
         {"feature": attr_cols[i], "importance": round(float(v), 3)}
         for i, v in sorted(enumerate(tree.feature_importances_), key=lambda p: -p[1]) if v > 0
@@ -337,7 +342,7 @@ def discover_decision_rules(df: pd.DataFrame) -> dict:
     Rules are serialised as readable text blocks.
     """
     sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable").copy()
-    by_case = sorted_df.groupby(CASE_COL, sort=False)[ACTIVITY_COL]
+    by_case = _encoding.groupby(sorted_df, CASE_COL, sort=False)[0][ACTIVITY_COL]
     sorted_df["prev_activity"] = by_case.shift(1)
     sorted_df["next_activity"] = by_case.shift(-1)
 
@@ -436,13 +441,15 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
         df = sorted_df
 
     activity_stats = []
-    for activity, grp in df.dropna(subset=["dur"]).groupby(ACTIVITY_COL):
-        durs = grp["dur"].tolist()
-        if not durs:
+    # Only the two columns the loop reads, not a frame of every column per activity.
+    for activity, dur in df[[ACTIVITY_COL, "dur"]].dropna(subset=["dur"]).groupby(ACTIVITY_COL)["dur"]:
+        durs = dur.to_numpy()
+        if not len(durs):
             continue
         try:
-            mean = statistics.mean(durs)
-            stdev = statistics.stdev(durs) if len(durs) > 1 else 0
+            # The floats statistics.mean and stdev give, see pm/exactstats.py.
+            mean = _exact.mean(durs)
+            stdev = _exact.stdev(durs) if len(durs) > 1 else 0
         except Exception:
             mean = 0
             stdev = 0
@@ -459,8 +466,8 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
     if len(starts) > 1:
         diffs = starts.diff().dt.total_seconds().dropna().tolist()
         inter_arrival = {
-            "mean_seconds": round(statistics.mean(diffs), 1) if diffs else 0,
-            "stdev_seconds": round(statistics.stdev(diffs), 1) if len(diffs) > 1 else 0,
+            "mean_seconds": round(_exact.mean(diffs), 1) if diffs else 0,
+            "stdev_seconds": round(_exact.stdev(diffs), 1) if len(diffs) > 1 else 0,
             "sample_size": len(diffs),
         }
     else:
@@ -473,7 +480,7 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
         df2["hour"] = df2[TIMESTAMP_COL].dt.hour
         calendar_counts = df2.groupby([RESOURCE_COL, "hour"]).size().reset_index(name="count")
         for resource, grp in calendar_counts.groupby(RESOURCE_COL):
-            by_hour = {int(row["hour"]): int(row["count"]) for _, row in grp.iterrows()}
+            by_hour = {int(h): int(n) for h, n in zip(grp["hour"].tolist(), grp["count"].tolist())}
             resource_calendar.append({
                 "resource": str(resource),
                 "hourly_counts": by_hour,
@@ -484,8 +491,9 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
 
     # Branching probabilities per activity
     branches: list[dict] = []
-    for activity, grp in sorted_df.dropna(subset=["next_activity"]).groupby(ACTIVITY_COL):
-        counts = grp["next_activity"].value_counts()
+    followed = sorted_df[[ACTIVITY_COL, "next_activity"]].dropna(subset=["next_activity"])
+    for activity, nxt in followed.groupby(ACTIVITY_COL)["next_activity"]:
+        counts = nxt.value_counts()
         total = int(counts.sum())
         if len(counts) < 2:
             continue

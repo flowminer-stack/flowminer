@@ -39,6 +39,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import flowminer_accel as _rs
+
+from app.services.pm import encoding as _enc
+from app.services.pm import exactstats as _exact
+
 logger = logging.getLogger(__name__)
 
 # ─── Simpy import with graceful fallback ────────────────────────────────────
@@ -85,8 +90,6 @@ class DESSimulator:
           arrival_distribution, activity_durations, gateway_probabilities,
           resource_pools, hourly_calendar
         """
-        df = df.copy()
-
         # Normalise column names (tolerate missing cols gracefully)
         case_col = _find_col(df, CASE_COL, "case")
         act_col = _find_col(df, ACTIVITY_COL, "activity", "concept:name")
@@ -109,12 +112,28 @@ class DESSimulator:
         # mined edge counts / durations depend on input row order whenever
         # timestamps tied. A single stable sort fixes that and lets every
         # downstream pass reuse one ordering.
-        df = df.sort_values([case_col, ts_col], kind="stable")
+        cc = _enc.column_codes(df, case_col)
+        if cc is not None and pd.api.types.is_datetime64_any_dtype(df[ts_col]):
+            # The same order, from the case codes: no hashing and sorting
+            # of the case ids by pandas.
+            order = _rs.log_order(
+                cc.sorted_codes.astype(np.int32, copy=False),
+                np.ascontiguousarray(df[ts_col].to_numpy(dtype="datetime64[ns]").view("int64")),
+            )
+            df = df.iloc[order]
+        else:
+            df = df.sort_values([case_col, ts_col], kind="stable")
+        # One encoding of the sorted frame's case and activity columns for
+        # everything below.
+        with _enc.shared(df):
+            return self._mine_parameters(df, case_col, act_col, ts_col, res_col)
 
+    def _mine_parameters(self, df: pd.DataFrame, case_col: str, act_col: str, ts_col: str, res_col: str | None) -> dict:
         # ── Arrival distribution ──────────────────────────────────────
         # Inter-arrival time between consecutive case *starts*
+        by_case_sorted, plain_sorted = _enc.groupby(df, case_col)
         case_starts = (
-            df.groupby(case_col)[ts_col].min().sort_values().reset_index()
+            plain_sorted(by_case_sorted[ts_col].min()).sort_values().reset_index()
         )
         case_starts.columns = ["case_id", "start_ts"]
         # Every gap counts, zeros included: cases that start together are a
@@ -144,7 +163,7 @@ class DESSimulator:
         # timestamp/activity per case once and reuse it for durations,
         # directly-follows edges, and first/last activities — replacing three
         # separate per-group sort+loop passes.
-        case_groups = df.groupby(case_col, sort=False)
+        case_groups, plain = _enc.groupby(df, case_col, sort=False)
         next_ts = case_groups[ts_col].shift(-1)
         next_act = case_groups[act_col].shift(-1)
         # Inter-event durations (NaN at case boundaries via the shift).
@@ -159,19 +178,37 @@ class DESSimulator:
 
         # ── Activity durations ────────────────────────────────────────
         activity_durations: dict[str, dict] = {}
-        act_dur_map: dict[str, list[float]] = {}
-        # Iterate in stable row order so per-activity sample lists and the
-        # key insertion order match the original loop exactly.
-        for act, dur in zip(
-            src_act.to_numpy()[dur_mask], durations.to_numpy()[dur_mask]
-        ):
-            act_dur_map.setdefault(act, []).append(float(dur))
+        # Plain str activities: their integer codes, for the two passes
+        # below that otherwise touch every event in a Python loop.
+        act_codes = _enc.column_codes(df, act_col)
+        if act_codes is not None:
+            # The durations of each activity, activities in the order they
+            # first show up and durations in row order, as the loop below
+            # collects them.
+            code = act_codes.codes[dur_mask]
+            durs_all = durations.to_numpy()[dur_mask]
+            by_act = np.argsort(code, kind="stable")
+            present, first, sizes = np.unique(code, return_index=True, return_counts=True)
+            ends = np.cumsum(sizes)
+            act_dur_map = {
+                act_codes.uniques[present[k]]: durs_all[by_act[ends[k] - sizes[k]:ends[k]]]
+                for k in np.argsort(first, kind="stable").tolist()
+            }
+        else:
+            act_dur_map: dict[str, list[float]] = {}
+            # Iterate in stable row order so per-activity sample lists and the
+            # key insertion order match the original loop exactly.
+            for act, dur in zip(
+                src_act.to_numpy()[dur_mask], durations.to_numpy()[dur_mask]
+            ):
+                act_dur_map.setdefault(act, []).append(float(dur))
 
         for act, durs in act_dur_map.items():
-            if not durs:
+            if not len(durs):
                 continue
-            mean_d = statistics.mean(durs)
-            std_d = statistics.stdev(durs) if len(durs) > 1 else 0.0
+            # The floats statistics.mean and stdev give, see pm/exactstats.py.
+            mean_d = _exact.mean(durs)
+            std_d = _exact.stdev(durs) if len(durs) > 1 else 0.0
             activity_durations[act] = {
                 "mean": mean_d,
                 "std": std_d,
@@ -185,15 +222,30 @@ class DESSimulator:
         # next (a lab result is quick, a return visit takes months), so the
         # simulator samples the step's duration from its edge.
         edge_durations: dict[str, dict[str, list[float]]] = {}
-        edge_frame = pd.DataFrame({
-            "src": src_act.to_numpy()[dur_mask],
-            "tgt": next_act.to_numpy()[dur_mask],
-            "dur": durations.to_numpy()[dur_mask],
-        })
-        for (src, tgt), grp in edge_frame.groupby(["src", "tgt"], sort=False):
-            edge_durations.setdefault(src, {})[tgt] = _quantile_picks(
-                grp["dur"].tolist(), _MAX_EDGE_SAMPLES
-            )
+        if act_codes is not None:
+            # Edges in the order they first show up, each with its
+            # durations in row order: what groupby(sort=False) lists.
+            at = np.flatnonzero(dur_mask)
+            n_act = len(act_codes)
+            pair = act_codes.codes[at].astype(np.int64) * n_act + act_codes.codes[at + 1]
+            by_pair = np.argsort(pair, kind="stable")
+            present, first, sizes = np.unique(pair, return_index=True, return_counts=True)
+            ends = np.cumsum(sizes)
+            names = act_codes.uniques
+            for k in np.argsort(first, kind="stable").tolist():
+                edge_durations.setdefault(names[present[k] // n_act], {})[names[present[k] % n_act]] = _quantile_picks(
+                    durs_all[by_pair[ends[k] - sizes[k]:ends[k]]], _MAX_EDGE_SAMPLES
+                )
+        else:
+            edge_frame = pd.DataFrame({
+                "src": src_act.to_numpy()[dur_mask],
+                "tgt": next_act.to_numpy()[dur_mask],
+                "dur": durations.to_numpy()[dur_mask],
+            })
+            for (src, tgt), grp in edge_frame.groupby(["src", "tgt"], sort=False):
+                edge_durations.setdefault(src, {})[tgt] = _quantile_picks(
+                    grp["dur"].tolist(), _MAX_EDGE_SAMPLES
+                )
 
         # ── Gateway probabilities ─────────────────────────────────────
         # P(A→B) = freq(A→B) / sum_x(freq(A→x))
@@ -204,10 +256,22 @@ class DESSimulator:
         edge_counts: dict[tuple[str, str], int] = {}
         out_counts: dict[str, int] = {}
         edge_idx = edge_mask.to_numpy()
-        for s, t in zip(src_act.to_numpy()[edge_idx], next_act.to_numpy()[edge_idx]):
-            edge = (s, t)
-            edge_counts[edge] = edge_counts.get(edge, 0) + 1
-            out_counts[s] = out_counts.get(s, 0) + 1
+        if act_codes is not None:
+            # A row with a successor is followed by it: the frame is sorted
+            # by case. Edges in the order they first show up.
+            at = np.flatnonzero(edge_idx)
+            n_act = len(act_codes)
+            source = act_codes.codes[at].astype(np.int64)
+            pairs, first, counts = np.unique(source * n_act + act_codes.codes[at + 1], return_index=True, return_counts=True)
+            names = act_codes.uniques
+            for k in np.argsort(first, kind="stable").tolist():
+                edge_counts[(names[pairs[k] // n_act], names[pairs[k] % n_act])] = int(counts[k])
+            out_counts = {names[a]: int(n) for a, n in enumerate(np.bincount(source, minlength=n_act).tolist()) if n}
+        else:
+            for s, t in zip(src_act.to_numpy()[edge_idx], next_act.to_numpy()[edge_idx]):
+                edge = (s, t)
+                edge_counts[edge] = edge_counts.get(edge, 0) + 1
+                out_counts[s] = out_counts.get(s, 0) + 1
 
         gateway_probabilities: dict[str, dict[str, float]] = {}
         for (src, tgt), cnt in edge_counts.items():
@@ -270,7 +334,7 @@ class DESSimulator:
                 resource_pools[str(pool)]["observed_concurrency"] = conc
 
         # ── Observed outcome (for calibration and comparison) ─────────
-        case_span = case_groups[ts_col].agg(["min", "max"])
+        case_span = plain(case_groups[ts_col].agg(["min", "max"]))
         observed_durations = (case_span["max"] - case_span["min"]).dt.total_seconds()
         observed = _summarise_durations(
             observed_durations.to_list(),
@@ -278,8 +342,8 @@ class DESSimulator:
         )
 
         # ── Start distribution and end chance (path model) ────────────
-        first_acts = case_groups[act_col].first()
-        last_acts = case_groups[act_col].last()
+        first_acts = plain(case_groups[act_col].first())
+        last_acts = plain(case_groups[act_col].last())
         start_distribution = (first_acts.value_counts(normalize=True)).to_dict()
         act_totals = src_act.value_counts()
         end_probabilities = (last_acts.value_counts() / act_totals).dropna().to_dict()
@@ -288,8 +352,8 @@ class DESSimulator:
         # First / last activity per case in the stable [case, ts] order
         # (groupby sort=False preserves it). first()/last() ignore NaN but
         # the activity column is non-null here, matching acts[0]/acts[-1].
-        start_activities: list[str] = case_groups[act_col].first().tolist()
-        sink_activities: list[str] = case_groups[act_col].last().tolist()
+        start_activities: list[str] = first_acts.tolist()
+        sink_activities: list[str] = last_acts.tolist()
 
         from collections import Counter
 
@@ -311,7 +375,7 @@ class DESSimulator:
             "start_distribution": {str(k): float(v) for k, v in start_distribution.items()},
             "end_probabilities": {str(k): float(v) for k, v in end_probabilities.items()},
             "observed": observed,
-            "total_cases_observed": int(df[case_col].nunique()),
+            "total_cases_observed": _enc.nunique(df, case_col),
         }
 
     # ------------------------------------------------------------------
@@ -556,7 +620,7 @@ def _summarise_durations(durations: list[float], span_s: float) -> dict:
         return sorted_d[min(int(p * n), n - 1)]
 
     return {
-        "avg_case_duration_s": statistics.mean(durations),
+        "avg_case_duration_s": _exact.mean(durations),
         "p50": _pct(0.50),
         "p90": _pct(0.90),
         "p95": _pct(0.95),
