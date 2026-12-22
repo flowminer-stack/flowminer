@@ -12,11 +12,17 @@ log or importing modules. CPU is user plus system time of the process, so CPU ab
 means several cores were busy. Peak RSS is the whole process, loaded log included; "RSS at
 start" is what the process held right before the task, for scale.
 
+A flat task gets its log the way the app does, from the parquet file `MiningEngine` keeps
+next to an upload. Before this work that was `pd.read_parquet`; from section 26 on it is
+the row-group reader. So "RSS at start" and every peak of a flat task dropped with that
+section, by 0.1 GB on BPIC 2019 and 1.3 GB on the 9.6M-event log, whatever the task does.
+The `load.sidecar` rows measure the load on its own.
+
 "before" is commit `bfc8a6a`: `feat/rust-core` after the misc track merged, plus the fix
 for the missing-activity panic. "now" is the tip of this branch at the last round. The
 tasks are the ones of `bench_switch.py` (the calls the app makes), on sepsis (15k events),
 BPIC 2019 (1.6M), BPIC 2018 (2.5M, long traces), BPIC 2019 x4 (6.4M) and x6 (9.6M), plus
-XES and OCEL file reads and an XES write.
+XES and OCEL file reads and writes and the load of a log's parquet file.
 
 A run is killed after 180 s and shown as "gave up". `conformance.alignment` gives the
 aligner a 600 s budget, so on the big logs it runs into that limit by design, before and
@@ -337,6 +343,184 @@ be added.
 
 {{table before now only=ocel.read}}
 
+### 25. Aligner thread count is a setting (`09586a3`)
+
+The aligner searches one variant per thread and uses at most 8. `FLOWMINER_ALIGN_THREADS`
+now sets the number when the caller passes none; unset, it is 8 as before. The alignments
+are the same for any count (`tests/test_pm_align_threads.py`); under a time budget more
+threads get through more variants.
+
+What it buys depends on the machine. This one has 8 cores with two threads each, and a
+full alignment of sepsis against its Inductive Miner model took:
+
+| threads | wall | CPU | peak RSS |
+|---|---|---|---|
+| 4 | 8.1 s | 32 s | 223 MB |
+| 8 (default) | 4.8 s | 38 s | 247 MB |
+| 16 | 4.1 s | 58 s | 317 MB |
+
+The second thread of a core adds 15% here, not 100%: the search is bound by memory
+traffic. On a machine with 16 real cores, 16 threads should come close to half the time
+of 8. The price is memory. Sepsis searches are small (about 10 MB each), but a search may
+hold up to `max_states` states, around 500 MB at the default 2,000,000, so the worst case
+is that times the thread count: 4 GB at 8 threads, 8 GB at 16. A worker with a 2 GB limit
+wants 2 or 3.
+
+### 26. The engine reads its parquet file a row group at a time (`f6c7a78`)
+
+`MiningEngine.load_event_log` parses an upload once and afterwards reads the normalized
+frame from a parquet file next to it. `pd.read_parquet` loads the file as one Arrow table,
+converts it, and Arrow's allocator keeps the memory it freed. For the 9.6M-event log, a
+frame of 0.5 GB, the process peaked at 1.9 GB and stayed there. In a worker with a 2 GB
+limit that is the difference between running and being killed.
+
+`app/services/pm/parquet.py` converts one row group at a time (pandas writes groups of a
+million rows), joins the pieces one column after another so that only one column exists
+twice, and tells the Arrow pool to return what it no longer uses. The frame is the one
+`pd.read_parquet` gives, checked column by column, dtype by dtype, on strings, numbers,
+bools and timestamps with and without missing values (`tests/test_pm_parquet_read.py`). A
+file with dictionary or nested columns, dates, or a stored index goes to `pd.read_parquet`
+as before, followed by the same release. Reading takes 0.1 to 0.2 s longer on the largest
+logs, because the columns are copied once more when the pieces are joined.
+
+{{table before now only=load.}}
+
+### 27. ILP miner: table in bytes from the start, violated rows in a heap (`77518f7`)
+
+Solving on all cores (section 6) cost 180 MB of peak memory on BPIC 2018. Two thirds of
+that was not the solver. The count table was built as u32 and narrowed to bytes at the
+end, with a hash map of row lists next to it, and every solving thread kept the slack of
+all 388,000 rows plus a list of the violated ones to pick 512 from. The table is now bytes
+from the first row (widened if a count ever passes 255), repeats are found through an
+open-addressing table of row numbers, and the 512 most violated rows are kept in a heap
+while the table is read once. Same rows in the same order, same batches, same net.
+
+What is left above the serial miner is microlp's working memory, about 11 MB per thread.
+Solving with 8 threads instead of 16 would save 90 MB and cost 0.3 s; not done.
+
+{{table before now only=advanced.ilp}}
+
+### 28. XES reader: the joiner and the cut check were in the way (`23b85f2`)
+
+Timers in the reader showed two things section 19 had missed on BPIC 2018.
+
+The thread that joins parsed pieces handed each column of a piece to the same pool the
+pieces are parsed on, then waited for it. With every core busy parsing, each of the 464
+pieces waited for one to come free: 2.5 s of joining for 0.4 s of work. The joiner now
+appends the columns itself. A column whose values are nearly all distinct (event ids) is
+appended without looking each string up in the column's dictionary, 2.5M lookups that
+found nothing.
+
+The reading thread checked every 4 MB piece for an unclosed comment or CDATA section with
+two backward searches over the whole piece, and zero-filled each buffer before reading
+into it. One forward search for `<!` finds both kinds, and the buffer is filled without
+being cleared first. That thread now spends 1.36 of its 1.44 s in gunzip.
+
+A text column with a value on every row is turned into its Python array in one tight
+loop, and its Rust strings are freed on another thread.
+
+BPIC 2018: 3.6 s to 2.2 s. Same frame (hashed column by column), and the 4,000 generated
+documents parse as before. What remains is gunzip on one core (1.4 s), then making 5M
+Python strs for the two id columns (0.6 s).
+
+{{table before now only=xes.read}}
+
+### 29. OCEL: the parsing cores build the columns and intern the strings (`62b23b8`)
+
+After section 24 a parsed piece went back to the reading thread as a list of structs with
+the strings of its own table. That thread looked every string up in the log's table,
+renumbered the piece and pushed its elements into the columns one at a time: 1.1 s of the
+1.7 s the Age of Empires log took to parse, on one core.
+
+Now each core looks its piece's strings up in a table shared by all of them (64 parts by
+hash, a lock each, ids from one counter) and builds the piece's columns itself. The
+reading thread appends finished columns. At the end the strings are copied into one
+buffer, in id order, so that making the Python strs reads memory front to back instead of
+3.4M allocations scattered over every core's heap. The numbering of the strings now
+depends on timing; nothing that leaves the parser does. The last row of every id, the
+object row of every relation and the event times are worked out side by side.
+
+Elements that no piece covers (the tail of an array, or a whole file whose elements do
+not start with their id) are parsed by the reading thread with a table of its own that
+starts over every 65,536 strings (`test_ocel_without_cuts_reads_like_with_cuts`).
+
+### 30. OCEL: the frames are built without holding on to the parser's arrays (`4388bc3`)
+
+The Python side kept every array the parser returned until the frames were done, and did
+work that changed nothing on a clean log. On the Age of Empires log that was half the time
+and most of the peak. Now:
+
+- Arrays are taken out of the parser's dict as they are used, so each is freed once its
+  rows are picked. The relation columns are 80 MB apiece on ten million relations.
+- When no relation was left out and they are in time order already, the parser's arrays
+  are the frame's columns: no gather through an index that is 0..n, no sort.
+- A filter that keeps every event and a sort of events already in time order are skipped.
+- Attribute names arrive as codes into a short list. They were one str per value, which
+  pandas then factorized.
+- When the parser has read the event times as numbers, it makes no strs for them (two
+  million on this log).
+
+Same frames on the 11 golden files, on 200 generated files with repeated ids, dangling
+relations and attribute changes, and on 703 more generated documents (odd values, events
+out of order, events without relations).
+
+{{table before now only=ocel.read}}
+
+### 31. XES writer on all cores (`6c87713`)
+
+The writer was one loop on one core: 2.7 s for the 2 GB of BPIC 2018. It reads Python
+strs, so it cannot release the GIL, but it does not have to: the calling thread keeps the
+GIL, which stops every other Python thread, and worker threads read the strs in place
+meanwhile. Runs of about 4,096 rows are turned into XML side by side, and a second thread
+writes each group to the file while the next one is rendered, because copying 2 GB into
+the page cache (0.75 s) takes longer than producing it (0.4 s on 16 threads).
+
+A worker cannot ask Python for anything. A run with a cell that needs it (a number in an
+object column, whose text is `str(cell)`) is rendered by the calling thread instead. True
+and False are recognised by their address, so a boolean attribute that some events lack
+stays on the fast path.
+
+On the Python side, numeric and date columns of plain numpy dtype are handed over as they
+are. `fillna` and `astype` copied each one, 20 MB apiece on 2.5M rows, and all the copies
+lived until the file was written.
+
+Same bytes as before on BPIC 2017 and 2018 (SHA-1) and in the goldens' round trips.
+`tests/test_pm_xes_write_runs.py` writes a log whole and a few cases at a time and
+compares, with numbers and bools in an object column of some runs.
+
+{{table before now only=xes.write}}
+
+### 32. OCEL JSON writer on all cores, string coder merges in parallel (`b936cd4`)
+
+The OCEL writer asked Python for every id, type and qualifier, one after another on one
+core. It now works like the XES writer of section 31, and shares the part that renders
+runs side by side and writes them in order (`rust_accel/src/misc/runs.rs`). Runs are 2,048
+objects or events. Strs are escaped from where they are, with the escapes serde_json
+writes. Attribute values that are not str (numbers, bools, numpy scalars) are turned into
+JSON text once by the calling thread, so the workers need no Python for them. A run a
+worker cannot finish (an id that is not a plain str, a str Python refuses to encode) is
+rendered by the calling thread, which raises what the old writer raised.
+
+With the Rust part at 0.5 s, the largest piece of an Age of Empires write was matching ten
+million relation ids to event rows, which the string coder of section 13 does: it coded
+its stretches on all cores and then merged them through one table on one core, 2.4M
+lookups. Past 131,072 distinct texts the merge now splits the texts by hash into 64
+parts, each with its own table on its own core, and numbers the distinct texts by the row
+they first appear in. That is the numbering of one pass, checked against
+`pandas.factorize` and `pandas.Categorical` on columns of up to two million distinct
+values. Every flat task on a log with many cases gets this too.
+
+The writers asked pandas a dozen times per file whether a column holds a str in every
+cell (`infer_dtype`, one cell at a time, 30 ms per ten million). `log_all_str` answers on
+all cores.
+
+The files are byte-identical on the 11 golden logs, on 120 files with odd attribute
+values, and on 140 generated logs with quotes, control characters, Latin-1, CJK and
+astral characters in ids, types and qualifiers, numbers as ids, str subclasses, missing
+qualifiers and lone surrogates (same error).
+
+{{table before now only=ocel.write}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -362,12 +546,25 @@ be added.
   table of recently seen strings in front of the symbol table changed nothing either:
   the time is in serde's parsing, about 400 MB/s, not in the lookups.
 
+- zlib-rs as the gzip backend, tried a second time now that the XES reading thread does
+  nothing but gunzip: 2.2 to 2.3 s on BPIC 2018 against 2.1 to 2.2 s with miniz_oxide. Not
+  kept. Gunzip of one stream on one core (1.4 s for 2 GB) is the floor of that read.
+- 16-bit lanes for the ILP miner's constraint scan (plain x86-64 has no 32-bit vector
+  multiply): CPU time moved by 2%, within noise. Not kept.
+- Our own solver for the ILP subproblems: not attempted. A place and its copy with a
+  self-loop on some activity have the same objective, so optima are often not unique, and
+  which one comes back depends on microlp's pivoting. A different solver would return a
+  different net on some logs.
+- Writing the rendered XES runs to the file from several threads at their own offsets: no
+  faster than one thread, on tmpfs. Replaced by one writing thread that overlaps with the
+  rendering.
+
 - A flat table of input arcs for the silent-closure search of precision (one array instead of a Vec per transition): no measurable change. Not kept.
 
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 5): 3505 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 6): 3547 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -376,9 +573,12 @@ be added.
   service result, which lists places from a Python set, so its order changes from run to
   run on the old build too; compared as sets it is equal.
 - OCEL: 209 steps on 11 files (JSON 1.0 and 2.0, XML, SQLite, up to the Boston log with
-  617k relations), all equal.
-- XES: frames hashed column by column on BPIC 2017, equal; written files byte-identical.
+  617k relations), all equal. Frames of 903 generated JSON documents equal, written files
+  of 260 generated logs byte-identical.
+- XES: frames hashed column by column on BPIC 2017 and 2018, equal; written files
+  byte-identical; 4,000 generated documents parse the same.
 - Alignments: same costs, same alignments, same visited and queued state counts.
+- Parquet reader: same frame as `pd.read_parquet`, column by column.
 
 ## Bug fixed on the way
 
@@ -389,25 +589,45 @@ event into the last case's row; they skip it now.
 
 ## Next
 
-What is left, biggest first, as of the last round. Most of it is in code this work does not
-change, or needs a decision.
+What is left, biggest first, as of round 6. For the next round, in this order:
 
-- Age of Empires OCEL (1.5 GB JSON): 3.4 s. Adding the parsed pieces to the columns, on one core, is now the limit, then building the Python columns.
-- Alignment: a full alignment of sepsis takes 5 s on 8 threads. The aligner uses at most 8
-  by design. On a 16-core machine that is half the cores: raising the cap would halve the
-  wall time and double the worst-case memory (512 MB per search). Left for a decision. In
-  the search itself, 60% of the CPU time is the LP; making it faster without changing which
-  optimal solution it returns (and so which alignment the user sees) is not obvious.
-- XES reading of BPIC 2018: 3.6 s. Gunzip on one core is 1.1 s of it and building the
-  Python columns another 1 s.
-- ILP miner on BPIC 2018: 3 s on 16 cores, two thirds of it in the integer solver (microlp).
-- Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s.
-- XES writing of BPIC 2018: 2.7 s on one core. It reads Python strs, so it holds the GIL.
-- OCEL JSON writing of the Age of Empires log: 3.4 s, about half in Rust (one core) and half in pandas.
+- Alignment: a full alignment of sepsis takes 4.9 s on 8 threads, 60% of the CPU time in
+  the LP. Making the LP faster without changing which optimal solution it returns (and so
+  which alignment the user sees) is not obvious. The thread count is a setting now
+  (section 25).
+- Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s on 16 threads
+  for 20,000 cases. Fewer threads may well be faster, but KMeans sums in a different order
+  with a different thread count, so the labels are not guaranteed to stay the same.
+- ILP miner on BPIC 2018: 2.6 s on 16 threads, three quarters of it in microlp. See the
+  dropped list for why the solver stays.
+- XES reading of BPIC 2018: 2.2 s, of which gunzip on one core is 1.4 s and the Python
+  strs of two id columns 0.6 s. A gzip stream cannot be inflated on several cores without
+  guessing block starts.
+- Age of Empires OCEL: read 2.1 s, write 1.5 s. In the read, serde on all cores and the
+  shared string table are 1.0 s, the Python strs 0.5 s, the frames 0.6 s. In the write,
+  matching relation ids to rows is 0.4 s and pandas masks and gathers 0.5 s. The write
+  still peaks 0.9 GB above the loaded log, from the long attribute tables and the id
+  matching; that is the next memory item.
+- Boston OCEL read: 1.1 s, half of it `_wide` in pandas (one typed column per attribute:
+  `to_numeric`, `infer_objects`, `to_datetime` per column). Moving that to Rust means
+  reproducing pandas' type inference exactly.
+- Flat tasks on the 9.6M-event log take 0.7 to 1.2 s. The string coder is 0.2 to 0.3 s of
+  each, and DFG, edge durations and activity durations are three passes over the events
+  (0.4 s together) that one pass could share.
+- Token replay on the 9.6M-event log: 1.2 s, not profiled again since round 4.
+- XES writing of BPIC 2018: 1.2 s, of which 0.75 s is the kernel copying 2 GB into the
+  page cache.
 - Precision on Inductive Miner models where the silent-closure search hits its
   20,000-marking limit (BPIC 2019): 0.25 s, all of it that search.
-- Flat tasks on the 9.6M-event log take 0.8 to 1.3 s and peak 300 to 600 MB above the loaded
-  frame. The frame itself (1.9 GB of Python strings for 9.6M events) is what dominates
-  memory, and that is a decision about how the app stores logs, outside the mining core.
 - `ConformanceService.find_deviations` filters the whole frame once per deviating case. No
   route calls it today; if one ever does, it needs a grouped pass first.
+
+To resume: branch `feat/rust-core-opt`, build with `maturin develop --release` in
+`backend/rust_accel`. Baseline tree and extension for "before" runs and for differential
+checks are `basetree/` and `base_ext/` in the scratch folder named in the brief, next to
+`golden.py` (flat logs, `run_gold.sh <out>`), `run_gold_ocel.sh <out>` (11 OCEL files),
+`gcmp.py <gold0> <out>` (compares, ILP as sets), `ocel_edge3.py` and `ocel_write_fuzz.py`
+(generated OCEL documents, frames and written bytes), `xes_fuzz.py` and `xes_bench.py`
+(XES parse digests, frame hashes, file SHA-1). Outputs of the unchanged build are in
+`gold0/`, `oe3_base.pkl` and `owf_base.pkl`. Those files live on a RAM disk and are gone
+after a reboot; the scripts are short and the baseline is commit `bfc8a6a`.
