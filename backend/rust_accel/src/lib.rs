@@ -38,17 +38,41 @@ fn count_cases(cases: &[i32], order: &[u32]) -> usize {
     n
 }
 
+/// The median, by selection instead of a full sort: the middle value (or
+/// the mean of the two middle values) is the same either way. Leaves `v`
+/// partitioned, not sorted.
 fn median_sorted(v: &mut Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
     }
-    v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let cmp = |a: &f64, b: &f64| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal);
     let n = v.len();
+    let (below, mid, _) = v.select_nth_unstable_by(n / 2, cmp);
+    let mid = *mid;
     if n % 2 == 1 {
-        v[n / 2]
+        mid
     } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
+        // The largest of the lower half is the other middle value.
+        let low = below.iter().copied().fold(f64::NEG_INFINITY, |m, x| if cmp(&x, &m) == std::cmp::Ordering::Greater { x } else { m });
+        (low + mid) / 2.0
     }
+}
+
+/// Mean (summed in the order the values came) and median of each group
+/// that has values, worked out on all cores.
+fn mean_and_median(groups: &mut [Vec<f64>]) -> Vec<Option<(f64, f64)>> {
+    use rayon::prelude::*;
+    groups
+        .par_iter_mut()
+        .map(|durs| {
+            if durs.is_empty() {
+                return None;
+            }
+            let sum: f64 = durs.iter().sum();
+            let avg = sum / durs.len() as f64;
+            Some((avg, median_sorted(durs)))
+        })
+        .collect()
 }
 
 /// Linear-interpolation percentile on an already-sorted slice — matches
@@ -393,13 +417,10 @@ fn compute_edge_durations<'py>(
         prev_ts = cur_ts;
     }
 
+    let stats_of = py.allow_threads(|| mean_and_median(&mut edge_durs));
     for from_id in 0..n_acts {
         for to_id in 0..n_acts {
-            let durs = &mut edge_durs[from_id * n_acts + to_id];
-            if durs.is_empty() { continue; }
-            let sum: f64 = durs.iter().sum();
-            let avg = sum / durs.len() as f64;
-            let med = median_sorted(durs);
+            let Some((avg, med)) = stats_of[from_id * n_acts + to_id] else { continue };
             let stats = PyDict::new(py);
             stats.set_item("avg", avg)?;
             stats.set_item("median", med)?;
@@ -508,11 +529,9 @@ fn compute_activity_durations<'py>(
         prev_ts = cur_ts;
     }
 
-    for (i, durs) in act_durs.iter_mut().enumerate() {
-        if durs.is_empty() { continue; }
-        let sum: f64 = durs.iter().sum();
-        let avg = sum / durs.len() as f64;
-        let med = median_sorted(durs);
+    let stats_of = py.allow_threads(|| mean_and_median(&mut act_durs));
+    for (i, st) in stats_of.iter().enumerate() {
+        let Some((avg, med)) = *st else { continue };
         let stats = PyDict::new(py);
         stats.set_item("avg", avg)?;
         stats.set_item("median", med)?;

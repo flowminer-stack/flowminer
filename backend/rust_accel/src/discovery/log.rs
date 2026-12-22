@@ -8,6 +8,7 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
 /// One trace per case, in case-code order; events ordered by timestamp,
@@ -189,6 +190,87 @@ pub(crate) unsafe fn text_of(_o: *mut pyo3::ffi::PyObject) -> Option<Text> {
 ///
 /// A row whose str is the previous row's object, or equal to it, costs one
 /// comparison, so a column sorted by case hardly touches the hash table.
+// The texts point into Python strs that the caller's array keeps alive,
+// and the GIL is held for as long as they are used, so no other Python
+// code runs while worker threads read them.
+unsafe impl Send for Text {}
+unsafe impl Sync for Text {}
+
+/// Object pointers of an array, shareable with worker threads for reading.
+struct Objects<'a>(&'a [PyObject]);
+unsafe impl Sync for Objects<'_> {}
+
+/// Codes of one stretch of a column, numbered within the stretch.
+struct Stretch {
+    codes: Vec<i32>,
+    uniq: Vec<Text>,
+    /// Row (within the stretch) where each code first occurs.
+    first: Vec<u32>,
+}
+
+type TextTable = std::collections::HashMap<Text, i32, BuildHasherDefault<FxHasher>>;
+
+fn code_stretch(objs: &[PyObject]) -> Option<Stretch> {
+    let mut codes: Vec<i32> = Vec::with_capacity(objs.len());
+    let mut first: Vec<u32> = Vec::new();
+    let mut uniq: Vec<Text> = Vec::new();
+    let mut table: TextTable = Default::default();
+    let mut prev_ptr: *mut pyo3::ffi::PyObject = std::ptr::null_mut();
+    let mut prev_code = 0i32;
+    for (i, obj) in objs.iter().enumerate() {
+        let ptr = obj.as_ptr();
+        if ptr == prev_ptr {
+            codes.push(prev_code);
+            continue;
+        }
+        let text = unsafe { text_of(ptr) }?;
+        let code = if !uniq.is_empty() && uniq[prev_code as usize] == text {
+            prev_code
+        } else {
+            *table.entry(text).or_insert_with(|| {
+                uniq.push(text);
+                first.push(i as u32);
+                (uniq.len() - 1) as i32
+            })
+        };
+        codes.push(code);
+        prev_ptr = ptr;
+        prev_code = code;
+    }
+    Some(Stretch { codes, uniq, first })
+}
+
+/// Rank of each of `uniq` in sorted order and the order itself, or None
+/// when they are sorted already.
+fn sort_texts(uniq: &[Text]) -> Option<(Vec<i32>, Vec<u32>)> {
+    if uniq.par_windows(2).all(|w| w[0].cmp(&w[1]) == Ordering::Less) {
+        return None;
+    }
+    let mut by_value: Vec<u32> = (0..uniq.len() as u32).collect();
+    by_value.par_sort_unstable_by(|&a, &b| uniq[a as usize].cmp(&uniq[b as usize]).then(a.cmp(&b)));
+    let mut rank = vec![0i32; uniq.len()];
+    for (r, &u) in by_value.iter().enumerate() {
+        rank[u as usize] = r as i32;
+    }
+    Some((rank, by_value))
+}
+
+/// Integer codes for a column of Python strs, read in place.
+///
+/// Returns `(codes, first)`: `codes[i]` is the code of row i as int32 and
+/// `first[c]` the first row holding code c, so `values[first]` are the
+/// distinct values. Codes are numbered in order of first appearance, or,
+/// with `sort`, in the order Python sorts the strs (the numbering of a
+/// pandas category). Returns None unless `values` is a 1-d object array
+/// holding nothing but exact `str` objects: no missing values, no numbers,
+/// no str subclasses. The caller then uses pandas, which knows what to do
+/// with those.
+///
+/// A row whose str is the previous row's object, or equal to it, costs one
+/// comparison, so a column sorted by case hardly touches the hash table.
+/// A long column is coded in stretches on all cores, and the stretches'
+/// codes are then renumbered in row order, which gives the numbering of
+/// one pass.
 #[pyfunction]
 #[pyo3(signature = (values, sort=false))]
 #[allow(clippy::type_complexity)]
@@ -201,53 +283,105 @@ pub fn log_factorize_str<'py>(
         return Ok(None);
     };
     let ro = arr.readonly();
-    let view = ro.as_array();
-    let n = view.len();
+    let n = ro.as_array().len();
     if n >= i32::MAX as usize {
         return Ok(None);
     }
-    let mut codes: Vec<i32> = Vec::with_capacity(n);
-    let mut first: Vec<i64> = Vec::new();
-    let mut uniq: Vec<Text> = Vec::new();
-    let mut table: std::collections::HashMap<Text, i32, BuildHasherDefault<FxHasher>> = Default::default();
-    let mut prev_ptr: *mut pyo3::ffi::PyObject = std::ptr::null_mut();
-    let mut prev_code = 0i32;
-    for (i, obj) in view.iter().enumerate() {
-        let ptr = obj.as_ptr();
-        if ptr == prev_ptr {
-            codes.push(prev_code);
-            continue;
+    // A strided view is gathered first; a column of a frame is contiguous.
+    let gathered: Vec<PyObject>;
+    let objs: &[PyObject] = match ro.as_slice() {
+        Ok(s) => s,
+        Err(_) => {
+            gathered = ro.as_array().iter().map(|o| o.clone_ref(py)).collect();
+            &gathered
         }
-        let Some(text) = (unsafe { text_of(ptr) }) else {
+    };
+
+    const STRETCH: usize = 1 << 16;
+    let (mut codes, mut first, uniq) = if n < 4 * STRETCH {
+        let Some(st) = code_stretch(objs) else {
             return Ok(None);
         };
-        let code = if !uniq.is_empty() && uniq[prev_code as usize] == text {
-            prev_code
-        } else {
-            *table.entry(text).or_insert_with(|| {
-                uniq.push(text);
-                first.push(i as i64);
-                (uniq.len() - 1) as i32
-            })
+        (st.codes, st.first.iter().map(|&r| r as i64).collect::<Vec<i64>>(), st.uniq)
+    } else {
+        let shared = Objects(objs);
+        let stretches: Vec<Option<Stretch>> = {
+            let shared = &shared;
+            (0..n.div_ceil(STRETCH))
+                .into_par_iter()
+                .map(|k| code_stretch(&shared.0[k * STRETCH..((k + 1) * STRETCH).min(n)]))
+                .collect()
         };
-        codes.push(code);
-        prev_ptr = ptr;
-        prev_code = code;
-    }
-    drop(table);
-    if sort && !uniq.windows(2).all(|w| w[0].cmp(&w[1]) == Ordering::Less) {
-        let mut by_value: Vec<u32> = (0..uniq.len() as u32).collect();
-        by_value.sort_unstable_by(|&a, &b| uniq[a as usize].cmp(&uniq[b as usize]));
-        let mut rank = vec![0i32; uniq.len()];
-        for (r, &u) in by_value.iter().enumerate() {
-            rank[u as usize] = r as i32;
+        if stretches.iter().any(|s| s.is_none()) {
+            return Ok(None);
         }
-        for c in codes.iter_mut() {
-            *c = rank[*c as usize];
+        let mut stretches: Vec<Stretch> = stretches.into_iter().flatten().collect();
+        // One table over the stretches in row order: a value gets its code
+        // where it first appears, as in one pass.
+        let mut table: TextTable = Default::default();
+        let mut uniq: Vec<Text> = Vec::new();
+        let mut first: Vec<i64> = Vec::new();
+        let mut maps: Vec<Vec<i32>> = Vec::with_capacity(stretches.len());
+        for (k, st) in stretches.iter().enumerate() {
+            let map = st
+                .uniq
+                .iter()
+                .zip(&st.first)
+                .map(|(&text, &row)| {
+                    *table.entry(text).or_insert_with(|| {
+                        uniq.push(text);
+                        first.push((k * STRETCH) as i64 + row as i64);
+                        (uniq.len() - 1) as i32
+                    })
+                })
+                .collect();
+            maps.push(map);
         }
-        first = by_value.iter().map(|&u| first[u as usize]).collect();
+        drop(table);
+        let mut codes = vec![0i32; n];
+        codes.par_chunks_mut(STRETCH).zip(stretches.par_iter_mut()).zip(maps.par_iter()).for_each(|((out, st), map)| {
+            for (o, &c) in out.iter_mut().zip(&st.codes) {
+                *o = map[c as usize];
+            }
+            st.codes = Vec::new();
+        });
+        (codes, first, uniq)
+    };
+    if sort {
+        if let Some((rank, by_value)) = sort_texts(&uniq) {
+            codes.par_iter_mut().for_each(|c| *c = rank[*c as usize]);
+            first = by_value.iter().map(|&u| first[u as usize]).collect();
+        }
     }
     Ok(Some((PyArray1::from_vec(py, codes), PyArray1::from_vec(py, first))))
+}
+
+/// Rank in sorted order of a column of distinct Python strs (as
+/// `log_factorize_str(values, sort=True)` gives for them, without the
+/// table it needs to find repeats) and the rows in that order. None for
+/// anything but an object array of exact strs.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+pub fn log_sort_distinct_str<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyAny>,
+) -> PyResult<Option<(Bound<'py, PyArray1<i32>>, Bound<'py, PyArray1<i64>>)>> {
+    let Ok(arr) = values.downcast::<PyArray1<PyObject>>() else {
+        return Ok(None);
+    };
+    let ro = arr.readonly();
+    let mut texts: Vec<Text> = Vec::with_capacity(ro.as_array().len());
+    for obj in ro.as_array().iter() {
+        match unsafe { text_of(obj.as_ptr()) } {
+            Some(t) => texts.push(t),
+            None => return Ok(None),
+        }
+    }
+    let (rank, order) = match sort_texts(&texts) {
+        Some((rank, by_value)) => (rank, by_value.into_iter().map(|u| u as i64).collect()),
+        None => ((0..texts.len() as i32).collect(), (0..texts.len() as i64).collect()),
+    };
+    Ok(Some((PyArray1::from_vec(py, rank), PyArray1::from_vec(py, order))))
 }
 
 /// A log's events in case and time order, for the conformance functions.

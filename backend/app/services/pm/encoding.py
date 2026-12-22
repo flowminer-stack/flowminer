@@ -86,7 +86,7 @@ class ColumnCodes:
     def _sort(self):
         if self._sorted is None:
             uniques = self.uniques
-            rank, by_value = _rs.log_factorize_str(uniques, True)
+            rank, by_value = _rs.log_sort_distinct_str(uniques)
             if len(rank) < 2 or bool((rank[1:] > rank[:-1]).all()):
                 # Already in sorted order, as in a log sorted by case.
                 self._sorted = (self.codes, uniques)

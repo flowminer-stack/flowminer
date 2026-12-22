@@ -51,6 +51,28 @@ def test_factorize_matches_pandas(seed, sort):
     assert values[first].tolist() == ref_uniques.tolist()
 
 
+@pytest.mark.parametrize("sort", [False, True])
+@pytest.mark.parametrize("kind", ["runs", "scattered", "all-distinct"])
+def test_factorize_of_a_long_column_matches_pandas(kind, sort):
+    # Long enough to be coded in stretches on several cores.
+    rng = np.random.default_rng(1)
+    n = 400_000
+    if kind == "runs":  # like a case column: sorted runs, later blocks repeating earlier ids
+        ids = np.repeat(rng.permutation(60_000), 5)[:n]
+        ids = np.concatenate([ids[: n // 2], ids[: n - n // 2]])
+    elif kind == "scattered":
+        ids = rng.integers(0, 5_000, n)
+    else:
+        ids = rng.permutation(n)
+    values = np.array([f"{WORDS[i % len(WORDS)]}{i}" for i in ids.tolist()], dtype=object)
+    codes, first = rs.log_factorize_str(values, sort)
+    ref_codes, ref_uniques = pd.factorize(values, sort=sort)
+    np.testing.assert_array_equal(codes, ref_codes)
+    assert values[first].tolist() == ref_uniques.tolist()
+    values[n - 7] = None
+    assert rs.log_factorize_str(values, sort) is None
+
+
 def test_factorize_reads_a_strided_view():
     block = np.array([["x", "p"], ["y", "q"], ["x", "r"], ["z", "p"]], dtype=object)
     codes, first = rs.log_factorize_str(block[:, 0], False)
