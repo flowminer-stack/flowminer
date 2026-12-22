@@ -130,21 +130,21 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.27 s | 1516 MB | 828 MB | 507 MB |
 | mining.dcr | bpic2019x6 | 2.65 s | 0.61 s | 4.3x | 2.65 s | 2.24 s | 2226 MB | 1123 MB | 631 MB |
 | mining.dcr | sepsis | 0.02 s | 0.01 s | 3.0x | 0.02 s | 0.01 s | 204 MB | 201 MB | 199 MB |
-| mining.decision_rules | bpic2018 | 1.07 s | 1.01 s | 1.1x | 1.07 s | 1.05 s | 683 MB | 500 MB | 283 MB |
-| mining.decision_rules | bpic2019 | 5.49 s | 2.18 s | 2.5x | 5.49 s | 2.32 s | 1012 MB | 817 MB | 308 MB |
-| mining.decision_rules | bpic2019x4 | 23.01 s | 8.04 s | 2.9x | 23.00 s | 8.77 s | 2936 MB | 2384 MB | 538 MB |
-| mining.decision_rules | bpic2019x6 | 35.23 s | 12.43 s | 2.8x | 35.23 s | 13.46 s | 4534 MB | 3491 MB | 690 MB |
-| mining.decision_rules | sepsis | 0.54 s | 0.56 s | 1.0x | 0.54 s | 0.56 s | 288 MB | 296 MB | 253 MB |
+| mining.decision_rules | bpic2018 | 1.07 s | 0.97 s | 1.1x | 1.07 s | 1.00 s | 683 MB | 497 MB | 279 MB |
+| mining.decision_rules | bpic2019 | 5.49 s | 2.07 s | 2.7x | 5.49 s | 2.19 s | 1012 MB | 818 MB | 308 MB |
+| mining.decision_rules | bpic2019x4 | 23.01 s | 8.01 s | 2.9x | 23.00 s | 8.70 s | 2936 MB | 2388 MB | 542 MB |
+| mining.decision_rules | bpic2019x6 | 35.23 s | 12.52 s | 2.8x | 35.23 s | 13.56 s | 4534 MB | 3495 MB | 693 MB |
+| mining.decision_rules | sepsis | 0.54 s | 0.54 s | 1.0x | 0.54 s | 0.54 s | 288 MB | 287 MB | 245 MB |
 | mining.declare | bpic2018 | 8.21 s | 0.73 s | 11.2x | 8.20 s | 0.98 s | 618 MB | 446 MB | 232 MB |
 | mining.declare | bpic2019 | 1.06 s | 0.23 s | 4.6x | 1.06 s | 0.48 s | 598 MB | 368 MB | 260 MB |
 | mining.declare | bpic2019x4 | 1.75 s | 0.35 s | 5.0x | 1.75 s | 1.28 s | 1502 MB | 825 MB | 504 MB |
 | mining.declare | bpic2019x6 | 3.24 s | 0.64 s | 5.1x | 3.24 s | 2.27 s | 2216 MB | 1132 MB | 642 MB |
 | mining.declare | sepsis | 0.10 s | 0.01 s | 10.0x | 0.10 s | 0.02 s | 204 MB | 202 MB | 200 MB |
-| mining.des_parameters | bpic2018 | 4.66 s | 1.30 s | 3.6x | 4.65 s | 1.44 s | 968 MB | 820 MB | 282 MB |
-| mining.des_parameters | bpic2019 | 2.91 s | 1.42 s | 2.1x | 2.91 s | 1.70 s | 995 MB | 859 MB | 305 MB |
-| mining.des_parameters | bpic2019x4 | 12.13 s | 6.20 s | 2.0x | 12.13 s | 7.75 s | 2988 MB | 2650 MB | 541 MB |
-| mining.des_parameters | bpic2019x6 | 19.07 s | 9.62 s | 2.0x | 19.07 s | 12.24 s | 4513 MB | 3880 MB | 691 MB |
-| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.3x | 0.05 s | 0.05 s | 258 MB | 267 MB | 250 MB |
+| mining.des_parameters | bpic2018 | 4.66 s | 1.35 s | 3.4x | 4.65 s | 1.48 s | 968 MB | 813 MB | 278 MB |
+| mining.des_parameters | bpic2019 | 2.91 s | 1.20 s | 2.4x | 2.91 s | 1.52 s | 995 MB | 878 MB | 308 MB |
+| mining.des_parameters | bpic2019x4 | 12.13 s | 5.10 s | 2.4x | 12.13 s | 6.84 s | 2988 MB | 2733 MB | 541 MB |
+| mining.des_parameters | bpic2019x6 | 19.07 s | 7.54 s | 2.5x | 19.07 s | 10.40 s | 4513 MB | 3991 MB | 689 MB |
+| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.4x | 0.05 s | 0.04 s | 258 MB | 269 MB | 253 MB |
 | mining.drift | bpic2018 | 6.95 s | 0.25 s | 28.3x | 6.95 s | 0.34 s | 710 MB | 527 MB | 279 MB |
 | mining.drift | bpic2019 | 28.13 s | 0.25 s | 112.8x | 28.12 s | 0.48 s | 807 MB | 532 MB | 304 MB |
 | mining.drift | bpic2019x4 | 114 s | 0.83 s | 137.7x | 114 s | 1.72 s | 2296 MB | 1443 MB | 549 MB |
@@ -180,11 +180,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | mining.temporal_profile | bpic2019x4 | 2.79 s | 1.30 s | 2.1x | 2.79 s | 2.87 s | 1808 MB | 1021 MB | 495 MB |
 | mining.temporal_profile | bpic2019x6 | 6.06 s | 2.81 s | 2.2x | 6.05 s | 5.71 s | 2762 MB | 1443 MB | 644 MB |
 | mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.3x | 0.01 s | 0.01 s | 203 MB | 199 MB | 196 MB |
-| mining.twin_parameters | bpic2018 | 2.80 s | 1.03 s | 2.7x | 2.80 s | 1.13 s | 1118 MB | 759 MB | 290 MB |
-| mining.twin_parameters | bpic2019 | 1.96 s | 0.95 s | 2.1x | 1.96 s | 1.17 s | 1047 MB | 759 MB | 309 MB |
-| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.65 s | 2.0x | 7.41 s | 4.57 s | 3339 MB | 2297 MB | 545 MB |
-| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.81 s | 2.1x | 12.11 s | 7.46 s | 4992 MB | 3311 MB | 697 MB |
-| mining.twin_parameters | sepsis | 0.06 s | 0.04 s | 1.6x | 0.06 s | 0.04 s | 272 MB | 272 MB | 253 MB |
+| mining.twin_parameters | bpic2018 | 2.80 s | 0.91 s | 3.1x | 2.80 s | 1.05 s | 1118 MB | 784 MB | 276 MB |
+| mining.twin_parameters | bpic2019 | 1.96 s | 0.88 s | 2.2x | 1.96 s | 1.22 s | 1047 MB | 719 MB | 307 MB |
+| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.12 s | 2.4x | 7.41 s | 4.76 s | 3339 MB | 2091 MB | 548 MB |
+| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.12 s | 2.4x | 12.11 s | 8.02 s | 4992 MB | 2958 MB | 690 MB |
+| mining.twin_parameters | sepsis | 0.06 s | 0.03 s | 2.1x | 0.06 s | 0.03 s | 272 MB | 261 MB | 252 MB |
 | ocel.read | aoe2 | 17.13 s | 2.16 s | 7.9x | 16.74 s | 9.77 s | 4260 MB | 1254 MB | 104 MB |
 | ocel.read | boston-food-inspections | 3.84 s | 1.10 s | 3.5x | 3.84 s | 3.46 s | 1142 MB | 554 MB | 104 MB |
 | ocel.read | container-logistics | 0.17 s | 0.08 s | 2.0x | 0.17 s | 0.14 s | 151 MB | 135 MB | 104 MB |
@@ -971,21 +971,21 @@ any of it was touched (475 results), and compared again after each change.
 | mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.27 s | 1516 MB | 828 MB | 507 MB |
 | mining.dcr | bpic2019x6 | 2.65 s | 0.61 s | 4.3x | 2.65 s | 2.24 s | 2226 MB | 1123 MB | 631 MB |
 | mining.dcr | sepsis | 0.02 s | 0.01 s | 3.0x | 0.02 s | 0.01 s | 204 MB | 201 MB | 199 MB |
-| mining.decision_rules | bpic2018 | 1.07 s | 1.01 s | 1.1x | 1.07 s | 1.05 s | 683 MB | 500 MB | 283 MB |
-| mining.decision_rules | bpic2019 | 5.49 s | 2.18 s | 2.5x | 5.49 s | 2.32 s | 1012 MB | 817 MB | 308 MB |
-| mining.decision_rules | bpic2019x4 | 23.01 s | 8.04 s | 2.9x | 23.00 s | 8.77 s | 2936 MB | 2384 MB | 538 MB |
-| mining.decision_rules | bpic2019x6 | 35.23 s | 12.43 s | 2.8x | 35.23 s | 13.46 s | 4534 MB | 3491 MB | 690 MB |
-| mining.decision_rules | sepsis | 0.54 s | 0.56 s | 1.0x | 0.54 s | 0.56 s | 288 MB | 296 MB | 253 MB |
+| mining.decision_rules | bpic2018 | 1.07 s | 0.97 s | 1.1x | 1.07 s | 1.00 s | 683 MB | 497 MB | 279 MB |
+| mining.decision_rules | bpic2019 | 5.49 s | 2.07 s | 2.7x | 5.49 s | 2.19 s | 1012 MB | 818 MB | 308 MB |
+| mining.decision_rules | bpic2019x4 | 23.01 s | 8.01 s | 2.9x | 23.00 s | 8.70 s | 2936 MB | 2388 MB | 542 MB |
+| mining.decision_rules | bpic2019x6 | 35.23 s | 12.52 s | 2.8x | 35.23 s | 13.56 s | 4534 MB | 3495 MB | 693 MB |
+| mining.decision_rules | sepsis | 0.54 s | 0.54 s | 1.0x | 0.54 s | 0.54 s | 288 MB | 287 MB | 245 MB |
 | mining.declare | bpic2018 | 8.21 s | 0.73 s | 11.2x | 8.20 s | 0.98 s | 618 MB | 446 MB | 232 MB |
 | mining.declare | bpic2019 | 1.06 s | 0.23 s | 4.6x | 1.06 s | 0.48 s | 598 MB | 368 MB | 260 MB |
 | mining.declare | bpic2019x4 | 1.75 s | 0.35 s | 5.0x | 1.75 s | 1.28 s | 1502 MB | 825 MB | 504 MB |
 | mining.declare | bpic2019x6 | 3.24 s | 0.64 s | 5.1x | 3.24 s | 2.27 s | 2216 MB | 1132 MB | 642 MB |
 | mining.declare | sepsis | 0.10 s | 0.01 s | 10.0x | 0.10 s | 0.02 s | 204 MB | 202 MB | 200 MB |
-| mining.des_parameters | bpic2018 | 4.66 s | 1.30 s | 3.6x | 4.65 s | 1.44 s | 968 MB | 820 MB | 282 MB |
-| mining.des_parameters | bpic2019 | 2.91 s | 1.42 s | 2.1x | 2.91 s | 1.70 s | 995 MB | 859 MB | 305 MB |
-| mining.des_parameters | bpic2019x4 | 12.13 s | 6.20 s | 2.0x | 12.13 s | 7.75 s | 2988 MB | 2650 MB | 541 MB |
-| mining.des_parameters | bpic2019x6 | 19.07 s | 9.62 s | 2.0x | 19.07 s | 12.24 s | 4513 MB | 3880 MB | 691 MB |
-| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.3x | 0.05 s | 0.05 s | 258 MB | 267 MB | 250 MB |
+| mining.des_parameters | bpic2018 | 4.66 s | 1.35 s | 3.4x | 4.65 s | 1.48 s | 968 MB | 813 MB | 278 MB |
+| mining.des_parameters | bpic2019 | 2.91 s | 1.20 s | 2.4x | 2.91 s | 1.52 s | 995 MB | 878 MB | 308 MB |
+| mining.des_parameters | bpic2019x4 | 12.13 s | 5.10 s | 2.4x | 12.13 s | 6.84 s | 2988 MB | 2733 MB | 541 MB |
+| mining.des_parameters | bpic2019x6 | 19.07 s | 7.54 s | 2.5x | 19.07 s | 10.40 s | 4513 MB | 3991 MB | 689 MB |
+| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.4x | 0.05 s | 0.04 s | 258 MB | 269 MB | 253 MB |
 | mining.drift | bpic2018 | 6.95 s | 0.25 s | 28.3x | 6.95 s | 0.34 s | 710 MB | 527 MB | 279 MB |
 | mining.drift | bpic2019 | 28.13 s | 0.25 s | 112.8x | 28.12 s | 0.48 s | 807 MB | 532 MB | 304 MB |
 | mining.drift | bpic2019x4 | 114 s | 0.83 s | 137.7x | 114 s | 1.72 s | 2296 MB | 1443 MB | 549 MB |
@@ -1021,11 +1021,11 @@ any of it was touched (475 results), and compared again after each change.
 | mining.temporal_profile | bpic2019x4 | 2.79 s | 1.30 s | 2.1x | 2.79 s | 2.87 s | 1808 MB | 1021 MB | 495 MB |
 | mining.temporal_profile | bpic2019x6 | 6.06 s | 2.81 s | 2.2x | 6.05 s | 5.71 s | 2762 MB | 1443 MB | 644 MB |
 | mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.3x | 0.01 s | 0.01 s | 203 MB | 199 MB | 196 MB |
-| mining.twin_parameters | bpic2018 | 2.80 s | 1.03 s | 2.7x | 2.80 s | 1.13 s | 1118 MB | 759 MB | 290 MB |
-| mining.twin_parameters | bpic2019 | 1.96 s | 0.95 s | 2.1x | 1.96 s | 1.17 s | 1047 MB | 759 MB | 309 MB |
-| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.65 s | 2.0x | 7.41 s | 4.57 s | 3339 MB | 2297 MB | 545 MB |
-| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.81 s | 2.1x | 12.11 s | 7.46 s | 4992 MB | 3311 MB | 697 MB |
-| mining.twin_parameters | sepsis | 0.06 s | 0.04 s | 1.6x | 0.06 s | 0.04 s | 272 MB | 272 MB | 253 MB |
+| mining.twin_parameters | bpic2018 | 2.80 s | 0.91 s | 3.1x | 2.80 s | 1.05 s | 1118 MB | 784 MB | 276 MB |
+| mining.twin_parameters | bpic2019 | 1.96 s | 0.88 s | 2.2x | 1.96 s | 1.22 s | 1047 MB | 719 MB | 307 MB |
+| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.12 s | 2.4x | 7.41 s | 4.76 s | 3339 MB | 2091 MB | 548 MB |
+| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.12 s | 2.4x | 12.11 s | 8.02 s | 4992 MB | 2958 MB | 690 MB |
+| mining.twin_parameters | sepsis | 0.06 s | 0.03 s | 2.1x | 0.06 s | 0.03 s | 272 MB | 261 MB | 252 MB |
 
 ### 34. LTL check once per distinct trace (`acfc79f`)
 
@@ -1209,26 +1209,26 @@ build) and eight joined the bench.
 | mining.dbscan | bpic2019x4 | 12.52 s | 1.34 s | 9.3x | 13.15 s | 2.85 s | 3097 MB | 1923 MB | 548 MB |
 | mining.dbscan | bpic2019x6 | 19.69 s | 1.75 s | 11.3x | 20.32 s | 3.58 s | 4038 MB | 2736 MB | 694 MB |
 | mining.dbscan | sepsis | 0.14 s | 0.14 s | 1.0x | 0.14 s | 0.14 s | 281 MB | 283 MB | 252 MB |
-| mining.decision_rules | bpic2018 | 1.07 s | 1.01 s | 1.1x | 1.07 s | 1.05 s | 683 MB | 500 MB | 283 MB |
-| mining.decision_rules | bpic2019 | 5.49 s | 2.18 s | 2.5x | 5.49 s | 2.32 s | 1012 MB | 817 MB | 308 MB |
-| mining.decision_rules | bpic2019x4 | 23.01 s | 8.04 s | 2.9x | 23.00 s | 8.77 s | 2936 MB | 2384 MB | 538 MB |
-| mining.decision_rules | bpic2019x6 | 35.23 s | 12.43 s | 2.8x | 35.23 s | 13.46 s | 4534 MB | 3491 MB | 690 MB |
-| mining.decision_rules | sepsis | 0.54 s | 0.56 s | 1.0x | 0.54 s | 0.56 s | 288 MB | 296 MB | 253 MB |
-| mining.des_parameters | bpic2018 | 4.66 s | 1.30 s | 3.6x | 4.65 s | 1.44 s | 968 MB | 820 MB | 282 MB |
-| mining.des_parameters | bpic2019 | 2.91 s | 1.42 s | 2.1x | 2.91 s | 1.70 s | 995 MB | 859 MB | 305 MB |
-| mining.des_parameters | bpic2019x4 | 12.13 s | 6.20 s | 2.0x | 12.13 s | 7.75 s | 2988 MB | 2650 MB | 541 MB |
-| mining.des_parameters | bpic2019x6 | 19.07 s | 9.62 s | 2.0x | 19.07 s | 12.24 s | 4513 MB | 3880 MB | 691 MB |
-| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.3x | 0.05 s | 0.05 s | 258 MB | 267 MB | 250 MB |
+| mining.decision_rules | bpic2018 | 1.07 s | 0.97 s | 1.1x | 1.07 s | 1.00 s | 683 MB | 497 MB | 279 MB |
+| mining.decision_rules | bpic2019 | 5.49 s | 2.07 s | 2.7x | 5.49 s | 2.19 s | 1012 MB | 818 MB | 308 MB |
+| mining.decision_rules | bpic2019x4 | 23.01 s | 8.01 s | 2.9x | 23.00 s | 8.70 s | 2936 MB | 2388 MB | 542 MB |
+| mining.decision_rules | bpic2019x6 | 35.23 s | 12.52 s | 2.8x | 35.23 s | 13.56 s | 4534 MB | 3495 MB | 693 MB |
+| mining.decision_rules | sepsis | 0.54 s | 0.54 s | 1.0x | 0.54 s | 0.54 s | 288 MB | 287 MB | 245 MB |
+| mining.des_parameters | bpic2018 | 4.66 s | 1.35 s | 3.4x | 4.65 s | 1.48 s | 968 MB | 813 MB | 278 MB |
+| mining.des_parameters | bpic2019 | 2.91 s | 1.20 s | 2.4x | 2.91 s | 1.52 s | 995 MB | 878 MB | 308 MB |
+| mining.des_parameters | bpic2019x4 | 12.13 s | 5.10 s | 2.4x | 12.13 s | 6.84 s | 2988 MB | 2733 MB | 541 MB |
+| mining.des_parameters | bpic2019x6 | 19.07 s | 7.54 s | 2.5x | 19.07 s | 10.40 s | 4513 MB | 3991 MB | 689 MB |
+| mining.des_parameters | sepsis | 0.05 s | 0.04 s | 1.4x | 0.05 s | 0.04 s | 258 MB | 269 MB | 253 MB |
 | mining.drift | bpic2018 | 6.95 s | 0.25 s | 28.3x | 6.95 s | 0.34 s | 710 MB | 527 MB | 279 MB |
 | mining.drift | bpic2019 | 28.13 s | 0.25 s | 112.8x | 28.12 s | 0.48 s | 807 MB | 532 MB | 304 MB |
 | mining.drift | bpic2019x4 | 114 s | 0.83 s | 137.7x | 114 s | 1.72 s | 2296 MB | 1443 MB | 549 MB |
 | mining.drift | bpic2019x6 | 168 s | 1.20 s | 139.3x | 168 s | 2.80 s | 3569 MB | 2074 MB | 701 MB |
 | mining.drift | sepsis | 0.17 s | 0.01 s | 15.0x | 0.17 s | 0.01 s | 259 MB | 259 MB | 253 MB |
-| mining.twin_parameters | bpic2018 | 2.80 s | 1.03 s | 2.7x | 2.80 s | 1.13 s | 1118 MB | 759 MB | 290 MB |
-| mining.twin_parameters | bpic2019 | 1.96 s | 0.95 s | 2.1x | 1.96 s | 1.17 s | 1047 MB | 759 MB | 309 MB |
-| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.65 s | 2.0x | 7.41 s | 4.57 s | 3339 MB | 2297 MB | 545 MB |
-| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.81 s | 2.1x | 12.11 s | 7.46 s | 4992 MB | 3311 MB | 697 MB |
-| mining.twin_parameters | sepsis | 0.06 s | 0.04 s | 1.6x | 0.06 s | 0.04 s | 272 MB | 272 MB | 253 MB |
+| mining.twin_parameters | bpic2018 | 2.80 s | 0.91 s | 3.1x | 2.80 s | 1.05 s | 1118 MB | 784 MB | 276 MB |
+| mining.twin_parameters | bpic2019 | 1.96 s | 0.88 s | 2.2x | 1.96 s | 1.22 s | 1047 MB | 719 MB | 307 MB |
+| mining.twin_parameters | bpic2019x4 | 7.41 s | 3.12 s | 2.4x | 7.41 s | 4.76 s | 3339 MB | 2091 MB | 548 MB |
+| mining.twin_parameters | bpic2019x6 | 12.11 s | 5.12 s | 2.4x | 12.11 s | 8.02 s | 4992 MB | 2958 MB | 690 MB |
+| mining.twin_parameters | sepsis | 0.06 s | 0.03 s | 2.1x | 0.06 s | 0.03 s | 272 MB | 261 MB | 252 MB |
 
 ### 44. Drift detection from integer codes (`a7621bf`)
 
@@ -1269,6 +1269,12 @@ per activity, edge counts, durations per edge, all in order of first appearance,
 codes), orders its frame with `log_order`, drops a deep copy of the whole log it made
 before doing anything, and makes `digital_twin_parameters` group two columns per activity
 instead of a frame of every column.
+
+A follow-up (`75e0d6c`) counts the cases per resource and picks the most common resource of each
+activity from sorted (resource, case) and (activity, resource) numbers instead of
+`nunique` and a `mode()` per group, and drops two more copies of the log. DES parameters
+on the 9.6M-event log: 9.6 s to 7.5 s. `tests/test_des_parameters_coded.py` compares the
+coded route with the pandas one on logs full of ties.
 
 Decision rules: scikit-learn's tree sorts every class name it is given
 (`np.unique` on an object array), per tree, 67 trees on BPIC 2019. The names are now
@@ -1382,8 +1388,12 @@ event into the last case's row; they skip it now.
 What is left, biggest first, as of round 8. For the next round, in this order:
 
 - Decision rules and DES parameters are the slowest requests left on the 9.6M-event log,
-  12.4 s and 9.6 s, with twin parameters at 5.8 s. All three still sort or copy the whole
-  frame and hand pandas a frame per activity; the two items further down say where.
+  12.5 s and 7.5 s, with twin parameters at 5.1 s. All three still take a sorted copy of
+  the whole frame and hand pandas a frame or a Series per activity. On 6.4M events decision
+  rules spend 2.2 s of 8 s fitting trees, 1.4 s on the sorted copy, 1.5 s on the two
+  loops over `groupby(activity)` and 0.5 s scoring; DES parameters spend 0.5 s on first and
+  last activity per case, 0.3 s on the pool concurrency sort and the rest in a dozen
+  0.2 s steps.
 - Findings on the 9.6M-event log: 40 s after round 7, 8.3 s now (84 s before this work),
   and 2.7 GB at the peak against 4.2 GB. No single culprit is left. In order
   of size on 6.4M events: root cause 1.5 s (0.4 s of it boolean picks on a pandas Series
@@ -1401,8 +1411,6 @@ What is left, biggest first, as of round 8. For the next round, in this order:
   factorizes), Declare and DCR 0.7 s each on BPIC 2018.
 - Decision rules, 2.1 s on BPIC 2019: half is scikit-learn fitting 67 trees, the other
   half a sorted copy of the whole frame and a frame per activity, twice.
-- DES parameters, 1.3 to 1.4 s: `groupby(resource)[case].nunique()`, a `mode()` per
-  activity through `agg(lambda)`, and the sorted copy of the frame.
 - Routes outside `MiningEngine` have not been swept yet: `app/api/process_analytics.py`,
   `analytics.py`, `overview.py`, `dashboard_data.py`, `compliance.py`,
   `log_comparison.py`, the predictive service and the OCEL improvement routes. The sweep

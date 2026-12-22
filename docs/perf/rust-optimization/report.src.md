@@ -729,6 +729,12 @@ codes), orders its frame with `log_order`, drops a deep copy of the whole log it
 before doing anything, and makes `digital_twin_parameters` group two columns per activity
 instead of a frame of every column.
 
+A follow-up (`75e0d6c`) counts the cases per resource and picks the most common resource of each
+activity from sorted (resource, case) and (activity, resource) numbers instead of
+`nunique` and a `mode()` per group, and drops two more copies of the log. DES parameters
+on the 9.6M-event log: 9.6 s to 7.5 s. `tests/test_des_parameters_coded.py` compares the
+coded route with the pandas one on logs full of ties.
+
 Decision rules: scikit-learn's tree sorts every class name it is given
 (`np.unique` on an object array), per tree, 67 trees on BPIC 2019. The names are now
 hashed into numbers in sorted order first, which is the encoding the tree arrives at, and
@@ -841,8 +847,12 @@ event into the last case's row; they skip it now.
 What is left, biggest first, as of round 8. For the next round, in this order:
 
 - Decision rules and DES parameters are the slowest requests left on the 9.6M-event log,
-  12.4 s and 9.6 s, with twin parameters at 5.8 s. All three still sort or copy the whole
-  frame and hand pandas a frame per activity; the two items further down say where.
+  12.5 s and 7.5 s, with twin parameters at 5.1 s. All three still take a sorted copy of
+  the whole frame and hand pandas a frame or a Series per activity. On 6.4M events decision
+  rules spend 2.2 s of 8 s fitting trees, 1.4 s on the sorted copy, 1.5 s on the two
+  loops over `groupby(activity)` and 0.5 s scoring; DES parameters spend 0.5 s on first and
+  last activity per case, 0.3 s on the pool concurrency sort and the rest in a dozen
+  0.2 s steps.
 - Findings on the 9.6M-event log: 40 s after round 7, 8.3 s now (84 s before this work),
   and 2.7 GB at the peak against 4.2 GB. No single culprit is left. In order
   of size on 6.4M events: root cause 1.5 s (0.4 s of it boolean picks on a pandas Series
@@ -860,8 +870,6 @@ What is left, biggest first, as of round 8. For the next round, in this order:
   factorizes), Declare and DCR 0.7 s each on BPIC 2018.
 - Decision rules, 2.1 s on BPIC 2019: half is scikit-learn fitting 67 trees, the other
   half a sorted copy of the whole frame and a frame per activity, twice.
-- DES parameters, 1.3 to 1.4 s: `groupby(resource)[case].nunique()`, a `mode()` per
-  activity through `agg(lambda)`, and the sorted copy of the frame.
 - Routes outside `MiningEngine` have not been swept yet: `app/api/process_analytics.py`,
   `analytics.py`, `overview.py`, `dashboard_data.py`, `compliance.py`,
   `log_comparison.py`, the predictive service and the OCEL improvement routes. The sweep
