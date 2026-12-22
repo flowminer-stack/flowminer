@@ -1,0 +1,156 @@
+"""The XES and OCEL readers work through a file in pieces: XES is cut at
+trace starts and parsed on all cores, OCEL 2.0 JSON is read a stretch at a
+time. Both take the piece size as an argument, so these tests can put a
+cut between every two traces and a reload inside every value, and compare
+with one pass over the whole document.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import random
+
+import flowminer_accel as rs
+import numpy as np
+import pytest
+
+from app.services.pm import ocel as pmo
+
+
+def _plain(o):
+    if isinstance(o, np.ndarray):
+        return [_plain(x) for x in o.tolist()]
+    if isinstance(o, float):
+        return "nan" if math.isnan(o) else repr(o)
+    if isinstance(o, dict):
+        return {k: _plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_plain(x) for x in o]
+    if hasattr(o, "value") and hasattr(o, "isoformat"):
+        return ("ts", o.value)
+    return repr(o)
+
+
+def _xes(seed: int) -> bytes:
+    r = random.Random(seed)
+
+    def attr(depth=0):
+        tag = r.choice(["string", "string", "date", "int", "float", "boolean", "id"] + (["list"] if depth < 1 else []))
+        key = r.choice(["concept:name", "time:timestamp", "org:resource", "amount", "flag", "mix", ""])
+        if tag == "list":
+            return f'<list key="{key}">' + "".join(attr(depth + 1) for _ in range(r.randint(0, 2))) + "</list>"
+        val = {
+            "date": r.choice(["2020-01-02T03:04:05Z", "2021-12-31T23:59:59.5+02:00", "bad"]),
+            "int": r.choice(["1", "-5", "3.5", "abc"]),
+            "float": r.choice(["1.5", "x", "0"]),
+            "boolean": r.choice(["true", "false", "1"]),
+        }.get(tag, r.choice(["a", "A &amp; B", "ünï", "", "&lt;trace&gt;"]))
+        body = f'<{tag} key="{key}" value="{val}"'
+        return body + ("/>" if r.random() < 0.5 else f"></{tag}>")
+
+    out = ['<?xml version="1.0"?>', "<!-- written by a test, <trace> in a comment -->", '<log xes.version="1.0">',
+           '<global scope="event"><string key="concept:name" value="U"/></global>']
+    for _ in range(r.randint(1, 9)):
+        if r.random() < 0.15:
+            out.append(r.choice(["<!-- note -->", "<!-- <trace> fake -->", "<![CDATA[ <trace> ]]>", "<trace/>"]))
+        if r.random() < 0.1:
+            out.append("<event>" + attr() + "</event>")  # an event outside any trace
+        out.append("<trace>" + "".join(attr() for _ in range(r.randint(0, 3))))
+        for _ in range(r.randint(0, 5)):
+            out.append("<event>" + "".join(attr() for _ in range(r.randint(0, 6))) + "</event>")
+        out.append("</trace>")
+    out.append("</log>")
+    return "\n".join(out).encode()
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_xes_in_pieces_is_xes_in_one_pass(seed, tmp_path):
+    doc = _xes(seed)
+    whole = _plain(rs.xes_read(doc, 1 << 30))
+    for piece in (16, 200, 3000):
+        assert _plain(rs.xes_read(doc, piece)) == whole, piece
+    path = tmp_path / "log.xes.gz"
+    path.write_bytes(gzip.compress(doc))
+    assert _plain(rs.xes_read_path(str(path), 64)) == whole
+
+
+def _ocel(seed: int) -> dict:
+    r = random.Random(seed)
+    oids = [f"o{r.randint(0, 6)}" for _ in range(r.randint(1, 8))]  # ids repeat on purpose
+    objects = []
+    for oid in oids:
+        o = {"id": oid, "type": r.choice(["order", "item"])}
+        if r.random() < 0.7:
+            o["attributes"] = [
+                {"name": r.choice(["price", "note"]), "value": r.choice([1, 2.5, "x", None, [1, "a"], {"b": 1}]),
+                 "time": r.choice(["1970-01-01T00:00:00Z", "2021-03-04T10:00:00Z"])}
+                for _ in range(r.randint(0, 3))
+            ]
+        if r.random() < 0.5:
+            o["relationships"] = [{"objectId": f"o{r.randint(0, 8)}", "qualifier": r.choice(["part", ""])}]
+        objects.append(o)
+    events = []
+    for _ in range(r.randint(1, 15)):
+        e = {"id": f"e{r.randint(0, 12)}", "type": r.choice(["create", "pay", "ünï"]),
+             "time": f"2021-01-0{r.randint(1, 3)}T0{r.randint(0, 2)}:00:00Z"}
+        if r.random() < 0.6:
+            e["attributes"] = [{"name": r.choice(["cost", "who"]), "value": r.choice([3, "a\"b", 1.5, None])}]
+        if r.random() < 0.9:
+            e["relationships"] = [{"objectId": f"o{r.randint(0, 8)}", "qualifier": r.choice(["a", None])}
+                                  for _ in range(r.randint(0, 4))]
+        events.append(e)
+    doc = {"objectTypes": [{"name": "order", "attributes": [{"name": "price", "type": "float"}]}],
+           "eventTypes": [{"name": "create", "attributes": [{"name": "cost", "type": "float"}]}],
+           "extra": {"ignored": [1, 2, {"x": None}]}, "n": 12, "flag": True}
+    # Key order varies: events before or after objects, extras anywhere.
+    items = list(doc.items()) + [("objects", objects), ("events", events)]
+    r.shuffle(items)
+    return dict(items)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_ocel_json_in_stretches_is_ocel_json_in_one_read(seed, tmp_path):
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps(_ocel(seed), indent=r if (r := seed % 3) else None), encoding="utf-8")
+    whole = _plain(rs.ocel_parse_json(str(path), 1 << 30))
+    for stretch in (1, 13, 300):
+        assert _plain(rs.ocel_parse_json(str(path), stretch)) == whole, stretch
+    ocel = pmo.read_ocel_json(str(path))
+    # Every relation is of a kept event and a known object, once per pair.
+    rel = ocel.relations
+    assert set(rel["ocel:eid"]) == set(ocel.events["ocel:eid"])
+    assert set(rel["ocel:oid"]) == set(ocel.objects["ocel:oid"])
+    assert not rel.duplicated(["ocel:eid", "ocel:oid"]).any()
+    assert ocel.events["ocel:eid"].is_unique and ocel.objects["ocel:oid"].is_unique
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"events": [], "objects": [], "events": []}',          # a repeated key
+        '{"events": [{"id": "a", "type": "t"}], "objects": []}',  # an event without a time
+        '{"events": {"a": 1}, "objects": []}',                   # not an array
+        '{"events": [], "objects": []} trailing',
+        '{"events": [{"id": "a", "type": "t", "time": "x"}',     # cut off
+    ],
+)
+def test_ocel_json_that_is_not_the_usual_shape_is_refused_as_before(text, tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="invalid OCEL JSON"):
+        rs.ocel_parse_json(str(path), 5)
+
+
+def test_ocel_1_0_json_goes_the_plain_way(tmp_path):
+    doc = {
+        "ocel:global-log": {"ocel:attribute-names": [], "ocel:object-types": ["order"]},
+        "ocel:events": {"e1": {"ocel:activity": "create", "ocel:timestamp": "2021-01-01T00:00:00Z",
+                               "ocel:omap": ["o1"], "ocel:vmap": {}}},
+        "ocel:objects": {"o1": {"ocel:type": "order", "ocel:ovmap": {}}},
+    }
+    path = tmp_path / "log.jsonocel"
+    path.write_text(json.dumps(doc))
+    raw = rs.ocel_parse_json(str(path), 3)
+    assert raw["version"] == "1.0" and raw["ev_id"].tolist() == ["e1"] and raw["rel_oid"].tolist() == ["o1"]

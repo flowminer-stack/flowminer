@@ -962,7 +962,7 @@ impl Joined {
 
 /// Parse a document read from `src`, in pieces on all cores.
 fn parse_pieces<R: std::io::Read + Send>(mut src: R, piece_bytes: usize) -> Result<Parsed, String> {
-    let piece_bytes = piece_bytes.max(16);
+    let piece_bytes = piece_bytes.clamp(16, 64 << 20);
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 

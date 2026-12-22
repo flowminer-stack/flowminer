@@ -785,7 +785,7 @@ impl Window {
 /// caller parses the file the plain way, which gives the right result or
 /// the right error for those.
 fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
-    let mut w = Window { file: std::fs::File::open(path).ok()?, buf: Vec::new(), eof: false, stretch: stretch.max(1) };
+    let mut w = Window { file: std::fs::File::open(path).ok()?, buf: Vec::new(), eof: false, stretch: stretch.clamp(1, 64 << 20) };
     let mut raw = Raw::default();
     let mut object_types: Option<Vec<TypeDecl>> = None;
     let mut event_types: Option<Vec<TypeDecl>> = None;
