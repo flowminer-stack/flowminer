@@ -15,12 +15,10 @@ assistant about your process in plain English.
 
 ## Why FlowMiner
 
-FlowMiner gives you the depth of Celonis — process discovery,
-conformance, simulation, OCEL 2.0 object-centric mining, OPerA
-performance overlays, and a data-grounded AI assistant — under a
-permissive MIT licence, self-hosted on infrastructure you control, with
-no six-figure contract and no open-core paywall. See the full comparison
-(including honest caveats) in [`docs/why-flowminer.md`](./docs/why-flowminer.md).
+FlowMiner does process discovery, conformance, simulation, OCEL 2.0
+object-centric mining and AI chat over your data. You host it yourself, it
+is free, and there is no paid edition. The full comparison, with what
+FlowMiner can't do, is in [`docs/why-flowminer.md`](./docs/why-flowminer.md).
 
 ---
 
@@ -312,7 +310,9 @@ FlowMiner's own code is MIT. See [`LICENSE`](./LICENSE).
 
 The Docker images don't include [pm4py](https://github.com/process-intelligence-solutions/pm4py)
 (AGPL-3.0). The test suite installs it from `backend/requirements-dev.txt`
-and checks FlowMiner's own algorithms against it.
+and checks FlowMiner's own algorithms against it. Parts of the Inductive
+Miner still derive from pm4py and are due to be rewritten; see
+[`docs/why-flowminer.md`](./docs/why-flowminer.md#1-one-edition-under-mit).
 
 Third-party Rust crates in the extension whose licenses ask for attribution
 are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).

@@ -2,7 +2,7 @@
 
 FlowMiner's own code is MIT (see `LICENSE`). This file covers the Rust crates
 compiled into the backend's extension module, `flowminer_accel`
-(`backend/rust_accel`).
+(`backend/rust_accel`), and public event logs in `docs/examples`.
 
 Most of those crates are MIT, or dual MIT / Apache-2.0 and used under MIT.
 The ones below have no MIT option, so their notices are reproduced here.
@@ -70,6 +70,13 @@ and are not part of the built module. Listed for completeness.
 |---|---|---|---|
 | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | pyo3-build-config |
 | unicode-ident | 1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0 | proc-macro2 |
+
+## Example data
+
+| File in `docs/examples` | Source | License |
+|---|---|---|
+| `farm_payments.csv` | A sample of 1,500 applications, with renamed columns and activities, from van Dongen, B.F. and Borchert, F. (2018), BPI Challenge 2018, 4TU.ResearchData, https://data.4tu.nl/datasets/443451fd-d38a-4464-88b4-0fc641552632 | CC0 |
+| `bpic2019_p2p.csv.gz` | Converted to CSV from van Dongen, B.F. (2019), BPI Challenge 2019, 4TU.ResearchData | CC BY 4.0 |
 
 ## Apache License 2.0
 
