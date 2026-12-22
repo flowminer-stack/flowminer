@@ -18,6 +18,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(log::log_all_str, m)?)?;
     m.add_function(wrap_pyfunction!(log::log_case_order, m)?)?;
     m.add_function(wrap_pyfunction!(log::log_order, m)?)?;
+    m.add_function(wrap_pyfunction!(log::log_trace_variants, m)?)?;
     m.add_function(wrap_pyfunction!(tree_net::process_tree_to_petri_net, m)?)?;
     m.add_function(wrap_pyfunction!(imf::discover_inductive_tree_imf, m)?)?;
     m.add_function(wrap_pyfunction!(alpha::discover_petri_net_alpha, m)?)?;

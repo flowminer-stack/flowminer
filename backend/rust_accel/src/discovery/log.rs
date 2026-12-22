@@ -547,6 +547,37 @@ pub fn log_case_order<'py>(
     Ok((PyArray1::from_vec(py, offsets), PyArray1::from_vec(py, sorted), PyArray1::from_vec(py, case_of)))
 }
 
+/// Which variant each case is: cases with the same sequence of activity
+/// codes get the same number, and variants are numbered in the order
+/// their first case comes. `offsets` and `acts` are the first two results
+/// of `log_case_order` (or any layout like it).
+#[pyfunction]
+pub fn log_trace_variants<'py>(
+    py: Python<'py>,
+    offsets: PyReadonlyArray1<'py, i64>,
+    acts: PyReadonlyArray1<'py, i32>,
+) -> PyResult<Bound<'py, PyArray1<i32>>> {
+    let offsets = offsets.as_slice()?;
+    let acts = acts.as_slice()?;
+    let n = acts.len() as i64;
+    if offsets.is_empty() {
+        return Ok(PyArray1::from_vec(py, Vec::new()));
+    }
+    if offsets[0] < 0 || offsets.windows(2).any(|w| w[1] < w[0]) || *offsets.last().unwrap() > n {
+        return Err(pyo3::exceptions::PyValueError::new_err("offsets must ascend within acts"));
+    }
+    let ids = py.allow_threads(|| {
+        let mut seen: std::collections::HashMap<&[i32], i32, BuildHasherDefault<FxHasher>> = Default::default();
+        let mut ids: Vec<i32> = Vec::with_capacity(offsets.len() - 1);
+        for w in offsets.windows(2) {
+            let next = seen.len() as i32;
+            ids.push(*seen.entry(&acts[w[0] as usize..w[1] as usize]).or_insert(next));
+        }
+        ids
+    });
+    Ok(PyArray1::from_vec(py, ids))
+}
+
 #[cfg(test)]
 mod tests {
     use super::order;

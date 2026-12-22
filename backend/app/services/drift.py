@@ -22,6 +22,10 @@ import numpy as np
 import pandas as pd
 from scipy.spatial.distance import jensenshannon
 
+import flowminer_accel as _rs
+
+from app.services.pm import encoding as _enc
+
 logger = logging.getLogger(__name__)
 
 # Standard column names (match discovery.py / conformance.py)
@@ -38,6 +42,9 @@ _PERIOD_FREQ = {"day": "D", "week": "W", "month": "M", "quarter": "Q"}
 
 # Rough number of days per window, used only to pick the `auto` granularity.
 _WINDOW_DAYS = {"day": 1.0, "week": 7.0, "month": 30.0, "quarter": 91.0}
+
+# What joins the activity names of a path into the label of a variant.
+_VARIANT_ARROW = " → "
 
 # `auto` aims for this many windows.
 _AUTO_MIN_WINDOWS = 8
@@ -138,21 +145,33 @@ class DriftDetector:
         df = self._ensure_timestamp(df)
         if df.empty:
             return _empty_result("No event has a usable timestamp, so the log can't be split into time windows.")
+        # One encoding of the case and activity columns for the steps below.
+        with _enc.shared(df):
+            return self._detect_drifts(df, window, sensitivity)
+
+    def _detect_drifts(self, df: pd.DataFrame, window: WindowSize, sensitivity: float) -> dict:
 
         # Build windows. Errors propagate: an empty result here used to hide
         # a crash (the month window) behind "no drift".
         window_used = self._resolve_window(df, window)
-        windowed_frames = self._build_windows(df, window_used)
-        windows_meta = [self._window_meta(w) for w in windowed_frames]
+        coded = self._windows_from_codes(df, window_used)
+        if coded is not None:
+            windows_meta, distributions, window_starts = coded
+        else:
+            windowed_frames = self._build_windows(df, window_used)
+            windows_meta = [self._window_meta(w) for w in windowed_frames]
+            distributions = window_starts = None
 
-        if len(windowed_frames) < 2:
-            result = _empty_result(self._too_few_windows_note(window_used, len(windowed_frames)), window_used)
+        if len(windows_meta) < 2:
+            result = _empty_result(self._too_few_windows_note(window_used, len(windows_meta)), window_used)
             result["windows"] = windows_meta
             result["summary"]["total_windows"] = len(windows_meta)
             return result
 
-        # Compute per-window transition distributions
-        distributions = [self._transition_distribution(w) for w in windowed_frames]
+        if distributions is None:
+            # Compute per-window transition distributions
+            distributions = [self._transition_distribution(w) for w in windowed_frames]
+            window_starts = [w[TIMESTAMP_COL].min() for w in windowed_frames]
 
         # Compare consecutive pairs
         drifts = []
@@ -164,7 +183,7 @@ class DriftDetector:
             jsd_values.append(jsd)
             if jsd > sensitivity:
                 changes = self._explain_changes(dist_prev, dist_curr)
-                drift_ts = windowed_frames[i][TIMESTAMP_COL].min()
+                drift_ts = window_starts[i]
                 drifts.append(
                     {
                         "window_index": i,
@@ -268,6 +287,104 @@ class DriftDetector:
             raise InvalidWindowError(f"Unknown window: '{window}'. Use 'auto', 'day', 'week', 'month', 'quarter', or '<N>cases'.")
         return window
 
+    def _windows_from_codes(self, df: pd.DataFrame, window: str):
+        """Everything ``detect_drifts`` needs from the windows, without
+        building them: ``(meta per window, transition distribution per
+        window, first timestamp per window)``, equal to what
+        ``_build_windows``, ``_window_meta`` and ``_transition_distribution``
+        give. Those build a frame per window and then one per case, which
+        was half a minute on a log of 250,000 cases; here the log is put in
+        case and time order once, as integer codes, and each window is a
+        few numpy calls on its slice.
+
+        None when the case or activity column is not plain str, or an
+        activity name contains the arrow the variant labels are joined
+        with; the caller then takes the frame-by-frame route.
+        """
+        cc = _enc.column_codes(df, CASE_COL)
+        ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+        if ac is None or not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
+            return None
+        names = [str(a) for a in ac.uniques.tolist()]
+        if any(_VARIANT_ARROW in a for a in names):
+            return None  # two different paths could then share a label
+        stamps = df[TIMESTAMP_COL]
+        try:
+            ts = stamps.to_numpy(dtype="datetime64[ns]").view("int64")
+        except (ValueError, OverflowError):
+            return None
+        n_act = len(names)
+
+        # Rows in case, time, row order: what sort_values([case, time]) gives.
+        order = _rs.log_order(cc.sorted_codes.astype(np.int32, copy=False), np.ascontiguousarray(ts))
+        case = cc.sorted_codes[order]
+        act = ac.codes[order].astype(np.int32)
+        offsets = np.concatenate(([0], np.flatnonzero(case[1:] != case[:-1]) + 1, [len(case)])).astype(np.int64)
+        first_row, last_row = order[offsets[:-1]], order[offsets[1:] - 1]
+        case_min, case_max = ts[first_row], ts[last_row]
+        n_cases = len(first_row)
+
+        # The window of each case, cases in sorted order.
+        starts = stamps.iloc[first_row]
+        if window.endswith("cases"):
+            size = int(window[:-5])
+            win = np.empty(n_cases, dtype=np.int64)
+            win[starts.array.argsort()] = np.arange(n_cases) // size  # the order of sort_values()
+        else:
+            if starts.dt.tz is not None:
+                # Periods carry no time zone; bucket by UTC calendar dates.
+                starts = starts.dt.tz_convert("UTC").dt.tz_localize(None)
+            ordinals = pd.PeriodIndex(starts.dt.to_period(_PERIOD_FREQ[window])).asi8
+            win = np.unique(ordinals, return_inverse=True)[1]
+        n_win = int(win.max()) + 1 if n_cases else 0
+
+        variant = _rs.log_trace_variants(offsets, act)
+        cases_by_win = np.argsort(win, kind="stable")
+        case_cut = np.searchsorted(win[cases_by_win], np.arange(n_win + 1))
+        # Each step from an event to the next one of its case, as one number.
+        has_next = np.ones(len(case), dtype=bool)
+        has_next[offsets[1:] - 1] = False
+        at = np.flatnonzero(has_next)
+        step = act[at].astype(np.int64) * n_act + act[at + 1]
+        step_win = np.repeat(win, np.diff(offsets))[at]
+        steps_by_win = np.argsort(step_win, kind="stable")
+        step_cut = np.searchsorted(step_win[steps_by_win], np.arange(n_win + 1))
+
+        def in_order_met(values):
+            """Distinct values and their counts, in order of first appearance."""
+            uniq, first, counts = np.unique(values, return_index=True, return_counts=True)
+            met = np.argsort(first, kind="stable")
+            return uniq[met], first[met], counts[met]
+
+        metas, distributions, window_starts = [], [], []
+        for w in range(n_win):
+            members = cases_by_win[case_cut[w]:case_cut[w + 1]]  # ascending, as the per-case loop went
+            _, first, counts = in_order_met(variant[members])
+            top = np.argsort(-counts, kind="stable")[:5]
+            top_variants = []
+            for k in top.tolist():
+                c = int(members[first[k]])
+                path = [names[a] for a in act[offsets[c]:offsets[c + 1]].tolist()]
+                top_variants.append({"variant": _VARIANT_ARROW.join(path), "count": int(counts[k])})
+            start = stamps.iloc[int(first_row[members[np.argmin(case_min[members])]])]
+            end = stamps.iloc[int(last_row[members[np.argmax(case_max[members])]])]
+            metas.append({
+                "start": start.isoformat() if hasattr(start, "isoformat") else str(start),
+                "end": end.isoformat() if hasattr(end, "isoformat") else str(end),
+                "case_count": int(len(members)),
+                "variant_count": int(len(counts)),
+                "top_variants": top_variants,
+            })
+            window_starts.append(start)
+
+            edges, _, counts = in_order_met(step[steps_by_win[step_cut[w]:step_cut[w + 1]]])
+            total = int(counts.sum())
+            distributions.append({
+                (names[e // n_act], names[e % n_act]): n / total
+                for e, n in zip(edges.tolist(), counts.tolist())
+            })
+        return metas, distributions, window_starts
+
     def _build_windows(self, df: pd.DataFrame, window: str) -> list[pd.DataFrame]:
         """Split the dataframe into per-window sub-frames.
 
@@ -330,7 +447,7 @@ class DriftDetector:
         # Compute variant signatures and their frequencies
         variant_counts: dict[str, int] = defaultdict(int)
         for _case_id, group in df.sort_values([CASE_COL, TIMESTAMP_COL]).groupby(CASE_COL, sort=False):
-            sig = " → ".join(group[ACTIVITY_COL].astype(str).tolist())
+            sig = _VARIANT_ARROW.join(group[ACTIVITY_COL].astype(str).tolist())
             variant_counts[sig] += 1
 
         top_variants = [

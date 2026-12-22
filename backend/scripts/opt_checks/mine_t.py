@@ -1,4 +1,4 @@
-"""Time the mining request paths on one log: mine_t.py <log> [only-prefix] [--dump out.pkl]
+"""Time the mining request paths on one log: mine_t.py <log> [prefix[,prefix...]] [--dump out.pkl]
 GOLD_BACK / GOLD_EXT pick the build. With --dump the canonical results are pickled (golden.py's canon)."""
 import sys, os, time, warnings, logging, resource, pickle
 warnings.filterwarnings("ignore"); logging.disable(logging.CRITICAL)
@@ -52,10 +52,19 @@ steps = {
     "bottleneck.analyze": lambda: BottleneckService().analyze_bottlenecks(df),
     "sim.summary": lambda: Sim.generate_summary(E_, df),
     "insights": lambda: I.generate_insights(E_, df),
+    # Round 8: the engine methods behind the remaining routes.
+    "drift.detect": lambda: E_.detect_drifts(df),
+    "adv.decision_rules": lambda: E_.discover_decision_rules(df),
+    "adv.dbscan": lambda: E_.cluster_log_dbscan(df),
+    "adv.twin": lambda: E_.digital_twin_parameters(df),
+    "sim.des_params": lambda: E_.mine_des_parameters(df),
+    "queue.analyze": lambda: E_.analyze_queue(df),
+    # Not here: compute_stochastic_conformance. It samples the model at random with no
+    # seed, so two runs of one build give different numbers.
 }
 out = {}
 for k, fn in steps.items():
-    if only and not k.startswith(only): continue
+    if only and not k.startswith(tuple(only.split(","))): continue
     t = time.perf_counter(); c = time.process_time()
     try:
         r = fn(); tag = ""
