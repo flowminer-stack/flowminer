@@ -251,6 +251,8 @@ export interface PlacedNode extends Point, Size {
 }
 
 export interface PlacedLink extends Point {
+  /** Position in the list of links that was placed. */
+  i: number;
   a: string;
   b: string;
   /** Route from the bottom of `a` to the top of `b`. */
@@ -278,7 +280,8 @@ export interface PlaceLink {
 }
 
 export function placeFlow(nodes: PlaceNode[], links: PlaceLink[]): FlowPlacement {
-  const g = new dagre.graphlib.Graph();
+  // Two links may join the same steps, one per object type.
+  const g = new dagre.graphlib.Graph({ multigraph: true });
   // Above this many lines dagre's default ranker takes seconds.
   const big = links.length > 260;
   g.setGraph({ rankdir: 'TB', nodesep: 34, edgesep: 22, ranksep: 32, marginx: 14, marginy: 10, ...(big ? { ranker: 'longest-path' } : {}) });
@@ -286,7 +289,7 @@ export function placeFlow(nodes: PlaceNode[], links: PlaceLink[]): FlowPlacement
   for (const n of nodes) g.setNode(n.id, { width: n.width, height: n.height });
   const top = links.reduce((m, l) => Math.max(m, l.n), 1);
   links.forEach((l, i) => {
-    g.setEdge(l.a, l.b, { width: l.label.width, height: l.label.height, labelpos: 'c', weight: 1 + Math.round((24 * l.n) / top), i });
+    g.setEdge(l.a, l.b, { width: l.label.width, height: l.label.height, labelpos: 'c', weight: 1 + Math.round((24 * l.n) / top), i }, String(i));
   });
   dagre.layout(g);
 
@@ -295,10 +298,10 @@ export function placeFlow(nodes: PlaceNode[], links: PlaceLink[]): FlowPlacement
     const p = g.node(n.id);
     placed.set(n.id, { id: n.id, x: p.x, y: p.y, width: n.width, height: n.height });
   }
-  type Raw = { l: PlaceLink; points: Point[]; x: number; y: number; ax: number; bx: number };
+  type Raw = { l: PlaceLink; i: number; points: Point[]; x: number; y: number; ax: number; bx: number };
   const raw: Raw[] = g.edges().map((k) => {
     const e = g.edge(k) as unknown as { points: Point[]; x: number; y: number; i: number };
-    return { l: links[e.i], points: e.points, x: e.x, y: e.y, ax: 0, bx: 0 };
+    return { l: links[e.i], i: e.i, points: e.points, x: e.x, y: e.y, ax: 0, bx: 0 };
   });
 
   // Spread the line ends along the edge of a box, in the order they arrive.
@@ -316,7 +319,7 @@ export function placeFlow(nodes: PlaceNode[], links: PlaceLink[]): FlowPlacement
     m.forEach((list, id) => {
       const n = placed.get(id)!;
       list.sort((p, q) => next(p).x - next(q).x);
-      const room = Math.min(n.width - 36, (list.length - 1) * 30);
+      const room = Math.min(n.width - Math.min(36, n.width * 0.4), (list.length - 1) * 30);
       list.forEach((e, i) => set(e, n.x + (list.length > 1 ? -room / 2 + (room * i) / (list.length - 1) : 0)));
     });
   };
@@ -336,7 +339,7 @@ export function placeFlow(nodes: PlaceNode[], links: PlaceLink[]): FlowPlacement
       x = last.x;
       points = [{ x, y: first.y }, { x, y: mid[0].y }, last];
     }
-    return { a: e.l.a, b: e.l.b, points, x, y: e.y, label: e.l.label };
+    return { i: e.i, a: e.l.a, b: e.l.b, points, x, y: e.y, label: e.l.label };
   });
   return { nodes: placed, links: out, width: g.graph().width ?? 0, height: g.graph().height ?? 0 };
 }
@@ -392,6 +395,52 @@ export function sampleRoute(link: PlacedLink): Point[] {
     points[points.length - 1],
     last,
   ];
+}
+
+export interface FlowRoute extends Point {
+  i: number;
+  a: string;
+  b: string;
+  /** The whole line, ends included. */
+  points: Point[];
+}
+
+/**
+ * Place steps and sample every route, top to bottom or (`across`) left to
+ * right. Links must run from the earlier step to the later one.
+ */
+export function layoutFlow(nodes: PlaceNode[], links: PlaceLink[], across: boolean) {
+  const turn = <T extends Size>(v: T): T => (across ? { ...v, width: v.height, height: v.width } : v);
+  const flip = <T extends Point>(p: T): T => (across ? { ...p, x: p.y, y: p.x } : p);
+  const place = placeFlow(nodes.map(turn), links.map((l) => ({ ...l, label: turn(l.label) })));
+  return {
+    nodes: new Map([...place.nodes].map(([id, n]) => [id, flip(turn(n))])),
+    routes: place.links.map((l): FlowRoute => flip({ i: l.i, a: l.a, b: l.b, x: l.x, y: l.y, points: sampleRoute(l).map(flip) })),
+    width: across ? place.height : place.width,
+    height: across ? place.width : place.height,
+  };
+}
+
+/** A route as Cytoscape's segment weights, distances and endpoints. */
+export function routeSegments(a: Point, b: Point, pts: Point[]) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const weights: string[] = [];
+  const distances: string[] = [];
+  for (const p of pts.slice(1, -1)) {
+    const px = p.x - a.x;
+    const py = p.y - a.y;
+    weights.push(((px * dx + py * dy) / (len * len)).toFixed(5));
+    distances.push(((py * dx - px * dy) / len).toFixed(2));
+  }
+  const last = pts[pts.length - 1];
+  return {
+    weights: weights.join(' '),
+    distances: distances.join(' '),
+    from: `${(pts[0].x - a.x).toFixed(1)}px ${(pts[0].y - a.y).toFixed(1)}px`,
+    to: `${(last.x - b.x).toFixed(1)}px ${(last.y - b.y).toFixed(1)}px`,
+  };
 }
 
 /** The same route as an SVG path. */

@@ -215,7 +215,7 @@ export default function GraphCanvas({
       </div>
 
       {footnote && (
-        <p className="pointer-events-none absolute bottom-3 left-3 max-w-[50%] text-[11px] leading-snug text-fg-muted max-sm:hidden">
+        <p className="pointer-events-none absolute bottom-3 left-3 max-w-[260px] text-[11px] leading-snug text-fg-muted max-sm:hidden">
           {footnote}
         </p>
       )}

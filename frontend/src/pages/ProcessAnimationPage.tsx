@@ -6,145 +6,158 @@ import { format } from 'date-fns';
 import { useActiveProcessFilter, filterKey } from '@/store/filterStore';
 import { mining as miningApi } from '@/api/client';
 import type { DiscoveryResponse, TimelineResponse } from '@/types';
+import { END_ID, START_ID, layoutFlow, lineWidth, pickFlow, type Point } from '@/components/ProcessMap/flowLayout';
 import { useEventLogData } from '@/hooks/useProcessMining';
 import { PageLoading, PageError } from '@/components/common/PageStates';
 import { Button, Page, PageHeader, SegmentedControl } from '@/components/ui';
 import { DOT_GRID_STYLE } from '@/components/MapViz/VizHeader';
-import { typicalRanks } from '@/components/BPMNViewer/bpmnStages';
 import { formatNumber, plural, pluralWord } from '@/utils/format';
 
 /* ── Replay ────────────────────────────────────────────────────────────────
  *
- * Cases move as dots along the main activities, laid out left to right in
- * typical order. A dot sits on the activity a case last did and slides
- * towards the next one over the time between the two events.
+ * Cases move as dots along the process map's own lines, laid out left to
+ * right. A dot waits under the step its case did last and follows the lines
+ * to the next one. A step the map leaves out moves nothing: its cases wait at
+ * the last step that is drawn.
  *
  * Smoothness: the clock lives in a ref and a requestAnimationFrame loop draws
  * the dots on a canvas. React re-renders only a few times a second, for the
- * date, the open-case count and the slider.
+ * date, the counts and the slider.
  */
 
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const SPEEDS = [
+  { value: 'minute', label: '1 min/s', ms: 60_000 },
+  { value: 'tenmin', label: '10 min/s', ms: 600_000 },
+  { value: 'hour', label: '1 hour/s', ms: HOUR },
+  { value: 'sixhours', label: '6 hours/s', ms: 6 * HOUR },
   { value: 'day', label: '1 day/s', ms: DAY },
   { value: 'week', label: '1 week/s', ms: 7 * DAY },
   { value: 'month', label: '1 month/s', ms: 30 * DAY },
+  { value: 'quarter', label: '3 months/s', ms: 91 * DAY },
 ] as const;
 type SpeedId = (typeof SPEEDS)[number]['value'];
 
-/** Stops on the main line, and branch stops under it. Other activities snap
- *  to the main stop nearest in typical position. */
-const MAX_MAIN = 7;
-const MAX_BRANCHES = 3;
-const STOP_GAP = 140;
-const BOX_W = 104;
-const BOX_H = 58;
-const STAGE_H = 320;
-const LINE_Y = 118;
-const BRANCH_Y = 236;
+/** The map's Medium level: the main steps and the lines between them. */
+const DETAIL = 2;
+const BOX_W = 122;
+const BOX_H = 62;
+const TERMINAL = 34;
+/** Room under the lowest box for its waiting dots. */
+const PAD = 26;
+/** Below this scale the names are too small, so the map scrolls. */
+const MIN_SCALE = 0.62;
 const BINS = 120;
 /** Draw at most this many dots; past it one dot stands for several cases. */
 const MAX_DOTS = 400;
+/** A dot takes at most this many seconds on screen from step to step. */
+const TRAVEL_S = 0.9;
 
 interface CaseTrack {
   times: number[];
-  stops: number[]; // stop index per event
+  stops: number[]; // stop index per event on a drawn step
   first: number;
   last: number;
   jitter: number;
 }
 
-interface Stop {
+interface Stop extends Point {
+  id: string;
   label: string;
   runs: number;
-  rank: number;
-  x: number;
-  y: number;
-  branch: boolean;
-  end?: boolean;
-  /** For a branch: index of the main stop it hangs from. */
-  anchor?: number;
+  w: number;
+  h: number;
 }
 
-/**
- * Lay the replay map out from the directly-follows graph: the main path
- * (from the busiest start, always taking the busiest next step) runs left to
- * right, and the busiest activities off that path hang below the main stop
- * they connect to most, like Return ER under Release in the design.
- */
-function replayStops(d: DiscoveryResponse): Stop[] {
-  const rank = typicalRanks(d.nodes, d.edges);
-  const byId = new Map(d.nodes.map((n) => [n.id, n]));
-  const out = new Map<string, typeof d.edges>();
-  for (const e of d.edges) {
-    if (e.source === e.target) continue;
-    if (!out.has(e.source)) out.set(e.source, []);
-    out.get(e.source)!.push(e);
-  }
-  out.forEach((l) => l.sort((a, b) => b.frequency - a.frequency));
-  // Cases that start at an activity: its events that no edge leads into.
-  const inFreq = new Map<string, number>();
-  for (const e of d.edges) inFreq.set(e.target, (inFreq.get(e.target) ?? 0) + e.frequency);
-  const starts = [...d.nodes].sort((a, b) => b.frequency - (inFreq.get(b.id) ?? 0) - (a.frequency - (inFreq.get(a.id) ?? 0)));
-  let cur: (typeof d.nodes)[number] | undefined = starts[0];
-  const path: typeof d.nodes = [];
-  const seen = new Set<string>();
-  while (cur && path.length < MAX_MAIN && !seen.has(cur.id)) {
-    path.push(cur);
-    seen.add(cur.id);
-    const next: (typeof d.edges)[number] | undefined = (out.get(cur.id) ?? []).find((e) => !seen.has(e.target));
-    cur = next ? byId.get(next.target) : undefined;
-  }
-  const stops: Stop[] = path.map((n, i) => ({
-    label: n.label,
-    runs: n.frequency,
-    rank: rank.get(n.id) ?? rank.get(n.label) ?? i,
-    x: 70 + i * STOP_GAP,
-    y: LINE_Y,
-    branch: false,
+interface Route {
+  points: Point[];
+  /** Distance from the start of the route to each point. */
+  at: number[];
+}
+
+function toRoute(points: Point[]): Route {
+  const at = [0];
+  for (let i = 1; i < points.length; i++) at.push(at[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+  return { points, at };
+}
+
+function along({ points, at }: Route, f: number): Point {
+  const d = at[at.length - 1] * f;
+  let i = 1;
+  while (i < at.length - 1 && at[i] < d) i++;
+  const p = points[i - 1];
+  const q = points[i];
+  const t = Math.min(1, Math.max(0, (d - at[i - 1]) / Math.max(0.001, at[i] - at[i - 1])));
+  return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+}
+
+/** The map: steps, lines, and the way from any step to any other. */
+function replayMap(d: DiscoveryResponse) {
+  const sel = pickFlow(d.nodes, d.edges, DETAIL, { complete: true });
+  const links = [...sel.links, ...sel.terminals];
+  const ends = [START_ID, END_ID].filter((id) => sel.terminals.some((t) => t.a === id || t.b === id));
+  const place = layoutFlow(
+    [
+      ...sel.nodes.map((n) => ({ id: n.id, width: BOX_W, height: BOX_H })),
+      ...ends.map((id) => ({ id, width: TERMINAL, height: TERMINAL })),
+    ],
+    links.map((l) => ({ a: l.a, b: l.b, n: l.n ?? 1, label: { width: 8, height: 8 } })),
+    true,
+  );
+  const byId = new Map(sel.nodes.map((n) => [n.id, n]));
+  const stops: Stop[] = [...place.nodes.values()].map((p) => ({
+    id: p.id,
+    label: byId.get(p.id)?.label ?? (p.id === START_ID ? 'Start' : 'End'),
+    runs: byId.get(p.id)?.frequency ?? 0,
+    x: p.x,
+    y: p.y,
+    w: p.width,
+    h: p.height,
   }));
-  const maxF = Math.max(1, ...d.nodes.map((n) => n.frequency));
-  const link = (a: string, b: string) =>
-    d.edges.filter((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a)).reduce((s, e) => s + e.frequency, 0);
-  const used = new Map<number, number>();
-  const branches = d.nodes
-    .filter((n) => !seen.has(n.id) && n.frequency >= maxF * 0.05)
-    .sort((a, b) => b.frequency - a.frequency)
-    .slice(0, MAX_BRANCHES);
-  for (const n of branches) {
-    let best = 0;
-    let bestW = -1;
-    path.forEach((p, i) => {
-      const w = link(p.id, n.id);
-      if (w > bestW) {
-        bestW = w;
-        best = i;
-      }
-    });
-    // Spread branches that hang off the same stop, or off neighbours.
-    let slot = best;
-    for (let k = 1; used.has(slot) && k < path.length * 2; k++) {
-      const c = best + (k % 2 ? (k + 1) / 2 : -k / 2);
-      if (c >= 0 && c < path.length) slot = c;
-    }
-    used.set(slot, 1);
-    stops.push({ label: n.label, runs: n.frequency, rank: rank.get(n.id) ?? rank.get(n.label) ?? 0, x: 70 + slot * STOP_GAP, y: BRANCH_Y, branch: true, anchor: best });
+  const index = new Map(stops.map((s, i) => [s.id, i]));
+  const top = Math.max(1, ...links.map((l) => l.n ?? 0));
+  const lines = place.routes.map((q) => ({ d: routePathOf(q.points), width: lineWidth(links[q.i].n ?? 0, top) }));
+
+  // Neighbours along the drawn lines, both ways: rework travels back on the
+  // same line it came by.
+  const near = stops.map(() => [] as { to: number; points: Point[] }[]);
+  for (const q of place.routes) {
+    const a = index.get(q.a)!;
+    const b = index.get(q.b)!;
+    near[a].push({ to: b, points: q.points });
+    near[b].push({ to: a, points: [...q.points].reverse() });
   }
-  stops.push({ label: 'End', runs: 0, rank: Infinity, x: 70 + path.length * STOP_GAP, y: LINE_Y, branch: false, end: true });
-  return stops;
+  const known = new Map<number, Route | null>();
+  /** The route over the fewest lines, or null when nothing joins the two. */
+  const way = (from: number, to: number): Route | null => {
+    const key = from * stops.length + to;
+    const hit = known.get(key);
+    if (hit !== undefined) return hit;
+    const via = new Map<number, { prev: number; points: Point[] }>([[from, { prev: -1, points: [] }]]);
+    const queue = [from];
+    while (queue.length && !via.has(to)) {
+      const cur = queue.shift()!;
+      for (const n of near[cur]) {
+        // Never through Start or End.
+        if (via.has(n.to) || (n.to !== to && (stops[n.to].id === START_ID || stops[n.to].id === END_ID))) continue;
+        via.set(n.to, { prev: cur, points: n.points });
+        queue.push(n.to);
+      }
+    }
+    let route: Route | null = null;
+    if (via.has(to)) {
+      const parts: Point[][] = [];
+      for (let c = to; c !== from; c = via.get(c)!.prev) parts.unshift(via.get(c)!.points);
+      route = toRoute(parts.flat());
+    }
+    known.set(key, route);
+    return route;
+  };
+  return { stops, lines, way, width: place.width, height: place.height + PAD, left: d.nodes.length - sel.nodes.length };
 }
 
-function stopLinks(stops: Stop[]): string[] {
-  const main = stops.filter((s) => !s.branch);
-  const links: string[] = [];
-  if (main.length > 1) links.push(`M ${main[0].x} ${LINE_Y} H ${main[main.length - 1].x}`);
-  for (const s of stops) {
-    if (!s.branch) continue;
-    const anchor = main[s.anchor ?? 0];
-    links.push(`M ${anchor.x} ${LINE_Y + BOX_H / 2} V ${s.y - BOX_H / 2 - 12} H ${s.x} V ${s.y - BOX_H / 2}`);
-  }
-  return links;
-}
+const routePathOf = (points: Point[]) => points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('');
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -177,7 +190,7 @@ export default function ProcessAnimationPage() {
     setError(null);
     Promise.all([
       miningApi.discover({ event_log_id: eventLogId, algorithm: 'dfg', parameters: {}, ...(filters ? { filters } : {}) }),
-      miningApi.getTimeline(eventLogId, filters),
+      miningApi.getTimeline(eventLogId, filters, true),
     ])
       .then(([d, t]) => {
         if (cancelled) return;
@@ -200,22 +213,12 @@ export default function ProcessAnimationPage() {
   // ── Static model: stops, case tracks, open-case series ──────────────────
   const model = useMemo(() => {
     if (!discovery || !timeline || timeline.events.length === 0) return null;
-    const stops = replayStops(discovery);
-    const rank = typicalRanks(discovery.nodes, discovery.edges);
-    // Every activity maps to its own stop, or else to the main stop nearest
-    // in typical position.
-    const main = stops.filter((s) => !s.branch);
+    const map = replayMap(discovery);
+    const at = new Map(map.stops.map((s, i) => [s.id, i]));
     const stopOf = new Map<string, number>();
     for (const n of discovery.nodes) {
-      const own = stops.findIndex((s) => s.label === n.label);
-      if (own >= 0) {
-        stopOf.set(n.label, own);
-        continue;
-      }
-      const r = rank.get(n.id) ?? rank.get(n.label) ?? 0;
-      let best = main[0];
-      for (const m of main) if (Math.abs(m.rank - r) < Math.abs(best.rank - r)) best = m;
-      stopOf.set(n.label, stops.indexOf(best));
+      const i = at.get(n.id);
+      if (i !== undefined) stopOf.set(n.label, i);
     }
 
     const tracks = new Map<string, CaseTrack>();
@@ -227,31 +230,38 @@ export default function ProcessAnimationPage() {
         tr = { times: [], stops: [], first: t, last: t, jitter: hash(ev.case_id) };
         tracks.set(ev.case_id, tr);
       }
-      tr.times.push(t);
-      tr.stops.push(stopOf.get(ev.activity) ?? 0);
       tr.last = t;
+      const stop = stopOf.get(ev.activity);
+      if (stop === undefined) continue;
+      tr.times.push(t);
+      tr.stops.push(stop);
     }
     const list = [...tracks.values()];
+    if (list.length === 0) return null;
     // Real logs carry a few events with impossible dates (BPIC 2019 has some
-    // in 1948). When the earliest 1% sit far before the rest, start the clock
-    // at the 1st percentile so a few outliers don't stretch the replay.
+    // in 1948). When the outer 1% on either side sits far from the rest, the
+    // clock leaves it out, so a few outliers don't stretch the replay.
     const times = timeline.events.map((e) => Date.parse(e.timestamp)).filter(Number.isFinite).sort((a, b) => a - b);
-    const end = Math.max(...list.map((c) => c.last));
-    const p1 = times[Math.floor(times.length * 0.01)] ?? times[0];
-    const start = p1 - times[0] > (end - p1) * 0.5 ? p1 : times[0];
+    const p1 = times[Math.floor(times.length * 0.01)];
+    const p99 = times[Math.min(times.length - 1, Math.ceil(times.length * 0.99))];
+    const core = p99 - p1;
+    const start = p1 - times[0] > core * 0.5 ? p1 : times[0];
+    const end = times[times.length - 1] - p99 > core * 0.5 ? p99 : times[times.length - 1];
     const span = Math.max(1, end - start);
-    const early = times.filter((t) => t < start).length;
+    const outside = times.filter((t) => t < start || t > end).length;
 
     // Open cases per bin, for the sparkline.
     const series = new Array(BINS).fill(0);
     for (const c of list) {
       const a = Math.max(0, Math.floor(((c.first - start) / span) * (BINS - 1)));
-      const b = Math.floor(((c.last - start) / span) * (BINS - 1));
+      const b = Math.min(BINS - 1, Math.floor(((c.last - start) / span) * (BINS - 1)));
       for (let i = a; i <= b; i++) series[i]++;
     }
     const peak = Math.max(1, ...series);
     const perDot = Math.max(1, Math.ceil(peak / MAX_DOTS));
-    return { stops, links: stopLinks(stops), tracks: list, start, end, span, series, peak, perDot, early };
+    // Cases in the log per case replayed. A huge log is thinned evenly.
+    const each = !timeline.truncated && timeline.sampled_cases ? (timeline.total_cases ?? 0) / timeline.sampled_cases || 1 : 1;
+    return { map, startStop: at.get(START_ID), each, tracks: list, start, end, span, series, peak, perDot, outside };
   }, [discovery, timeline]);
 
   // ── Playback state ───────────────────────────────────────────────────────
@@ -262,15 +272,19 @@ export default function ProcessAnimationPage() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<SpeedId>('day');
 
-  // Speeds that make the replay last at least five seconds.
+  // Speeds that play the whole log in 5 seconds to 6 minutes, at most four.
   const speedOptions = useMemo(() => {
     if (!model) return [...SPEEDS];
-    const ok = SPEEDS.filter((s) => model.span / s.ms >= 5);
-    return ok.length ? ok : [SPEEDS[0]];
+    const ok = SPEEDS.filter((s) => model.span / s.ms >= 5 && model.span / s.ms <= 360);
+    if (ok.length) return ok.slice(-4);
+    return [model.span / SPEEDS[0].ms < 5 ? SPEEDS[0] : SPEEDS[SPEEDS.length - 1]];
   }, [model]);
   useEffect(() => {
-    if (!speedOptions.some((s) => s.value === speed)) setSpeed(speedOptions[speedOptions.length > 1 ? 1 : 0].value);
-  }, [speedOptions, speed]);
+    // Start with the one that comes closest to 40 seconds.
+    if (!model) return;
+    const off = (ms: number) => Math.abs(Math.log(model.span / ms / 40));
+    setSpeed([...speedOptions].sort((a, b) => off(a.ms) - off(b.ms))[0].value);
+  }, [speedOptions, model]);
 
   useEffect(() => {
     if (!model) return;
@@ -279,67 +293,99 @@ export default function ProcessAnimationPage() {
     setPlaying(false);
   }, [model]);
 
-  const width = model ? Math.max(1060, Math.max(...model.stops.map((s) => s.x)) + STOP_GAP + 70) : 1060;
+  // The map scales to the card's width.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((e) => setRoom(e[0]?.contentRect.width ?? 0));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [model]);
+  const width = model?.map.width ?? 1;
+  const height = model?.map.height ?? 1;
+  const scale = room > 0 ? Math.max(MIN_SCALE, Math.min(1.15, room / width)) : 1;
+  const rate = SPEEDS.find((s) => s.value === speed)!.ms;
 
+  /** Draw the dots. Returns the open cases, in total and per step. */
   const draw = useCallback(() => {
+    const none = { open: 0, here: [] as number[] };
     const canvas = canvasRef.current;
-    if (!canvas || !model) return 0;
-    const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== width * dpr) {
-      canvas.width = width * dpr;
-      canvas.height = STAGE_H * dpr;
+    if (!canvas || !model) return none;
+    const ratio = (window.devicePixelRatio || 1) * scale;
+    const cw = Math.round(width * ratio);
+    const ch = Math.round(height * ratio);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
     }
     const ctx = canvas.getContext('2d');
-    if (!ctx) return 0;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, STAGE_H);
+    if (!ctx) return none;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
     const now = clockRef.current;
-    const info = cssColour('--c-info');
+    const { stops, way } = model.map;
+    const here = new Array<number>(stops.length).fill(0);
     let open = 0;
-    let k = 0;
     ctx.globalAlpha = 0.85;
-    ctx.fillStyle = info;
-    for (const c of model.tracks) {
-      if (now < c.first || now > c.last) continue;
+    ctx.fillStyle = cssColour('--c-info');
+    const spot = (i: number, j: number): Point => {
+      const s = stops[i];
+      return { x: s.x + (j - 0.5) * (s.w - 10), y: s.y + s.h / 2 + 6 + ((j * 7.13) % 1) * 13 };
+    };
+    model.tracks.forEach((c, n) => {
+      if (now < c.first || now > c.last) return;
       open++;
-      if (k++ % model.perDot !== 0) continue;
       // Last event at or before now.
-      let i = c.times.length - 1;
-      while (i > 0 && c.times[i] > now) i--;
-      // A waiting case queues just right of its stop; a moving one travels
-      // from that queue to the next stop's left edge.
-      const from = model.stops[c.stops[i]];
-      const qx = from.x + BOX_W / 2 + 8 + c.jitter * 18;
-      const qy = from.y + (((c.jitter * 7.13) % 1) - 0.5) * 22;
-      let x = qx;
-      let y = qy;
-      if (i < c.times.length - 1 && c.stops[i + 1] !== c.stops[i]) {
-        const to = model.stops[c.stops[i + 1]];
-        const f = Math.min(1, (now - c.times[i]) / Math.max(1, c.times[i + 1] - c.times[i]));
-        // Travel only in the last part of the gap; before that the case waits.
-        const g = Math.max(0, (f - 0.6) / 0.4);
-        x = qx + (to.x - BOX_W / 2 - 6 - qx) * g;
-        y = qy + (to.y - qy) * g;
+      let lo = 0;
+      let hi = c.times.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (c.times[mid] <= now) lo = mid + 1;
+        else hi = mid;
+      }
+      const from = lo > 0 ? c.stops[lo - 1] : model.startStop;
+      if (from === undefined) return;
+      here[from]++;
+      if (n % model.perDot !== 0) return;
+      let p = spot(from, c.jitter);
+      const to = c.stops[lo];
+      if (to !== undefined && to !== from) {
+        // The case waits, then travels just before its next step.
+        const gap = c.times[lo] - (lo > 0 ? c.times[lo - 1] : c.first);
+        const trip = Math.max(1, Math.min(gap, TRAVEL_S * rate));
+        const g = 1 - (c.times[lo] - now) / trip;
+        const route = g > 0 ? way(from, to) : null;
+        if (route) {
+          // Ease from the waiting spot onto the line, and off it at the end.
+          const q = along(route, g);
+          const a = along(route, 0);
+          const b = along(route, 1);
+          const arrive = spot(to, c.jitter);
+          const out = Math.max(0, 1 - g * 6);
+          const inn = Math.max(0, (g - 0.85) / 0.15);
+          p = { x: q.x + (p.x - a.x) * out + (arrive.x - b.x) * inn, y: q.y + (p.y - a.y) * out + (arrive.y - b.y) * inn };
+        }
       }
       ctx.beginPath();
-      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
       ctx.fill();
-    }
+    });
     ctx.globalAlpha = 1;
-    return open;
-  }, [model, width]);
+    return { open, here };
+  }, [model, width, height, scale, rate]);
 
-  const [openCases, setOpenCases] = useState(0);
+  const [cases, setCases] = useState<{ open: number; here: number[] }>({ open: 0, here: [] });
 
   // Redraw on a seek or a theme change while paused.
   useEffect(() => {
     clockRef.current = clock;
-    if (!playing) setOpenCases(draw());
+    if (!playing) setCases(draw());
   }, [clock, playing, draw]);
 
   useEffect(() => {
     if (!playing || !model) return;
-    const rate = SPEEDS.find((s) => s.value === speed)!.ms;
     let raf = 0;
     let last = performance.now();
     let lastUi = 0;
@@ -347,10 +393,10 @@ export default function ProcessAnimationPage() {
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
       clockRef.current = Math.min(model.end, clockRef.current + dt * rate);
-      const open = draw();
+      const seen = draw();
       if (t - lastUi > 200) {
         lastUi = t;
-        setOpenCases(open);
+        setCases(seen);
         setClock(clockRef.current);
       }
       if (clockRef.current >= model.end) {
@@ -362,7 +408,7 @@ export default function ProcessAnimationPage() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, model, draw]);
+  }, [playing, rate, model, draw]);
 
   const reducedMotion = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
 
@@ -383,6 +429,14 @@ export default function ProcessAnimationPage() {
     );
   }
 
+  // A thinned log gives an estimate, rounded so it doesn't look exact.
+  const about = (n: number) => {
+    if (model.each <= 1 || n === 0) return formatNumber(n);
+    const v = n * model.each;
+    const unit = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, v))) - 1);
+    return `~${formatNumber(Math.round(v / unit) * unit)}`;
+  };
+  const busiest = Math.max(1, ...cases.here);
   const months = Math.max(1, Math.round(model.span / (30 * DAY)));
   const spanText = model.span >= 60 * DAY ? `${months} months` : model.span >= 2 * DAY ? `${plural(Math.round(model.span / DAY), 'day')}` : `${Math.max(1, Math.round(model.span / 3_600_000))} hours`;
   const pos = Math.round(((clock - model.start) / model.span) * 1000);
@@ -414,7 +468,7 @@ export default function ProcessAnimationPage() {
             </div>
             <div className="flex flex-col gap-0.5 text-right">
               <span className="text-[12px] text-fg-muted">Open cases</span>
-              <span className="font-mono text-[18px] font-medium text-fg">{formatNumber(openCases)}</span>
+              <span className="font-mono text-[18px] font-medium text-fg">{about(cases.open)}</span>
             </div>
           </div>
         }
@@ -422,39 +476,47 @@ export default function ProcessAnimationPage() {
 
       <div ref={stageRef} className="flex flex-col gap-4 bg-surface-0">
         <section aria-label="Animated map" className="overflow-x-auto rounded-xl border border-line bg-surface-2">
-          <div className="relative mx-auto" style={{ width, height: STAGE_H, ...DOT_GRID_STYLE }}>
-            <svg aria-hidden className="absolute inset-0" width={width} height={STAGE_H}>
-              {model.links.map((l, i) => (
-                <path key={i} d={l} fill="none" strokeWidth={2} style={{ stroke: 'rgb(var(--c-lines))' }} />
-              ))}
-            </svg>
-            <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0 z-[2]" style={{ width, height: STAGE_H }} />
-            <ol aria-label="Main activities, in typical order">
-              {model.stops.map((s) => (
-                <li
-                  key={s.label}
-                  title={s.label}
-                  className={clsx(
-                    'absolute z-[1] flex flex-col items-center justify-center gap-0.5 rounded-[10px] border-[1.5px] px-1.5 text-center',
-                    s.end
-                      ? 'rounded-full border-fg bg-surface-2'
-                      : s.branch
-                        ? 'border-dashed border-fg-faint bg-surface-2'
-                        : 'border-line-strong bg-surface-2',
-                  )}
-                  style={{ left: s.x - BOX_W / 2, top: s.y - BOX_H / 2, width: BOX_W, height: BOX_H }}
-                >
-                  <span className="line-clamp-2 text-[12px] font-semibold leading-[1.2] text-fg">
-                    {s.label}
-                  </span>
-                  {!s.end && (
-                    <span className="font-mono text-[11px] text-fg-secondary">
-                      {formatNumber(s.runs)} {pluralWord(s.runs, 'run')}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ol>
+          <div ref={boxRef} className="min-w-0 p-3" style={DOT_GRID_STYLE}>
+            <div className="mx-auto" style={{ width: width * scale, height: height * scale }}>
+              <div className="relative" style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}>
+                <svg aria-hidden className="absolute inset-0" width={width} height={height}>
+                  {model.map.lines.map((l, i) => (
+                    <path key={i} d={l.d} fill="none" strokeWidth={l.width} strokeLinejoin="round" style={{ stroke: 'rgb(var(--c-lines))' }} />
+                  ))}
+                </svg>
+                <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute inset-0" style={{ width, height }} />
+                <ol aria-label="Main steps, in typical order">
+                  {model.map.stops.map((s, i) => {
+                    const box = { left: s.x - s.w / 2, top: s.y - s.h / 2, width: s.w, height: s.h };
+                    if (s.id === START_ID || s.id === END_ID) {
+                      return (
+                        <li
+                          key={s.id}
+                          className="absolute flex items-center justify-center rounded-full border-[1.5px] border-fg bg-surface-2 text-[10.5px] font-medium text-fg"
+                          style={box}
+                        >
+                          {s.label}
+                        </li>
+                      );
+                    }
+                    const n = cases.here[i] ?? 0;
+                    return (
+                      <li
+                        key={s.id}
+                        title={`${s.label}, ${formatNumber(s.runs)} ${pluralWord(s.runs, 'run')} in the whole log`}
+                        className="absolute flex flex-col items-center justify-center gap-0.5 overflow-hidden rounded-[10px] border-[1.5px] border-line-strong bg-surface-2 px-1.5 text-center"
+                        style={box}
+                      >
+                        <span className="line-clamp-2 text-[12px] font-semibold leading-[1.2] text-fg">{s.label}</span>
+                        <span className={clsx('font-mono text-[11px]', n ? 'text-fg-secondary' : 'text-fg-muted')}>{about(n)} here</span>
+                        {/* How many of the open cases wait here, next to the busiest step. */}
+                        <span aria-hidden className="absolute bottom-0 left-0 h-[3px] bg-info" style={{ width: `${(n / busiest) * 100}%` }} />
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -476,7 +538,9 @@ export default function ProcessAnimationPage() {
               options={speedOptions.map((s) => ({ value: s.value, label: s.label }))}
             />
             <span className="text-[13px] text-fg-secondary">
-              {model.perDot === 1 ? 'One dot is one open case.' : `One dot is about ${model.perDot} open cases.`}
+              {Math.round(model.perDot * model.each) <= 1
+                ? 'One dot is one open case.'
+                : `One dot is about ${formatNumber(Math.round(model.perDot * model.each))} open cases.`}
               {reducedMotion && ' Your system asks for reduced motion, so press play when you are ready.'}
             </span>
             <Button
@@ -515,10 +579,21 @@ export default function ProcessAnimationPage() {
               <span key={i}>{t}</span>
             ))}
           </div>
-          {model.early > 0 && (
+          {model.outside > 0 && (
             <p className="text-[12px] text-fg-muted">
-              {formatNumber(model.early)} {model.early === 1 ? 'event is' : 'events are'} dated before{' '}
-              {format(new Date(model.start), 'd MMM yyyy')}, far from the rest, so the timeline starts there.
+              {formatNumber(model.outside)} {model.outside === 1 ? 'event is' : 'events are'} dated far from the rest, so the timeline runs from{' '}
+              {format(new Date(model.start), 'd MMM yyyy')} to {format(new Date(model.end), 'd MMM yyyy')}.
+            </p>
+          )}
+          {model.map.left > 0 && (
+            <p className="text-[12px] text-fg-muted">
+              The map shows the main steps. While a case does one of the {plural(model.map.left, 'other step')}, it stays at the last main step it did.
+            </p>
+          )}
+          {model.each > 1 && (
+            <p className="text-[12px] text-fg-muted">
+              This log is large, so the replay follows {formatNumber(timeline?.sampled_cases ?? 0)} of its{' '}
+              {formatNumber(timeline?.total_cases ?? 0)} cases, picked evenly over the whole period. The counts are estimates from them.
             </p>
           )}
           {timeline?.truncated && (

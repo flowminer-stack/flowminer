@@ -77,6 +77,18 @@ for (const [steps, cases, seed] of [[4, 50, 3], [9, 400, 5], [16, 1000, 7], [30,
         [...sel.links, ...sel.terminals].map((l) => ({ a: l.a, b: l.b, n: l.n ?? 1, label: { width: 60, height: 19 } })),
       );
       maps++;
+      // The same map left to right, with every link doubled (two object types).
+      const twice = [...sel.links, ...sel.terminals].flatMap((l) => [l, l]);
+      const across = lib.layoutFlow(
+        [...ids].map((id) => ({ id, width: 112, height: 44 })),
+        twice.map((l) => ({ a: l.a, b: l.b, n: l.n ?? 1, label: { width: 34, height: 14 } })),
+        true,
+      );
+      if (new Set(across.routes.map((q) => q.i)).size !== twice.length) problems.push(`${where}: a doubled link lost its route`);
+      for (const q of across.routes)
+        for (const box of across.nodes.values())
+          if (box.id !== q.a && box.id !== q.b && q.points.some((p) => Math.abs(p.x - box.x) < box.width / 2 - 3 && Math.abs(p.y - box.y) < box.height / 2 - 3))
+            problems.push(`${where}, left to right: line ${q.a} to ${q.b} runs behind ${box.id}`);
       for (const link of place.links) {
         const pts = lib.sampleRoute(link);
         if (pts.length % 2 === 0) problems.push(`${where}: route of ${link.a} to ${link.b} has no middle point`);

@@ -23,6 +23,7 @@ import {
   lineWidth,
   pickFlow,
   placeFlow,
+  routeSegments,
   sampleRoute,
   waitHeat,
   type FlowPlacement,
@@ -95,6 +96,8 @@ interface ProcessMapProps {
   // The edges are every hand-off in the log (the directly-follows graph), so
   // the number of cases that start or end at a step can be worked out.
   complete?: boolean;
+  // Activity labels that stay on the map at every detail level.
+  keepSteps?: Set<string>;
 }
 
 /* ── Theme-aware cytoscape styles ─────────────────────────────────────── */
@@ -386,30 +389,8 @@ function layoutFlow(sel: FlowSelection): FlowPlacement {
   ]);
 }
 
-/** A placed route as Cytoscape's segment weights, distances and endpoints. */
-function routeData(place: FlowPlacement, link: FlowPlacement['links'][number]) {
-  const a = place.nodes.get(link.a)!;
-  const b = place.nodes.get(link.b)!;
-  const pts = sampleRoute(link);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const weights: string[] = [];
-  const distances: string[] = [];
-  for (const p of pts.slice(1, -1)) {
-    const px = p.x - a.x;
-    const py = p.y - a.y;
-    weights.push(((px * dx + py * dy) / (len * len)).toFixed(5));
-    distances.push(((py * dx - px * dy) / len).toFixed(2));
-  }
-  const last = pts[pts.length - 1];
-  return {
-    weights: weights.join(' '),
-    distances: distances.join(' '),
-    from: `${(pts[0].x - a.x).toFixed(1)}px ${(pts[0].y - a.y).toFixed(1)}px`,
-    to: `${(last.x - b.x).toFixed(1)}px ${(last.y - b.y).toFixed(1)}px`,
-  };
-}
+const routeData = (place: FlowPlacement, link: FlowPlacement['links'][number]) =>
+  routeSegments(place.nodes.get(link.a)!, place.nodes.get(link.b)!, sampleRoute(link));
 
 interface ElementOptions {
   annotations?: Annotation[];
@@ -661,6 +642,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   focusRequest,
   detail,
   complete = false,
+  keepSteps,
 }) => {
   // The old "highlight slow" toggle is the time mode now.
   const effectiveMetric: MapMetric = highlightSlow ? 'time' : metric;
@@ -1003,10 +985,10 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     );
     return pickFlow(shown, paths, detail ?? nearest, {
       hidden: hiddenActivities,
-      keep: flaggedSteps(severities),
+      keep: new Set([...flaggedSteps(severities), ...(keepSteps ?? [])]),
       complete: complete && activityThreshold === 0,
     });
-  }, [nodes, edges, complexity, detail, hiddenActivities, activityThreshold, severities, complete]);
+  }, [nodes, edges, complexity, detail, hiddenActivities, activityThreshold, severities, complete, keepSteps]);
 
   // Placing is the slow part, so it only depends on what is shown.
   const placement = useMemo(

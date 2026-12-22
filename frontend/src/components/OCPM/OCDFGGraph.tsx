@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { Boxes } from 'lucide-react';
 import cytoscape from 'cytoscape';
-import dagre from 'cytoscape-dagre';
 import clsx from 'clsx';
 
-try { cytoscape.use(dagre); } catch { /* already registered */ }
 import type { Core } from 'cytoscape';
 import type { OCELSummary, OCDFGResponse, OCDFGEdge } from '@/types';
 import { getTypeColor, formatNumber, useGraphColors, useTypeColorResolver } from './shared';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import GraphCanvas, { CY_VIEWPORT, destroyCy } from './GraphCanvas';
+import { flowOrder, layoutFlow, routeSegments } from '@/components/ProcessMap/flowLayout';
+import type { ProcessEdge, ProcessNode } from '@/types';
 import { plural } from '@/utils/format';
 
 // ─── OC-DFG Cytoscape graph ───────────────────────────────────────────────────
@@ -39,6 +39,35 @@ function filterEdges(edges: OCDFGEdge[], detail: Detail): OCDFGEdge[] {
   return edges.filter((e) => e.frequency >= share * (maxByType.get(e.object_type) ?? 0));
 }
 
+const BOX_W = 128;
+const LABEL_FONT = '500 11px Geist, system-ui, sans-serif';
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** Box height for a label that wraps at BOX_W. */
+function boxHeight(label: string): number {
+  ruler ??= document.createElement('canvas').getContext('2d');
+  if (!ruler) return 34;
+  ruler.font = LABEL_FONT;
+  let lines = 1;
+  let line = '';
+  for (const word of label.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ruler.measureText(next).width > BOX_W - 18) {
+      lines++;
+      line = word;
+    } else line = next;
+  }
+  return 20 + lines * 14;
+}
+
+/** Typical order of the activities, over all object types together. */
+function typicalOrder(data: OCDFGResponse): Map<string, number> {
+  const runs = new Map<string, number>();
+  for (const n of data.nodes) runs.set(n.id, Math.max(runs.get(n.id) ?? 0, n.frequency));
+  const nodes = [...runs].map(([id, frequency]) => ({ id, label: id, frequency }) as ProcessNode);
+  return flowOrder(nodes, data.edges.filter((e) => e.source !== e.target) as unknown as ProcessEdge[]);
+}
+
 export default function OCDFGGraph({
   data,
   summary,
@@ -53,7 +82,10 @@ export default function OCDFGGraph({
   const cyRef = useRef<Core | null>(null);
   // Bumped after each (re)build so the minimap rebinds to the new core.
   const [cyEpoch, setCyEpoch] = useState(0);
-  const [detail, setDetail] = useState<Detail>(data.edges.length > 30 ? 'medium' : 'full');
+  const [detail, setDetail] = useState<Detail>(() =>
+    // The most detail that still reads at a glance.
+    data.edges.length <= 18 ? 'full' : filterEdges(data.edges, 'medium').length <= 18 ? 'medium' : 'simple',
+  );
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() => new Set());
 
   const visibleEdges = useMemo(() => filterEdges(data.edges, detail), [data.edges, detail]);
@@ -65,7 +97,7 @@ export default function OCDFGGraph({
         style: {
           'label': 'data(label)',
           'text-wrap': 'wrap',
-          'text-max-width': '84px',
+          'text-max-width': `${BOX_W - 18}px`,
           'font-size': '11px',
           'font-family': 'Geist, system-ui, sans-serif',
           'font-weight': 500,
@@ -73,9 +105,8 @@ export default function OCDFGGraph({
           'border-width': 1.5,
           'border-color': colors.nodeBorder,
           'shape': 'roundrectangle',
-          'width': 'label',
-          'height': 'label',
-          'padding': '8px',
+          'width': BOX_W,
+          'height': 'data(h)',
           'text-valign': 'center',
           'text-halign': 'center',
           'color': colors.nodeText,
@@ -84,19 +115,19 @@ export default function OCDFGGraph({
       {
         selector: 'edge',
         style: {
-          // Rounded elbows that flow left to right and turn just before the target,
-          // so a long edge runs along its source row instead of through nodes. Parallel edges (one per
-          // object type) and loops switch to bezier below so they fan apart.
-          'curve-style': 'taxi',
-          'taxi-direction': 'horizontal',
-          'taxi-turn': -22,
-          'taxi-turn-min-distance': 10,
-          'taxi-radius': 14,
-          'source-endpoint': 'outside-to-node',
+          // Every edge carries its own route (flowLayout.ts), around the boxes.
+          'curve-style': 'segments',
+          'edge-distances': 'node-position',
+          'segment-weights': 'data(weights)',
+          'segment-distances': 'data(distances)',
+          'source-endpoint': 'data(from)',
+          'target-endpoint': 'data(to)',
+          'line-join': 'round',
           'target-arrow-shape': 'triangle',
           'arrow-scale': 0.7,
           'line-color': 'data(edgeColor)',
           'target-arrow-color': 'data(edgeColor)',
+          'source-arrow-color': 'data(edgeColor)',
           'width': 'data(width)',
           'opacity': 1,
           'label': 'data(label)',
@@ -110,18 +141,30 @@ export default function OCDFGGraph({
           'text-outline-opacity': 1,
         },
       },
-      { selector: 'edge.tb', style: { 'taxi-direction': 'vertical' } },
+      // Runs against the typical order. Its route is stored earlier step first.
+      { selector: 'edge.back', style: { 'target-arrow-shape': 'none', 'source-arrow-shape': 'triangle' } },
+      // An object that repeats a step: a count in the box, in its type's colour.
+      { selector: 'node.repeats', style: { 'text-margin-y': -8 } },
       {
-        selector: 'edge.multi',
-        style: { 'curve-style': 'bezier', 'control-point-step-size': 44 },
-      },
-      {
-        selector: 'edge:loop',
-        style: { 'curve-style': 'bezier', 'control-point-step-size': 48, 'loop-direction': '-40deg', 'loop-sweep': '-50deg' },
+        selector: 'node.again',
+        style: {
+          'width': 'data(w)',
+          'height': 13,
+          'padding': '0px',
+          'border-width': 0,
+          'background-opacity': 0,
+          'font-size': '10px',
+          'font-family': 'Geist Mono, monospace',
+          'text-wrap': 'none',
+          'color': 'data(edgeColor)',
+          'events': 'no',
+          'z-index': 5,
+        },
       },
       { selector: 'edge.type-hidden', style: { display: 'none' } },
       { selector: 'node.type-hidden', style: { opacity: 0.35 } },
-    ] as cytoscape.StylesheetJson,
+      { selector: 'node.again.type-hidden', style: { display: 'none' } },
+    ] as unknown as cytoscape.StylesheetJson,
     [colors, stage],
   );
   const stylesRef = useRef(styles);
@@ -144,44 +187,81 @@ export default function OCDFGGraph({
       seen.add(node.id);
       // Keep every activity at full detail; at lower detail drop those left without a path.
       if (detail !== 'full' && used.size > 0 && !used.has(node.id)) continue;
-      nodeElements.push({ data: { id: node.id, label: node.label, frequency: node.frequency } });
+      nodeElements.push({ data: { id: node.id, label: node.label, frequency: node.frequency, h: boxHeight(node.label) } });
     }
 
-    // A portrait canvas (a phone) reads better top to bottom.
-    const vertical = container.clientWidth > 0 && container.clientWidth < container.clientHeight;
     const maxFreq = Math.max(1, ...visibleEdges.map((e) => e.frequency));
-    // Node pairs joined by more than one edge, in either direction.
-    const pairKey = (e: OCDFGEdge) => [e.source, e.target].sort().join('\u0000');
-    const pairCount = new Map<string, number>();
-    for (const e of visibleEdges) pairCount.set(pairKey(e), (pairCount.get(pairKey(e)) ?? 0) + 1);
-    const edgeElements: cytoscape.ElementDefinition[] = visibleEdges.map((edge, i) => ({
-      data: {
-        id: `e-${i}`,
-        source: edge.source,
-        target: edge.target,
-        frequency: edge.frequency,
-        label: compact.format(edge.frequency),
-        edgeColor: typeColorRef.current(edge.object_type),
-        width: 1.25 + 2.75 * (Math.log1p(edge.frequency) / Math.log1p(maxFreq)),
-        object_type: edge.object_type,
-      },
-      classes: clsx((pairCount.get(pairKey(edge)) ?? 0) > 1 && 'multi', vertical && 'tb'),
+    const order = typicalOrder(data);
+    // Earlier step first, so an edge against the order is routed like the others.
+    const back = (e: OCDFGEdge) => (order.get(e.source) ?? 0) > (order.get(e.target) ?? 0);
+    const routed = visibleEdges.filter((e) => e.source !== e.target);
+    const repeats = new Map<string, OCDFGEdge[]>();
+    for (const e of visibleEdges) if (e.source === e.target) repeats.set(e.source, [...(repeats.get(e.source) ?? []), e]);
+    for (const n of nodeElements) {
+      if (!repeats.has(n.data.id as string)) continue;
+      n.data.h += 15;
+      n.classes = 'repeats';
+    }
+    const boxes = nodeElements.map((n) => ({ id: n.data.id as string, width: BOX_W, height: n.data.h as number }));
+    const links = routed.map((e) => ({
+      a: back(e) ? e.target : e.source,
+      b: back(e) ? e.source : e.target,
+      n: e.frequency,
+      label: { width: 10 + compact.format(e.frequency).length * 6.5, height: 16 },
     }));
+    // Lay it out both ways and keep the one that comes out larger on this canvas.
+    const w = Math.max(1, container.clientWidth);
+    const h = Math.max(1, container.clientHeight);
+    const scale = (p: { width: number; height: number }) => Math.min(w / Math.max(1, p.width), h / Math.max(1, p.height));
+    const across = layoutFlow(boxes, links, true);
+    const down = layoutFlow(boxes, links, false);
+    const place = scale(down) > scale(across) ? down : across;
+    const edgeData = (edge: OCDFGEdge, id: string) => ({
+      id,
+      frequency: edge.frequency,
+      label: compact.format(edge.frequency),
+      edgeColor: typeColorRef.current(edge.object_type),
+      width: 1.25 + 4 * Math.sqrt(edge.frequency / maxFreq),
+      object_type: edge.object_type,
+    });
+    const edgeElements: cytoscape.ElementDefinition[] = [
+      ...place.routes.map((r) => ({
+        data: {
+          ...edgeData(routed[r.i], `e-${r.i}`),
+          source: r.a,
+          target: r.b,
+          ...routeSegments(place.nodes.get(r.a)!, place.nodes.get(r.b)!, r.points),
+        },
+        classes: back(routed[r.i]) ? 'back' : '',
+      })),
+    ];
+    for (const n of nodeElements) {
+      const p = place.nodes.get(n.data.id as string)!;
+      n.position = { x: p.x, y: p.y };
+    }
+    const badges: cytoscape.ElementDefinition[] = [...repeats].flatMap(([id, list]) => {
+      const p = place.nodes.get(id);
+      if (!p) return [];
+      const top = [...list].sort((x, y) => y.frequency - x.frequency).slice(0, 3);
+      const w = BOX_W / Math.max(2, top.length);
+      return top.map((e, i) => ({
+        data: {
+          id: `again-${id}-${e.object_type}`,
+          label: `↻ ${compact.format(e.frequency)}`,
+          w,
+          object_type: e.object_type,
+          edgeColor: typeColorRef.current(e.object_type),
+        },
+        position: { x: p.x + (i - (top.length - 1) / 2) * w, y: p.y + p.height / 2 - 12 },
+        classes: 'again',
+      }));
+    });
 
     const cy = cytoscape({
       container,
-      elements: [...nodeElements, ...edgeElements],
+      elements: [...nodeElements, ...edgeElements, ...badges],
       style: stylesRef.current,
-      layout: {
-        name: 'dagre',
-        rankDir: vertical ? 'TB' : 'LR',
-        nodeSep: 28,
-        rankSep: 52,
-        edgeSep: 18,
-        ranker: 'network-simplex',
-        animate: false,
-        fit: false,
-      } as cytoscape.LayoutOptions,
+      layout: { name: 'preset', fit: false },
       ...CY_VIEWPORT,
       autoungrabify: true,
     });
@@ -200,7 +280,7 @@ export default function OCDFGGraph({
     if (!cy) return;
     cy.batch(() => {
       cy.style().fromJson(styles).update();
-      cy.edges().forEach((e) => { e.data('edgeColor', typeColor(e.data('object_type'))); });
+      cy.elements('[object_type]').forEach((e) => { e.data('edgeColor', typeColor(e.data('object_type'))); });
     });
   }, [styles, typeColor, cyEpoch]);
 
@@ -209,8 +289,8 @@ export default function OCDFGGraph({
     const cy = cyRef.current;
     if (!cy) return;
     cy.batch(() => {
-      cy.edges().forEach((e) => { e.toggleClass('type-hidden', hiddenTypes.has(e.data('object_type'))); });
-      cy.nodes().forEach((n) => {
+      cy.elements('[object_type]').forEach((e) => { e.toggleClass('type-hidden', hiddenTypes.has(e.data('object_type'))); });
+      cy.nodes().not('.again').forEach((n) => {
         const edges = n.connectedEdges();
         n.toggleClass('type-hidden', edges.nonempty() && edges.filter('.type-hidden').length === edges.length);
       });
@@ -309,7 +389,7 @@ export default function OCDFGGraph({
         label="Object-centric directly-follows graph"
         minimapDefault={data.nodes.length > 15}
         className="flex-1"
-        footnote="Numbers count how often an object of that type went directly from one activity to the next."
+        footnote="Numbers count how often an object of that type went directly from one activity to the next, ↻ how often it repeated the same one."
       />
     </div>
   );

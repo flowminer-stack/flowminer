@@ -89,7 +89,7 @@ export default function SideBySideConformance({
   // Activities present in both models: used to paint conforming nodes.
   // Activities only in one side become "deviation" highlights.
   const { refOnly, minedOnly } = useMemo(() => {
-    if (!reference || !mined) return { refOnly: new Set(), minedOnly: new Set() };
+    if (!reference || !mined) return { refOnly: new Set<string>(), minedOnly: new Set<string>() };
     const refSet = new Set(reference.nodes.map((n) => n.label));
     const minedSet = new Set(mined.nodes.map((n) => n.label));
     return {
@@ -129,7 +129,7 @@ export default function SideBySideConformance({
         {stored
           ? `Left: the reference model "${stored.name ?? ''}", with how often the log takes each step it allows (0 means never).`
           : 'Left: a model the Inductive Miner discovered from this log, keeping its main behaviour. No reference model is stored with this log.'}{' '}
-        Right: the map mined from the log. Click a node to highlight the same activity on the other side.
+        Right: the map mined from the log. Both show the main paths, and every step only one side has. Click a step to highlight it on the other side.
         {stored?.graph?.truncated ? ' The model has too many states to draw in full, so some steps may be missing.' : ''}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px]">
@@ -141,7 +141,7 @@ export default function SideBySideConformance({
           </Pill>
         )}
       </div>
-      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2" style={{ height: 420 }}>
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2" style={{ height: 560 }}>
         <div className="flex min-h-0 flex-col">
           <div className="mb-1 text-[12px] font-medium text-fg-secondary">
             {stored ? 'Reference model' : 'Discovered model'}
@@ -151,6 +151,8 @@ export default function SideBySideConformance({
               nodes={reference.nodes}
               edges={reference.edges}
               complexity={100}
+              detail={2}
+              keepSteps={refOnly}
               layoutName="dagre"
               showHoverTooltip
               onNodeClick={onSelect}
@@ -171,6 +173,8 @@ export default function SideBySideConformance({
               nodes={mined.nodes}
               edges={mined.edges}
               complexity={100}
+              detail={2}
+              keepSteps={minedOnly}
               layoutName="dagre"
               showHoverTooltip
               onNodeClick={onSelect}

@@ -87,6 +87,9 @@ export interface TimelineResponse {
   total_events: number;
   /** True when events holds only the first part of the log (A-209). */
   truncated?: boolean;
+  total_cases?: number;
+  /** Cases the events belong to. Fewer than total_cases on a thinned log. */
+  sampled_cases?: number;
 }
 
 // ─── Dotted Chart ────────────────────────────────────────────────────────────

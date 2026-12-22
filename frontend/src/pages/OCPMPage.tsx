@@ -494,8 +494,6 @@ export default function OCPMPage() {
         <>
           <SummaryCards summary={summary} />
 
-          <OCELInsightsPanel ocelId={summary.ocel_id} />
-
           <SegmentedControl
             label="View"
             variant="muted"
@@ -510,7 +508,7 @@ export default function OCPMPage() {
 
           {pageTab === 'overview' && (
             <>
-              <Card aria-label="Object-centric process map" className="h-[560px] bg-surface-1 max-sm:h-[520px]">
+              <Card aria-label="Object-centric process map" className="h-[680px] bg-surface-1 max-sm:h-[520px]">
                 {discoverLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <LoadingSpinner size="lg" text="Drawing the object-centric map…" />
@@ -521,6 +519,8 @@ export default function OCPMPage() {
                   <EmptyState variant="inline" icon={Boxes} title="No map" description="The object-centric map didn't load for this log." />
                 )}
               </Card>
+
+              <OCELInsightsPanel ocelId={summary.ocel_id} />
 
               {typeTiles}
 

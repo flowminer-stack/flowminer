@@ -277,9 +277,11 @@ export const mining = {
     return response.data;
   },
 
-  getTimeline: async (eventLogId: string, filters?: ProcessFilter): Promise<TimelineResponse> => {
+  /** `whole`: complete cases spread over the log's whole period, instead of
+   *  the first events. */
+  getTimeline: async (eventLogId: string, filters?: ProcessFilter, whole = false): Promise<TimelineResponse> => {
     const response = await api.get<TimelineResponse>(`/mining/timeline/${eventLogId}`, {
-      params: filterParams(filters),
+      params: whole ? { ...filterParams(filters), whole: true } : filterParams(filters),
     });
     return response.data;
   },
