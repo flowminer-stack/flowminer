@@ -349,7 +349,7 @@ their `astype(str)`, `fillna` and missing-value masks.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite after round 4: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 5): 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -374,8 +374,12 @@ event into the last case's row; they skip it now.
 What is left, biggest first, as of the last round. Most of it is in code this work does not
 change, or needs a decision.
 
-- Age of Empires OCEL (1.5 GB JSON): 5.7 s. About 3.8 s is serde parsing the JSON on one
-  core, at 400 MB/s. Parsing in parallel was tried and did not pay (see above).
+- Age of Empires OCEL (1.5 GB JSON): 5.4 s. About 3.8 s is serde parsing the JSON on one
+  core, at 400 MB/s. The parallel attempt above lost to its own scan for element ends. A
+  version without that scan looks workable: cut the events array at `},{` candidates,
+  let each core parse its piece, and accept the result only if the pieces tile exactly
+  (an element that runs past its piece means a cut fell inside a nested value, and the
+  file is then read on one core as now). Estimated 5.4 s to about 3.3 s. Not started.
 - Alignment: a full alignment of sepsis takes 5 s on 8 threads. The aligner uses at most 8
   by design. On a 16-core machine that is half the cores: raising the cap would halve the
   wall time and double the worst-case memory (512 MB per search). Left for a decision. In
