@@ -352,7 +352,10 @@ async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> C
         event_log = await db.get(EventLog, connector.event_log_id) if connector.event_log_id else None
         has_data = bool(event_log and event_log.file_path and os.path.exists(event_log.file_path))
 
-        supports_incremental = bool(service.meta and service.meta.supports_incremental)
+        # A log the discovery agent put together from several tables. Its
+        # plan says what to read; every sync reads it in full.
+        plan = config.get("log_plan")
+        supports_incremental = bool(service.meta and service.meta.supports_incremental) and not plan
         since = None
         if has_data:
             since = compute_since(
@@ -377,7 +380,12 @@ async def run_sync(db: AsyncSession, run_id, *, transient_retries: int = 0) -> C
         while True:
             try:
                 with progress_callback(on_rows):
-                    fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
+                    if plan:
+                        from app.services.process_finder.extract import extract_log
+
+                        fetched_path = await extract_log(config, service, plan)
+                    else:
+                        fetched_path = await service.fetch_data(config=config, column_mapping=mapping, **fetch_kwargs)
                 break
             except ValueError as e:
                 # Connectors refuse an empty result. On an incremental sync

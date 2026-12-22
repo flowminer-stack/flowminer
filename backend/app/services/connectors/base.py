@@ -278,6 +278,34 @@ class BaseConnector(ABC):
                 pass
         return df.head(limit)
 
+    # ── Reading several tables (process discovery) ──────────────────────────
+    #
+    # What the discovery agent and a saved log plan read through. Table and
+    # column names always come from the source's own list, never from free
+    # text, and every call only reads.
+
+    supports_discovery: ClassVar[bool] = False
+
+    async def list_objects(self, config: dict) -> list[dict]:
+        """Every table: ``{name, label, columns, row_count, foreign_keys}``.
+        ``columns`` is None where listing them needs ``describe_object``."""
+        return await self.discover(config)
+
+    async def describe_object(self, config: dict, table: str) -> list[dict]:
+        """The columns of one table: ``{name, type}``, with ``label`` and
+        ``ref_table`` where the source says so."""
+        raise NotImplementedError
+
+    async def lookup(self, config: dict, table: str, columns: list[dict], *, column: str | None = None,
+                     values: list | None = None, contains: bool = False, limit: int = 1000):
+        """Up to ``limit`` rows as a DataFrame. With ``column``, only the rows
+        where it is one of ``values`` (or contains one of them as text)."""
+        raise NotImplementedError
+
+    async def read_table(self, config: dict, table: str, columns: list[str]) -> str:
+        """All rows of these columns, as the path of a Parquet file."""
+        raise NotImplementedError
+
     async def create_record(self, config: dict, payload: dict) -> dict:
         """Write-back: create a record (issue / ticket / incident / case) in the
         source system. Only connectors that declare

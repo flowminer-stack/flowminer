@@ -31,6 +31,7 @@ from app.models.change_request import ChangeRequest
 from app.models.usage_event import UsageEvent
 from app.models.task import Task, TASK_STATUSES, TASK_PRIORITIES
 from app.models.system_setting import SystemSetting
+from app.models.discovery_run import DiscoveryRun
 from app.models.governance import (
     GovernanceEntry,
     GovernanceTransition,
@@ -57,6 +58,7 @@ __all__ = [
     "ConnectorStatus",
     "ConnectorSyncRun",
     "SyncRunStatus",
+    "DiscoveryRun",
     "Annotation",
     "ProcessTemplate",
     "ScheduledReport",

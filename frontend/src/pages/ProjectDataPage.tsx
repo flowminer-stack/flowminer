@@ -253,6 +253,9 @@ export default function ProjectDataPage() {
                   Upload a file
                 </ButtonLink>
               )}
+              <ButtonLink to={`/projects/${projectId}/discover`} variant="secondary" size="lg">
+                Find my process
+              </ButtonLink>
               {/* The chooser stays open to locked visitors: it shows what can
                   be connected and says why saving is off. */}
               <ButtonLink to={`/projects/${projectId}/connect`} variant="primary" size="lg">

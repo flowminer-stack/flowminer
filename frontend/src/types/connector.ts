@@ -63,6 +63,8 @@ export interface ConnectorRegistryEntry {
   default_mapping?: ColumnMappingKeys | null;
   mapping_mode: 'auto' | 'manual' | 'none';
   supports_incremental: boolean;
+  /** The discovery agent can look through all its tables. */
+  supports_discovery?: boolean;
   config_schema: Record<string, unknown>;
   // Write-back (close-the-loop): whether this connector type can create a
   // ticket/issue/case in the external system, and a human label for it.

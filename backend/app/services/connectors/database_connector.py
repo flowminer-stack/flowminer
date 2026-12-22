@@ -13,8 +13,12 @@ import uuid
 from datetime import datetime, timezone
 
 import pandas as pd
-from sqlalchemy import bindparam, column as sa_column, create_engine, inspect, literal_column, select, table as sa_table, text
+from sqlalchemy import (
+    Text, bindparam, cast, column as sa_column, create_engine, inspect, literal_column, or_, select,
+    table as sa_table, text,
+)
 from sqlalchemy.engine import URL
+from sqlalchemy.engine.reflection import ObjectKind
 
 from app.services.connectors.base import BaseConnector, ConnectorMeta, EmptyResultError
 from app.services.connectors.column_roles import unique_columns
@@ -288,6 +292,44 @@ def _row_estimates(conn, db_schema: str | None) -> dict:
     return out
 
 
+# A lookup on a column without an index reads the whole table. On a busy
+# server that has to stop by itself.
+LOOKUP_SECONDS = 20
+
+
+def _limit_reads(conn) -> None:
+    """A time limit for the statements of this connection, and read-only
+    where the database has a switch for it."""
+    ms = LOOKUP_SECONDS * 1000
+    wanted = {
+        "postgresql": ["SET default_transaction_read_only = on", f"SET statement_timeout = {ms}"],
+        "mysql": [f"SET SESSION max_execution_time = {ms}"],
+    }.get(conn.dialect.name, [])
+    for sql in wanted:
+        try:
+            conn.execute(text(sql))
+            conn.commit()
+        except Exception as e:  # MariaDB names it differently
+            logger.info("Read limit not set: %s", e)
+            conn.rollback()
+
+
+def _as_type(values: list, sql_type: str) -> list:
+    """Ids from one table as the type another table keeps them in: Postgres
+    refuses to compare text with a number."""
+    if re.search(r"CHAR|TEXT|CLOB|STRING|ENUM", sql_type):
+        return [str(v) for v in values]
+    if re.search(r"INT|NUMERIC|DECIMAL|NUMBER|SERIAL", sql_type):
+        out = []
+        for v in values:
+            try:
+                out.append(int(v))
+            except (TypeError, ValueError):
+                continue
+        return out
+    return list(values)
+
+
 class DatabaseConnector(BaseConnector):
     """Connector for SQL database data sources (PostgreSQL, MySQL, SQL Server)."""
 
@@ -307,6 +349,7 @@ class DatabaseConnector(BaseConnector):
 
     host_fields = ("host",)
     object_field = "table"
+    supports_discovery = True
 
     def validate_config(self, config: dict, *, project_id=None, at_create: bool = False) -> dict:
         config = super().validate_config(config, project_id=project_id, at_create=at_create)
@@ -347,19 +390,64 @@ class DatabaseConnector(BaseConnector):
                 inspector = inspect(conn)
                 estimates = _row_estimates(conn, db_schema)
                 out = []
-                for name in inspector.get_table_names(schema=db_schema):
-                    cols = [{"name": c["name"], "type": str(c["type"])}
-                            for c in inspector.get_columns(name, schema=db_schema)]
+                # One query for all tables: a schema can hold thousands.
+                tables = inspector.get_multi_columns(schema=db_schema, kind=ObjectKind.ANY)
+                try:
+                    keys = inspector.get_multi_foreign_keys(schema=db_schema)
+                except Exception as e:  # no permission on the catalog
+                    logger.info("Foreign keys unavailable: %s", e)
+                    keys = {}
+                for (_, name), found in sorted(tables.items(), key=lambda t: t[0][1]):
+                    cols = [{"name": c["name"], "type": str(c["type"])} for c in found]
                     out.append({
                         "name": name,
                         "columns": cols,
                         "row_count": estimates.get(name),
                         "looks_like_event_log": looks_like_event_log(cols),
+                        "foreign_keys": [
+                            {"column": k["constrained_columns"][0], "ref_table": k["referred_table"],
+                             "ref_column": k["referred_columns"][0]}
+                            for k in keys.get((_, name)) or []
+                            if len(k["constrained_columns"]) == 1 == len(k["referred_columns"])
+                        ],
                     })
             engine.dispose()
             return out
 
         return await asyncio.to_thread(_run)
+
+    async def describe_object(self, config: dict, table: str) -> list[dict]:
+        found = next((t for t in await self.discover(config) if t["name"] == table), None)
+        if found is None:
+            raise ValueError(f"The database has no table '{table}'.")
+        return found["columns"]
+
+    async def lookup(self, config: dict, table: str, columns: list[dict], *, column: str | None = None,
+                     values: list | None = None, contains: bool = False, limit: int = 1000):
+        engine = await checked_engine(config)
+        types = {c["name"]: c["type"].upper() for c in columns}
+        stmt = select(*[sa_column(n) for n in types]).select_from(_table_ref(table, config.get("schema")))
+        if column is not None:
+            col = sa_column(column)
+            if contains:
+                stmt = stmt.where(or_(*[cast(col, Text).contains(str(v), autoescape=True) for v in values or []]))
+            else:
+                stmt = stmt.where(col.in_(_as_type(values or [], types.get(column, ""))))
+        stmt = stmt.limit(limit)
+
+        def _run():
+            try:
+                with open_connection(engine, "Database lookup") as conn:
+                    _limit_reads(conn)
+                    return unique_columns(pd.read_sql(stmt, conn))
+            finally:
+                engine.dispose()
+
+        return await asyncio.to_thread(_run)
+
+    async def read_table(self, config: dict, table: str, columns: list[str]) -> str:
+        cfg = {k: v for k, v in config.items() if k not in ("query", "incremental_column", "where_clause")}
+        return await self.fetch_data({**cfg, "table": table}, {str(i): c for i, c in enumerate(columns)})
 
     async def preview(self, config: dict, *, table: str | None = None, query: str | None = None,
                       limit: int = 20):

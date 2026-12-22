@@ -370,6 +370,7 @@ _TASK_MODEL_SETTING: dict[str, tuple[str, str]] = {
     "code": ("llm.model.code", "FLOWMINER_LLM_MODEL_CODE"),
     "writing": ("llm.model.writing", "FLOWMINER_LLM_MODEL_WRITING"),
     "mapping": ("llm.model.mapping", "MAPPING_LLM_MODEL"),
+    "discovery": ("llm.model.discovery", "FLOWMINER_LLM_MODEL_DISCOVERY"),
 }
 
 
@@ -426,9 +427,9 @@ def _timeout() -> float:
     return value if value > 0 else _DEFAULT_TIMEOUT_S
 
 
-def _client_kwargs() -> dict:
+def _client_kwargs(timeout: float | None = None) -> dict:
     """Timeout and retry settings for the anthropic and openai SDK clients."""
-    return {"timeout": _timeout(), "max_retries": 1}
+    return {"timeout": timeout or _timeout(), "max_retries": 1}
 
 
 def is_llm_configured() -> bool:
@@ -829,6 +830,10 @@ async def _ollama_stream(
 # ─── Function/tool-calling abstraction (for the agent loop) ──────────────
 
 
+class StopToolLoop(Exception):
+    """Raised by a tool runner to end the loop. The caller catches it."""
+
+
 def _anthropic_tools_to_openai(tools: list[dict]) -> list[dict]:
     """Convert Anthropic tool schemas (name / description / input_schema)
     into OpenAI function-calling schemas (type=function / function={...}).
@@ -868,6 +873,9 @@ def call_with_tools(
     max_turns: int = 5,
     tool_runner=None,
     model: str | None = None,
+    max_result_chars: int = 4000,
+    max_tokens: int = 2048,
+    timeout: float | None = None,
 ) -> dict:
     """Run an agent loop with tool use (synchronous, provider-agnostic).
 
@@ -897,24 +905,24 @@ def call_with_tools(
         return _anthropic_call_with_tools(
             system, user, tools,
             temperature=temperature, max_turns=max_turns, tool_runner=tool_runner,
-            model=model,
+            model=model, max_result_chars=max_result_chars, max_tokens=max_tokens, timeout=timeout,
         )
-    if p in ("openai", "openrouter"):
+    if p in ("openai", "openrouter", "ollama"):
         return _openai_call_with_tools(
             system, user, tools,
             temperature=temperature, max_turns=max_turns, tool_runner=tool_runner,
-            model=model,
+            model=model, max_result_chars=max_result_chars, timeout=timeout,
         )
 
-    # ollama / anything else: no server-side tool loop available.
+    # anything else: no server-side tool loop available.
     return {
         "text": _null_complete(system, user),
         "tool_calls": [],
         "turns": 0,
         "provider": p,
         "note": (
-            "Agentic tool use requires the anthropic, openai, or openrouter "
-            "provider; falling back to null."
+            "Agentic tool use requires the anthropic, openai, openrouter or "
+            "ollama provider; falling back to null."
         ),
     }
 
@@ -928,6 +936,9 @@ def _anthropic_call_with_tools(
     max_turns: int,
     tool_runner,
     model: str | None = None,
+    max_result_chars: int = 4000,
+    max_tokens: int = 2048,
+    timeout: float | None = None,
 ) -> dict:
     p = "anthropic"
     try:
@@ -936,7 +947,7 @@ def _anthropic_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     model = model or _model("anthropic")
-    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs())
+    client = anthropic.Anthropic(api_key=_api_key("anthropic"), **_client_kwargs(timeout))
 
     messages = [{"role": "user", "content": user}]
     tool_calls: list[dict] = []
@@ -944,7 +955,7 @@ def _anthropic_call_with_tools(
     for turn in range(max_turns):
         resp = client.messages.create(
             model=model,
-            max_tokens=2048,
+            max_tokens=max_tokens,
             temperature=temperature,
             system=system,
             tools=tools,
@@ -977,13 +988,15 @@ def _anthropic_call_with_tools(
             args = tu.input or {}
             try:
                 result = tool_runner(name, args) if tool_runner else {"error": "no runner"}
+            except StopToolLoop:
+                raise
             except Exception as e:
                 result = {"error": str(e)}
             tool_calls.append({"name": name, "args": args, "result": result})
             tool_results.append({
                 "type": "tool_result",
                 "tool_use_id": tu.id,
-                "content": wrap_log_data(json.dumps(result, default=str)[:4000]),
+                "content": wrap_log_data(json.dumps(result, default=str)[:max_result_chars]),
             })
         messages.append({"role": "user", "content": tool_results})
 
@@ -1004,6 +1017,8 @@ def _openai_call_with_tools(
     max_turns: int,
     tool_runner,
     model: str | None = None,
+    max_result_chars: int = 4000,
+    timeout: float | None = None,
 ) -> dict:
     """Synchronous OpenAI-style function-calling agent loop.
 
@@ -1019,15 +1034,21 @@ def _openai_call_with_tools(
         return {"text": _null_complete(system, user), "tool_calls": [], "turns": 0, "provider": p}
 
     if p == "openai":
-        client = OpenAI(api_key=_api_key("openai"), **_client_kwargs())
+        client = OpenAI(api_key=_api_key("openai"), **_client_kwargs(timeout))
         model = model or _model("openai")
+        extra_body = None
+    elif p == "ollama":
+        # Ollama speaks the OpenAI protocol under /v1, tools included.
+        host = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+        client = OpenAI(api_key="ollama", base_url=f"{host}/v1", **_client_kwargs(timeout))
+        model = model or os.getenv("OLLAMA_MODEL", "llama3.1")
         extra_body = None
     else:  # openrouter
         client = OpenAI(
             api_key=_api_key("openrouter"),
             base_url="https://openrouter.ai/api/v1",
             default_headers=_openrouter_default_headers() or None,
-            **_client_kwargs(),
+            **_client_kwargs(timeout),
         )
         model = model or _model("openrouter")
         extra_body = _openrouter_extra_body()
@@ -1090,6 +1111,8 @@ def _openai_call_with_tools(
                 args = {}
             try:
                 result = tool_runner(name, args) if tool_runner else {"error": "no runner"}
+            except StopToolLoop:
+                raise
             except Exception as e:
                 result = {"error": str(e)}
             tool_calls.append({"name": name, "args": args, "result": result})
@@ -1097,7 +1120,7 @@ def _openai_call_with_tools(
                 {
                     "role": "tool",
                     "tool_call_id": tc.id,
-                    "content": wrap_log_data(json.dumps(result, default=str)[:4000]),
+                    "content": wrap_log_data(json.dumps(result, default=str)[:max_result_chars]),
                 }
             )
 

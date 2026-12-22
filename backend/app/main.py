@@ -235,6 +235,7 @@ _routers: list[tuple[str, str, list[str]]] = [
     ("app.api.action_rules", "/api/v1/action-rules", ["action-rules"]),
     ("app.api.analytics", "/api/v1/analytics", ["analytics"]),
     ("app.api.log_builder", "/api/v1/log-builder", ["log-builder"]),
+    ("app.api.discovery", "/api/v1/discovery", ["discovery"]),
     ("app.api.audit_logs", "/api/v1/audit-logs", ["audit-logs"]),
     ("app.api.lineage", "/api/v1/lineage", ["lineage"]),
     ("app.api.sso", "/api/v1/auth", ["sso"]),

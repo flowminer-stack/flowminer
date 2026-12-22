@@ -665,6 +665,26 @@ def run_connector_sync(run_id: str):
         return {"status": "failed", "message": type(e).__name__}
 
 
+async def _run_discovery(run_id: str) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services.process_finder.runner import run_discovery
+
+    engine = _task_db_engine()
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            await run_discovery(db, run_id)
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="app.workers.tasks.run_discovery_task")
+def run_discovery_task(run_id: str):
+    """Let the discovery agent look through a source. The run row carries the
+    progress and the result."""
+    _run_async(_run_discovery(run_id))
+
+
 @celery_app.task(name="app.workers.tasks.sync_connector")
 def sync_connector(connector_id: str):
     """Scheduled sync of one connector. Creates a run and goes through the

@@ -506,6 +506,8 @@ async def list_connector_registry(
                     "mapping_mode": meta.mapping_mode,
                     "default_mapping": service.get_default_column_mapping({}) or None,
                     "supports_incremental": meta.supports_incremental,
+                    # The discovery agent can look through all its tables.
+                    "supports_discovery": service.supports_discovery,
                     "supports_write_back": meta.supports_write_back,
                     "write_back_label": meta.write_back_label,
                     "config_schema": schema,

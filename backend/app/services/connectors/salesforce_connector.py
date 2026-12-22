@@ -45,6 +45,25 @@ _DEFAULT_FIELDS = {
 _FALLBACK_FIELDS = "Id, Subject, Status, CreatedDate, LastModifiedDate, OwnerId"
 
 
+_API = "/services/data/v59.0"
+# Objects that shadow another one: sharing rules, feeds, tags, change events.
+# The History objects stay, they are where a process shows.
+_SIDE_OBJECTS = ("Share", "Feed", "ChangeEvent", "Tag", "__Tag", "OwnerSharingRule")
+_MAX_FIELDS = 150
+_VALUES_PER_QUERY = 100
+
+
+def _literal(value, kind: str) -> str:
+    """A value inside a SOQL query."""
+    if kind in ("int", "double", "currency", "percent", "long"):
+        return repr(float(value))
+    if kind == "boolean":
+        return "TRUE" if str(value).lower() in ("true", "1") else "FALSE"
+    escaped = str(value).replace("\\", "\\\\").replace("'", "\\'")
+    escaped = escaped.replace("\n", "\\n").replace("\r", "\\r")
+    return f"'{escaped}'"
+
+
 def _normalise(config: dict) -> dict:
     """Accept the names older forms used: ``sobject`` for ``object_type``."""
     config = dict(config or {})
@@ -65,6 +84,7 @@ class SalesforceConnector(BaseConnector):
     meta = ConnectorMeta(id="salesforce", label="Salesforce", category="crm", mapping_mode="auto", supports_write_back=True, write_back_label="Create Salesforce record")
     url_fields = ("instance_url",)
     object_field = "object_type"
+    supports_discovery = True
 
     async def _get_token(self, config: dict) -> tuple[str, str]:
         """Get access token, refreshing if needed.
@@ -171,6 +191,91 @@ class SalesforceConnector(BaseConnector):
         df.to_parquet(file_path, index=False)
         logger.info(f"Salesforce: fetched {len(df)} rows → {file_path}")
         return file_path
+
+    async def _get(self, config: dict, path: str, params: dict | None = None) -> dict:
+        instance_url, token = await self._get_token(config)
+        async with guarded_client() as client:
+            resp = await client.get(f"{instance_url}{path}", params=params,
+                                    headers={"Authorization": f"Bearer {token}"})
+            if resp.status_code == 400:
+                # Salesforce says what it dislikes: a field that can't be
+                # filtered, an object that needs a filter.
+                try:
+                    raise ValueError(str(resp.json()[0]["message"])[:300])
+                except (KeyError, IndexError, TypeError):
+                    pass
+            resp.raise_for_status()
+            return resp.json()
+
+    async def _records(self, config: dict, soql: str) -> list[dict]:
+        data = await self._get(config, f"{_API}/query", {"q": soql})
+        records = data.get("records", [])
+        while data.get("nextRecordsUrl"):
+            data = await self._get(config, data["nextRecordsUrl"])
+            records.extend(data.get("records", []))
+            await report_rows(len(records))
+        for r in records:
+            r.pop("attributes", None)
+        return records
+
+    async def list_objects(self, config: dict) -> list[dict]:
+        config = _normalise(config)
+        found = (await self._get(config, f"{_API}/sobjects")).get("sobjects", [])
+        try:
+            counts = {c["name"]: c["count"] for c in
+                      (await self._get(config, f"{_API}/limits/recordCount")).get("sObjects", [])}
+        except Exception as e:  # not every user may read the counts
+            logger.info("Salesforce record counts unavailable: %s", type(e).__name__)
+            counts = {}
+        return [
+            {"name": o["name"], "label": o.get("label"), "columns": None, "foreign_keys": [],
+             "row_count": counts.get(o["name"])}
+            for o in found
+            if o.get("queryable") and not o.get("deprecatedAndHidden") and not o.get("customSetting")
+            and not o["name"].endswith(_SIDE_OBJECTS)
+        ]
+
+    async def describe_object(self, config: dict, table: str) -> list[dict]:
+        data = await self._get(_normalise(config), f"{_API}/sobjects/{_object_name(table)}/describe")
+        out = []
+        for f in data.get("fields", []):
+            if f["type"] in ("address", "location", "base64", "encryptedstring", "complexvalue"):
+                continue
+            col = {"name": f["name"], "type": f["type"], "label": f.get("label")}
+            if f.get("referenceTo"):
+                col["ref_table"] = f["referenceTo"][0]
+            out.append(col)
+        # A query goes into the address of the request, which has a maximum
+        # length. The fields a process needs come first.
+        useful = ("id", "datetime", "reference", "picklist", "date", "string")
+        out.sort(key=lambda c: useful.index(c["type"]) if c["type"] in useful else len(useful))
+        return out[:_MAX_FIELDS]
+
+    async def lookup(self, config: dict, table: str, columns: list[dict], *, column: str | None = None,
+                     values: list | None = None, contains: bool = False, limit: int = 1000):
+        if contains:
+            raise ValueError("Salesforce can't search inside a list of ids.")
+        config = _normalise(config)
+        names = ", ".join(_object_name(c["name"]) for c in columns)
+        select = f"SELECT {names} FROM {_object_name(table)}"
+        if column is None:
+            records = await self._records(config, f"{select} LIMIT {int(limit)}")
+        else:
+            kind = next((c["type"] for c in columns if c["name"] == column), "string")
+            records = []
+            for i in range(0, len(values or []), _VALUES_PER_QUERY):
+                wanted = ", ".join(_literal(v, kind) for v in values[i : i + _VALUES_PER_QUERY])
+                records += await self._records(
+                    config, f"{select} WHERE {_object_name(column)} IN ({wanted}) LIMIT {int(limit)}")
+        return pd.DataFrame(records[:limit], columns=[c["name"] for c in columns])
+
+    async def read_table(self, config: dict, table: str, columns: list[str]) -> str:
+        names = ", ".join(_object_name(c) for c in columns)
+        records = await self._records(_normalise(config), f"SELECT {names} FROM {_object_name(table)}")
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        path = os.path.join(UPLOAD_DIR, f"salesforce_{uuid.uuid4().hex}.parquet")
+        pd.DataFrame(records, columns=columns).to_parquet(path, index=False)
+        return path
 
     async def get_schema(self, config: dict) -> dict:
         config = _normalise(config)

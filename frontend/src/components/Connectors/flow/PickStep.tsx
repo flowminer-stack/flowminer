@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { Lock, Search } from 'lucide-react';
+import { Lock, Search, Sparkles } from 'lucide-react';
 import { connectors as connectorsApi } from '@/api/client';
 import type { ConnectorTypeId, DiscoverResult, PreviewResult } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, ButtonLink } from '@/components/ui';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useCanWrite } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -179,6 +179,8 @@ export default function PickStep() {
       let patch: Record<string, unknown> = {};
       if (mode === 'sql') patch = objectField ? { query: sql.trim(), [objectField]: null } : { query: sql.trim() };
       else if (table && objectField) patch = isSql ? { [objectField]: table, query: null } : { [objectField]: table };
+      // A picked table replaces a log put together from several.
+      if (connector.config.log_plan) patch = { ...patch, log_plan: null };
       if (Object.keys(patch).length) await connectorsApi.update(connector.id, { config: patch });
       navigate(stepPath(projectId, ctype, connector.id, nextStep(steps, 'data')), { state: { preview, change: pendingChange } });
     } catch (e) {
@@ -249,6 +251,14 @@ export default function PickStep() {
         </div>
 
         {connector && pendingChange && <ReplaceLogNotice connector={connector} change={pendingChange} when="later" />}
+        {entry?.supports_discovery && canWrite && (
+          <Callout
+            icon={<Sparkles size={15} />}
+            action={<ButtonLink size="sm" variant="primary" to={`/projects/${projectId}/discover?connector=${connectorId}`}>Find my process</ButtonLink>}
+          >
+            Not sure where the process is? AI can look through all the tables and suggest the whole log.
+          </Callout>
+        )}
         {writeLock && <Callout icon={<Lock size={15} />}>{writeLock}</Callout>}
         {flow.error && <FlowError message={flow.error} />}
         {discover?.error && <FlowError title="Couldn't list the tables." message={discover.error} />}

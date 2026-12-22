@@ -27,6 +27,7 @@ export * from './taskMining';
 export * from './systemSettings';
 export * from './ai';
 export * from './logBuilder';
+export * from './discovery';
 export * from './predictive';
 export * from './stochasticConformance';
 export * from './timedDeclare';

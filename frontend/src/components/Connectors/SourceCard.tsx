@@ -271,6 +271,11 @@ export function SourceCard({
                   Test connection
                   {testLock.description}
                 </button>
+                {canWrite && entry?.supports_discovery && (
+                  <Link role="menuitem" to={`/projects/${c.project_id}/discover?connector=${c.id}`} className="rounded-md px-2.5 py-2 text-[13px] text-fg no-underline hover:bg-tint">
+                    Find my process
+                  </Link>
+                )}
                 {canWrite && steps.includes('data') && (
                   <Link role="menuitem" to={stepPath(c.project_id, c.connector_type, c.id, 'data')} className="rounded-md px-2.5 py-2 text-[13px] text-fg no-underline hover:bg-tint">
                     Change the data

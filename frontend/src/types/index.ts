@@ -19,3 +19,4 @@ export * from './taskMining';
 export * from './analytics';
 export * from './ui';
 export * from './system';
+export * from './discovery';

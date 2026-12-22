@@ -43,6 +43,11 @@ def _read_table(file_path: str) -> pd.DataFrame:
     raise ValueError(f"Unsupported file type for builder: {ext}")
 
 
+def _matches(col: pd.Series, values: list) -> pd.Series:
+    """The rows whose value is one of ``values``, compared as text."""
+    return plain_ids(col).astype("string").isin([str(v) for v in values]).fillna(False).astype(bool)
+
+
 def _check_event(ev: dict, df: pd.DataFrame) -> None:
     ts_col, name_col = ev.get("timestamp_column"), ev.get("activity_column")
     if not ts_col or not (ev.get("activity_name") or name_col):
@@ -53,6 +58,8 @@ def _check_event(ev: dict, df: pd.DataFrame) -> None:
         raise ValueError(f"Activity column '{name_col}' not found")
     if ev.get("time_column") and ev["time_column"] not in df.columns:
         raise ValueError(f"Time column '{ev['time_column']}' not found")
+    if ev.get("where_column") and ev["where_column"] not in df.columns:
+        raise ValueError(f"Filter column '{ev['where_column']}' not found")
 
 
 def _times(ev: dict, df: pd.DataFrame) -> pd.Series:
@@ -248,6 +255,8 @@ def build_event_log(
     joins: list[dict] | None = None,
     path_validator: Callable[[str], str] | None = None,
     more_tables: list[dict] | None = None,
+    activity_labels: dict[str, str] | None = None,
+    hidden_activities: list[str] | None = None,
 ) -> dict:
     """Unpivot a wide table into a long event log.
 
@@ -277,6 +286,9 @@ def build_event_log(
         more_tables: Further tables with events of their own for the same
                 log, each a dict of the arguments above (without
                 ``output_path``). Their case ids must be the same ids.
+        activity_labels: Names to show in place of the source's own, such as
+                {"E0002": "Release order"}
+        hidden_activities: Activities to leave out, by the source's name
 
     Returns:
         dict with total_events, total_cases, output_path
@@ -291,6 +303,11 @@ def build_event_log(
         for part in parts:
             part["case_id"] = part["case_id"].astype("string")
     out_df = pd.concat(parts, ignore_index=True)
+    if hidden_activities:
+        out_df = out_df[~out_df["activity"].astype(str).isin(set(hidden_activities))]
+    if activity_labels:
+        names = out_df["activity"].astype(str)
+        out_df["activity"] = names.map(activity_labels).fillna(names)
     if out_df.empty:
         raise ValueError("No valid events produced: check that the timestamp columns have data")
     out_df = out_df.sort_values(["case_id", "timestamp"], kind="stable").reset_index(drop=True)
@@ -347,6 +364,8 @@ def _event_rows(
         sub = df[[case_id_column, ts_col] + passthrough].copy()
         # Parse timestamps
         sub[ts_col] = _times(ev, df)
+        if ev.get("where_column"):
+            sub = sub[_matches(df[ev["where_column"]], ev.get("where_values") or [])]
         sub = sub.dropna(subset=[ts_col])
         sub = sub.rename(columns={case_id_column: "case_id", ts_col: "timestamp"})
         sub["case_id"] = plain_ids(sub["case_id"])

@@ -40,6 +40,7 @@ celery_app.conf.update(
         "app.workers.tasks.compute_event_log_stats": {"queue": QUEUE_INTERACTIVE},
         # A sync someone started by hand and is watching.
         "app.workers.tasks.run_connector_sync": {"queue": QUEUE_INTERACTIVE},
+        "app.workers.tasks.run_discovery_task": {"queue": QUEUE_INTERACTIVE},
         "app.workers.conformance_tasks.run_alignment": {"queue": QUEUE_HEAVY},
     },
     task_time_limit=3600,

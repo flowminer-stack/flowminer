@@ -44,6 +44,9 @@ class BuilderEvent(BaseModel):
     timestamp_column: str
     # The time of day, when the table keeps it apart from the date.
     time_column: str | None = None
+    # Only the rows with one of these values in this column are this event.
+    where_column: str | None = None
+    where_values: list[str] | None = None
     resource_column: str | None = None
     cost_column: str | None = None
 

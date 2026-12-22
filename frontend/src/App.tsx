@@ -34,6 +34,7 @@ const DashboardsPage = lazy(() => import('@/pages/DashboardsPage'));
 const DashboardViewPage = lazy(() => import('@/pages/DashboardViewPage'));
 const SharedDashboardPage = lazy(() => import('@/pages/SharedDashboardPage'));
 const AlertsPage = lazy(() => import('@/pages/AlertsPage'));
+const DiscoverPage = lazy(() => import('@/pages/DiscoverPage'));
 const ConnectorsPage = lazy(() => import('@/pages/ConnectorsPage'));
 const ProjectDataPage = lazy(() => import('@/pages/ProjectDataPage'));
 const ConnectChooseStep = lazy(() => import('@/components/Connectors/flow/ChooseStep'));
@@ -295,6 +296,8 @@ export default function App() {
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
             <Route path="/projects/:projectId/data" element={<ProjectDataPage />} />
+            <Route path="/projects/:projectId/discover" element={<DiscoverPage />} />
+            <Route path="/projects/:projectId/discover/:runId" element={<DiscoverPage />} />
             <Route path="/upload/:projectId" element={<UploadPage />} />
             {/* Log pages with the shared log header and tab bar
                 (components/Layout/LogFrame). The process view fills the

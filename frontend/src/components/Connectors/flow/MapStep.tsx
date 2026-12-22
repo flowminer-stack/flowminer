@@ -3,7 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { connectors as connectorsApi } from '@/api/client';
 import type { ConnectorTypeId, PreviewResult } from '@/types';
-import { Button, LockNote } from '@/components/ui';
+import { Button, ButtonLink, LockNote } from '@/components/ui';
+import { Callout } from '@/components/patterns';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useCanWrite } from '@/store';
 import { apiErrorMessage } from '@/utils/apiError';
@@ -139,6 +140,11 @@ export default function MapStep() {
           </span>
         </div>
         <LockNote reason={writeLock} />
+        {flow.entry?.supports_discovery && canWrite && (
+          <Callout action={<ButtonLink size="sm" variant="secondary" to={`/projects/${projectId}/discover?connector=${connectorId}`}>Find my process</ButtonLink>}>
+            Is the process spread over several tables? AI can put them together for you.
+          </Callout>
+        )}
         {connector && change && <ReplaceLogNotice connector={connector} change={change} />}
         {(flow.error || error) && <FlowError message={(flow.error || error)!} />}
         {!ready && !error ? (
