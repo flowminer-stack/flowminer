@@ -48,6 +48,7 @@ struct Row {
 struct Model {
     n: usize, // extended alphabet: 0 = ▶, 1..=k activities, k+1 = ■
     rows: Vec<Row>,
+    counts: Counts,
     finals: Vec<Vec<u32>>,
     obj: Vec<f64>,
     causal: Vec<(usize, usize)>,
@@ -100,18 +101,37 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
             }
         }
     }
-    Model { n, rows, finals, obj, causal }
+    let small = rows.iter().all(|r| r.before.iter().all(|&c| c <= u8::MAX as u32));
+    let counts = if small {
+        Counts::U8(rows.iter().flat_map(|r| r.before.iter().map(|&c| c as u8)).collect())
+    } else {
+        Counts::U32(rows.iter().flat_map(|r| r.before.iter().copied()).collect())
+    };
+    Model { n, rows, counts, finals, obj, causal }
 }
 
-/// x . before - y . before - y_last, for 0/1 vectors.
-fn slack(row: &Row, x: &[bool], y: &[bool]) -> i64 {
-    let mut s = 0i64;
-    for (i, &c) in row.before.iter().enumerate() {
-        if c != 0 {
-            s += c as i64 * (x[i] as i64 - y[i] as i64);
-        }
+/// The `before` counts of every row, one row after another, in the
+/// narrowest integer that holds them. The table is read in full after
+/// every solve, by every core at once, so its size in memory is what the
+/// time goes on: counts almost always fit a byte.
+enum Counts {
+    U8(Vec<u8>),
+    U32(Vec<u32>),
+}
+
+/// x . before - y . before - y_last for every row, given d = x - y.
+fn slacks(m: &Model, d: &[i32], y: &[bool], out: &mut Vec<i64>) {
+    out.clear();
+    match &m.counts {
+        Counts::U8(flat) => out.extend(flat.chunks_exact(m.n).zip(&m.rows).map(|(before, row)| {
+            let dot: i32 = before.iter().zip(d).map(|(&c, &di)| c as i32 * di).sum();
+            dot as i64 - y[row.last] as i64
+        })),
+        Counts::U32(flat) => out.extend(flat.chunks_exact(m.n).zip(&m.rows).map(|(before, row)| {
+            let dot: i64 = before.iter().zip(d).map(|(&c, &di)| c as i64 * di as i64).sum();
+            dot - y[row.last] as i64
+        })),
     }
-    s - y[row.last] as i64
 }
 
 fn balance(f: &[u32], x: &[bool], y: &[bool]) -> i64 {
@@ -130,6 +150,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
     let mut active_finals: Vec<usize> = Vec::new();
     let mut added_rows = vec![false; m.rows.len()];
     let mut added_finals = vec![false; m.finals.len()];
+    let mut slack_of: Vec<i64> = Vec::new();
     loop {
         let mut pb = Problem::new(OptimizationDirection::Minimize);
         let xs: Vec<Variable> = (0..n)
@@ -165,13 +186,12 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         let sol = pb.solve().ok()?.into_solution().ok()?;
         let x: Vec<bool> = xs.iter().map(|&v| sol.var_value(v) > 0.5).collect();
         let y: Vec<bool> = ys.iter().map(|&v| sol.var_value(v) > 0.5).collect();
+        let d: Vec<i32> = x.iter().zip(&y).map(|(&xi, &yi)| xi as i32 - yi as i32).collect();
+        slacks(m, &d, &y, &mut slack_of);
         let mut viol: Vec<(i64, usize)> = Vec::new();
-        for (i, row) in m.rows.iter().enumerate() {
-            if !added_rows[i] {
-                let s = slack(row, &x, &y);
-                if s < 0 {
-                    viol.push((s, i));
-                }
+        for (i, &s) in slack_of.iter().enumerate() {
+            if s < 0 && !added_rows[i] {
+                viol.push((s, i));
             }
         }
         let mut fviol: Vec<usize> = Vec::new();
@@ -182,6 +202,12 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         }
         if viol.is_empty() && fviol.is_empty() {
             return Some((x, y));
+        }
+        // The BATCH most violated rows, in order: selected, not found by
+        // sorting what can be every row of the log.
+        if viol.len() > BATCH {
+            viol.select_nth_unstable(BATCH);
+            viol.truncate(BATCH);
         }
         viol.sort_unstable();
         for &(_, i) in viol.iter().take(BATCH) {
