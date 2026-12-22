@@ -17,6 +17,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
+
 logger = logging.getLogger(__name__)
 
 CASE_COL = "case:concept:name"
@@ -43,10 +45,17 @@ def _encode(df: pd.DataFrame) -> dict:
     Returns a dict with numpy arrays ready to pass straight into the
     Rust module: int32 case/activity codes, the activity label list,
     and int64 nanosecond timestamps.
-    """
-    case_cat = df[CASE_COL].astype("category")
-    act_cat = df[ACTIVITY_COL].astype("category")
 
+    An event without a case id or an activity can't be placed in a trace
+    and is left out (its category code would be -1, which the native
+    functions use as an index). ``rows`` is then the boolean mask of the
+    frame rows that were kept, for callers that pass further columns; it is
+    None when every row was kept.
+    """
+    return _enc.memo(df, "rust_accel", lambda: _encode_frame(df))
+
+
+def _encode_frame(df: pd.DataFrame) -> dict:
     # Normalise timestamps to nanoseconds regardless of pandas version.
     # pandas ≥ 2.0 may use datetime64[us] → .astype(int64) gives µs.
     raw_ts = df[TIMESTAMP_COL].astype(np.int64).values
@@ -57,12 +66,60 @@ def _encode(df: pd.DataFrame) -> dict:
         raw_ts = raw_ts * 1_000_000
     # else: already nanoseconds (pandas < 2.0 default)
 
+    # Columns of plain str are coded in Rust, with the numbering of a
+    # category (sorted values) and nothing missing.
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        return {
+            "case_codes": cc.sorted_codes,
+            "act_codes": ac.sorted_codes,
+            "act_labels": ac.sorted_uniques.tolist(),
+            "ts_ns": raw_ts,
+            "rows": None,
+        }
+
+    case_cat = df[CASE_COL].astype("category")
+    act_cat = df[ACTIVITY_COL].astype("category")
+    case_codes = case_cat.cat.codes.values.astype(np.int32)
+    act_codes = act_cat.cat.codes.values.astype(np.int32)
+
+    rows = None
+    if len(case_codes) and (case_codes.min() < 0 or act_codes.min() < 0):
+        rows = (case_codes >= 0) & (act_codes >= 0)
+        case_codes, act_codes, raw_ts = case_codes[rows], act_codes[rows], raw_ts[rows]
+
     return {
-        "case_codes": case_cat.cat.codes.values.astype(np.int32),
-        "act_codes": act_cat.cat.codes.values.astype(np.int32),
+        "case_codes": case_codes,
+        "act_codes": act_codes,
         "act_labels": act_cat.cat.categories.tolist(),
         "ts_ns": raw_ts,
+        "rows": rows,
     }
+
+
+def _case_labels(df: pd.DataFrame, p: dict) -> np.ndarray:
+    """The case id of every case code of ``_encode`` (an object array)."""
+    cc = _enc.column_codes(df, CASE_COL) if p["rows"] is None else None
+    if cc is not None and p["case_codes"] is cc.sorted_codes:
+        return cc.sorted_uniques
+    return np.asarray(df[CASE_COL].astype("category").cat.categories, dtype=object)
+
+
+def _side_codes(df: pd.DataFrame, col: str, p: dict) -> tuple[np.ndarray, list]:
+    """Category codes (-1 for missing) and labels of another column, for
+    the rows ``_encode`` kept."""
+    cc = _enc.column_codes(df, col)
+    if cc is not None:
+        # Plain str in every cell: the Rust coder's sorted numbering is the
+        # numbering of the category, and nothing is missing.
+        codes, labels = cc.sorted_codes, cc.sorted_uniques.tolist()
+    else:
+        cat = df[col].astype("category")
+        codes, labels = cat.cat.codes.values.astype(np.int32), cat.cat.categories.tolist()
+    if p["rows"] is not None:
+        codes = codes[p["rows"]]
+    return codes, labels
 
 
 # ── public API ───────────────────────────────────────────────────────
@@ -186,32 +243,50 @@ def compute_activity_durations(df: pd.DataFrame) -> dict | None:
     ))
 
 
-def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
+def compute_temporal_profile(df: pd.DataFrame, keep: int | None = None) -> dict | None:
     """Temporal profile: mean/stdev per eventually-follows pair + deviations.
 
     Returns dict with "profiles" and "deviations" lists, or ``None``
     if Rust is unavailable.
+
+    With ``keep``, when there are more deviations than that, only the
+    ``keep`` with the largest ``|actual - expected|`` are returned (ties in
+    their original order, as a stable sort leaves them) and
+    ``"deviations_total"`` holds how many there were. A caller that shows
+    500 does not pay for half a million dicts.
     """
     if not RUST_AVAILABLE:
         return None
     p = _encode(df)
     result = _rs.compute_temporal_profile(
-        p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
+        p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"], keep,
     )
     # The native function knows cases by category code; report the case id,
     # as the pandas path does.
-    case_ids = df[CASE_COL].astype("category").cat.categories
+    # One gather for all of them: indexing the category index once per
+    # deviation was 1.4 s for the 458,000 deviations of BPIC 2018.
+    raw = result["deviations"]
+    total = result.get("deviations_total", len(raw))  # set when Rust picked the `keep` already
+    if keep is not None and len(raw) > keep:
+        severity = np.fromiter((abs(float(d["actual"]) - float(d["expected"])) for d in raw), dtype=np.float64, count=total)
+        if not np.isnan(severity).any():
+            top = np.argsort(-severity, kind="stable")[:keep].tolist()
+            raw = [raw[i] for i in top]
+    case_ids = _case_labels(df, p)[np.fromiter((d["case_code"] for d in raw), dtype=np.int64, count=len(raw))].tolist()
     deviations = [
         {
-            "case_id": str(case_ids[int(d["case_code"])]),
+            "case_id": str(case_id),
             "activity_pair": list(d["activity_pair"]),
             "expected": d["expected"],
             "actual": d["actual"],
             "is_deviation": d["is_deviation"],
         }
-        for d in result["deviations"]
+        for d, case_id in zip(raw, case_ids)
     ]
-    return {"profiles": list(result["profiles"]), "deviations": deviations}
+    out = {"profiles": list(result["profiles"]), "deviations": deviations}
+    if len(raw) != total:
+        out["deviations_total"] = total
+    return out
 
 
 def compute_rework(df: pd.DataFrame) -> dict | None:
@@ -267,9 +342,7 @@ def compute_handover_network(df: pd.DataFrame) -> dict | None:
     if df[TIMESTAMP_COL].isna().any():
         return None
     p = _encode(df)
-    res_cat = df[resource_col].astype("category")
-    res_codes = res_cat.cat.codes.values.astype(np.int32)  # -1 for NaN
-    res_labels = res_cat.cat.categories.tolist()
+    res_codes, res_labels = _side_codes(df, resource_col, p)  # -1 for NaN
     result = _rs.compute_handover_network(
         p["case_codes"], res_codes, res_labels, p["ts_ns"],
     )
@@ -355,7 +428,7 @@ def compute_prefix_features(df: pd.DataFrame):
 
 
 def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
-                    min_batch_size: int = 2):
+                    min_batch_size: int = 2, with_cases: bool = True):
     """Batch detection (Martin et al. 2015) in Rust, for single-timestamp logs.
 
     Returns a list of batch dicts (activity, resource, batch_type, num_cases,
@@ -369,16 +442,20 @@ def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
     if resource_col not in df.columns:
         return None
     p = _encode(df)
-    res_cat = df[resource_col].astype("category")
-    res_codes = res_cat.cat.codes.values.astype(np.int32)  # -1 for NaN
-    res_labels = res_cat.cat.categories.tolist()
+    res_codes, res_labels = _side_codes(df, resource_col, p)  # -1 for NaN
     batches = list(_rs.compute_batches(
         p["case_codes"], p["act_codes"], p["act_labels"],
         res_codes, res_labels, p["ts_ns"],
-        float(merge_distance), int(min_batch_size),
+        float(merge_distance), int(min_batch_size), bool(with_cases),
     ))
-    # map case codes back to labels
-    case_cats = df[CASE_COL].astype("category").cat.categories
+    if not with_cases:
+        # The caller shows the batches and does not ask which cases are in
+        # them: no list of case ids per batch.
+        return batches
+    # Map case codes back to labels: one gather per batch. (Indexing the
+    # category index once per case of every batch was 1.4M calls on BPIC
+    # 2019, after turning the case column into a category a second time.)
+    labels = _case_labels(df, p)
     for b in batches:
-        b["case_ids"] = [str(case_cats[c]) for c in b.pop("case_codes")]
+        b["case_ids"] = [str(c) for c in labels[np.asarray(b.pop("case_codes"), dtype=np.int64)].tolist()]
     return batches

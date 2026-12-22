@@ -18,10 +18,12 @@
 use crate::inductive::*;
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 fn try_cuts(log: &Uvcl, dfg: &Dfg, f: f64) -> Option<Tree> {
-    let rec = |logs: Vec<Uvcl>| logs.iter().map(|l| imf(l, f)).collect::<Vec<_>>();
+    // The sublogs of a cut share nothing: one core each, results in order.
+    let rec = |logs: Vec<Uvcl>| logs.par_iter().map(|l| imf(l, f)).collect::<Vec<_>>();
     if let Some(g) = xor_cut(dfg) {
         return Some(Tree::Node(Op::Xor, rec(xor_project(log, &g))));
     }
@@ -74,20 +76,21 @@ fn filtered_dfg(log: &Uvcl, f: f64) -> Dfg {
     Dfg { edges, start, end, vertices }
 }
 
-fn fall_through(log: &Uvcl, f: f64) -> Tree {
+/// `plain` is `build_dfg(log)`.
+fn fall_through(log: &Uvcl, plain: &Dfg, f: f64) -> Tree {
     if let Some(cand) = activity_once_per_trace_candidate(log) {
         let (l_a, l_other) = split_on_candidate(log, cand);
         return Tree::Node(Op::Par, vec![imf(&l_a, f), imf(&l_other, f)]);
     }
-    if let Some(cand) = activity_concurrent_candidate(log) {
+    if let Some(cand) = activity_concurrent_candidate(log, plain) {
         let (l_a, l_other) = split_on_candidate(log, cand);
         return Tree::Node(Op::Par, vec![imf(&l_a, f), imf(&l_other, f)]);
     }
-    let strict = tau_loop_project(log, true);
+    let strict = tau_loop_project(log, plain, true);
     if total(&strict) > total(log) {
         return Tree::Node(Op::Loop, vec![imf(&strict, f), Tree::Leaf(None)]);
     }
-    let loose = tau_loop_project(log, false);
+    let loose = tau_loop_project(log, plain, false);
     if total(&loose) > total(log) {
         return Tree::Node(Op::Loop, vec![imf(&loose, f), Tree::Leaf(None)]);
     }
@@ -121,13 +124,14 @@ pub(crate) fn imf(log: &Uvcl, f: f64) -> Tree {
             return if t.is_empty() { Tree::Leaf(None) } else { Tree::Leaf(Some(t[0])) };
         }
     }
-    if let Some(t) = try_cuts(log, &build_dfg(log), f) {
+    let plain = build_dfg(log);
+    if let Some(t) = try_cuts(log, &plain, f) {
         return t;
     }
     if let Some(t) = try_cuts(log, &filtered_dfg(log, f), f) {
         return t;
     }
-    fall_through(log, f)
+    fall_through(log, &plain, f)
 }
 
 /// IMf process tree, same nested output form as `discover_inductive_tree`.

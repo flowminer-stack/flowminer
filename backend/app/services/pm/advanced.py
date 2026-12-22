@@ -100,6 +100,9 @@ def extract_features_dataframe(
     order.
     """
     case_codes, case_labels = pd.factorize(df[case_id_key], sort=True)
+    if len(case_codes) and case_codes.min() < 0:  # events without a case id belong to no row
+        keep = case_codes >= 0
+        df, case_codes = df[keep], case_codes[keep]
     n = len(case_labels)
     numeric: dict[str, np.ndarray] = {}
     onehot: list[tuple[np.ndarray, list[str]]] = []
@@ -157,6 +160,9 @@ def trace_profiles(
     features missing on some case are left out.
     """
     case_codes, case_labels = pd.factorize(df[case_id_key], sort=False)
+    if len(case_codes) and case_codes.min() < 0:  # events without a case id belong to no case
+        keep = case_codes >= 0
+        df, case_codes = df[keep], case_codes[keep]
     n = len(case_labels)
     names: list[str] = []
     blocks: list[np.ndarray] = []

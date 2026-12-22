@@ -12,6 +12,7 @@ import pandas as pd
 
 from app.services.infra.uploads import check_decompressed_size
 from app.services.pm.log import read_xes
+from app.services.pm.parquet import read_parquet
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ class IngestionService:
                 df = read_xes(file_path)
             elif ext == ".parquet":
                 check_decompressed_size(file_path)
-                df = pd.read_parquet(file_path)
+                df = read_parquet(file_path)
             elif ext in (".xlsx", ".xls"):
                 check_decompressed_size(file_path)
                 df = pd.read_excel(file_path, converters=converters)

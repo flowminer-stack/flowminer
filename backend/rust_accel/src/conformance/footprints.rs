@@ -433,3 +433,98 @@ fn conformance_against<'py>(
     out.set_item("perc_fit_traces", if n_cases > 0 { 100.0 * fit_cases as f64 / n_cases as f64 } else { 0.0 })?;
     Ok(out)
 }
+
+/// Pairs of transitions that some reachable marking enables together with
+/// enough tokens for both, by breadth-first search of the reachable
+/// markings. Returns None when the net has more than `max_markings` of
+/// them (or is unbounded).
+///
+/// `pre` and `post` list, per transition, the places it takes from and
+/// puts into, a place once per arc; `initial` is (place, tokens).
+#[pyfunction]
+pub fn conf_concurrent_transitions(
+    py: Python<'_>,
+    n_places: usize,
+    pre: Vec<Vec<usize>>,
+    post: Vec<Vec<usize>>,
+    initial: Vec<(usize, u32)>,
+    max_markings: usize,
+) -> PyResult<Option<Vec<(usize, usize)>>> {
+    if pre.len() != post.len() || pre.iter().chain(&post).flatten().any(|&p| p >= n_places) || initial.iter().any(|&(p, _)| p >= n_places) {
+        return Err(PyValueError::new_err("place index out of range"));
+    }
+    Ok(py.allow_threads(|| {
+        let n_t = pre.len();
+        let weigh = |arcs: &Vec<usize>| {
+            let mut v: Vec<(usize, u32)> = Vec::new();
+            let mut sorted = arcs.clone();
+            sorted.sort_unstable();
+            for p in sorted {
+                match v.last_mut() {
+                    Some(last) if last.0 == p => last.1 += 1,
+                    _ => v.push((p, 1)),
+                }
+            }
+            v
+        };
+        let pre: Vec<Vec<(usize, u32)>> = pre.iter().map(weigh).collect();
+        let post: Vec<Vec<(usize, u32)>> = post.iter().map(weigh).collect();
+        let mut start = vec![0u32; n_places];
+        for &(p, n) in &initial {
+            start[p] += n;
+        }
+        let mut seen: FxHashSet<Vec<u32>> = FxHashSet::default();
+        seen.insert(start.clone());
+        let mut queue = VecDeque::from([start]);
+        let mut conc = vec![false; n_t * n_t];
+        let mut enabled: Vec<usize> = Vec::new();
+        let mut need = vec![0u32; n_places];
+        while let Some(m) = queue.pop_front() {
+            enabled.clear();
+            enabled.extend((0..n_t).filter(|&t| pre[t].iter().all(|&(p, w)| m[p] >= w)));
+            for (i, &t) in enabled.iter().enumerate() {
+                for &u in &enabled[i + 1..] {
+                    if conc[t * n_t + u] {
+                        continue;
+                    }
+                    for &(p, w) in pre[t].iter().chain(&pre[u]) {
+                        need[p] += w;
+                    }
+                    let both = pre[t].iter().chain(&pre[u]).all(|&(p, _)| m[p] >= need[p]);
+                    for &(p, _) in pre[t].iter().chain(&pre[u]) {
+                        need[p] = 0;
+                    }
+                    if both {
+                        conc[t * n_t + u] = true;
+                        conc[u * n_t + t] = true;
+                    }
+                }
+            }
+            for &t in &enabled {
+                let mut next = m.clone();
+                for &(p, w) in &pre[t] {
+                    next[p] -= w;
+                }
+                for &(p, w) in &post[t] {
+                    next[p] += w;
+                }
+                if !seen.contains(&next) {
+                    if seen.len() >= max_markings {
+                        return None;
+                    }
+                    seen.insert(next.clone());
+                    queue.push_back(next);
+                }
+            }
+        }
+        let mut pairs = Vec::new();
+        for t in 0..n_t {
+            for u in t + 1..n_t {
+                if conc[t * n_t + u] {
+                    pairs.push((t, u));
+                }
+            }
+        }
+        Some(pairs)
+    }))
+}

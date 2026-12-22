@@ -21,6 +21,7 @@ from app.services.ingestion import (
     RESOURCE_COL,
     COST_COL,
 )
+from app.services.pm.parquet import read_parquet, release_unused
 from app.services.discovery import DiscoveryService
 from app.services.conformance import ConformanceService
 from app.services.bottleneck import BottleneckService
@@ -187,7 +188,7 @@ class MiningEngine:
         if sidecar and os.path.exists(sidecar):
             try:
                 if os.path.getmtime(sidecar) >= mtime:
-                    df = pd.read_parquet(sidecar)
+                    df = read_parquet(sidecar)
                     self._remember_df(key, df)
                     return df.copy(deep=False)
             except Exception as e:  # noqa: BLE001 — corrupt/partial sidecar
@@ -214,6 +215,9 @@ class MiningEngine:
                 tmp = f"{sidecar}.tmp.{os.getpid()}.{threading.get_ident()}"
                 df.to_parquet(tmp, index=False)
                 os.replace(tmp, sidecar)
+                # Arrow keeps what the write needed (about the size of the
+                # frame) unless asked to give it back.
+                release_unused()
                 for old in glob.glob(f"{glob.escape(file_path)}.*.norm.parquet"):
                     if old != sidecar:
                         try:
@@ -495,12 +499,12 @@ class MiningEngine:
         """
         return _performance.get_temporal_profile(df)
 
-    def get_batches(self, df: pd.DataFrame) -> dict:
+    def get_batches(self, df: pd.DataFrame, top: int | None = None) -> dict:
         """Detect batch execution patterns (activities performed in batches by a
 
         Implementation in app.services.mining.performance.
         """
-        return _performance.get_batches(df)
+        return _performance.get_batches(df, top=top)
 
     def get_case_overlap(self, df: pd.DataFrame) -> dict:
         """Compute the number of concurrently active cases at each point in time.

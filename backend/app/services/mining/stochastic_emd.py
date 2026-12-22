@@ -64,7 +64,9 @@ def variant_emd(log_dist: dict[tuple, float], model_dist: dict[tuple, float]) ->
     if not log_dist or not model_dist:
         return 1.0
     residual_log, residual_model = {}, {}
-    for v in set(log_dist) | set(model_dist):
+    # Not a set: its order changes with the hash seed, and so would the last
+    # bits of the sums below.
+    for v in list(log_dist) + [v for v in model_dist if v not in log_dist]:
         p, q = log_dist.get(v, 0.0), model_dist.get(v, 0.0)
         if p > q + 1e-12:
             residual_log[v] = p - q

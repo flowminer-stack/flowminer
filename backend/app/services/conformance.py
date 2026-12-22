@@ -7,9 +7,11 @@ and stochastic (playout-based) conformance, on FlowMiner's own core
 import logging
 from collections import defaultdict
 
+import numpy as np
 import pandas as pd
 
 from app.services.pm import conformance as pmc
+from app.services.pm import encoding
 from app.services.pm.discovery import discover_petri_net_inductive, discover_process_tree_inductive
 from app.services.pm.objects import Marking, PetriNet, add_arc_from_to
 from app.services.rust_accel import analyze_variants as _rs_variants
@@ -36,6 +38,12 @@ INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
 # "decomposed" is accepted as a name for alignment: there is no decomposed
 # aligner, and the old code silently returned token replay for it (A-110).
 ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
+
+# The two stochastic methods sample the model's language with a random
+# playout. Unseeded, the same log and model scored differently on every call
+# (0.0769, then 0.0785 on the sepsis log). One fixed seed makes a score
+# something you can compare from one run to the next.
+_PLAYOUT_SEED = 20240229
 
 INLINE_ALIGNMENT_MAX_EVENTS = 20_000
 INLINE_ALIGNMENT_MAX_VARIANTS = 50
@@ -182,6 +190,11 @@ class ConformanceService:
             logger.warning("Unknown conformance method %s, falling back to token_replay", method)
             method = "token_replay"
 
+        # One encoding of the log for discovery, replay and the rest.
+        with encoding.shared(df):
+            return self._check_conformance(df, reference_model, method, align_time_s)
+
+    def _check_conformance(self, df, reference_model, method, align_time_s) -> dict:
         try:
             if method == "footprints" and reference_model is None:
                 # A discovered model is an Inductive Miner tree, and its
@@ -222,34 +235,32 @@ class ConformanceService:
         Rust (``app.services.pm.conformance``). Bounded RAM and fast even on
         million-event logs, so it is the safe fallback when alignment is too
         heavy."""
-        replayed_traces = pmc.token_based_replay(df, net, im, fm)
-        fitness = pmc.fitness_from_replay(replayed_traces)["average_trace_fitness"]
+        # One result per distinct variant: a per-case list is a dict per
+        # case, hundreds of MB on a million cases, for the same numbers.
+        replay = pmc.replay_variants(df, net, im, fm)
+        fitness = replay.fitness()["average_trace_fitness"]
 
-        # Precision and generalization run on the whole log: both take well
-        # under a second on BPIC 2019 (1.6M events). They used to be
-        # estimated on a 120k-event sample, which on BPIC 2019 read 0.274
-        # against an exact 0.351 for precision.
-        pg_log = pmc.encode_log(df)
-
-        precision = generalization = None
+        # Precision runs on the whole log and generalization comes with the
+        # replay: both take well under a second on BPIC 2019 (1.6M events).
+        # They used to be estimated on a 120k-event sample, which on BPIC
+        # 2019 read 0.274 against an exact 0.351 for precision.
+        precision = None
         try:
-            precision = pmc.precision_token_based_replay(pg_log, net, im, fm)
+            precision = pmc.precision_token_based_replay(pmc.encode_log(df), net, im, fm)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Could not compute precision: {e}")
-        try:
-            generalization = pmc.generalization_tbr(pg_log, net, im, fm)
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"Could not compute generalization: {e}")
+        generalization = replay.generalization
 
-        deviations = self._extract_deviations(df, replayed_traces)
-        conformant_cases = sum(1 for t in replayed_traces if t.get("trace_is_fit", False))
+        deviations = self._deviations_from_replay(replay)
+        counts = np.bincount(replay.variant_of_case, minlength=len(replay.variants)).tolist()
+        conformant_cases = sum(k for v, k in zip(replay.variants, counts) if v.get("trace_is_fit", False))
         return {
             "fitness": float(fitness),
             "precision": precision,
             "generalization": generalization,
             "deviations": deviations,
             "conformant_cases": int(conformant_cases),
-            "total_cases": int(len(replayed_traces)),
+            "total_cases": len(replay.case_ids),
             "method": "token_replay",
         }
 
@@ -420,7 +431,7 @@ class ConformanceService:
         # enough coverage to be meaningful.
         sample_size = max(1000, min(10000, len(log_variants) * 50))
         try:
-            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200)
+            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200, seed=_PLAYOUT_SEED)
         except Exception as e:
             # Fall back to token replay so the caller still gets a number.
             # Not alignment: JSD runs inside API requests, alignment can take
@@ -444,7 +455,8 @@ class ConformanceService:
             }
 
         # Shared support — union of traces seen in either distribution.
-        support = set(log_variants.keys()) | set(model_variants.keys())
+        # In a fixed order, so the sums below add up the same in every process.
+        support = list(log_variants) + [t for t in model_variants if t not in log_variants]
         log_total = sum(log_variants.values()) or 1
         model_total = sum(model_variants.values()) or 1
 
@@ -525,21 +537,28 @@ class ConformanceService:
         exist, and it counted conformant cases as cases minus violating
         activity pairs (A-111).
         """
-        if tree is not None:
-            per_trace, fitness = pmc.footprints_conformance_tree(df, tree)
-        else:
-            per_trace, fitness = pmc.footprints_conformance(df, net, im, fm)
+        variants, variant_of_case, case_ids, fitness = pmc.footprints_conformance_variants(
+            df, net, im, fm, tree=tree,
+        )
         fitness = fitness["log_fitness"]
 
-        deviations = []
-        conformant = 0
-        for res in per_trace:
-            case_id = res["case_id"]
-            if res.get("is_footprints_fit") and res.get("min_length_fit", True) and not (
+        def fits(res) -> bool:
+            return bool(res.get("is_footprints_fit") and res.get("min_length_fit", True) and not (
                 res.get("start_activities") or res.get("end_activities")
-            ):
-                conformant += 1
-                continue
+            ))
+
+        ok = np.fromiter((fits(v) for v in variants), dtype=bool, count=len(variants))
+        counts = np.bincount(variant_of_case, minlength=len(variants))
+        conformant = int(counts[ok].sum())
+
+        # The response carries the first 500 deviations, in case order, so
+        # only the first deviating cases are looked at.
+        deviations = []
+        for i in np.flatnonzero(~ok[variant_of_case]).tolist() if len(variants) else ():
+            if len(deviations) >= 500:
+                break
+            res = variants[variant_of_case[i]]
+            case_id = case_ids[i]
             for a, b in sorted(res.get("footprints") or ()):
                 deviations.append({
                     "case_id": case_id,
@@ -565,9 +584,39 @@ class ConformanceService:
             "generalization": None,
             "deviations": deviations[:500],
             "conformant_cases": int(conformant),
-            "total_cases": len(per_trace),
+            "total_cases": len(case_ids),
             "method": "footprints",
         }
+
+    def _deviations_from_replay(self, replay) -> list:
+        """:meth:`_extract_deviations` from per-variant replay results: the
+        deviations of a variant are worked out once and repeated, with the
+        case id, for each of its cases, in case order."""
+        per_variant: list[list[dict] | None] = []
+        for res in replay.variants:
+            if res.get("trace_is_fit", True):
+                per_variant.append(None)
+                continue
+            rows = []
+            problems = res.get("transitions_with_problems", [])
+            for transition in problems:
+                label = transition.label if transition.label else str(transition)
+                rows.append({"deviation_type": "unexpected_activity", "expected": None,
+                             "actual": label, "activity": label})
+            if res.get("missing_tokens", 0) > 0 and not problems:
+                rows.append({"deviation_type": "missing_activity", "expected": None,
+                             "actual": None, "activity": None})
+            if res.get("remaining_tokens", 0) > 0 and not problems:
+                rows.append({"deviation_type": "wrong_order", "expected": "process completion",
+                             "actual": "premature end", "activity": None})
+            per_variant.append(rows)
+        deviations = []
+        for case_id, v in zip(replay.case_ids, replay.variant_of_case.tolist()):
+            rows = per_variant[v]
+            if rows:
+                cid = str(case_id)
+                deviations.extend({"case_id": cid, **row} for row in rows)
+        return deviations
 
     def _extract_deviations(
         self, df: pd.DataFrame, replayed_traces: list
@@ -684,6 +733,10 @@ class ConformanceService:
                 "model_traces_sampled": 0,
             }
 
+        with encoding.shared(df):
+            return self._stochastic_conformance(df, reference_model)
+
+    def _stochastic_conformance(self, df: pd.DataFrame, reference_model: dict = None) -> dict:
         # ------------------------------------------------------------------
         # Step 1 — Discover or accept a reference Petri net.
         # ------------------------------------------------------------------
@@ -737,7 +790,7 @@ class ConformanceService:
         model_variant_counts: Counter = Counter()
         model_traces_sampled = 0
         try:
-            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200)
+            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200, seed=_PLAYOUT_SEED)
             model_variant_counts.update(t for t in sampled if t)
             model_traces_sampled = sum(model_variant_counts.values())
         except Exception as e:
@@ -759,7 +812,7 @@ class ConformanceService:
         # ------------------------------------------------------------------
         from app.services.mining.stochastic_emd import variant_emd
 
-        all_variants = list(set(log_dist.keys()) | set(model_dist.keys()))
+        all_variants = list(log_dist) + [v for v in model_dist if v not in log_dist]
         try:
             emd_distance = variant_emd(log_dist, model_dist)
         except Exception as _emd_err:
@@ -798,7 +851,7 @@ class ConformanceService:
             })
 
         # Sort by absolute contribution desc, top 20.
-        deviating_variants.sort(key=lambda x: -x["contribution"])
+        deviating_variants.sort(key=lambda x: (-x["contribution"], [str(a) for a in x["variant"]]))
         top_deviating = deviating_variants[:20]
 
         return {

@@ -23,6 +23,7 @@ reuse them. ``event_log_id=None`` trains on every request.
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime
 from typing import Any
 
@@ -281,6 +282,37 @@ def _case_folds(case_ids: list[str], n_splits: int, seed: int = 42) -> dict[str,
     return {unique[j]: int(pos % n_splits) for pos, j in enumerate(order)}
 
 
+TRAIN_THREADS_ENV = "FLOWMINER_TRAIN_THREADS"
+
+
+def train_threads() -> int:
+    """Threads a forest is trained on: the positive whole number in
+    ``FLOWMINER_TRAIN_THREADS``, else one per core up to 8."""
+    raw = os.environ.get(TRAIN_THREADS_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(8, os.cpu_count() or 1))
+
+
+def _fit(model, X: np.ndarray, y: np.ndarray):
+    """``model.fit(X, y)``, a random forest on several threads.
+
+    The trees of a forest get their seeds before the first one is built and
+    do not see each other, so the fitted forest is the same on any number
+    of threads. Predicting is another matter: the votes of the trees are
+    added up in the order the threads finish, which changes the last bits
+    of a probability from call to call. So the forest goes back to one
+    thread once it is fitted.
+    """
+    if getattr(model, "n_jobs", None) == 1 and hasattr(model, "n_estimators"):
+        model.n_jobs = train_threads()
+        try:
+            return model.fit(X, y)
+        finally:
+            model.n_jobs = 1
+    return model.fit(X, y)
+
+
 def _fit_with_case_folds(make_model, X: np.ndarray, y: np.ndarray, case_ids: list[str],
                          n_splits: int) -> dict:
     """Fit one model on all rows and one per case fold.
@@ -290,7 +322,7 @@ def _fit_with_case_folds(make_model, X: np.ndarray, y: np.ndarray, case_ids: lis
     explains exactly the number the list shows (A-319).
     """
     model = make_model()
-    model.fit(X, y)
+    _fit(model, X, y)
     out: dict[str, Any] = {"model": model, "fold_models": [], "case_fold": {}, "oof_rows": None}
     if n_splits < 2:
         return out
@@ -303,7 +335,7 @@ def _fit_with_case_folds(make_model, X: np.ndarray, y: np.ndarray, case_ids: lis
             return out
         m = make_model()
         try:
-            m.fit(X[train], y[train])
+            _fit(m, X[train], y[train])
         except Exception as e:  # noqa: BLE001 - degrade to the full model
             logger.warning("fold %s fit failed: %s", k, e)
             return out
@@ -324,9 +356,32 @@ def _model_for_case(payload: dict, case_id: str):
     return payload["model"]
 
 
+def _proba(model, X: np.ndarray) -> np.ndarray:
+    """``model.predict_proba(X)``. For a forest with more than a few rows
+    the trees vote on several threads and the votes are added in the order
+    of the trees, which is the sum one thread makes, so the same floats."""
+    trees = getattr(model, "estimators_", None)
+    threads = train_threads()
+    if (
+        threads < 2 or not trees or len(X) < 2000 or type(model).__name__ != "RandomForestClassifier"
+        or getattr(model, "n_outputs_", 0) != 1 or not hasattr(model, "_validate_X_predict")
+    ):
+        return model.predict_proba(X)
+    from concurrent.futures import ThreadPoolExecutor
+
+    X = model._validate_X_predict(X)
+    out = np.zeros((X.shape[0], model.n_classes_), dtype=np.float64)
+    with ThreadPoolExecutor(threads) as pool:
+        for k in range(0, len(trees), threads):
+            for votes in pool.map(lambda tree: tree.predict_proba(X, check_input=False), trees[k:k + threads]):
+                out += votes
+    out /= len(trees)
+    return out
+
+
 def _positive_proba(model, X: np.ndarray) -> np.ndarray:
     classes = list(getattr(model, "classes_", []))
-    proba = model.predict_proba(X)
+    proba = _proba(model, X)
     if 1 in classes:
         return proba[:, classes.index(1)]
     return np.zeros(len(X))
@@ -337,7 +392,7 @@ def _class_proba(model, X: np.ndarray, classes: list[str]) -> np.ndarray:
     have seen fewer classes than the full model)."""
     out = np.zeros((len(X), len(classes)))
     index = {c: i for i, c in enumerate(classes)}
-    proba = model.predict_proba(X)
+    proba = _proba(model, X)
     for j, c in enumerate(model.classes_):
         if c in index:
             out[:, index[c]] = proba[:, j]
@@ -800,6 +855,9 @@ class PredictiveService:
             }
 
         classes = payload["classes"]
+        # Only the first 200 cases are returned, and a case's score does not
+        # depend on the other rows, so only those are scored.
+        current = current.head(200)
         X = _assemble_X(current, payload["activities"])
         probas = _score_rows(payload, X, current["case_id"].tolist(), "classes")
 
@@ -859,7 +917,7 @@ class PredictiveService:
         X_train = _assemble_X(feats, activities)
         next_model = RandomForestClassifier(n_estimators=150, max_depth=12, random_state=42, n_jobs=1)
         try:
-            next_model.fit(X_train, y_next)
+            _fit(next_model, X_train, y_next)
         except Exception as e:  # noqa: BLE001
             logger.warning("suffix next-activity RF fit failed: %s", e)
             return {"predictions": [], "model_info": {"reason": f"fit error: {e}"}}
@@ -891,7 +949,7 @@ class PredictiveService:
             if len(active) == 0:
                 break
             X_step = _assemble_X(work.iloc[active], activities)
-            probs = next_model.predict_proba(X_step)
+            probs = _proba(next_model, X_step)
             remaining = time_model.predict(X_step) if time_model is not None else None
             for j, i in enumerate(active):
                 top = int(np.argmax(probs[j]))

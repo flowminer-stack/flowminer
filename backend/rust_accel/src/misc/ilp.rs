@@ -34,19 +34,21 @@ use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use rayon::prelude::*;
 
 use crate::discovery::log::traces;
 use crate::net::{Net, Transition};
 
-/// One prefix constraint: parikh of s (the part before t) and t.
+/// One prefix constraint: t, the transition after the prefix s. The parikh
+/// vector of s is the row's line in the model's count table.
 struct Row {
-    before: Vec<u32>,
     last: usize,
 }
 
 struct Model {
     n: usize, // extended alphabet: 0 = ▶, 1..=k activities, k+1 = ■
     rows: Vec<Row>,
+    counts: Counts,
     finals: Vec<Vec<u32>>,
     obj: Vec<f64>,
     causal: Vec<(usize, usize)>,
@@ -64,11 +66,24 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
     vs.sort_unstable();
 
     let mut df = vec![false; n * n];
-    let mut seen_rows: HashSet<(Vec<u32>, usize)> = HashSet::new();
-    let mut rows = Vec::new();
+    // Rows are kept once: their counts go into one flat table as they are
+    // found, in bytes until a count passes 255, and a row is recognised by
+    // probing an open-addressing table of row numbers with its hash. (A
+    // Vec per row, twice, was 300 MB on a log with 750,000 distinct
+    // prefixes; a u32 table narrowed at the end still peaked at 260 MB.)
+    let mut counts = Counts::U8(Vec::new());
+    let mut slots: Vec<u32> = vec![u32::MAX; 1024];
+    let mut rows: Vec<Row> = Vec::new();
     let mut seen_final: HashSet<Vec<u32>> = HashSet::new();
     let mut finals = Vec::new();
     let mut obj = vec![0.0f64; n];
+    let hash_of = |p: &[u32], t: usize| -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::default();
+        p.hash(&mut hasher);
+        t.hash(&mut hasher);
+        hasher.finish()
+    };
     for (v, count) in vs {
         let ext: Vec<usize> = std::iter::once(start)
             .chain(v.iter().map(|&a| a as usize + 1))
@@ -79,8 +94,35 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
         }
         let mut p = vec![0u32; n];
         for &t in &ext {
-            if seen_rows.insert((p.clone(), t)) {
-                rows.push(Row { before: p.clone(), last: t });
+            if (rows.len() + 1) * 2 > slots.len() {
+                // Grow and re-insert every row under its hash.
+                let mut bigger = vec![u32::MAX; slots.len() * 4];
+                let mask = bigger.len() - 1;
+                let mut q = vec![0u32; n];
+                for (r, row) in rows.iter().enumerate() {
+                    counts.read(n, r, &mut q);
+                    let mut i = hash_of(&q, row.last) as usize & mask;
+                    while bigger[i] != u32::MAX {
+                        i = (i + 1) & mask;
+                    }
+                    bigger[i] = r as u32;
+                }
+                slots = bigger;
+            }
+            let mask = slots.len() - 1;
+            let mut i = hash_of(&p, t) as usize & mask;
+            loop {
+                let r = slots[i];
+                if r == u32::MAX {
+                    slots[i] = rows.len() as u32;
+                    rows.push(Row { last: t });
+                    counts.push(&p);
+                    break;
+                }
+                if rows[r as usize].last == t && counts.row_is(n, r as usize, &p) {
+                    break;
+                }
+                i = (i + 1) & mask;
             }
             p[t] += 1;
             for (o, &c) in obj.iter_mut().zip(&p) {
@@ -99,18 +141,97 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
             }
         }
     }
-    Model { n, rows, finals, obj, causal }
+    counts.shrink();
+    Model { n, rows, counts, finals, obj, causal }
 }
 
-/// x . before - y . before - y_last, for 0/1 vectors.
-fn slack(row: &Row, x: &[bool], y: &[bool]) -> i64 {
-    let mut s = 0i64;
-    for (i, &c) in row.before.iter().enumerate() {
-        if c != 0 {
-            s += c as i64 * (x[i] as i64 - y[i] as i64);
+/// The `before` counts of every row, one row after another, in the
+/// narrowest integer that holds them. The table is read in full after
+/// every solve, by every core at once, so its size in memory is what the
+/// time goes on: counts almost always fit a byte.
+enum Counts {
+    U8(Vec<u8>),
+    U32(Vec<u32>),
+}
+
+impl Counts {
+    /// Appends a row, widening the table the first time a count needs it.
+    fn push(&mut self, p: &[u32]) {
+        if let Counts::U8(v) = self {
+            if p.iter().all(|&c| c <= u8::MAX as u32) {
+                v.extend(p.iter().map(|&c| c as u8));
+                return;
+            }
+            *self = Counts::U32(v.iter().map(|&c| c as u32).collect());
+        }
+        if let Counts::U32(v) = self {
+            v.extend_from_slice(p);
         }
     }
-    s - y[row.last] as i64
+
+    fn row_is(&self, n: usize, r: usize, p: &[u32]) -> bool {
+        match self {
+            Counts::U8(v) => v[r * n..(r + 1) * n].iter().zip(p).all(|(&a, &b)| a as u32 == b),
+            Counts::U32(v) => v[r * n..(r + 1) * n] == *p,
+        }
+    }
+
+    fn read(&self, n: usize, r: usize, out: &mut [u32]) {
+        match self {
+            Counts::U8(v) => out.iter_mut().zip(&v[r * n..(r + 1) * n]).for_each(|(o, &c)| *o = c as u32),
+            Counts::U32(v) => out.copy_from_slice(&v[r * n..(r + 1) * n]),
+        }
+    }
+
+    fn shrink(&mut self) {
+        match self {
+            Counts::U8(v) => v.shrink_to_fit(),
+            Counts::U32(v) => v.shrink_to_fit(),
+        }
+    }
+
+    /// The count of transition `i` in the prefix of row `r` (n per row).
+    #[inline]
+    fn at(&self, n: usize, r: usize, i: usize) -> u32 {
+        match self {
+            Counts::U8(v) => v[r * n + i] as u32,
+            Counts::U32(v) => v[r * n + i],
+        }
+    }
+}
+
+/// The `batch` rows with the smallest slack x . before - y . before -
+/// y_last among those below zero and not added yet, most violated first
+/// (ties by row number), given d = x - y. Kept in a heap of `batch` entries
+/// while the table is read once: a list of every violated row was 12 MB
+/// per solving thread.
+fn most_violated(m: &Model, d: &[i32], y: &[bool], added: &[u64], batch: usize) -> Vec<(i64, usize)> {
+    let mut heap: std::collections::BinaryHeap<(i64, usize)> = std::collections::BinaryHeap::with_capacity(batch + 1);
+    let mut offer = |i: usize, s: i64| {
+        if s < 0 && added[i / 64] >> (i % 64) & 1 == 0 {
+            if heap.len() < batch {
+                heap.push((s, i));
+            } else if (s, i) < *heap.peek().unwrap() {
+                heap.pop();
+                heap.push((s, i));
+            }
+        }
+    };
+    match &m.counts {
+        Counts::U8(flat) => {
+            for (i, (before, row)) in flat.chunks_exact(m.n).zip(&m.rows).enumerate() {
+                let dot: i32 = before.iter().zip(d).map(|(&c, &di)| c as i32 * di).sum();
+                offer(i, dot as i64 - y[row.last] as i64);
+            }
+        }
+        Counts::U32(flat) => {
+            for (i, (before, row)) in flat.chunks_exact(m.n).zip(&m.rows).enumerate() {
+                let dot: i64 = before.iter().zip(d).map(|(&c, &di)| c as i64 * di as i64).sum();
+                offer(i, dot - y[row.last] as i64);
+            }
+        }
+    }
+    heap.into_sorted_vec()
 }
 
 fn balance(f: &[u32], x: &[bool], y: &[bool]) -> i64 {
@@ -127,7 +248,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
     let n = m.n;
     let mut active_rows: Vec<usize> = Vec::new();
     let mut active_finals: Vec<usize> = Vec::new();
-    let mut added_rows = vec![false; m.rows.len()];
+    let mut added_rows = vec![0u64; m.rows.len() / 64 + 1];
     let mut added_finals = vec![false; m.finals.len()];
     loop {
         let mut pb = Problem::new(OptimizationDirection::Minimize);
@@ -140,7 +261,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         for &r in &active_rows {
             let row = &m.rows[r];
             let mut t: Vec<(Variable, f64)> = Vec::new();
-            for (i, &c) in row.before.iter().enumerate() {
+            for (i, c) in (0..n).map(|i| (i, m.counts.at(n, r, i))) {
                 if c != 0 {
                     t.push((xs[i], c as f64));
                     if i != row.last {
@@ -148,7 +269,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
                     }
                 }
             }
-            t.push((ys[row.last], -(row.before[row.last] as f64 + 1.0)));
+            t.push((ys[row.last], -(m.counts.at(n, r, row.last) as f64 + 1.0)));
             pb.add_constraint(t, ComparisonOp::Ge, 0.0);
         }
         for &f in &active_finals {
@@ -164,15 +285,8 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         let sol = pb.solve().ok()?.into_solution().ok()?;
         let x: Vec<bool> = xs.iter().map(|&v| sol.var_value(v) > 0.5).collect();
         let y: Vec<bool> = ys.iter().map(|&v| sol.var_value(v) > 0.5).collect();
-        let mut viol: Vec<(i64, usize)> = Vec::new();
-        for (i, row) in m.rows.iter().enumerate() {
-            if !added_rows[i] {
-                let s = slack(row, &x, &y);
-                if s < 0 {
-                    viol.push((s, i));
-                }
-            }
-        }
+        let d: Vec<i32> = x.iter().zip(&y).map(|(&xi, &yi)| xi as i32 - yi as i32).collect();
+        let viol = most_violated(m, &d, &y, &added_rows, BATCH);
         let mut fviol: Vec<usize> = Vec::new();
         for (i, f) in m.finals.iter().enumerate() {
             if !added_finals[i] && balance(f, &x, &y) != 0 {
@@ -182,9 +296,8 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         if viol.is_empty() && fviol.is_empty() {
             return Some((x, y));
         }
-        viol.sort_unstable();
-        for &(_, i) in viol.iter().take(BATCH) {
-            added_rows[i] = true;
+        for &(_, i) in &viol {
+            added_rows[i / 64] |= 1 << (i % 64);
             active_rows.push(i);
         }
         for &i in fviol.iter().take(BATCH) {
@@ -197,14 +310,17 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
 pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String]) -> Net {
     let k = labels.len();
     let m = build(traces_, k);
+
     let (start, end) = (0usize, k + 1);
     let mut places: Vec<(Vec<bool>, Vec<bool>)> = Vec::new();
     let mut seen: HashSet<(Vec<bool>, Vec<bool>)> = HashSet::new();
-    for &(a, b) in &m.causal {
-        if let Some(p) = find_place(&m, a, b) {
-            if seen.insert(p.clone()) {
-                places.push(p);
-            }
+    // One independent integer program per causal pair: solved on all
+    // cores, kept in the order of the pairs.
+    let found: Vec<Option<(Vec<bool>, Vec<bool>)>> =
+        m.causal.par_iter().map(|&(a, b)| find_place(&m, a, b)).collect();
+    for p in found.into_iter().flatten() {
+        if seen.insert(p.clone()) {
+            places.push(p);
         }
     }
     // Places: discovered ones, then source and sink.

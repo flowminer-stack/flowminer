@@ -22,19 +22,9 @@ mod misc;
 
 // ── helpers ──────────────────────────────────────────────────────────
 
-/// Build a (case, timestamp, row-index) stable sort order.
+/// Row indices in (case, timestamp, row) order.
 fn build_order(cases: &[i32], ts: &[i64]) -> Vec<u32> {
-    let n = cases.len();
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let a = a as usize;
-        let b = b as usize;
-        cases[a]
-            .cmp(&cases[b])
-            .then_with(|| ts[a].cmp(&ts[b]))
-            .then_with(|| a.cmp(&b))
-    });
-    order
+    discovery::log::order(cases, ts)
 }
 
 /// Number of distinct cases, given rows in case order.
@@ -48,17 +38,41 @@ fn count_cases(cases: &[i32], order: &[u32]) -> usize {
     n
 }
 
+/// The median, by selection instead of a full sort: the middle value (or
+/// the mean of the two middle values) is the same either way. Leaves `v`
+/// partitioned, not sorted.
 fn median_sorted(v: &mut Vec<f64>) -> f64 {
     if v.is_empty() {
         return 0.0;
     }
-    v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let cmp = |a: &f64, b: &f64| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal);
     let n = v.len();
+    let (below, mid, _) = v.select_nth_unstable_by(n / 2, cmp);
+    let mid = *mid;
     if n % 2 == 1 {
-        v[n / 2]
+        mid
     } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
+        // The largest of the lower half is the other middle value.
+        let low = below.iter().copied().fold(f64::NEG_INFINITY, |m, x| if cmp(&x, &m) == std::cmp::Ordering::Greater { x } else { m });
+        (low + mid) / 2.0
     }
+}
+
+/// Mean (summed in the order the values came) and median of each group
+/// that has values, worked out on all cores.
+fn mean_and_median(groups: &mut [Vec<f64>]) -> Vec<Option<(f64, f64)>> {
+    use rayon::prelude::*;
+    groups
+        .par_iter_mut()
+        .map(|durs| {
+            if durs.is_empty() {
+                return None;
+            }
+            let sum: f64 = durs.iter().sum();
+            let avg = sum / durs.len() as f64;
+            Some((avg, median_sorted(durs)))
+        })
+        .collect()
 }
 
 /// Linear-interpolation percentile on an already-sorted slice — matches
@@ -403,13 +417,10 @@ fn compute_edge_durations<'py>(
         prev_ts = cur_ts;
     }
 
+    let stats_of = py.allow_threads(|| mean_and_median(&mut edge_durs));
     for from_id in 0..n_acts {
         for to_id in 0..n_acts {
-            let durs = &mut edge_durs[from_id * n_acts + to_id];
-            if durs.is_empty() { continue; }
-            let sum: f64 = durs.iter().sum();
-            let avg = sum / durs.len() as f64;
-            let med = median_sorted(durs);
+            let Some((avg, med)) = stats_of[from_id * n_acts + to_id] else { continue };
             let stats = PyDict::new(py);
             stats.set_item("avg", avg)?;
             stats.set_item("median", med)?;
@@ -518,11 +529,9 @@ fn compute_activity_durations<'py>(
         prev_ts = cur_ts;
     }
 
-    for (i, durs) in act_durs.iter_mut().enumerate() {
-        if durs.is_empty() { continue; }
-        let sum: f64 = durs.iter().sum();
-        let avg = sum / durs.len() as f64;
-        let med = median_sorted(durs);
+    let stats_of = py.allow_threads(|| mean_and_median(&mut act_durs));
+    for (i, st) in stats_of.iter().enumerate() {
+        let Some((avg, med)) = *st else { continue };
         let stats = PyDict::new(py);
         stats.set_item("avg", avg)?;
         stats.set_item("median", med)?;
@@ -552,13 +561,21 @@ fn compute_activity_durations<'py>(
 ///
 /// Returns dict with "profiles" and "deviations" lists. A deviation's
 /// "case_code" is the case's category code; the wrapper maps it to the id.
+///
+/// With `keep`, when there are more deviations than that, only the `keep`
+/// with the largest |actual - expected| are returned (ties in the order
+/// they were found) and "deviations_total" says how many there were. A
+/// log of millions of events has hundreds of thousands, and a dict for
+/// each was most of this function's time.
 #[pyfunction]
+#[pyo3(signature = (case_codes, act_codes, act_labels, ts_ns, keep=None))]
 fn compute_temporal_profile<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
     act_codes: PyReadonlyArray1<'py, i32>,
     act_labels: Vec<String>,
     ts_ns: PyReadonlyArray1<'py, i64>,
+    keep: Option<usize>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
@@ -658,7 +675,8 @@ fn compute_temporal_profile<'py>(
 
     // Pass 2: flag the first deviation per (case, pair).
     let zeta = 2.0f64;
-    let deviations = PyList::empty(py);
+    // (case, a, b, expected, actual)
+    let mut found: Vec<(i32, usize, usize, f64, f64)> = Vec::new();
     let mut seen_first = vec![0.0f64; n_acts];
     let mut seen_last = vec![0.0f64; n_acts];
     let mut flagged = vec![false; n_acts * n_acts];
@@ -686,16 +704,7 @@ fn compute_temporal_profile<'py>(
                 let (delta, z) = if z_new > z_old { (d_new, z_new) } else { (d_old, z_old) };
 
                 if z > zeta {
-                    let d = PyDict::new(py);
-                    d.set_item("case_code", case_ids[ci])?;
-                    let pair_list = PyList::empty(py);
-                    pair_list.append(&act_labels[a])?;
-                    pair_list.append(&act_labels[b])?;
-                    d.set_item("activity_pair", pair_list)?;
-                    d.set_item("expected", mean)?;
-                    d.set_item("actual", delta)?;
-                    d.set_item("is_deviation", true)?;
-                    deviations.append(d)?;
+                    found.push((case_ids[ci] as i32, a, b, mean, delta));
                     flagged[pair] = true;
                     flagged_list.push(pair);
                 }
@@ -710,6 +719,28 @@ fn compute_temporal_profile<'py>(
 
     let result = PyDict::new(py);
     result.set_item("profiles", profiles)?;
+    let total = found.len();
+    let severity = |d: &(i32, usize, usize, f64, f64)| (d.4 - d.3).abs();
+    if let Some(keep) = keep.filter(|&k| total > k && !found.iter().any(|d| severity(d).is_nan())) {
+        // The most severe first; a stable sort keeps ties as found.
+        let mut order: Vec<usize> = (0..total).collect();
+        order.sort_by(|&x, &y| severity(&found[y]).partial_cmp(&severity(&found[x])).unwrap());
+        found = order[..keep].iter().map(|&i| found[i]).collect();
+        result.set_item("deviations_total", total)?;
+    }
+    let deviations = PyList::empty(py);
+    for (case, a, b, expected, actual) in found {
+        let d = PyDict::new(py);
+        d.set_item("case_code", case)?;
+        let pair_list = PyList::empty(py);
+        pair_list.append(&act_labels[a])?;
+        pair_list.append(&act_labels[b])?;
+        d.set_item("activity_pair", pair_list)?;
+        d.set_item("expected", expected)?;
+        d.set_item("actual", actual)?;
+        d.set_item("is_deviation", true)?;
+        deviations.append(d)?;
+    }
     result.set_item("deviations", deviations)?;
     Ok(result)
 }
@@ -781,15 +812,15 @@ fn compute_sna<'py>(
             // Resources that work on the same case
             // For each case, find all unique resources, then increment
             // matrix[r1][r2] for each pair
-            let mut case_start = 0usize;
             let mut cur_case = if n > 0 { cases[order[0] as usize] } else { -1 };
             let mut case_resources: Vec<bool> = vec![false; n_res];
+            // The resources of the case at hand, so a case costs its own
+            // resources and not a pass over all of them.
+            let mut active: Vec<usize> = Vec::new();
 
             for i in 0..=order.len() {
                 let new_case = if i < order.len() { cases[order[i] as usize] != cur_case } else { true };
                 if new_case {
-                    // Process case [case_start..i)
-                    let active: Vec<usize> = (0..n_res).filter(|&r| case_resources[r]).collect();
                     for &r1 in &active {
                         for &r2 in &active {
                             if r1 != r2 {
@@ -797,14 +828,20 @@ fn compute_sna<'py>(
                             }
                         }
                     }
-                    case_resources.iter_mut().for_each(|x| *x = false);
+                    for &r in &active {
+                        case_resources[r] = false;
+                    }
+                    active.clear();
                     if i < order.len() {
-                        case_start = i;
                         cur_case = cases[order[i] as usize];
                     }
                 }
                 if i < order.len() {
-                    case_resources[resources[order[i] as usize] as usize] = true;
+                    let r = resources[order[i] as usize] as usize;
+                    if !case_resources[r] {
+                        case_resources[r] = true;
+                        active.push(r);
+                    }
                 }
             }
             let n_cases = count_cases(cases, &order);
@@ -1658,7 +1695,12 @@ fn compute_prefix_features<'py>(
 ///
 /// Returns a list of batch dicts sorted by case count (desc), then activity,
 /// resource and start.
+///
+/// Without `with_cases` the dicts carry no `case_codes`: a caller that
+/// only shows the batches does not pay for a list of cases in each.
 #[pyfunction]
+#[pyo3(signature = (case_codes, act_codes, act_labels, res_codes, res_labels, ts_ns, merge_distance_secs, min_batch_size, with_cases=true))]
+#[allow(clippy::too_many_arguments)]
 fn compute_batches<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
@@ -1669,6 +1711,7 @@ fn compute_batches<'py>(
     ts_ns: PyReadonlyArray1<'py, i64>,
     merge_distance_secs: f64,
     min_batch_size: usize,
+    with_cases: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
@@ -1755,7 +1798,9 @@ fn compute_batches<'py>(
         )?;
         d.set_item("num_cases", b.cases.len())?;
         d.set_item("num_events", b.n_events)?;
-        d.set_item("case_codes", b.cases.clone())?;
+        if with_cases {
+            d.set_item("case_codes", b.cases.clone())?;
+        }
         d.set_item("start_ns", b.start)?;
         d.set_item("end_ns", b.end)?;
         result.append(d)?;

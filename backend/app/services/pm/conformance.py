@@ -23,6 +23,7 @@ import flowminer_accel as _rs
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding
 from app.services.pm.objects import Marking, PetriNet, net_to_rust, tree_to_nested
 
 CASE_COL = "case:concept:name"
@@ -55,9 +56,19 @@ def encode_log(
     timestamps last), as integer codes. Works on codes and one stable
     sort, so a log of millions of events costs little more than its
     columns."""
+    return encoding.memo(
+        df, ("conformance", case_col, activity_col, timestamp_col),
+        lambda: _encode_log(df, case_col, activity_col, timestamp_col),
+    )
+
+
+def _encode_log(df: pd.DataFrame, case_col: str, activity_col: str, timestamp_col: str) -> EncodedLog:
     n = len(df)
     if not n:
         return EncodedLog(np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32), [], [])
+    fast = _encode_log_native(df, case_col, activity_col, timestamp_col)
+    if fast is not None:
+        return fast
     try:
         case_codes, case_uniques = pd.factorize(df[case_col], sort=True)
     except TypeError:  # mixed case-id types
@@ -92,12 +103,110 @@ def encode_log(
     return EncodedLog(offsets, codes, labels, case_ids)
 
 
+def _encode_log_native(df, case_col, activity_col, timestamp_col) -> EncodedLog | None:
+    """:func:`encode_log` for case and activity columns of plain str,
+    coded and ordered in Rust. None when a column is anything else."""
+    has_ts = timestamp_col in df.columns
+    if has_ts and not pd.api.types.is_datetime64_any_dtype(df[timestamp_col]):
+        return None
+    cc = encoding.column_codes(df, case_col)
+    ac = encoding.column_codes(df, activity_col) if cc is not None else None
+    if ac is None:
+        return None
+    if has_ts:
+        ts = df[timestamp_col]
+        t = ts.to_numpy(dtype="datetime64[ns]").view(np.int64)
+        missing = ts.isna().to_numpy()
+        if missing.any():
+            t = t.copy()
+            t[missing] = np.iinfo(np.int64).max
+    else:
+        t = np.zeros(len(df), dtype=np.int64)
+    offsets, codes, case_of = _rs.log_case_order(cc.sorted_codes, ac.codes, np.ascontiguousarray(t))
+    return EncodedLog(offsets, codes, ac.uniques.tolist(), cc.sorted_uniques[case_of].tolist())
+
+
 def _args(df, net, im, fm):
     log = df if isinstance(df, EncodedLog) else encode_log(df)
     return log, net_to_rust(net, im, fm)
 
 
 # ── token-based replay ───────────────────────────────────────────────
+
+
+def _replay_variants(log: EncodedLog, d: dict, activated: bool) -> tuple[list[dict], np.ndarray, float]:
+    """Replay diagnostics per distinct variant, the variant of each case and
+    the log's generalization."""
+    res = _rs.conf_token_replay(d, log.offsets, log.codes, log.labels, activated)
+    trans, places = d["_trans_objs"], d["_place_objs"]
+    # Variants with the same reached marking share one Marking object.
+    markings = [Marking({places[p]: n for p, n in m}) for m in res["markings"]]
+    prob, prob_off = [trans[i] for i in res["problems"].tolist()], res["problem_offsets"].tolist()
+    cols = [res[k].tolist() for k in ("trace_is_fit", "trace_fitness", "missing_tokens", "consumed_tokens",
+                                       "remaining_tokens", "produced_tokens", "reached")]
+    if activated:
+        act, act_off = [trans[i] for i in res["activated"].tolist()], res["activated_offsets"].tolist()
+    per_variant = []
+    for v, (fit, fitness, m, c, r, p, reached) in enumerate(zip(*cols)):
+        row = {
+            "trace_is_fit": fit, "trace_fitness": fitness, "missing_tokens": m, "consumed_tokens": c,
+            "remaining_tokens": r, "produced_tokens": p,
+        }
+        if activated:
+            row["activated_transitions"] = act[act_off[v]:act_off[v + 1]]
+        row["transitions_with_problems"] = prob[prob_off[v]:prob_off[v + 1]]
+        row["reached_marking"] = markings[reached]
+        per_variant.append(row)
+    return per_variant, res["variant_of_case"], float(res["generalization"])
+
+
+@dataclass
+class ReplayVariants:
+    """Token replay of a log, one result per distinct variant.
+
+    ``variants[v]`` has the fields of :func:`token_based_replay` except
+    ``activated_transitions`` and ``case_id``; case ``i`` (``case_ids[i]``)
+    has variant ``variant_of_case[i]``. On a log of a million cases this is
+    a few thousand dicts instead of a million."""
+
+    case_ids: list
+    variant_of_case: np.ndarray
+    variants: list[dict]
+    generalization: float
+
+    def fitness(self) -> dict:
+        """The dict of :func:`fitness_from_replay`, same numbers."""
+        n = len(self.case_ids)
+        if not n:
+            return fitness_from_replay([])
+        voc = self.variant_of_case
+        counts = np.bincount(voc, minlength=len(self.variants)).tolist()
+        vs = self.variants
+        fit = sum(k for v, k in zip(vs, counts) if v["trace_is_fit"])
+        m = sum(v["missing_tokens"] * k for v, k in zip(vs, counts))
+        c = sum(v["consumed_tokens"] * k for v, k in zip(vs, counts))
+        r = sum(v["remaining_tokens"] * k for v, k in zip(vs, counts))
+        p = sum(v["produced_tokens"] * k for v, k in zip(vs, counts))
+        # Summed case by case, in case order, like fitness_from_replay: a
+        # float sum depends on its order.
+        per_case = np.asarray([v["trace_fitness"] for v in vs], dtype=np.float64)[voc].tolist()
+        perc = 100.0 * fit / n
+        return {
+            "perc_fit_traces": perc,
+            "average_trace_fitness": sum(per_case) / n,
+            "log_fitness": 0.5 * (1 - m / c) + 0.5 * (1 - r / p) if c > 0 and p > 0 else 0.0,
+            "percentage_of_fitting_traces": perc,
+        }
+
+
+def replay_variants(df, net: PetriNet, im: Marking, fm: Marking) -> ReplayVariants:
+    """:func:`token_based_replay` without the per-case list: one result per
+    variant, plus the generalization the replay gives for free."""
+    log, d = _args(df, net, im, fm)
+    if not log.case_ids:
+        return ReplayVariants([], np.zeros(0, dtype=np.uint32), [], generalization_tbr(log, net, im, fm))
+    per_variant, variant_of_case, gen = _replay_variants(log, d, activated=False)
+    return ReplayVariants(log.case_ids, variant_of_case, per_variant, gen)
 
 
 def token_based_replay(df, net: PetriNet, im: Marking, fm: Marking) -> list[dict]:
@@ -117,27 +226,10 @@ def token_based_replay(df, net: PetriNet, im: Marking, fm: Marking) -> list[dict
     log, d = _args(df, net, im, fm)
     if not log.case_ids:
         return []
-    res = _rs.conf_token_replay(d, log.offsets, log.codes, log.labels)
-    trans, places = d["_trans_objs"], d["_place_objs"]
-    # Cases with the same reached marking share one Marking object.
-    markings = [Marking({places[p]: n for p, n in m}) for m in res["markings"]]
-    act, act_off = [trans[i] for i in res["activated"].tolist()], res["activated_offsets"].tolist()
-    prob, prob_off = [trans[i] for i in res["problems"].tolist()], res["problem_offsets"].tolist()
-    cols = [res[k].tolist() for k in ("trace_is_fit", "trace_fitness", "missing_tokens", "consumed_tokens",
-                                       "remaining_tokens", "produced_tokens", "reached")]
-    per_variant = [
-        {
-            "trace_is_fit": fit, "trace_fitness": fitness, "missing_tokens": m, "consumed_tokens": c,
-            "remaining_tokens": r, "produced_tokens": p,
-            "activated_transitions": act[act_off[v]:act_off[v + 1]],
-            "transitions_with_problems": prob[prob_off[v]:prob_off[v + 1]],
-            "reached_marking": markings[reached],
-        }
-        for v, (fit, fitness, m, c, r, p, reached) in enumerate(zip(*cols))
-    ]
+    per_variant, variant_of_case, _ = _replay_variants(log, d, activated=True)
     return [
         {**per_variant[v], "case_id": cid}
-        for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())
+        for cid, v in zip(log.case_ids, variant_of_case.tolist())
     ]
 
 
@@ -188,6 +280,22 @@ def generalization_tbr(df, net: PetriNet, im: Marking, fm: Marking) -> float:
 
 # ── alignments ───────────────────────────────────────────────────────
 
+ALIGN_THREADS_ENV = "FLOWMINER_ALIGN_THREADS"
+
+
+def align_threads() -> int:
+    """Threads the aligner uses when the caller names none: the positive
+    whole number in ``FLOWMINER_ALIGN_THREADS``, else 0, which lets the
+    Rust side take one per core up to 8."""
+    raw = os.environ.get(ALIGN_THREADS_ENV, "").strip()
+    if not raw:
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        return 0
+    return n if n > 0 else 0
+
 
 def conformance_diagnostics_alignments(
     df,
@@ -210,8 +318,11 @@ def conformance_diagnostics_alignments(
     The cost is optimal with pm4py's standard costs. When several
     alignments are optimal the one returned may differ from pm4py's.
 
-    Each distinct variant is aligned once, on ``threads`` threads (0: up to
-    8). ``max_align_time_trace`` bounds one variant and ``max_align_time``
+    Each distinct variant is aligned once, on ``threads`` threads. 0 means
+    the number in ``FLOWMINER_ALIGN_THREADS`` if that is set, else one per
+    core up to 8. Every thread runs one search, and a search can hold a few
+    hundred MB before it reaches ``max_states``, so more threads trade
+    memory for time. ``max_align_time_trace`` bounds one variant and ``max_align_time``
     the whole call, in seconds; a case whose variant ran out of time, went
     over ``max_states`` search states or cannot reach the final marking is
     ``None``, as in pm4py.
@@ -221,7 +332,7 @@ def conformance_diagnostics_alignments(
         return []
     res = _rs.conf_align(
         d, log.offsets, log.codes, log.labels,
-        float(max_align_time_trace), float(max_align_time), int(threads), int(max_states),
+        float(max_align_time_trace), float(max_align_time), int(threads) or align_threads(), int(max_states),
     )
     trans = d["_trans_objs"]
     model_cost = res["model_cost"]
@@ -344,13 +455,31 @@ def footprints_conformance(
     ``end_activities``, ``min_length_fit``, ``is_footprints_fit``) plus
     ``case_id``, and the log fitness dict of pm4py's footprints
     evaluation (``perc_fit_traces``, ``log_fitness``)."""
-    log, d = _args(df, net, im, fm)
+    vs, voc, case_ids, fitness = footprints_conformance_variants(df, net, im, fm, max_states=max_states)
+    return [{**vs[v], "case_id": cid} for cid, v in zip(case_ids, voc.tolist())], fitness
+
+
+def footprints_conformance_variants(
+    df, net: PetriNet | None = None, im: Marking | None = None, fm: Marking | None = None, *,
+    tree=None, max_states: int = FOOTPRINT_MAX_STATES,
+) -> tuple[list[dict], np.ndarray, list, dict]:
+    """:func:`footprints_conformance` (or, with ``tree``,
+    :func:`footprints_conformance_tree`) per distinct variant: ``(variants,
+    variant_of_case, case_ids, fitness)``. ``variants[v]`` has the per-case
+    fields without ``case_id``; case ``i`` has variant
+    ``variant_of_case[i]``."""
+    if tree is not None:
+        log = df if isinstance(df, EncodedLog) else encode_log(df)
+    else:
+        log, d = _args(df, net, im, fm)
     if not log.case_ids:
-        return [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
-    res = _rs.conf_footprints_conformance(d, log.offsets, log.codes, log.labels, int(max_states))
-    vs = res["variants"]
-    per_case = [{**vs[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
-    return per_case, {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
+        return [], np.zeros(0, dtype=np.uint32), [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
+    if tree is not None:
+        res = _rs.conf_footprints_conformance_tree(tree_to_nested(tree), log.offsets, log.codes, log.labels)
+    else:
+        res = _rs.conf_footprints_conformance(d, log.offsets, log.codes, log.labels, int(max_states))
+    fitness = {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
+    return res["variants"], res["variant_of_case"], log.case_ids, fitness
 
 
 def footprints_from_tree(tree) -> dict:
@@ -365,13 +494,8 @@ def footprints_conformance_tree(df, tree) -> tuple[list[dict], dict]:
     Inductive Miner models: the net of a tree with wide parallel blocks can
     have more reachable markings than ``FOOTPRINT_MAX_STATES`` (bpic2019 IM
     does), while the tree gives the same relation directly."""
-    log = df if isinstance(df, EncodedLog) else encode_log(df)
-    if not log.case_ids:
-        return [], {"perc_fit_traces": 0.0, "log_fitness": 1.0}
-    res = _rs.conf_footprints_conformance_tree(tree_to_nested(tree), log.offsets, log.codes, log.labels)
-    vs = res["variants"]
-    per_case = [{**vs[v], "case_id": cid} for cid, v in zip(log.case_ids, res["variant_of_case"].tolist())]
-    return per_case, {"perc_fit_traces": res["perc_fit_traces"], "log_fitness": res["log_fitness"]}
+    vs, voc, case_ids, fitness = footprints_conformance_variants(df, tree=tree)
+    return [{**vs[v], "case_id": cid} for cid, v in zip(case_ids, voc.tolist())], fitness
 
 
 # ── playout ──────────────────────────────────────────────────────────

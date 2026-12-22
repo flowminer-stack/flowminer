@@ -7,9 +7,13 @@
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyString};
 use serde_json::Value;
 use std::io::Write;
+
+use crate::discovery::log::{text_of, Text};
+use crate::misc::runs::{write_runs, RunsError};
+use crate::misc::xes::Objs;
 
 /// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
 fn civil(days: i64) -> (i64, u32, u32) {
@@ -101,10 +105,13 @@ impl<T: Write> W<T> {
         self.0.write_all(s.as_bytes())
     }
     fn s(&mut self, s: &str) -> std::io::Result<()> {
+        // Nearly every string needs no escaping: quotes around it will do.
+        if s.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+            self.0.write_all(b"\"")?;
+            self.0.write_all(s.as_bytes())?;
+            return self.0.write_all(b"\"");
+        }
         serde_json::to_writer(&mut self.0, s).map_err(std::io::Error::other)
-    }
-    fn v(&mut self, v: &Value) -> std::io::Result<()> {
-        serde_json::to_writer(&mut self.0, v).map_err(std::io::Error::other)
     }
     fn decls(&mut self, key: &str, decls: &TypeDecls) -> std::io::Result<()> {
         self.raw(&format!("\"{key}\":["))?;
@@ -129,134 +136,369 @@ impl<T: Write> W<T> {
         }
         self.raw("]")
     }
-    fn rels(&mut self, idx: &[usize], oid: &[String], q: &[String]) -> std::io::Result<()> {
-        self.raw("\"relationships\":[")?;
-        for (j, &k) in idx.iter().enumerate() {
-            if j > 0 {
-                self.raw(",")?;
-            }
-            self.raw("{\"objectId\":")?;
-            self.s(&oid[k])?;
-            self.raw(",\"qualifier\":")?;
-            self.s(&q[k])?;
-            self.raw("}")?;
+}
+
+fn io(e: PyErr) -> std::io::Error {
+    std::io::Error::other(e.to_string())
+}
+
+/// One character of a JSON string, escaped the way serde_json escapes it.
+fn json_char(out: &mut Vec<u8>, ch: char) {
+    match ch {
+        '"' => out.extend_from_slice(b"\\\""),
+        '\\' => out.extend_from_slice(b"\\\\"),
+        '\u{08}' => out.extend_from_slice(b"\\b"),
+        '\u{0c}' => out.extend_from_slice(b"\\f"),
+        '\n' => out.extend_from_slice(b"\\n"),
+        '\r' => out.extend_from_slice(b"\\r"),
+        '\t' => out.extend_from_slice(b"\\t"),
+        c if (c as u32) < 0x20 => {
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            out.extend_from_slice(b"\\u00");
+            out.push(HEX[(c as usize) >> 4]);
+            out.push(HEX[(c as usize) & 15]);
         }
-        self.raw("]")
+        c => {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
     }
 }
 
+/// A Python str as a JSON string, read where it is. False for a str that
+/// holds a lone surrogate (Python refuses to encode those).
+fn json_text(out: &mut Vec<u8>, t: &Text) -> bool {
+    out.push(b'"');
+    if let Some(bytes) = t.narrow() {
+        // Nearly every string is plain ASCII with nothing to escape.
+        if bytes.iter().all(|&b| (0x20..0x80).contains(&b) && b != b'"' && b != b'\\') {
+            out.extend_from_slice(bytes);
+        } else {
+            for &b in bytes {
+                json_char(out, b as char);
+            }
+        }
+    } else {
+        for c in t.chars() {
+            match char::from_u32(c) {
+                Some(ch) => json_char(out, ch),
+                None => return false,
+            }
+        }
+    }
+    out.push(b'"');
+    true
+}
+
+/// The str `obj` as a JSON string. On a worker (`py` is None) a cell that
+/// is not exactly a str, or cannot be encoded, gives false: the calling
+/// thread then writes the run, with Python's own conversion and errors.
+fn put_str(out: &mut Vec<u8>, obj: &PyObject, py: Option<Python<'_>>) -> std::io::Result<bool> {
+    if let Some(t) = unsafe { text_of(obj.as_ptr()) } {
+        let start = out.len();
+        if json_text(out, &t) {
+            return Ok(true);
+        }
+        out.truncate(start);
+    }
+    let Some(py) = py else { return Ok(false) };
+    let item = obj.bind(py);
+    let s = item.downcast::<PyString>().map_err(|e| std::io::Error::other(e.to_string()))?;
+    W(out).s(s.to_str().map_err(io)?)?;
+    Ok(true)
+}
+
+/// Attribute values, sorted out once by the calling thread so that the
+/// workers need no Python: a str is written from where it is, anything
+/// else (numbers, bools, numpy scalars) is turned into JSON text here.
+struct Vals<'a> {
+    objs: Objs<'a>,
+    kind: Vec<u8>,
+    /// JSON text of value k: `json[at[k]..at[k + 1]]`.
+    at: Vec<usize>,
+    json: Vec<u8>,
+}
+
+const MISSING: u8 = 0;
+const TEXT: u8 = 1;
+const JSON: u8 = 2;
+
+impl<'a> Vals<'a> {
+    fn of(py: Python<'_>, objs: Objs<'a>) -> PyResult<Vals<'a>> {
+        let mut kind = Vec::with_capacity(objs.len());
+        let mut at = Vec::with_capacity(objs.len() + 1);
+        let mut json = Vec::new();
+        at.push(0);
+        for obj in objs.iter() {
+            let v = obj.bind(py);
+            kind.push(if v.downcast_exact::<PyString>().is_ok() {
+                TEXT
+            } else {
+                match py_value(v)? {
+                    None => MISSING,
+                    Some(val) => {
+                        serde_json::to_writer(&mut json, &val).map_err(|e| PyValueError::new_err(e.to_string()))?;
+                        JSON
+                    }
+                }
+            });
+            at.push(json.len());
+        }
+        Ok(Vals { objs, kind, at, json })
+    }
+
+    fn len(&self) -> usize {
+        self.kind.len()
+    }
+
+    /// Value k, which is not missing.
+    fn write(&self, out: &mut Vec<u8>, k: usize, py: Option<Python<'_>>) -> std::io::Result<bool> {
+        if self.kind[k] == TEXT {
+            return put_str(out, &self.objs[k], py);
+        }
+        out.extend_from_slice(&self.json[self.at[k]..self.at[k + 1]]);
+        Ok(true)
+    }
+}
+
+fn rels(out: &mut Vec<u8>, idx: &[usize], oid: &[PyObject], q: &[PyObject], py: Option<Python<'_>>) -> std::io::Result<bool> {
+    out.extend_from_slice(b"\"relationships\":[");
+    for (j, &k) in idx.iter().enumerate() {
+        if j > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"{\"objectId\":");
+        if !put_str(out, &oid[k], py)? {
+            return Ok(false);
+        }
+        out.extend_from_slice(b",\"qualifier\":");
+        if !put_str(out, &q[k], py)? {
+            return Ok(false);
+        }
+        out.push(b'}');
+    }
+    out.push(b']');
+    Ok(true)
+}
+
+/// One stretch of the document.
+enum Run {
+    Head,
+    Objects(usize, usize),
+    /// Between the last object and the first event.
+    Middle,
+    Events(usize, usize),
+    Tail,
+}
+
+/// Write an OCEL as OCEL 2.0 JSON.
+///
+/// String columns are object arrays of str, read in place. Attribute
+/// names come as codes into a short list of names (`*_attr_names`), so
+/// the caller does not build a column with one entry per value.
+///
+/// Objects and events are turned into JSON a few thousand at a time on
+/// all cores and written in order (see `misc::runs`).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub fn ocel_write_json<'py>(
+    py: Python<'py>,
     path: &str,
     object_types: TypeDecls,
     event_types: TypeDecls,
-    ob_id: Vec<String>,
-    ob_type: Vec<String>,
+    ob_id: PyReadonlyArray1<'py, PyObject>,
+    ob_type: PyReadonlyArray1<'py, PyObject>,
     ob_attr_obj: PyReadonlyArray1<'py, i64>,
-    ob_attr_name: Vec<String>,
+    ob_attr_names: Vec<String>,
+    ob_attr_name: PyReadonlyArray1<'py, i64>,
     ob_attr_time: PyReadonlyArray1<'py, i64>,
-    ob_attr_val: Bound<'py, PyList>,
+    ob_attr_val: PyReadonlyArray1<'py, PyObject>,
     o2o_src: PyReadonlyArray1<'py, i64>,
-    o2o_tgt: Vec<String>,
-    o2o_q: Vec<String>,
-    ev_id: Vec<String>,
-    ev_type: Vec<String>,
+    o2o_tgt: PyReadonlyArray1<'py, PyObject>,
+    o2o_q: PyReadonlyArray1<'py, PyObject>,
+    ev_id: PyReadonlyArray1<'py, PyObject>,
+    ev_type: PyReadonlyArray1<'py, PyObject>,
     ev_time: PyReadonlyArray1<'py, i64>,
     ev_attr_ev: PyReadonlyArray1<'py, i64>,
-    ev_attr_name: Vec<String>,
-    ev_attr_val: Bound<'py, PyList>,
+    ev_attr_names: Vec<String>,
+    ev_attr_name: PyReadonlyArray1<'py, i64>,
+    ev_attr_val: PyReadonlyArray1<'py, PyObject>,
     rel_ev: PyReadonlyArray1<'py, i64>,
-    rel_oid: Vec<String>,
-    rel_q: Vec<String>,
+    rel_oid: PyReadonlyArray1<'py, PyObject>,
+    rel_q: PyReadonlyArray1<'py, PyObject>,
 ) -> PyResult<()> {
-    let ob_vals: Vec<Option<Value>> = ob_attr_val.iter().map(|v| py_value(&v)).collect::<PyResult<_>>()?;
-    let ev_vals: Vec<Option<Value>> = ev_attr_val.iter().map(|v| py_value(&v)).collect::<PyResult<_>>()?;
+    let (ob_id, ob_type) = (Objs::of(py, &ob_id), Objs::of(py, &ob_type));
+    let (o2o_tgt, o2o_q) = (Objs::of(py, &o2o_tgt), Objs::of(py, &o2o_q));
+    let (ev_id, ev_type) = (Objs::of(py, &ev_id), Objs::of(py, &ev_type));
+    let (rel_oid, rel_q) = (Objs::of(py, &rel_oid), Objs::of(py, &rel_q));
+    let (ob_attr_val, ev_attr_val) = (Objs::of(py, &ob_attr_val), Objs::of(py, &ev_attr_val));
     let ob_attr_time = ob_attr_time.as_slice()?;
+    let ob_attr_name = ob_attr_name.as_slice()?;
+    let ev_attr_name = ev_attr_name.as_slice()?;
     let ev_time = ev_time.as_slice()?;
     if ob_type.len() != ob_id.len() || ev_type.len() != ev_id.len() || ev_time.len() != ev_id.len() {
         return Err(PyValueError::new_err("column lengths differ"));
     }
-    if ob_attr_name.len() != ob_vals.len() || ob_attr_time.len() != ob_vals.len() || ev_attr_name.len() != ev_vals.len() {
+    if ob_attr_name.len() != ob_attr_val.len() || ob_attr_time.len() != ob_attr_val.len() || ev_attr_name.len() != ev_attr_val.len() {
         return Err(PyValueError::new_err("attribute column lengths differ"));
     }
     if o2o_tgt.len() != o2o_q.len() || rel_oid.len() != rel_q.len() {
         return Err(PyValueError::new_err("relation column lengths differ"));
     }
+    let in_range = |codes: &[i64], names: &[String]| codes.iter().all(|&c| c >= 0 && (c as usize) < names.len());
+    if !in_range(ob_attr_name, &ob_attr_names) || !in_range(ev_attr_name, &ev_attr_names) {
+        return Err(PyValueError::new_err("attribute name code out of range"));
+    }
     let (oa_off, oa_pos) = csr(ob_attr_obj.as_slice()?, ob_id.len())?;
     let (oo_off, oo_pos) = csr(o2o_src.as_slice()?, ob_id.len())?;
     let (ea_off, ea_pos) = csr(ev_attr_ev.as_slice()?, ev_id.len())?;
     let (re_off, re_pos) = csr(rel_ev.as_slice()?, ev_id.len())?;
+    if oo_pos.len() != o2o_tgt.len() || re_pos.len() != rel_oid.len() {
+        return Err(PyValueError::new_err("relation column lengths differ"));
+    }
+    if oa_pos.len() != ob_attr_val.len() || ea_pos.len() != ev_attr_val.len() {
+        return Err(PyValueError::new_err("attribute column lengths differ"));
+    }
 
-    let file = std::fs::File::create(path).map_err(|e| PyOSError::new_err(e.to_string()))?;
-    let mut w = W(std::io::BufWriter::with_capacity(1 << 20, file));
-    let res: std::io::Result<()> = (|| {
-        w.raw("{")?;
-        w.decls("objectTypes", &object_types)?;
-        w.raw(",")?;
-        w.decls("eventTypes", &event_types)?;
-        w.raw(",\"objects\":[")?;
-        for o in 0..ob_id.len() {
-            if o > 0 {
-                w.raw(",")?;
-            }
-            w.raw("{\"id\":")?;
-            w.s(&ob_id[o])?;
-            w.raw(",\"type\":")?;
-            w.s(&ob_type[o])?;
-            w.raw(",\"attributes\":[")?;
-            let mut first = true;
-            for &k in &oa_pos[oa_off[o]..oa_off[o + 1]] {
-                let Some(v) = &ob_vals[k] else { continue };
-                if !first {
-                    w.raw(",")?;
-                }
-                first = false;
-                w.raw("{\"name\":")?;
-                w.s(&ob_attr_name[k])?;
-                w.raw(",\"time\":")?;
-                w.s(&iso(ob_attr_time[k]))?;
-                w.raw(",\"value\":")?;
-                w.v(v)?;
-                w.raw("}")?;
-            }
-            w.raw("],")?;
-            w.rels(&oo_pos[oo_off[o]..oo_off[o + 1]], &o2o_tgt, &o2o_q)?;
-            w.raw("}")?;
+    let mut file = std::fs::File::create(path).map_err(|e| PyOSError::new_err(e.to_string()))?;
+    let os_error = |e: std::io::Error| PyOSError::new_err(e.to_string());
+    let ob_vals = Vals::of(py, ob_attr_val).map_err(|e| PyOSError::new_err(e.to_string()))?;
+    let ev_vals = Vals::of(py, ev_attr_val).map_err(|e| PyOSError::new_err(e.to_string()))?;
+    debug_assert!(ob_vals.len() == oa_pos.len() && ev_vals.len() == ea_pos.len());
+    // The attribute names and the dates never change: as JSON once.
+    let quoted = |names: &[String]| -> std::io::Result<Vec<Vec<u8>>> {
+        names
+            .iter()
+            .map(|n| {
+                let mut b = Vec::new();
+                W(&mut b).s(n)?;
+                Ok(b)
+            })
+            .collect()
+    };
+    let ob_names = quoted(&ob_attr_names).map_err(os_error)?;
+    let ev_names = quoted(&ev_attr_names).map_err(os_error)?;
+
+    let object = |out: &mut Vec<u8>, o: usize, py: Option<Python<'_>>| -> std::io::Result<bool> {
+        if o > 0 {
+            out.push(b',');
         }
-        w.raw("],\"events\":[")?;
-        for e in 0..ev_id.len() {
-            if e > 0 {
-                w.raw(",")?;
-            }
-            w.raw("{\"id\":")?;
-            w.s(&ev_id[e])?;
-            w.raw(",\"type\":")?;
-            w.s(&ev_type[e])?;
-            w.raw(",\"time\":")?;
-            w.s(&iso(ev_time[e]))?;
-            w.raw(",\"attributes\":[")?;
-            let mut first = true;
-            for &k in &ea_pos[ea_off[e]..ea_off[e + 1]] {
-                let Some(v) = &ev_vals[k] else { continue };
-                if !first {
-                    w.raw(",")?;
-                }
-                first = false;
-                w.raw("{\"name\":")?;
-                w.s(&ev_attr_name[k])?;
-                w.raw(",\"value\":")?;
-                w.v(v)?;
-                w.raw("}")?;
-            }
-            w.raw("],")?;
-            w.rels(&re_pos[re_off[e]..re_off[e + 1]], &rel_oid, &rel_q)?;
-            w.raw("}")?;
+        out.extend_from_slice(b"{\"id\":");
+        if !put_str(out, &ob_id[o], py)? {
+            return Ok(false);
         }
-        w.raw("]}")?;
-        w.0.flush()
-    })();
-    res.map_err(|e| PyOSError::new_err(e.to_string()))
+        out.extend_from_slice(b",\"type\":");
+        if !put_str(out, &ob_type[o], py)? {
+            return Ok(false);
+        }
+        out.extend_from_slice(b",\"attributes\":[");
+        let mut first = true;
+        for &k in &oa_pos[oa_off[o]..oa_off[o + 1]] {
+            if ob_vals.kind[k] == MISSING {
+                continue;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.extend_from_slice(b"{\"name\":");
+            out.extend_from_slice(&ob_names[ob_attr_name[k] as usize]);
+            out.extend_from_slice(b",\"time\":");
+            W(&mut *out).s(&iso(ob_attr_time[k]))?;
+            out.extend_from_slice(b",\"value\":");
+            if !ob_vals.write(out, k, py)? {
+                return Ok(false);
+            }
+            out.push(b'}');
+        }
+        out.extend_from_slice(b"],");
+        if !rels(out, &oo_pos[oo_off[o]..oo_off[o + 1]], &o2o_tgt, &o2o_q, py)? {
+            return Ok(false);
+        }
+        out.push(b'}');
+        Ok(true)
+    };
+    let event = |out: &mut Vec<u8>, e: usize, py: Option<Python<'_>>| -> std::io::Result<bool> {
+        if e > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"{\"id\":");
+        if !put_str(out, &ev_id[e], py)? {
+            return Ok(false);
+        }
+        out.extend_from_slice(b",\"type\":");
+        if !put_str(out, &ev_type[e], py)? {
+            return Ok(false);
+        }
+        out.extend_from_slice(b",\"time\":");
+        W(&mut *out).s(&iso(ev_time[e]))?;
+        out.extend_from_slice(b",\"attributes\":[");
+        let mut first = true;
+        for &k in &ea_pos[ea_off[e]..ea_off[e + 1]] {
+            if ev_vals.kind[k] == MISSING {
+                continue;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.extend_from_slice(b"{\"name\":");
+            out.extend_from_slice(&ev_names[ev_attr_name[k] as usize]);
+            out.extend_from_slice(b",\"value\":");
+            if !ev_vals.write(out, k, py)? {
+                return Ok(false);
+            }
+            out.push(b'}');
+        }
+        out.extend_from_slice(b"],");
+        if !rels(out, &re_pos[re_off[e]..re_off[e + 1]], &rel_oid, &rel_q, py)? {
+            return Ok(false);
+        }
+        out.push(b'}');
+        Ok(true)
+    };
+
+    const RUN: usize = 2048;
+    let mut runs = vec![Run::Head];
+    runs.extend((0..ob_id.len()).step_by(RUN).map(|a| Run::Objects(a, ob_id.len().min(a + RUN))));
+    runs.push(Run::Middle);
+    runs.extend((0..ev_id.len()).step_by(RUN).map(|a| Run::Events(a, ev_id.len().min(a + RUN))));
+    runs.push(Run::Tail);
+    let render = |k: usize, out: &mut Vec<u8>, py: Option<Python<'_>>| -> std::io::Result<bool> {
+        match runs[k] {
+            Run::Head => {
+                let mut w = W(&mut *out);
+                w.raw("{")?;
+                w.decls("objectTypes", &object_types)?;
+                w.raw(",")?;
+                w.decls("eventTypes", &event_types)?;
+                w.raw(",\"objects\":[")?;
+            }
+            Run::Objects(a, b) => {
+                for o in a..b {
+                    if !object(out, o, py)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Run::Middle => out.extend_from_slice(b"],\"events\":["),
+            Run::Events(a, b) => {
+                for e in a..b {
+                    if !event(out, e, py)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Run::Tail => out.extend_from_slice(b"]}"),
+        }
+        Ok(true)
+    };
+    let written = write_runs(py, runs.len(), |bytes| file.write_all(bytes), |k, out, py| render(k, out, py).map_err(os_error));
+    match written {
+        Ok(()) => Ok(()),
+        Err(RunsError::Render(e)) => Err(e),
+        Err(RunsError::Write(e)) => Err(os_error(e)),
+    }
 }
 
 #[cfg(test)]

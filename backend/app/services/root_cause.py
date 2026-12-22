@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from app.services.pm import encoding as _enc
+
 logger = logging.getLogger(__name__)
 
 CASE_COL = "case:concept:name"
@@ -36,6 +38,66 @@ MIN_SAMPLE_SIZE = 5
 MAX_RESOURCES = 50
 
 
+class _Ranks:
+    """Mann-Whitney U tests of many subsets of one sample against the rest.
+
+    ``stats.mannwhitneyu(x[mask], x[~mask])`` ranks all of ``x`` on every
+    call: a sort of every case duration per resource or attribute value.
+    The ranks and the tie correction depend only on ``x``, so they are
+    worked out once here, and a test is then one sum of ranks. The steps
+    and their order are scipy's (``scipy/stats/_mannwhitneyu.py``, the
+    asymptotic method with continuity correction), and a sum of ranks is
+    exact in floating point, so the p-value is the same number.
+
+    ``p_value`` returns None when scipy would take another route (NaNs,
+    an empty side, or its exact method for a small side without ties);
+    the caller then calls scipy.
+    """
+
+    def __init__(self, values: np.ndarray):
+        self._x = np.asarray(values, dtype=float)
+        self._ranks = None
+        self._usable = len(self._x) > 1 and not bool(np.isnan(self._x).any())
+
+    def _prepare(self):
+        x = self._x
+        self._ranks = stats.rankdata(x, method="average")
+        # Tie counts laid out as scipy's _rankdata returns them: each count
+        # at the first position of its run in sorted order, 0 elsewhere.
+        y = np.sort(x)
+        first = np.concatenate([[True], y[:-1] != y[1:]])
+        t = np.zeros(len(x), dtype=float)
+        t[first] = np.diff(np.flatnonzero(first), append=len(x))
+        self._ties = bool((t > 1).any())
+        self._tie_term = (t**3 - t).sum(axis=-1)
+
+    def p_value(self, mask: np.ndarray) -> float | None:
+        if not self._usable or mask is None or len(mask) != len(self._x):
+            return None
+        if self._ranks is None:
+            self._prepare()
+        n1 = int(mask.sum())
+        n2 = len(self._x) - n1
+        if n1 == 0 or n2 == 0:
+            return None
+        if not (n1 > 8 and n2 > 8) and not self._ties:
+            return None  # scipy's exact method
+        r1 = self._ranks[mask].sum(axis=-1)
+        u1 = r1 - n1 * (n1 + 1) / 2
+        u2 = n1 * n2 - u1
+        u = np.maximum(u1, u2)
+        mu = n1 * n2 / 2
+        n = n1 + n2
+        s = np.sqrt(n1 * n2 / 12 * ((n + 1) - self._tie_term / (n * (n - 1))))
+        numerator = u - mu
+        numerator -= 0.5
+        with np.errstate(divide="ignore", invalid="ignore"):
+            z = numerator / s
+        p = stats.norm.sf(z)
+        p *= 2
+        return np.clip(p, 0, 1)
+
+
 class RootCauseService:
     """Service for root cause analysis of process performance differences."""
 
@@ -53,7 +115,11 @@ class RootCauseService:
         """
         if df.empty:
             return {"factors": [], "correlations": []}
+        # One encoding of the case column for every group-by below.
+        with _enc.shared(df):
+            return self._analyze_root_causes(df)
 
+    def _analyze_root_causes(self, df: pd.DataFrame) -> dict:
         try:
             # Compute case-level duration
             case_durations = self._compute_case_durations(df)
@@ -118,7 +184,7 @@ class RootCauseService:
         Returns:
             pd.Series indexed by case_id with duration in seconds.
         """
-        case_times = df.groupby(CASE_COL)[TIMESTAMP_COL].agg(["min", "max"])
+        case_times = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)
         durations = (case_times["max"] - case_times["min"]).dt.total_seconds()
         durations.name = "_case_duration"
         return durations
@@ -143,14 +209,15 @@ class RootCauseService:
         # For each case, take the first value of each attribute
         # (event-level attributes like resource are excluded from STANDARD_COLS
         # only if they aren't mapped; if they are, they're in STANDARD_COLS)
-        case_attrs = df.groupby(CASE_COL)[candidate_cols].first()
+        by_case, plain = _enc.groupby(df, CASE_COL)
+        case_attrs = plain(by_case[candidate_cols].first())
 
         # Filter to columns that are truly case-level (constant within a case)
         # by checking nunique per case. A column is case-level if max nunique <= 1.
         # For efficiency with large datasets, we sample.
         case_level_cols = []
         for col in candidate_cols:
-            nunique_per_case = df.groupby(CASE_COL)[col].nunique()
+            nunique_per_case = by_case[col].nunique()
             # If 90%+ of cases have unique value for this column, treat it as case-level
             if (nunique_per_case <= 1).mean() >= 0.9:
                 case_level_cols.append(col)
@@ -197,6 +264,7 @@ class RootCauseService:
         factors = []
 
         value_counts = case_attrs[col].value_counts()
+        ranks = _Ranks(case_attrs["_case_duration"].to_numpy())
 
         for value, count in value_counts.items():
             if count < MIN_SAMPLE_SIZE:
@@ -232,21 +300,63 @@ class RootCauseService:
                     "avg_duration_affected": round(avg_affected, 2),
                     "avg_duration_normal": round(avg_normal, 2),
                     "case_count": int(count),
-                    "p_value": self._mann_whitney_p(affected_durations, normal_durations),
+                    "p_value": self._mann_whitney_p(
+                        affected_durations, normal_durations, ranks, affected_mask.to_numpy()
+                    ),
                 }
             )
 
         return factors
 
     @staticmethod
-    def _mann_whitney_p(affected: pd.Series, normal: pd.Series) -> float | None:
+    def _mann_whitney_p(affected: pd.Series, normal: pd.Series, ranks: "_Ranks | None" = None, mask=None) -> float | None:
         """Two-sided Mann-Whitney U p-value: could the two groups' durations
         come from the same distribution?"""
-        try:
-            _, p = stats.mannwhitneyu(affected.to_numpy(), normal.to_numpy(), alternative="two-sided")
-        except ValueError:
-            return None
+        p = ranks.p_value(mask) if ranks is not None else None
+        if p is None:
+            try:
+                _, p = stats.mannwhitneyu(affected.to_numpy(), normal.to_numpy(), alternative="two-sided")
+            except ValueError:
+                return None
         return round(float(p), 6) if np.isfinite(p) else None
+
+    @staticmethod
+    def _cases_by_resource(df: pd.DataFrame, case_durations: pd.Series):
+        """Which cases each resource worked on, from integer codes.
+
+        Returns ``(sizes, cases_of)``: the number of cases per resource as
+        a Series indexed by resource in sorted order (what
+        ``groupby(resource)`` gives), and a function from a resource to the
+        boolean mask of its cases over ``case_durations``. None unless the
+        case column is plain str, the resources are str or missing, and
+        ``case_durations`` is indexed by the sorted case ids; the caller
+        then groups the strings, which is seconds on a big log.
+        """
+        cc = _enc.column_codes(df, CASE_COL)
+        if cc is None or len(cc) != len(case_durations):
+            return None
+        resources = df[RESOURCE_COL]
+        if resources.dtype != object or pd.api.types.infer_dtype(resources, skipna=True) != "string":
+            return None
+        if not case_durations.index.equals(pd.Index(cc.sorted_uniques)):
+            return None
+        codes, values = pd.factorize(resources.to_numpy(), sort=True)  # -1: no resource
+        worked = codes >= 0
+        n_cases = len(cc)
+        # Distinct (resource, case) pairs, resources ascending, then cases.
+        pairs = np.unique(codes[worked].astype(np.int64) * n_cases + cc.sorted_codes[worked])
+        counts = np.bincount(pairs // n_cases, minlength=len(values))
+        ends = np.cumsum(counts)
+        sizes = pd.Series(counts.astype(np.int64), index=pd.Index(values, name=RESOURCE_COL))
+        position = {r: i for i, r in enumerate(values.tolist())}
+
+        def cases_of(resource) -> np.ndarray:
+            i = position[resource]
+            mask = np.zeros(n_cases, dtype=bool)
+            mask[pairs[ends[i] - counts[i]:ends[i]] % n_cases] = True
+            return mask
+
+        return sizes, cases_of
 
     def _analyze_resources(
         self, df: pd.DataFrame, case_durations: pd.Series, overall_avg_duration: float
@@ -254,18 +364,33 @@ class RootCauseService:
         """One factor per resource: cases it worked on against the rest."""
         if RESOURCE_COL not in df.columns:
             return []
-        pairs = df[[CASE_COL, RESOURCE_COL]].dropna().drop_duplicates()
-        if pairs.empty:
-            return []
         n_cases = len(case_durations)
-        by_resource = pairs.groupby(RESOURCE_COL)[CASE_COL].agg(list)
-        by_resource = by_resource[by_resource.map(len).between(MIN_SAMPLE_SIZE, n_cases - 1)]
-        top = by_resource.map(len).sort_values(ascending=False).index[:MAX_RESOURCES]
+        coded = self._cases_by_resource(df, case_durations)
+        if coded is not None:
+            sizes, cases_of = coded
+            if not len(sizes):
+                return []
+        else:
+            pairs = df[[CASE_COL, RESOURCE_COL]].dropna().drop_duplicates()
+            if pairs.empty:
+                return []
+            by_resource = pairs.groupby(RESOURCE_COL)[CASE_COL].agg(list)
+            sizes = by_resource.map(len)
+
+            def cases_of(resource):
+                return case_durations.index.isin(by_resource[resource])
+
+        sizes = sizes[sizes.between(MIN_SAMPLE_SIZE, n_cases - 1)]
+        top = sizes.sort_values(ascending=False).index[:MAX_RESOURCES]
+        ranks = _Ranks(case_durations.to_numpy())
+        # The same durations without the case ids: a boolean pick then
+        # copies no index of a million strings, twice per resource.
+        durations = pd.Series(case_durations.to_numpy())
         factors = []
         for resource in top:
-            mask = case_durations.index.isin(by_resource[resource])
-            affected = case_durations[mask]
-            normal = case_durations[~mask]
+            mask = np.asarray(cases_of(resource))
+            affected = durations[mask]
+            normal = durations[~mask]
             if affected.empty or normal.empty:
                 continue
             avg_affected, avg_normal = float(affected.mean()), float(normal.mean())
@@ -277,7 +402,7 @@ class RootCauseService:
                 "avg_duration_affected": round(avg_affected, 2),
                 "avg_duration_normal": round(avg_normal, 2),
                 "case_count": int(mask.sum()),
-                "p_value": self._mann_whitney_p(affected, normal),
+                "p_value": self._mann_whitney_p(affected, normal, ranks, np.asarray(mask)),
             })
         return factors
 

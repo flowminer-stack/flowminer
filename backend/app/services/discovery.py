@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from app.services.pm import discovery as pm_discovery
+from app.services.pm import encoding
 from app.services.rust_accel import (
     compute_activity_durations as _rs_activity_durations,
     compute_edge_durations as _rs_edge_durations,
@@ -161,36 +162,31 @@ def _reachable_concurrency(net, initial_marking, max_markings: int = _MAX_MARKIN
     tokens to enable both at once. Returns None when the net has more than
     ``max_markings`` reachable markings (or is unbounded).
     """
-    from collections import Counter, deque
+    import flowminer_accel as _rs
 
     transitions = list(net.transitions)
-    pre = {t: Counter(a.source for a in t.in_arcs) for t in transitions}
-    post = {t: Counter(a.target for a in t.out_arcs) for t in transitions}
-    start = frozenset((p, n) for p, n in initial_marking.items() if n > 0)
-    seen = {start}
-    queue = deque([start])
-    conc: dict = defaultdict(set)
-    while queue:
-        marking = dict(queue.popleft())
-        enabled = [t for t in transitions if all(marking.get(p, 0) >= n for p, n in pre[t].items())]
-        for i, t in enumerate(enabled):
-            for u in enabled[i + 1:]:
-                if u in conc[t]:
-                    continue
-                if all(marking.get(p, 0) >= n for p, n in (pre[t] + pre[u]).items()):
-                    conc[t].add(u)
-                    conc[u].add(t)
-        for t in enabled:
-            nxt = Counter(marking)
-            nxt.subtract(pre[t])
-            nxt.update(post[t])
-            key = frozenset((p, n) for p, n in nxt.items() if n > 0)
-            if key not in seen:
-                if len(seen) >= max_markings:
-                    return None
-                seen.add(key)
-                queue.append(key)
-    return {t: conc.get(t, set()) for t in transitions}
+    place_idx = {p: i for i, p in enumerate(net.places)}
+    # A place the marking names but the net doesn't hold still counts as a
+    # marking entry, as it did in the Python search.
+    for p in initial_marking:
+        place_idx.setdefault(p, len(place_idx))
+    for t in transitions:
+        for a in list(t.in_arcs) + list(t.out_arcs):
+            place_idx.setdefault(a.source if a.target is t else a.target, len(place_idx))
+    pairs = _rs.conf_concurrent_transitions(
+        len(place_idx),
+        [[place_idx[a.source] for a in t.in_arcs] for t in transitions],
+        [[place_idx[a.target] for a in t.out_arcs] for t in transitions],
+        [(place_idx[p], int(n)) for p, n in initial_marking.items() if n > 0],
+        int(max_markings),
+    )
+    if pairs is None:
+        return None
+    conc: dict = {t: set() for t in transitions}
+    for i, j in pairs:
+        conc[transitions[i]].add(transitions[j])
+        conc[transitions[j]].add(transitions[i])
+    return conc
 
 
 def _concurrent_transitions(net, initial_marking, block_structured: bool) -> tuple[dict | None, str]:
@@ -207,6 +203,20 @@ def _concurrent_transitions(net, initial_marking, block_structured: bool) -> tup
     if conc is None:
         return None, f"not checked: the model has over {_MAX_MARKINGS:,} reachable states or is unbounded"
     return conc, "reachable markings"
+
+
+def _activity_counts(df: pd.DataFrame) -> dict:
+    """Events per activity. The callers sort the keys themselves."""
+    ac = encoding.column_codes(df, ACTIVITY_COL)
+    if ac is None:
+        return df[ACTIVITY_COL].value_counts().to_dict()
+    counts = np.bincount(ac.codes, minlength=len(ac)).tolist()
+    return dict(zip(ac.uniques.tolist(), counts))
+
+
+def _case_count(df: pd.DataFrame) -> int:
+    cc = encoding.column_codes(df, CASE_COL)
+    return len(cc) if cc is not None else int(df[CASE_COL].nunique())
 
 
 class DiscoveryService:
@@ -331,7 +341,7 @@ class DiscoveryService:
 
         try:
             dfg, start_activities, end_activities = _rs_discover_dfg(df)
-            activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+            activity_counts = _activity_counts(df)
             activity_durations = self._compute_activity_durations(df)
             edge_durations = self._compute_edge_durations(df)
             p25, p75 = self._edge_percentiles(edge_durations)
@@ -340,7 +350,7 @@ class DiscoveryService:
             edges = self._build_edges(dfg, edge_durations, p25, p75)
 
             statistics = {
-                "total_cases": int(df[CASE_COL].nunique()),
+                "total_cases": _case_count(df),
                 "total_events": len(df),
                 "total_activities": len(activity_counts),
                 "total_edges": len(edges),
@@ -518,7 +528,7 @@ class DiscoveryService:
             logger.error(f"DFG build failed in split_miner_v2: {e}", exc_info=True)
             raise
 
-        activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+        activity_counts = _activity_counts(df)
         activity_durations = self._compute_activity_durations(df)
         edge_durations = self._compute_edge_durations(df)
         p25, p75 = self._edge_percentiles(edge_durations)
@@ -589,7 +599,7 @@ class DiscoveryService:
         nodes = [n for n in nodes if n["id"] in used_nodes]
 
         statistics = {
-            "total_cases": int(df[CASE_COL].nunique()),
+            "total_cases": _case_count(df),
             "total_events": len(df),
             "total_activities": len({n["id"] for n in nodes}),
             "total_edges": len(edges),
@@ -669,7 +679,9 @@ class DiscoveryService:
         if algorithm not in dispatchers:
             raise ValueError(f"Unknown algorithm: '{algorithm}'. Supported: {list(dispatchers.keys())}")
 
-        return dispatchers[algorithm](df)
+        # One encoding of the log for every step of the request.
+        with encoding.shared(df):
+            return dispatchers[algorithm](df)
 
     def _petri_net_to_dict(
         self, net, initial_marking, final_marking, df: pd.DataFrame, block_structured: bool = False,
@@ -687,7 +699,7 @@ class DiscoveryService:
         Pairs the model allows but the log never contains are not drawn;
         ``statistics.model_only_edges`` lists them.
         """
-        activity_counts = df[ACTIVITY_COL].value_counts().to_dict()
+        activity_counts = _activity_counts(df)
         activity_durations = self._compute_activity_durations(df)
         edge_durations = self._compute_edge_durations(df)
         start_acts, end_acts = self._get_start_end_activities(df)
@@ -784,7 +796,7 @@ class DiscoveryService:
         edges = self._build_edges(filtered_dfg, edge_durations, p25, p75, relations=relation)
 
         statistics = {
-            "total_cases": int(df[CASE_COL].nunique()),
+            "total_cases": _case_count(df),
             "total_events": len(df),
             "total_activities": len(model_activity_counts),
             "total_edges": len(edges),

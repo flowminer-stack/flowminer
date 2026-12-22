@@ -45,6 +45,41 @@ def _positions(seq: list[str]) -> dict[str, list[int]]:
 
 _DCR_RULE_CAP = 100
 
+# Past this many activities the n x n count tables of the native counter
+# (ten of them) are not worth their memory; the loops below take over.
+_NATIVE_COUNT_MAX_ACTIVITIES = 400
+
+
+def _pair_counts(variant_items: list[tuple[list[str], int]]):
+    """Declare case counts of the variants from Rust: ``(activities,
+    counts)`` with the activities sorted and ``counts`` as documented at
+    ``flowminer_accel.declare_counts``, pair tables reshaped to (A, B).
+    None when there are too many activities for tables."""
+    import flowminer_accel as _rs
+
+    activities = sorted({a for seq, _ in variant_items for a in seq})
+    n = len(activities)
+    if not variant_items or n > _NATIVE_COUNT_MAX_ACTIVITIES:
+        return None
+    code = {a: i for i, a in enumerate(activities)}
+    lengths = np.fromiter((len(seq) for seq, _ in variant_items), dtype=np.int64, count=len(variant_items))
+    offsets = np.zeros(len(variant_items) + 1, dtype=np.int64)
+    np.cumsum(lengths, out=offsets[1:])
+    acts = np.fromiter((code[a] for seq, _ in variant_items for a in seq), dtype=np.int32, count=int(offsets[-1]))
+    freqs = np.fromiter((f for _, f in variant_items), dtype=np.int64, count=len(variant_items))
+    counts = dict(_rs.declare_counts(offsets, acts, freqs, n))
+    for key, table in counts.items():
+        if key not in ("cases", "exactly_one", "init", "end"):
+            counts[key] = table.reshape(n, n)
+    return activities, counts
+
+
+def _pair_dict(activities: list[str], table: np.ndarray) -> dict[tuple[str, str], int]:
+    """The non-zero cells of an (A, B) table as ``{(a, b): count}``, A then
+    B in sorted order."""
+    rows, cols = np.nonzero(table)
+    return {(activities[i], activities[j]): int(table[i, j]) for i, j in zip(rows.tolist(), cols.tolist())}
+
 
 def discover_dcr_rules(df: pd.DataFrame) -> dict:
     """Discover a minimal DCR graph (conditions + responses) from the log.
@@ -66,6 +101,15 @@ def discover_dcr_rules(df: pd.DataFrame) -> dict:
     condition_cases: dict[tuple[str, str], int] = {}  # (A, B): every B preceded by A
     response_cases: dict[tuple[str, str], int] = {}   # (A, B): every A followed by B
 
+    native = _pair_counts(variant_items)
+    if native is not None:
+        # "First A before first B" is Declare's Precedence and "last A
+        # before last B" its Response: the same counts, from Rust.
+        activities, counts = native
+        cases_with = {a: int(n) for a, n in zip(activities, counts["cases"].tolist())}
+        condition_cases = _pair_dict(activities, counts["Precedence"])
+        response_cases = _pair_dict(activities, counts["Response"])
+        variant_items = []
     for seq, freq in variant_items:
         pos = _positions(seq)
         for a, pa in pos.items():
@@ -129,16 +173,20 @@ def check_ltl(df: pd.DataFrame, formula: str) -> dict:
     """
     compiled, names = _compile_ltl(formula)
 
-    compliant = 0
-    total = 0
-    violations: list[dict] = []
-    for case_id, grp in df.sort_values(TIMESTAMP_COL, kind="stable").groupby(CASE_COL, sort=False):
-        acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
-        total += 1
-        if compiled(acts):
-            compliant += 1
-        elif len(violations) < 200:
-            violations.append({"case_id": str(case_id), "activities": acts})
+    counted = _ltl_by_variant(df, compiled)
+    if counted is not None:
+        total, compliant, violations = counted
+    else:
+        compliant = 0
+        total = 0
+        violations = []
+        for case_id, grp in df.sort_values(TIMESTAMP_COL, kind="stable").groupby(CASE_COL, sort=False):
+            acts = [str(a) for a in grp[ACTIVITY_COL].tolist()]
+            total += 1
+            if compiled(acts):
+                compliant += 1
+            elif len(violations) < 200:
+                violations.append({"case_id": str(case_id), "activities": acts})
 
     known = set(df[ACTIVITY_COL].astype(str).unique())
     return {
@@ -149,6 +197,53 @@ def check_ltl(df: pd.DataFrame, formula: str) -> dict:
         "sample_violations": violations,
         "unknown_activities": sorted(n for n in names if n not in known),
     }
+
+
+def _ltl_by_variant(df: pd.DataFrame, compiled) -> tuple[int, int, list[dict]] | None:
+    """``(cases, compliant cases, first 200 violating cases)`` with the
+    formula evaluated once per distinct trace instead of once per case
+    (a pandas group per case was 20 µs each, 5 s on 250,000 cases).
+
+    The cases are those of ``df.sort_values(time, kind="stable")
+    .groupby(case, sort=False)``: in order of first appearance in time
+    order, events in time order. None when the columns are not ones this
+    reads the same way (a categorical case column, a missing activity):
+    the caller then walks the groups.
+    """
+    if df.empty or df[CASE_COL].dtype != object or df[ACTIVITY_COL].dtype != object:
+        return None
+    if df[ACTIVITY_COL].isna().any() or not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
+        return None
+    # NaT last, as sort_values puts it.
+    by_time = np.argsort(df[TIMESTAMP_COL].to_numpy(dtype="datetime64[ns]"), kind="stable")
+    case_codes, case_ids = pd.factorize(df[CASE_COL].to_numpy()[by_time])
+    act_codes, act_values = pd.factorize(df[ACTIVITY_COL].to_numpy()[by_time])
+    if len(act_values) >= 1 << 31:
+        return None
+    has_case = case_codes >= 0  # a group key that is missing has no group
+    if not has_case.all():
+        case_codes, act_codes = case_codes[has_case], act_codes[has_case]
+    # Events case after case, each case's in time order.
+    grouped = np.argsort(case_codes, kind="stable")
+    acts = act_codes[grouped].astype(np.int32)
+    ends = np.cumsum(np.bincount(case_codes, minlength=len(case_ids))).tolist()
+    names = [str(a) for a in act_values.tolist()]
+    raw = acts.tobytes()
+    verdict: dict[bytes, bool] = {}
+    compliant = 0
+    violations: list[dict] = []
+    start = 0
+    for case, end in enumerate(ends):
+        key = raw[4 * start:4 * end]
+        ok = verdict.get(key)
+        if ok is None:
+            ok = verdict[key] = bool(compiled([names[c] for c in acts[start:end].tolist()]))
+        if ok:
+            compliant += 1
+        elif len(violations) < 200:
+            violations.append({"case_id": str(case_ids[case]), "activities": [names[c] for c in acts[start:end].tolist()]})
+        start = end
+    return len(ends), compliant, violations
 
 
 def _tokenize_ltl(formula: str) -> list[tuple[str, str]]:
@@ -286,6 +381,56 @@ def _compile_ltl(formula: str):
     return predicate, names
 
 
+def _skeleton_native(df: pd.DataFrame) -> dict | None:
+    """``get_log_skeleton`` with its counts from Rust, when case and
+    activity are plain str columns and the activities few enough for
+    tables. The rules applied to the counts are the ones spelled out in
+    ``get_log_skeleton``, which is what runs otherwise."""
+    import flowminer_accel as _rs
+
+    from app.services.pm import encoding as _enc
+
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None or len(ac) > _NATIVE_COUNT_MAX_ACTIVITIES:
+        return None
+    # Cases in sorted order (groupby's), events in frame order within one.
+    case = cc.sorted_codes
+    order = np.argsort(case, kind="stable")
+    acts = np.ascontiguousarray(ac.codes[order], dtype=np.int32)
+    offsets = np.zeros(len(cc) + 1, dtype=np.int64)
+    np.cumsum(np.bincount(case, minlength=len(cc)), out=offsets[1:])
+    n = len(ac)
+    names = [str(a) for a in ac.uniques.tolist()]
+    c = _rs.skeleton_counts(offsets, acts, n)
+    events = c["events"]
+    equivalence, after, follows, both = (c[k].reshape(n, n) for k in ("equivalence", "after", "follows", "both"))
+    need = events[:, None]  # the events of A, for row A
+    off_diagonal = ~np.eye(n, dtype=bool)
+
+    def pairs(mask: np.ndarray) -> list[list[str]]:
+        rows, cols = np.nonzero(mask)
+        return sorted([names[i], names[j]] for i, j in zip(rows.tolist(), cols.tolist()))
+
+    constraints = {
+        "equivalence": pairs((equivalence >= need) & (equivalence > 0)),
+        "always_after": pairs((after >= need) & (after > 0)),
+        # (A, B) is "always before" when B comes before A often enough.
+        "always_before": pairs((after.T >= need) & (after.T > 0)),
+        "never_together": pairs((both == 0) & off_diagonal),
+        "directly_follows": pairs((follows >= need) & (follows > 0)),
+    }
+    n_cases = len(cc)
+    seen_in_order = pd.unique(acts).tolist()  # activities in order of first appearance
+    per_case = c["per_case"]
+    cases = c["cases"].tolist()
+    constraints["activ_freq"] = {
+        names[a]: ([0] if cases[a] < n_cases else []) + [int(k) for k in per_case[a]]
+        for a in seen_in_order
+    }
+    return {"constraints": constraints}
+
+
 def get_log_skeleton(df: pd.DataFrame) -> dict:
     """
     Discover the log skeleton — six families of declarative constraints
@@ -317,6 +462,10 @@ def get_log_skeleton(df: pd.DataFrame) -> dict:
       - activ_freq:      per-activity, set of per-trace occurrence counts
     """
     from collections import Counter
+
+    native = _skeleton_native(df)
+    if native is not None:
+        return native
 
     # Trace variants: matches pm4py.util.pandas_utils.get_traces.
     # NB: default groupby sorts by case_id, which matches pm4py.
@@ -554,6 +703,19 @@ def get_declare(df: pd.DataFrame, support_threshold: float = 0.7) -> dict:
         )
     }
 
+    native = _pair_counts(variant_items)
+    if native is not None:
+        # The same counts from Rust (see rust_accel/src/misc/declare.rs).
+        acts_sorted, counts = native
+        for a, n_a, n_one, n_init, n_end in zip(
+            acts_sorted, counts["cases"].tolist(), counts["exactly_one"].tolist(),
+            counts["init"].tolist(), counts["end"].tolist(),
+        ):
+            act_cases[a], act_exactly_one[a], act_init[a], act_end[a] = n_a, n_one, n_init, n_end
+        pair_both.update(_pair_dict(acts_sorted, counts["both"]))
+        for template in holds:
+            holds[template].update(_pair_dict(acts_sorted, counts[template]))
+        variant_items = []
     for seq, freq in variant_items:
         pos = _positions(seq)
         n = len(seq)
@@ -755,7 +917,15 @@ def check_timed_declare(df: pd.DataFrame, constraints: list[dict]) -> dict:
     """
     if df.empty:
         return {"total_cases": 0, "results": []}
+    coded = _timed_declare_coded(df, constraints)
+    if coded is not None:
+        return coded
+    return _timed_declare_frames(df, constraints)
 
+
+def _timed_declare_frames(df: pd.DataFrame, constraints: list[dict]) -> dict:
+    """``check_timed_declare`` with a Python list per case. The route for
+    logs ``_timed_declare_coded`` declines, and what its tests compare with."""
     # Sort once; group preserves order within each case.
     sdf = df.sort_values([CASE_COL, TIMESTAMP_COL])
     total_cases = int(sdf[CASE_COL].nunique())
@@ -924,6 +1094,153 @@ def check_timed_declare(df: pd.DataFrame, constraints: list[dict]) -> dict:
         })
 
     return {"total_cases": total_cases, "results": results}
+
+
+def _elapsed_many(start_ns: np.ndarray, end_ns: np.ndarray, business_days: bool) -> np.ndarray:
+    """``_pair_elapsed`` for arrays of nanosecond timestamps, with the same
+    float operations in the same order, so the seconds are the same floats."""
+    # Timedelta.total_seconds() drops what is below a microsecond.
+    raw = ((end_ns - start_ns) // 1000) / 1e6
+    if not business_days:
+        return np.where(raw <= 0, 0.0, raw)
+    day = 86400.0
+
+    def weekend_seconds_before(t):
+        d = t // day
+        dow = (d + 3.0) % 7.0
+        dm = d - 4.0
+        full_weeks = dm // 7.0
+        rem_days = dm - full_weeks * 7.0
+        leading_weekend = np.maximum(0.0, np.minimum(2.0, rem_days - 5.0))
+        whole = (full_weeks * 2.0 + leading_weekend) * day
+        intraday = t - d * day
+        return whole + np.where(dow >= 5.0, 1.0, 0.0) * intraday
+
+    s = start_ns / 1e9
+    e = end_ns / 1e9
+    business = (e - s) - (weekend_seconds_before(e) - weekend_seconds_before(s))
+    return np.where(raw <= 0, 0.0, np.maximum(0.0, business))
+
+
+def _timed_declare_coded(df: pd.DataFrame, constraints: list[dict]) -> dict | None:
+    """``check_timed_declare`` on arrays: no list per case, no loop over the
+    cases. None when the log is not plain enough (case ids and activities
+    must be ``str`` without gaps, timestamps nanosecond datetimes without
+    gaps); the caller then takes the route with a list per case."""
+    import flowminer_accel as _rs
+
+    from app.services.pm import encoding as _enc
+
+    ts = df[TIMESTAMP_COL]
+    if not pd.api.types.is_datetime64_any_dtype(ts) or ts.dt.unit != "ns" or ts.isna().any():
+        return None
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None:
+        return None
+
+    # Rows by case (in sorted order of the ids), then time, then file order:
+    # the order sort_values([case, time]) gives.
+    t = np.ascontiguousarray(ts.to_numpy(dtype="datetime64[ns]").view("int64"))
+    order = _rs.log_order(cc.sorted_codes.astype(np.int32, copy=False), t)
+    t = t[order]
+    case = cc.sorted_codes[order]
+    act = ac.codes[order]
+    n = len(t)
+    lead = np.ones(n, dtype=bool)
+    lead[1:] = case[1:] != case[:-1]
+    starts = np.flatnonzero(lead)
+    n_cases = len(starts)
+    case_of = np.cumsum(lead) - 1
+    first_row = starts[case_of]
+    last_of_case = np.append(starts[1:], n) - 1
+    last_row = last_of_case[case_of]
+    case_ids = cc.sorted_uniques
+    code_of = {name: code for code, name in enumerate(ac.uniques.tolist())}
+    rows_all = np.arange(n)
+
+    def per_case(cases: np.ndarray, violates: np.ndarray, gap: np.ndarray):
+        """Obligations in row order, each in case ``cases``: how many cases
+        have one, which of them have a violated one, and their largest
+        violated gap."""
+        if not len(cases):
+            return 0, np.empty(0, dtype=np.int64), np.empty(0)
+        new = np.ones(len(cases), dtype=bool)
+        new[1:] = cases[1:] != cases[:-1]
+        evaluated = int(new.sum())
+        cases, gap = cases[violates], gap[violates]
+        if not len(cases):
+            return evaluated, np.empty(0, dtype=np.int64), np.empty(0)
+        new = np.ones(len(cases), dtype=bool)
+        new[1:] = cases[1:] != cases[:-1]
+        at = np.flatnonzero(new)
+        return evaluated, cases[at], np.maximum.reduceat(gap, at)
+
+    results: list[dict] = []
+    for c in constraints:
+        ctype = str(c.get("type", "")).lower()
+        a = str(c.get("activity_a", ""))
+        b = c.get("activity_b")
+        b = str(b) if b is not None else None
+        bound_value = float(c.get("bound_value", 0) or 0)
+        unit = str(c.get("bound_unit", "hours")).lower()
+        if unit not in _UNIT_SECONDS:
+            unit = "hours"
+        business_days = bool(c.get("business_days", False))
+        bound_seconds = bound_value * _UNIT_SECONDS[unit]
+        ca = code_of.get(a, -1)
+        cb = code_of.get(b, -1) if b is not None else -1
+
+        evaluated = 0
+        bad_cases = np.empty(0, dtype=np.int64)
+        worst = np.empty(0)
+        if ctype == "response" and b is not None:
+            rows = np.flatnonzero(act == ca)
+            # The first B after each row, or n when none is left in the log.
+            later = np.minimum.accumulate(np.where(act == cb, rows_all, n)[::-1])[::-1]
+            nxt = np.append(later[1:], n)[rows]
+            found = nxt <= last_row[rows]
+            gap = _elapsed_many(t[rows], t[np.where(found, nxt, last_row[rows])], business_days)
+            evaluated, bad_cases, worst = per_case(case_of[rows], ~found | (gap > bound_seconds), gap)
+        elif ctype == "precedence" and b is not None:
+            rows = np.flatnonzero(act == cb)
+            # The last A before each row, or -1.
+            earlier = np.maximum.accumulate(np.where(act == ca, rows_all, -1))
+            prv = np.insert(earlier[:-1], 0, -1)[rows]
+            found = prv >= first_row[rows]
+            gap = _elapsed_many(t[np.where(found, prv, first_row[rows])], t[rows], business_days)
+            evaluated, bad_cases, worst = per_case(case_of[rows], ~found | (gap > bound_seconds), gap)
+        elif ctype in ("existence", "absence"):
+            evaluated = n_cases
+            # The first A of each case, or -1.
+            rows = np.flatnonzero(act == ca)
+            first_a = np.full(n_cases, -1, dtype=np.int64)
+            first_a[case_of[rows[::-1]]] = rows[::-1]
+            has = first_a >= 0
+            gap = _elapsed_many(t[starts], t[np.where(has, first_a, last_of_case)], business_days)
+            violates = (~has | (gap > bound_seconds)) if ctype == "existence" else (has & (gap <= bound_seconds))
+            bad_cases = np.flatnonzero(violates)
+            worst = gap[violates]
+
+        violating = int(len(bad_cases))
+        results.append({
+            "type": ctype,
+            "activity_a": a,
+            "activity_b": b,
+            "bound_value": bound_value,
+            "bound_unit": unit,
+            "business_days": business_days,
+            "label": c.get("label"),
+            "narrative": _timed_narrative(c, bound_value, unit),
+            "evaluated_cases": evaluated,
+            "satisfied_cases": evaluated - violating,
+            "violating_cases": violating,
+            "violation_rate": round(violating / evaluated, 4) if evaluated else 0.0,
+            "violating_case_ids": [str(x) for x in case_ids[bad_cases[:_VIOLATION_SAMPLE]].tolist()],
+            "time_to_violation": _tt_stats((worst / _UNIT_SECONDS[unit]).tolist(), unit),
+        })
+
+    return {"total_cases": n_cases, "results": results}
 
 
 def _pair_elapsed(start, end, business_days: bool) -> float:

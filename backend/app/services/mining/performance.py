@@ -6,6 +6,9 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
+from app.services.pm.timefmt import iso_utc
+
 from app.services.ingestion import (
     CASE_COL,
     ACTIVITY_COL,
@@ -76,8 +79,12 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
         stdev}), deviations (list of deviation dicts per case).
     """
     # Rust fast path
-    rs_result = _rs_temporal(df)
+    rs_result = _rs_temporal(df, keep=_MAX_TEMPORAL_DEVIATIONS)
     if rs_result is not None:
+        if "deviations_total" in rs_result:
+            # Capped already, in the order _cap_temporal_deviations gives.
+            rs_result["deviations_truncated"] = True
+            return rs_result
         return _cap_temporal_deviations(rs_result)
 
     import math
@@ -264,14 +271,16 @@ def _batches_by_gap(df: pd.DataFrame, merge_seconds: int = _BATCH_MERGE_SECONDS,
     ]
 
 
-def get_batches(df: pd.DataFrame) -> dict:
+def get_batches(df: pd.DataFrame, top: int | None = None) -> dict:
     """
     Detect batch execution patterns: an activity a resource performs for
     several cases within 15 minutes of each other. Returns an empty list if
     no resource column is present.
 
     Both code paths apply the rule in ``_batches_by_gap`` and order the
-    batches the same way.
+    batches the same way. ``top`` returns only the first ``top`` batches of
+    that order, without formatting and sorting the rest (Findings want the
+    biggest batch of what can be hundreds of thousands).
 
     Returns:
         dict with key: batches (list of {activity, resource, batch_type,
@@ -280,23 +289,31 @@ def get_batches(df: pd.DataFrame) -> dict:
     if RESOURCE_COL not in df.columns:
         return {"batches": []}
 
-    rs = _rs_batches(df)
+    rs = _rs_batches(df, with_cases=False)
     if rs is not None:
-        batches = []
-        for b in rs:
-            start_time = pd.Timestamp(b["start_ns"], tz="UTC").isoformat()
-            end_time = pd.Timestamp(b["end_ns"], tz="UTC").isoformat()
-            batches.append({
+        if top is not None and len(rs) > top > 0:
+            # Only batches with at least as many cases as the top-th
+            # largest can make the first ``top`` of the order.
+            floor = np.partition(np.fromiter((b["num_cases"] for b in rs), dtype=np.int64, count=len(rs)), -top)[-top]
+            rs = [b for b in rs if b["num_cases"] >= floor]
+        # All the times in two numpy calls: a pd.Timestamp per batch, twice,
+        # was a third of this function on a log with 100,000 batches.
+        starts = iso_utc([b["start_ns"] for b in rs])
+        ends = iso_utc([b["end_ns"] for b in rs])
+        batches = [
+            {
                 "activity": b["activity"],
                 "resource": b["resource"],
                 "batch_type": b["batch_type"],
                 "num_cases": int(b["num_cases"]),
                 "start_time": start_time,
                 "end_time": end_time,
-            })
-        return {"batches": _sort_batches(batches)}
+            }
+            for b, start_time, end_time in zip(rs, starts, ends)
+        ]
+        return {"batches": _sort_batches(batches)[:top]}
 
-    return {"batches": _sort_batches(_batches_by_gap(df))}
+    return {"batches": _sort_batches(_batches_by_gap(df))[:top]}
 
 
 _CONCURRENCY_POINTS = 300
@@ -311,15 +328,17 @@ def _concurrency(df: pd.DataFrame) -> dict:
     """
     if df.empty:
         return {"max_overlap": 0, "avg_overlap": 0.0, "concurrency": []}
-    grp = df.groupby(CASE_COL, sort=False)[TIMESTAMP_COL]
+    # First and last time of every case. Both lists are sorted below, so
+    # the order the cases come in does not matter.
+    span = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)
 
     def _ns(ts: pd.Series) -> np.ndarray:
         if ts.dt.tz is not None:
             ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
         return np.sort(ts.to_numpy().astype("datetime64[ns]").astype(np.int64))
 
-    starts = _ns(grp.min())
-    ends = _ns(grp.max())
+    starts = _ns(span["min"])
+    ends = _ns(span["max"])
 
     # Peak: sweep the start and end instants. At equal times starts come
     # first, so a case that ends exactly when another starts overlaps it
@@ -359,9 +378,9 @@ def get_case_overlap(df: pd.DataFrame) -> dict:
     """
     from app.services.pm.log import get_case_overlap as _case_overlap
 
-    overlap_list = _case_overlap(df)
-
-    out = _concurrency(df)
+    with _enc.shared(df):
+        overlap_list = _case_overlap(df)
+        out = _concurrency(df)
     out["overlaps"] = overlap_list
     out["max_case_overlap"] = max(overlap_list) if overlap_list else 0
     out["avg_case_overlap"] = round(float(sum(overlap_list) / len(overlap_list)), 3) if overlap_list else 0.0

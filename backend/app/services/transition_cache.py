@@ -100,18 +100,29 @@ def get_transitions(df: pd.DataFrame) -> TransitionData | None:
     if cached is not None:
         return cached
 
-    # Encode
-    case_cat = df[CASE_COL].astype("category")
-    act_cat = df[ACTIVITY_COL].astype("category")
+    # Encode: the codes of a pandas category (values in sorted order). For
+    # plain str columns they come from the shared encoding, without pandas
+    # hashing the strings again.
+    from app.services.pm import encoding as _enc
+
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        case_codes = cc.sorted_codes.astype(np.int32, copy=False)
+        act_codes = ac.sorted_codes.astype(np.int32, copy=False)
+        act_labels = ac.sorted_uniques.tolist()
+    else:
+        case_cat = df[CASE_COL].astype("category")
+        act_cat = df[ACTIVITY_COL].astype("category")
+        case_codes = case_cat.cat.codes.values.astype(np.int32)
+        act_codes = act_cat.cat.codes.values.astype(np.int32)
+        act_labels = act_cat.cat.categories.tolist()
     raw_ts = df[TIMESTAMP_COL].astype(np.int64).values
     dtype_str = str(df[TIMESTAMP_COL].dtype)
     if "us" in dtype_str:
         raw_ts = raw_ts * 1000
     elif "ms" in dtype_str:
         raw_ts = raw_ts * 1_000_000
-
-    case_codes = case_cat.cat.codes.values.astype(np.int32)
-    act_codes = act_cat.cat.codes.values.astype(np.int32)
 
     result = _rs.compute_transitions(case_codes, act_codes, raw_ts)
 
@@ -121,7 +132,7 @@ def get_transitions(df: pd.DataFrame) -> TransitionData | None:
         next_ts_ns=np.asarray(result["next_ts_ns"]),
         duration_secs=np.asarray(result["duration_ns"]).astype(np.float64) / 1_000_000_000.0,
         is_last=np.asarray(result["is_last"]),
-        act_labels=act_cat.cat.categories.tolist(),
+        act_labels=act_labels,
     )
 
     try:

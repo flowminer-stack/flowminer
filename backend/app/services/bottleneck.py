@@ -18,6 +18,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
+
 from app.services.evidence_rules import (
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
@@ -43,8 +45,9 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
     """Every consecutive pair of events in a case, as activity codes.
 
     Returns ``(source_codes, target_codes, seconds, labels, cases)``: one
-    entry per pair, ``labels[code]`` is the activity name and ``cases`` the
-    case id of the pair. Events are ordered by case,
+    entry per pair, ``labels[code]`` is the activity name and ``cases``
+    tells the pairs of one case from those of another (the case id, or its
+    integer code). Events are ordered by case,
     then timestamp, then file order (ties keep the order of the file).
     Uses the shared Rust transition arrays when they are available.
     """
@@ -53,10 +56,16 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
     t = get_transitions(df)
     if t is not None:
         labels = [str(a) for a in t.act_labels]
-        cur = np.asarray(pd.Categorical(df[ACTIVITY_COL], categories=t.act_labels).codes)
+        cc = _enc.column_codes(df, CASE_COL)
+        ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
         keep = ~np.asarray(t.is_last)
         secs = np.asarray(t.duration_secs)[keep]
-        cases = df[CASE_COL].to_numpy()[keep]
+        if ac is not None:
+            # ``cases`` is only ever counted, so the case codes do as ids.
+            cur, cases = ac.sorted_codes, cc.codes[keep]
+        else:
+            cur = np.asarray(pd.Categorical(df[ACTIVITY_COL], categories=t.act_labels).codes)
+            cases = df[CASE_COL].to_numpy()[keep]
         return cur[keep], np.asarray(t.next_act_code)[keep], secs, labels, cases
 
     acts = df[ACTIVITY_COL].astype("category")
@@ -74,6 +83,21 @@ def _gap_codes(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, li
     same_case = case[1:] == case[:-1]
     secs = (ts.shift(-1) - ts).dt.total_seconds().to_numpy()[:-1]
     return act[:-1][same_case], act[1:][same_case], secs[same_case], labels, case[1:][same_case]
+
+
+def _distinct_cases(group: np.ndarray, cases: np.ndarray, n_groups: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """Distinct cases per group, as ``(groups present in ascending order,
+    count for each)``: ``pd.Series(cases).groupby(group).nunique()`` for
+    cases given as non-negative integers, from one sort of (group, case)
+    numbers. None when the cases are not such integers or the numbers
+    would not fit; the caller then lets pandas count."""
+    if not np.issubdtype(cases.dtype, np.integer) or not len(cases) or int(cases.min()) < 0:
+        return None
+    n_cases = int(cases.max()) + 1
+    if n_groups * n_cases >= 2**62:
+        return None
+    pairs = np.unique(group.astype(np.int64) * n_cases + cases)
+    return np.unique(pairs // n_cases, return_counts=True)
 
 
 def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
@@ -151,52 +175,54 @@ class BottleneckService:
         if df.empty:
             return empty
 
-        src, tgt, secs, labels, cases = _gap_codes(df)
-        finite = np.isfinite(secs)
-        src, tgt, secs, cases = src[finite], tgt[finite], secs[finite], cases[finite]
-        if secs.size == 0:
-            return empty
+        # One encoding of the case and activity columns for every step below.
+        with _enc.shared(df):
+            src, tgt, secs, labels, cases = _gap_codes(df)
+            finite = np.isfinite(secs)
+            src, tgt, secs, cases = src[finite], tgt[finite], secs[finite], cases[finite]
+            if secs.size == 0:
+                return empty
 
-        total_cases = int(df[CASE_COL].nunique())
-        visits = detect_return_visits(df)
-        activity_stats = self._compute_activity_stats(tgt, secs, labels, cases)
-        min_events = max(_MIN_EVENTS_TO_RATE, int(secs.size * _MIN_SHARE_TO_RATE))
-        bottlenecks = self._classify_bottlenecks(
-            activity_stats, min_events, total_cases=total_cases, return_activities=visits.activities,
-        )
-        waiting_times = self._compute_waiting_times(src, tgt, secs, labels, cases)
-        for w in waiting_times:
-            w["return_visit"] = visits.is_edge(w["source"], w["target"])
-        dbsm_scores = self.compute_dbsm_scores(
-            None,
-            [s for s in activity_stats if s["activity"] not in visits.activities],
-            [w for w in waiting_times if not w["return_visit"]],
-        )
+            total_cases = _enc.nunique(df, CASE_COL)
+            visits = detect_return_visits(df)
+            activity_stats = self._compute_activity_stats(tgt, secs, labels, cases)
+            min_events = max(_MIN_EVENTS_TO_RATE, int(secs.size * _MIN_SHARE_TO_RATE))
+            bottlenecks = self._classify_bottlenecks(
+                activity_stats, min_events, total_cases=total_cases, return_activities=visits.activities,
+            )
+            waiting_times = self._compute_waiting_times(src, tgt, secs, labels, cases)
+            for w in waiting_times:
+                w["return_visit"] = visits.is_edge(w["source"], w["target"])
+            dbsm_scores = self.compute_dbsm_scores(
+                None,
+                [s for s in activity_stats if s["activity"] not in visits.activities],
+                [w for w in waiting_times if not w["return_visit"]],
+            )
 
-        return_activities = [
-            {**b, "label": RETURN_VISIT_LABEL, "reason": _activity_reason(b["activity"], visits.reasons)}
-            for b in bottlenecks
-            if b["return_visit"]
-        ]
-        if not include_return_visits:
-            bottlenecks = [b for b in bottlenecks if not b["return_visit"]]
+            return_activities = [
+                {**b, "label": RETURN_VISIT_LABEL, "reason": _activity_reason(b["activity"], visits.reasons)}
+                for b in bottlenecks
+                if b["return_visit"]
+            ]
+            if not include_return_visits:
+                bottlenecks = [b for b in bottlenecks if not b["return_visit"]]
 
-        return {
-            "bottlenecks": bottlenecks,
-            "return_visit_activities": return_activities,
-            "include_return_visits": include_return_visits,
-            "waiting_times": waiting_times,
-            "dbsm_scores": dbsm_scores,
-            "min_events_to_rate": min_events,
-            "total_cases": total_cases,
-            "return_visits": [
-                {**w, "label": RETURN_VISIT_LABEL, "reason": visits.reasons.get((w["source"], w["target"]))}
-                for w in waiting_times
-                if w["return_visit"]
-            ],
-            "return_visit_note": RETURN_VISIT_NOTE if visits else None,
-            "severity_rule": SEVERITY_RULE,
-        }
+            return {
+                "bottlenecks": bottlenecks,
+                "return_visit_activities": return_activities,
+                "include_return_visits": include_return_visits,
+                "waiting_times": waiting_times,
+                "dbsm_scores": dbsm_scores,
+                "min_events_to_rate": min_events,
+                "total_cases": total_cases,
+                "return_visits": [
+                    {**w, "label": RETURN_VISIT_LABEL, "reason": visits.reasons.get((w["source"], w["target"]))}
+                    for w in waiting_times
+                    if w["return_visit"]
+                ],
+                "return_visit_note": RETURN_VISIT_NOTE if visits else None,
+                "severity_rule": SEVERITY_RULE,
+            }
 
     def compute_dbsm_scores(
         self,
@@ -311,7 +337,11 @@ class BottleneckService:
             "n": grouped.size(),
         })
         if cases is not None and len(cases) == len(tgt):
-            table["cases"] = pd.Series(cases).groupby(tgt).nunique()
+            per_group = _distinct_cases(tgt, cases, len(labels))
+            if per_group is not None:
+                table["cases"] = per_group[1][np.searchsorted(per_group[0], table.index.to_numpy())]
+            else:
+                table["cases"] = pd.Series(cases).groupby(tgt).nunique()
         else:
             table["cases"] = table["n"]
         return [
@@ -438,7 +468,16 @@ class BottleneckService:
             "n": grouped.size(),
         })
         if cases is not None and len(cases) == len(src):
-            table["cases"] = pd.Series(cases).groupby([src, tgt]).nunique()
+            n_act = len(labels)
+            per_group = _distinct_cases(src.astype(np.int64) * n_act + tgt, cases, n_act * n_act)
+            if per_group is not None:
+                wanted = (
+                    table.index.get_level_values(0).to_numpy().astype(np.int64) * n_act
+                    + table.index.get_level_values(1).to_numpy()
+                )
+                table["cases"] = per_group[1][np.searchsorted(per_group[0], wanted)]
+            else:
+                table["cases"] = pd.Series(cases).groupby([src, tgt]).nunique()
         else:
             table["cases"] = table["n"]
         waiting_times = [

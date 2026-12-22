@@ -27,7 +27,7 @@ def variant_rank_key(activities, frequency: int) -> tuple:
     out in hash or sort-algorithm order, so "variant 3" meant different paths
     on different screens (A-006).
     """
-    return (-int(frequency), tuple(str(a) for a in activities))
+    return (-int(frequency), tuple(map(str, activities)))
 
 
 def _rank(variants: list[dict]) -> list[dict]:

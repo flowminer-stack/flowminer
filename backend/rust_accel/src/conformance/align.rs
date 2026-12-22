@@ -132,6 +132,8 @@ pub struct Aligner<'a> {
     /// Index of each visible transition among the visible ones.
     vis_index: Vec<u32>,
     n_vis: usize,
+    lp_a: Vec<f64>,
+    lp_c: Vec<f64>,
     pub max_states: usize,
     pub max_bytes: usize,
 }
@@ -158,7 +160,12 @@ impl<'a> Aligner<'a> {
                 consumers[p].push(t);
             }
         }
-        Aligner { cn, by_label, consumers, sources, vis_index, n_vis, max_states, max_bytes: 512 << 20 }
+        let mut aligner = Aligner {
+            cn, by_label, consumers, sources, vis_index, n_vis,
+            lp_a: Vec::new(), lp_c: Vec::new(), max_states, max_bytes: 512 << 20,
+        };
+        (aligner.lp_a, aligner.lp_c) = aligner.lp_matrix();
+        aligner
     }
 
     fn n_vars(&self) -> usize {
@@ -194,16 +201,16 @@ impl<'a> Aligner<'a> {
         out.dedup();
     }
 
-    /// The marking equation of the synchronous product, with the rest of
-    /// the trace as label counts `remaining`.
-    fn heuristic_lp(&self, m: &[u32], remaining: &[u32]) -> LpResult {
+    /// Constraint matrix and costs of the marking equation of the
+    /// synchronous product. They depend on the net only; a state changes
+    /// the right-hand side.
+    fn lp_matrix(&self) -> (Vec<f64>, Vec<f64>) {
         let cn = self.cn;
         let n_t = cn.n_trans();
         let n_l = cn.labels.len();
         let cols = self.n_vars();
         let rows = cn.n_places + n_l;
         let mut a = vec![0.0f64; rows * cols];
-        let mut b = vec![0.0f64; rows];
         let mut c = vec![0.0f64; cols];
         for t in 0..n_t {
             let vis = cn.label[t].is_some();
@@ -224,16 +231,29 @@ impl<'a> Aligner<'a> {
                 a[(cn.n_places + l) * cols + self.var_sync(t) as usize] = 1.0;
             }
         }
-        for p in 0..cn.n_places {
-            b[p] = cn.fm[p] as f64 - m[p] as f64;
-        }
         for l in 0..n_l {
             let z = self.var_log(l) as usize;
             a[(cn.n_places + l) * cols + z] = 1.0;
             c[z] = MOVE as f64;
+        }
+        (a, c)
+    }
+
+    /// The marking equation of the synchronous product, with the rest of
+    /// the trace as label counts `remaining`.
+    fn heuristic_lp(&self, m: &[u32], remaining: &[u32]) -> LpResult {
+        let cn = self.cn;
+        let n_l = cn.labels.len();
+        let cols = self.n_vars();
+        let rows = cn.n_places + n_l;
+        let mut b = vec![0.0f64; rows];
+        for p in 0..cn.n_places {
+            b[p] = cn.fm[p] as f64 - m[p] as f64;
+        }
+        for l in 0..n_l {
             b[cn.n_places + l] = remaining[l] as f64;
         }
-        lp::solve(&Lp { rows, cols, a, b, c }, 4 * (rows + cols))
+        lp::solve(&Lp { rows, cols, a: &self.lp_a, b, c: &self.lp_c }, 4 * (rows + cols))
     }
 
     /// Align `trace` (log codes, `amap` gives each code's model label).
@@ -272,7 +292,11 @@ impl<'a> Aligner<'a> {
 
         let mut marks = Markings::new(cn.n_places);
         let mut nodes: Vec<Node> = Vec::new();
-        let mut sols: Vec<Vec<f32>> = Vec::new();
+        // LP solutions, n_vars values each, one after another: a node's
+        // solution is its parent's with one variable used up, so there is
+        // one per closed node, and a Vec apiece was an allocation per state.
+        let mut sols: Vec<f32> = Vec::new();
+        let mut n_sols = 0usize;
         let mut best: FxHashMap<u64, u32> = FxHashMap::default();
         let mut heap: BinaryHeap<(Reverse<u32>, u32, Reverse<u32>)> = BinaryHeap::new();
         let key = |mid: u32, pos: u32, after_log: bool| ((mid as u64) << 33) | ((pos as u64) << 1) | after_log as u64;
@@ -305,7 +329,7 @@ impl<'a> Aligner<'a> {
                     + best.len() * 16
                     + marks.data.len() * 4
                     + marks.len() * 20
-                    + sols.len() * (n_vars * 4 + 24);
+                    + n_sols * (n_vars * 4 + 24);
                 if Instant::now() >= deadline || nodes.len() > max_states || bytes > self.max_bytes {
                     return Outcome::GaveUp;
                 }
@@ -326,8 +350,9 @@ impl<'a> Aligner<'a> {
                     LpResult::Optimal(v, x) => {
                         let h = ((v - 1e-6).ceil().max(0.0) as u32) + unmatched[pos] * MOVE;
                         nodes[id].exact = true;
-                        nodes[id].sol = sols.len() as u32;
-                        sols.push(x.iter().map(|&v| v as f32).collect());
+                        nodes[id].sol = n_sols as u32;
+                        sols.extend(x.iter().map(|&v| v as f32));
+                        n_sols += 1;
                         if h > nodes[id].h {
                             nodes[id].h = h;
                             heap.push((Reverse(nodes[id].g + h), pos as u32, Reverse(id as u32)));
@@ -339,13 +364,15 @@ impl<'a> Aligner<'a> {
             } else if nodes[id].sol == NONE && nodes[id].derive_from != NONE {
                 let parent = nodes[id].derive_from as usize;
                 if nodes[parent].sol != NONE {
-                    let mut x = sols[nodes[parent].sol as usize].clone();
+                    let from = nodes[parent].sol as usize * n_vars;
+                    let at = sols.len();
+                    sols.extend_from_within(from..from + n_vars);
                     let v = nodes[id].derive_var;
                     if v != NONE {
-                        x[v as usize] -= 1.0;
+                        sols[at + v as usize] -= 1.0;
                     }
-                    nodes[id].sol = sols.len() as u32;
-                    sols.push(x);
+                    nodes[id].sol = n_sols as u32;
+                    n_sols += 1;
                 }
             }
 
@@ -356,7 +383,7 @@ impl<'a> Aligner<'a> {
                 return Outcome::Done(self.unwind(&nodes, id, trace, g, visited, queued));
             }
 
-            let has = |var: u32| sol != NONE && sols[sol as usize][var as usize] >= 0.999;
+            let has = |var: u32| sol != NONE && sols[sol as usize * n_vars + var as usize] >= 0.999;
             let mut push = |nodes: &mut Vec<Node>, heap: &mut BinaryHeap<(Reverse<u32>, u32, Reverse<u32>)>, mid2: u32, pos2: usize, al: bool, cost: u32, mv: Move, var: Option<u32>| {
                 let g2 = g + cost;
                 // h - cost is always a lower bound: the child's LP solution
