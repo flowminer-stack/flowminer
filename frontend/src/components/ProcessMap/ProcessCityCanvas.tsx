@@ -38,7 +38,8 @@ const FOOT = 0.62;
 const MIN_FOOT = 0.2;
 /** Tallest building, in grid units. */
 const MAX_TOWER = 3.6;
-const STAGE_H = 560;
+// The page gives the stage the room left on screen, which is short on a laptop.
+const STAGE_H = 260;
 /** Layout units per grid unit. */
 const GRID = 100;
 /** Room under each building in the layout. */
@@ -458,11 +459,11 @@ export default function ProcessCityCanvas({
   // The size is set for the opening view, so the city doesn't breathe as it
   // turns. The top margin leaves room for the names.
   const open = extent(openingView(half));
-  const scale = Math.max(8, Math.min((stageW - 70) / (open.x2 - open.x1), (stageH - 130) / (open.y2 - open.y1), 150)) * view.zoom;
+  const scale = Math.max(8, Math.min((stageW - 70) / (open.x2 - open.x1), (stageH - 110) / (open.y2 - open.y1), 150)) * view.zoom;
   const now = extent(view);
   const cam = turn(view);
   const ox = stageW / 2 + view.panX - ((now.x1 + now.x2) / 2) * scale;
-  const oy = stageH / 2 + 34 + view.panY - ((now.y1 + now.y2) / 2) * scale;
+  const oy = stageH / 2 + 28 + view.panY - ((now.y1 + now.y2) / 2) * scale;
   const P = (x: number, y: number, z: number) => {
     const q = cam(x, y, z);
     return { sx: ox + q.x * scale, sy: oy + q.y * scale, depth: q.depth };
