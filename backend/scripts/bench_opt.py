@@ -49,6 +49,26 @@ OCEL_FILES = {
     "aoe2": TL / "ocel2-aoe2" / "age_of_empires_ocel2.json",
 }
 
+# Request paths of app/services/mining that bench_switch.py does not have,
+# on the flat logs: (setup, task). ``df`` is the loaded log.
+_TOP2 = "a0, a1 = [str(a) for a in df['concept:name'].astype(str).value_counts().index[:2]]"
+MINING_TASKS = {
+    "mining.insights": (
+        "from app.services.mining_engine import MiningEngine\nfrom app.services.mining import insights\nengine = MiningEngine()",
+        "insights.generate_insights(engine, df)",
+    ),
+    "mining.ltl": (
+        "from app.services.mining import formal_methods\n" + _TOP2,
+        "formal_methods.check_ltl(df, f'\"{a0}\" BEFORE \"{a1}\" OR NOT \"{a0}\"')",
+    ),
+    "mining.log_skeleton": ("from app.services.mining import formal_methods", "formal_methods.get_log_skeleton(df)"),
+    "mining.declare": ("from app.services.mining import formal_methods", "formal_methods.get_declare(df)"),
+    "mining.dcr": ("from app.services.mining import formal_methods", "formal_methods.discover_dcr_rules(df)"),
+    "mining.rework": ("from app.services.mining import discovery_views", "discovery_views.get_rework(df)"),
+    "mining.batches": ("from app.services.mining import performance", "performance.get_batches(df)"),
+    "mining.temporal_profile": ("from app.services.mining import performance", "performance.get_temporal_profile(df)"),
+}
+
 # (setup, task): setup runs before the clock starts.
 FILE_TASKS = {
     "xes.read": ("from app.services.pm.log import read_xes", "df = read_xes(path)"),
@@ -155,6 +175,11 @@ def jobs(only: list[str] | None, logs: list[str] | None, py: str) -> list[tuple[
             if path.exists():
                 out.append((task, log, {"kind": "flat", "path": str(path), "setup": setup, "code": code,
                                         "needs": t.get("needs")}))
+    for task, (setup, code) in MINING_TASKS.items():
+        for log in FLAT_LOGS:
+            path = x6(py) if log == "bpic2019x6" else bs.CACHE / f"{log}.parquet"
+            if path.exists():
+                out.append((task, log, {"kind": "flat", "path": str(path), "setup": setup, "code": code, "needs": None}))
     for task, (setup, code) in FILE_TASKS.items():
         files = OCEL_FILES if task.startswith("ocel") else XES_FILES
         if task.startswith("load"):

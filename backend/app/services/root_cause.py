@@ -248,22 +248,73 @@ class RootCauseService:
             return None
         return round(float(p), 6) if np.isfinite(p) else None
 
+    @staticmethod
+    def _cases_by_resource(df: pd.DataFrame, case_durations: pd.Series):
+        """Which cases each resource worked on, from integer codes.
+
+        Returns ``(sizes, cases_of)``: the number of cases per resource as
+        a Series indexed by resource in sorted order (what
+        ``groupby(resource)`` gives), and a function from a resource to the
+        boolean mask of its cases over ``case_durations``. None unless the
+        case column is plain str, the resources are str or missing, and
+        ``case_durations`` is indexed by the sorted case ids; the caller
+        then groups the strings, which is seconds on a big log.
+        """
+        from app.services.pm import encoding as _enc
+
+        cc = _enc.column_codes(df, CASE_COL)
+        if cc is None or len(cc) != len(case_durations):
+            return None
+        resources = df[RESOURCE_COL]
+        if resources.dtype != object or pd.api.types.infer_dtype(resources, skipna=True) != "string":
+            return None
+        if not case_durations.index.equals(pd.Index(cc.sorted_uniques)):
+            return None
+        codes, values = pd.factorize(resources.to_numpy(), sort=True)  # -1: no resource
+        worked = codes >= 0
+        n_cases = len(cc)
+        # Distinct (resource, case) pairs, resources ascending, then cases.
+        pairs = np.unique(codes[worked].astype(np.int64) * n_cases + cc.sorted_codes[worked])
+        counts = np.bincount(pairs // n_cases, minlength=len(values))
+        ends = np.cumsum(counts)
+        sizes = pd.Series(counts.astype(np.int64), index=pd.Index(values, name=RESOURCE_COL))
+        position = {r: i for i, r in enumerate(values.tolist())}
+
+        def cases_of(resource) -> np.ndarray:
+            i = position[resource]
+            mask = np.zeros(n_cases, dtype=bool)
+            mask[pairs[ends[i] - counts[i]:ends[i]] % n_cases] = True
+            return mask
+
+        return sizes, cases_of
+
     def _analyze_resources(
         self, df: pd.DataFrame, case_durations: pd.Series, overall_avg_duration: float
     ) -> list:
         """One factor per resource: cases it worked on against the rest."""
         if RESOURCE_COL not in df.columns:
             return []
-        pairs = df[[CASE_COL, RESOURCE_COL]].dropna().drop_duplicates()
-        if pairs.empty:
-            return []
         n_cases = len(case_durations)
-        by_resource = pairs.groupby(RESOURCE_COL)[CASE_COL].agg(list)
-        by_resource = by_resource[by_resource.map(len).between(MIN_SAMPLE_SIZE, n_cases - 1)]
-        top = by_resource.map(len).sort_values(ascending=False).index[:MAX_RESOURCES]
+        coded = self._cases_by_resource(df, case_durations)
+        if coded is not None:
+            sizes, cases_of = coded
+            if not len(sizes):
+                return []
+        else:
+            pairs = df[[CASE_COL, RESOURCE_COL]].dropna().drop_duplicates()
+            if pairs.empty:
+                return []
+            by_resource = pairs.groupby(RESOURCE_COL)[CASE_COL].agg(list)
+            sizes = by_resource.map(len)
+
+            def cases_of(resource):
+                return case_durations.index.isin(by_resource[resource])
+
+        sizes = sizes[sizes.between(MIN_SAMPLE_SIZE, n_cases - 1)]
+        top = sizes.sort_values(ascending=False).index[:MAX_RESOURCES]
         factors = []
         for resource in top:
-            mask = case_durations.index.isin(by_resource[resource])
+            mask = cases_of(resource)
             affected = case_durations[mask]
             normal = case_durations[~mask]
             if affected.empty or normal.empty:
