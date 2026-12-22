@@ -179,8 +179,10 @@ backend operation.
 ## Running the test suites
 
 ```bash
-# Backend
-docker compose exec backend pytest -xvs
+# Backend, in a virtualenv on your machine. `make setup` installs the
+# test packages, which the Docker image leaves out.
+make setup
+cd backend && python -m pytest tests/ -q
 
 # Frontend
 docker compose exec frontend npm test  # once we ship vitest setup

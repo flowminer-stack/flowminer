@@ -9,6 +9,22 @@
 # the repo root; it rewrites both locks. `make lock-check` covers both.
 -c requirements.lock
 
+pytest
+pytest-asyncio
+# In-memory SQLite for the tests that need a database.
+aiosqlite
+# Mock httpx requests so connector tests can replay realistic API
+# responses (Jira/SAP OData/REST facades) without a live source. Pure-Python.
+respx
+# Synthetic relational data generator for the log-join tests
+# (tests/fixtures/generate_p2p_data.py emits EKKO/EKPO/EKBE-shaped header/line/
+# history tables). Deterministic; used for cosmetic vendor names only.
+faker
+# Record-once / replay-forever HTTP cassettes (vcrpy) for the live
+# connector tests against free dev orgs (GitHub/Salesforce/ServiceNow/Jira).
+# Default record mode is "none" so normal runs never hit the network.
+pytest-recording
+
 # The parity oracle. tests/pm_parity runs pm4py and FlowMiner's own
 # implementation (app/services/pm, backend/rust_accel) on the same input and
 # compares; a few audit tests and scripts compare against it too. The app

@@ -9,8 +9,8 @@
 # newest version these ranges allow, `make lock-backend package=<name>` moves
 # one, and `make lock-check` fails when the lock is out of date.
 #
-# requirements-dev.txt adds what only the tests need (pm4py, the parity
-# oracle) and locks to requirements-dev.lock with the same command.
+# requirements-dev.txt adds what only the tests need (pytest, pm4py as the
+# parity oracle, ...) and locks to requirements-dev.lock with the same command.
 #
 fastapi
 uvicorn[standard]
@@ -67,20 +67,6 @@ scikit-learn
 # the module still imports when shap is absent (the endpoint then returns a
 # clean {available: false, ...}); ship it so explanations actually run.
 shap>=0.46.0
-pytest
-pytest-asyncio
-aiosqlite
-# Test-only: mock httpx requests so connector tests can replay realistic API
-# responses (Jira/SAP OData/REST facades) without a live source. Pure-Python.
-respx
-# Test-only: synthetic relational data generator for the log-join tests
-# (tests/fixtures/generate_p2p_data.py emits EKKO/EKPO/EKBE-shaped header/line/
-# history tables). Deterministic; used for cosmetic vendor names only.
-faker
-# Test-only: record-once / replay-forever HTTP cassettes (vcrpy) for the live
-# connector tests against free dev orgs (GitHub/Salesforce/ServiceNow/Jira).
-# Default record mode is "none" so normal runs never hit the network.
-pytest-recording
 # Generates TPC-H relational data locally at any scale factor (CALL dbgen) to
 # stress the multi-table log-join (orders<->lineitem on orderkey). Used by the
 # integration-tier tests/connectors/test_log_join_tpch.py (importorskip'd) AND
