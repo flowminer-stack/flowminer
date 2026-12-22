@@ -359,6 +359,8 @@ class TimelineResponse(BaseModel):
     end_time: str
     total_events: int = Field(..., description="Events in the log (after filters)")
     truncated: bool = Field(default=False, description="True when events holds only the first part of the log")
+    total_cases: int = Field(default=0, description="Cases in the log (after filters)")
+    sampled_cases: int = Field(default=0, description="Cases the events belong to")
 
 
 # --- Dotted Chart ---

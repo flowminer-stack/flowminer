@@ -1013,6 +1013,7 @@ async def get_case_detail(
 @router.get("/timeline/{event_log_id}", response_model=TimelineResponse)
 async def get_timeline(
     event_log_id: UUID,
+    whole: bool = Query(False, description="Cover the whole period with an even sample of complete cases"),
     filters: ProcessFilter | None = Depends(process_filter_query),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -1021,17 +1022,19 @@ async def get_timeline(
     Return events sorted by timestamp for animation replay. Each event includes
     the previous activity for that case (source) so the UI can animate the
     token traversing the correct process-map edge. Limited to the first 5000
-    events for performance.
+    events for performance, or with ``whole`` to about 20000 events of cases
+    spread over the whole log.
     """
     await _assert_event_log_access(event_log_id, db, current_user)
-    cached = _get_cached(event_log_id, "timeline", _filter_cache_params(filters))
+    cache_key = "timeline_whole" if whole else "timeline"
+    cached = _get_cached(event_log_id, cache_key, _filter_cache_params(filters))
     if cached is not None:
         return TimelineResponse(**cached)
 
     event_log, df = await _load_event_log_and_df(event_log_id, db, current_user, filters=filters)
 
     try:
-        result = await _run_in_thread(mining_engine.get_timeline, df)
+        result = await _run_in_thread(mining_engine.get_timeline, df, 20000 if whole else 5000, whole)
     except Exception as e:
         logger.error(f"Timeline failed: {e}", exc_info=True)
         raise HTTPException(
@@ -1039,7 +1042,7 @@ async def get_timeline(
             detail=f"Timeline failed: {str(e)}",
         )
 
-    _set_cached(event_log_id, "timeline", result, _filter_cache_params(filters))
+    _set_cached(event_log_id, cache_key, result, _filter_cache_params(filters))
     return TimelineResponse(**result)
 
 

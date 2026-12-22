@@ -119,17 +119,33 @@ def get_case_detail(df: pd.DataFrame, case_id: str) -> Optional[dict]:
     }
 
 
-def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
+def _spread_cases(sorted_df: pd.DataFrame, limit: int) -> pd.DataFrame:
+    """Every k-th case in order of its first event, so that about `limit`
+    events remain and they cover the whole period of the log."""
+    codes, uniques = pd.factorize(sorted_df[CASE_COL], sort=False)
+    # The rows are in time order, so factorize numbers cases by first event.
+    step = -(-len(sorted_df) // limit)
+    counts = np.bincount(codes, minlength=len(uniques))
+    # An even step can hit the long cases. Widen it until the events fit.
+    while step < len(uniques) and counts[::step].sum() > limit * 1.25:
+        step += max(1, step // 10)
+    return sorted_df[codes % step == 0]
+
+
+def get_timeline(df: pd.DataFrame, limit: int = 5000, whole: bool = False) -> dict:
     """
     Return events sorted by timestamp for animation replay, including the
     previous activity for each case so the caller knows which process-map
     edge a token is traversing.
 
-    Results are limited to the first `limit` events for performance.
+    Results are limited to the first `limit` events for performance. With
+    `whole`, a log over the limit is thinned by case instead: complete cases,
+    spread evenly over the log's period.
 
     Returns:
         dict with keys: events (list), start_time (str), end_time (str),
-        total_events (int)
+        total_events (int), truncated (bool), total_cases (int),
+        sampled_cases (int)
 
     Events without a case id, an activity or a timestamp are left out.
     """
@@ -137,6 +153,12 @@ def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
     # Stable sort: secondary key (CASE_COL) breaks timestamp ties deterministically.
     sorted_df = df.sort_values([TIMESTAMP_COL, CASE_COL]).reset_index(drop=True)
     total_events = len(sorted_df)
+    total_cases = int(sorted_df[CASE_COL].nunique())
+    period = sorted_df[TIMESTAMP_COL].iloc[[0, -1]].tolist() if total_events else []
+    if whole and total_events > limit:
+        sorted_df = _spread_cases(sorted_df, limit).reset_index(drop=True)
+        # One case can hold a million events, so there is still a hard stop.
+        limit = limit * 2
 
     # Vectorised: compute source (previous activity per case) via a per-case shift.
     # sort_values is already done; groupby(sort=False) preserves that order.
@@ -167,15 +189,17 @@ def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
         for ts, cid, act, src in zip(timestamps, case_ids, activities, sources)
     ]
 
-    start_time = pd.Timestamp(sorted_df[TIMESTAMP_COL].iloc[0]).isoformat() if total_events else ""
-    end_time = pd.Timestamp(sorted_df[TIMESTAMP_COL].iloc[-1]).isoformat() if total_events else ""
+    start_time = pd.Timestamp(period[0]).isoformat() if period else ""
+    end_time = pd.Timestamp(period[1]).isoformat() if period else ""
 
     return {
         "events": events,
         "start_time": start_time,
         "end_time": end_time,
         "total_events": total_events,
-        "truncated": total_events > len(events),
+        "truncated": len(sorted_df) > len(events),
+        "total_cases": total_cases,
+        "sampled_cases": int(head[CASE_COL].nunique()),
     }
 
 

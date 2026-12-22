@@ -404,12 +404,12 @@ class MiningEngine:
         """
         return _discovery_views.get_edge_stats(df, source, target, bins)
 
-    def get_timeline(self, df: pd.DataFrame, limit: int = 5000) -> dict:
+    def get_timeline(self, df: pd.DataFrame, limit: int = 5000, whole: bool = False) -> dict:
         """Return events sorted by timestamp for animation replay, including the
 
         Implementation in app.services.mining.case_explorer.
         """
-        return _case_explorer.get_timeline(df, limit)
+        return _case_explorer.get_timeline(df, limit, whole)
 
     def get_dotted_chart(self, df: pd.DataFrame, limit: int = 10000) -> dict:
         """Return event data for a dotted chart visualization.
