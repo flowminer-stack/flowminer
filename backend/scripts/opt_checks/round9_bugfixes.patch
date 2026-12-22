@@ -1,0 +1,189 @@
+--- a/backend/app/services/conformance.py	2026-12-21 23:08:59.957880381 +0100
++++ b/backend/app/services/conformance.py	2026-12-22 08:38:59.661606147 +0100
+@@ -37,6 +37,12 @@
+ # aligner, and the old code silently returned token replay for it (A-110).
+ ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
+ 
++# The two stochastic methods sample the model's language with a random
++# playout. Unseeded, the same log and model scored differently on every call
++# (0.0769, then 0.0785 on the sepsis log). One fixed seed makes a score
++# something you can compare from one run to the next.
++_PLAYOUT_SEED = 20240229
++
+ INLINE_ALIGNMENT_MAX_EVENTS = 20_000
+ INLINE_ALIGNMENT_MAX_VARIANTS = 50
+ INLINE_ALIGNMENT_TIME_S = 5
+@@ -420,7 +426,7 @@
+         # enough coverage to be meaningful.
+         sample_size = max(1000, min(10000, len(log_variants) * 50))
+         try:
+-            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200)
++            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200, seed=_PLAYOUT_SEED)
+         except Exception as e:
+             # Fall back to token replay so the caller still gets a number.
+             # Not alignment: JSD runs inside API requests, alignment can take
+@@ -444,7 +450,8 @@
+             }
+ 
+         # Shared support — union of traces seen in either distribution.
+-        support = set(log_variants.keys()) | set(model_variants.keys())
++        # In a fixed order, so the sums below add up the same in every process.
++        support = list(log_variants) + [t for t in model_variants if t not in log_variants]
+         log_total = sum(log_variants.values()) or 1
+         model_total = sum(model_variants.values()) or 1
+ 
+@@ -737,7 +744,7 @@
+         model_variant_counts: Counter = Counter()
+         model_traces_sampled = 0
+         try:
+-            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200)
++            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200, seed=_PLAYOUT_SEED)
+             model_variant_counts.update(t for t in sampled if t)
+             model_traces_sampled = sum(model_variant_counts.values())
+         except Exception as e:
+@@ -759,7 +766,7 @@
+         # ------------------------------------------------------------------
+         from app.services.mining.stochastic_emd import variant_emd
+ 
+-        all_variants = list(set(log_dist.keys()) | set(model_dist.keys()))
++        all_variants = list(log_dist) + [v for v in model_dist if v not in log_dist]
+         try:
+             emd_distance = variant_emd(log_dist, model_dist)
+         except Exception as _emd_err:
+@@ -798,7 +805,7 @@
+             })
+ 
+         # Sort by absolute contribution desc, top 20.
+-        deviating_variants.sort(key=lambda x: -x["contribution"])
++        deviating_variants.sort(key=lambda x: (-x["contribution"], [str(a) for a in x["variant"]]))
+         top_deviating = deviating_variants[:20]
+ 
+         return {
+--- a/backend/app/services/drift.py	2026-12-21 23:08:59.961880469 +0100
++++ b/backend/app/services/drift.py	2026-12-22 08:38:59.661722037 +0100
+@@ -431,16 +431,22 @@
+         common_keys = keys_before & keys_after
+ 
+         # Top 5 added edges by post-drift frequency
+-        added = sorted(added_keys, key=lambda k: -dist_after.get(k, 0))[:5]
++        # Ties go by the edge's names. Without that the order of a Python set
++        # decided which five survive, and it changes with the hash seed, so
++        # two workers listed different edges for the same drift.
++        def by_name(k):
++            return (str(k[0]), str(k[1]))
++
++        added = sorted(added_keys, key=lambda k: (-dist_after.get(k, 0), by_name(k)))[:5]
+         added = [list(k) for k in added]
+ 
+         # Top 5 removed edges by pre-drift frequency
+-        removed = sorted(removed_keys, key=lambda k: -dist_before.get(k, 0))[:5]
++        removed = sorted(removed_keys, key=lambda k: (-dist_before.get(k, 0), by_name(k)))[:5]
+         removed = [list(k) for k in removed]
+ 
+         # Top 5 magnitude changes among shared edges
+         magnitude_changes = []
+-        for k in common_keys:
++        for k in sorted(common_keys, key=by_name):
+             before = dist_before[k]
+             after = dist_after[k]
+             delta = after - before
+--- a/backend/app/services/mining/advanced_discovery.py	2026-12-21 23:08:59.965207648 +0100
++++ b/backend/app/services/mining/advanced_discovery.py	2026-12-22 08:39:07.906515426 +0100
+@@ -139,6 +139,10 @@
+     from sklearn.cluster import DBSCAN
+     from sklearn.decomposition import PCA
+ 
++    missing = df[CASE_COL].isna() | df[ACTIVITY_COL].isna()
++    if missing.any():
++        df = df[~missing]
++
+     cases_all = pd.unique(df[CASE_COL])
+     activities = sorted(df[ACTIVITY_COL].unique().tolist())
+     if len(cases_all) == 0 or len(activities) < 2:
+--- a/backend/app/services/mining/case_explorer.py	2026-12-21 23:08:59.965207648 +0100
++++ b/backend/app/services/mining/case_explorer.py	2026-12-22 08:38:59.661930543 +0100
+@@ -17,6 +17,13 @@
+ logger = logging.getLogger(__name__)
+ 
+ 
++def _placeable(df: pd.DataFrame) -> pd.DataFrame:
++    """The events a chart over time can show: those with a case id, an
++    activity and a timestamp. The frame itself when none is missing."""
++    missing = df[CASE_COL].isna() | df[ACTIVITY_COL].isna() | df[TIMESTAMP_COL].isna()
++    return df[~missing] if missing.any() else df
++
++
+ def get_cases(df: pd.DataFrame, limit: int = 1000) -> dict:
+     """
+     Return summary information for each case in the event log.
+@@ -123,7 +130,10 @@
+     Returns:
+         dict with keys: events (list), start_time (str), end_time (str),
+         total_events (int)
++
++    Events without a case id, an activity or a timestamp are left out.
+     """
++    df = _placeable(df)
+     # Stable sort: secondary key (CASE_COL) breaks timestamp ties deterministically.
+     sorted_df = df.sort_values([TIMESTAMP_COL, CASE_COL]).reset_index(drop=True)
+     total_events = len(sorted_df)
+@@ -143,14 +153,16 @@
+                   for s in _ts_raw]
+     case_ids = head[CASE_COL].astype(str).tolist()
+     activities = head[ACTIVITY_COL].astype(str).tolist()
+-    sources = head["source"].tolist()  # NaN becomes float nan — convert below
++    # isna, not ``src != src``: a string or categorical column shifts in
++    # pd.NA, whose comparison has no truth value.
++    sources = [None if gone else str(src) for src, gone in zip(head["source"].tolist(), head["source"].isna().tolist())]
+ 
+     events = [
+         {
+             "timestamp": ts,
+             "case_id": cid,
+             "activity": act,
+-            "source": None if (src != src) else str(src),  # NaN check via nan != nan
++            "source": src,
+         }
+         for ts, cid, act, src in zip(timestamps, case_ids, activities, sources)
+     ]
+@@ -177,7 +189,11 @@
+ 
+     Returns:
+         dict with keys: events, activities, resources, case_count, time_range
++
++    Events without a case id, an activity or a timestamp are left out: they
++    have no place on the chart, and a missing timestamp used to raise.
+     """
++    df = _placeable(df)
+     if df.empty:
+         return {
+             "events": [],
+@@ -233,13 +249,13 @@
+     case_idxs = head["_case_index"].tolist()
+ 
+     if has_resource:
+-        raw_resources = head[RESOURCE_COL].tolist()
++        raw_resources = [None if gone else r for r, gone in zip(head[RESOURCE_COL].tolist(), head[RESOURCE_COL].isna().tolist())]
+         events = [
+             {
+                 "timestamp": ts,
+                 "case_id": cid,
+                 "activity": act,
+-                "resource": None if (r != r or r is None) else str(r),  # NaN via nan!=nan
++                "resource": None if r is None else str(r),
+                 "case_index": int(ci),
+             }
+             for ts, cid, act, r, ci in zip(timestamps, case_ids, act_vals, raw_resources, case_idxs)
+--- a/backend/app/services/mining/stochastic_emd.py	2026-12-21 23:08:59.965207648 +0100
++++ b/backend/app/services/mining/stochastic_emd.py	2026-12-22 08:38:59.661996779 +0100
+@@ -64,7 +64,9 @@
+     if not log_dist or not model_dist:
+         return 1.0
+     residual_log, residual_model = {}, {}
+-    for v in set(log_dist) | set(model_dist):
++    # Not a set: its order changes with the hash seed, and so would the last
++    # bits of the sums below.
++    for v in list(log_dist) + [v for v in model_dist if v not in log_dist]:
+         p, q = log_dist.get(v, 0.0), model_dist.get(v, 0.0)
+         if p > q + 1e-12:
+             residual_log[v] = p - q

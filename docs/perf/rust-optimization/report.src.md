@@ -797,7 +797,7 @@ and 1.2 GB on BPIC 2018).
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 8): 3772 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after the bug fixes of round 9): 3807 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -815,32 +815,51 @@ and 1.2 GB on BPIC 2018).
 - Mining request paths: 31 calls (findings, rework, Declare, DCR, log skeleton, LTL,
   batches, temporal profile, case explorer, organisational checks, statistics, variants,
   bottlenecks, simulation summary, and from round 8 drift detection, decision rules,
-  DBSCAN, the two simulation-parameter miners and queue analysis) on 19 logs, 589 results
-  recorded from the unchanged build, all equal. These runs pin `PYTHONHASHSEED`, see below.
+  DBSCAN, the two simulation-parameter miners and queue analysis, from round 9 the two
+  stochastic conformance methods) on 19 logs, 627 results, all equal. 575 of them are from
+  the unchanged build and 52 from that build with the four bug fixes of round 9 (see "Bugs
+  fixed"). The runs still pin `PYTHONHASHSEED`, though no recorded step needs it any more.
+
+## Bugs fixed
+
+Round 9 fixed the four things round 8 had only written down. Each has its own commit and
+its own test file. Their results change on purpose, so the recorded results of exactly
+those steps were taken again, from the old build (`bfc8a6a`) with nothing but the four
+fixes patched in: 14 entries replaced (drift detection on the 10 logs where a tie existed,
+the timeline on 2 logs, the dotted chart and DBSCAN on 1 each) and 38 added (the two
+stochastic methods on 19 logs). Every other entry is the one recorded before.
+
+- `cluster_log_dbscan` raised `TypeError` on a log with a missing activity, because it
+  sorted the names with `None` among them. Events without a case id or an activity are
+  left out before the profiles are counted (`beede15`, `tests/test_dbscan_missing_values.py`).
+- Drift detection cuts its added, removed and changed edges to five each, and ties fell
+  in the order Python iterates a set of string pairs. That order changes with the hash
+  seed, so two workers could list different edges for one drift. Ties go by the edge's
+  names now (`0c649ce`, `tests/test_drift_tie_order.py`, which runs the detection under
+  four hash seeds).
+- The two stochastic conformance methods (EMD and JSD) sampled the model with an unseeded
+  random playout, so one log against one model scored 0.0769, then 0.0785. The playout
+  has one fixed seed, and the variant lists and sums no longer walk a set (`5019c0b`,
+  `tests/test_stochastic_conformance_repeatable.py`). Both methods are part of the
+  recorded results now, and they come out the same under hash seeds 0, 5 and 9.
+- `get_dotted_chart` raised `TypeError` on an event without a timestamp. `get_timeline`
+  raised on a categorical or string column, where the previous activity of a case's first
+  event is `pd.NA`, and it had the dotted chart's bug too on any log short enough for the
+  timeless events to fall inside its 5,000-event limit. Both leave out events with no
+  case id, activity or timestamp, and test for missing values with `isna` (`cf55cfe`,
+  `tests/test_case_explorer_missing_values.py`).
+
+Earlier, before round 1: every `rust_accel` wrapper, SNA, case overlap and the ILP miner
+panicked on a frame with a missing case id or activity (the category code -1 was used as
+an index). Those rows are left out (`bfc8a6a`, `tests/test_pm_missing_values.py`). The
+feature tables wrote such an event into the last case's row; they skip it now.
 
 ## Seen on the way, not changed
 
-The check logs with missing values and odd column types turned up behaviour that is not a
-performance matter. None of it is touched here, because each fix changes what a user sees:
-
-- Stochastic conformance samples the model with an unseeded random playout, so the same
-  log gives a different fitness on every call (0.0769 and 0.0785 on two runs of sepsis). It
-  cannot be part of the recorded results for that reason. A fixed seed would make the
-  number repeatable.
-- Drift detection breaks ties among its "added" and "removed" edges in the order Python
-  iterates a set of string pairs, which changes with the hash seed of the process. Two
-  workers can list different edges for the same drift.
-- `cluster_log_dbscan` raises `TypeError` on a log with a missing activity (it sorts the
-  names with `None` among them).
-- `get_dotted_chart` raises `TypeError` on a log with missing case ids, and `get_timeline`
-  raises on a categorical case column holding `pd.NA`.
-
-## Bug fixed on the way
-
-Every `rust_accel` wrapper, SNA, case overlap and the ILP miner panicked on a frame with a
-missing case id or activity (the category code -1 was used as an index). Those rows are now
-left out (`bfc8a6a`, `tests/test_pm_missing_values.py`). The feature tables wrote such an
-event into the last case's row; they skip it now.
+- `get_cases` does not raise on a log with missing values, but what it returns for such a
+  log is of little use: a case whose last event has no timestamp gets the end time `NaT`
+  and a `NaN` duration, and a missing activity shows up in the variant as the text `None`.
+  Ingestion does not write such rows, so this only matters for frames built elsewhere.
 
 ## Next
 

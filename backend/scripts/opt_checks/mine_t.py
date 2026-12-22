@@ -59,8 +59,9 @@ steps = {
     "adv.twin": lambda: E_.digital_twin_parameters(df),
     "sim.des_params": lambda: E_.mine_des_parameters(df),
     "queue.analyze": lambda: E_.analyze_queue(df),
-    # Not here: compute_stochastic_conformance. It samples the model at random with no
-    # seed, so two runs of one build give different numbers.
+    # Round 9: repeatable since the playout has a fixed seed.
+    "conf.stochastic": lambda: E_.compute_stochastic_conformance(df),
+    "conf.jsd": lambda: E_.conformance_service.check_conformance(df, method="jsd"),
 }
 out = {}
 for k, fn in steps.items():

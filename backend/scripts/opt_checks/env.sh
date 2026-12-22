@@ -5,8 +5,9 @@ TL=${FLOWMINER_TESTLOGS:-$(dirname "$REPO")/flowminer-testlogs}
 # Where baselines, snapshots and outputs go. Not in the repo: they are hundreds of MB.
 OPT_OUT=${OPT_OUT:-/tmp/flowminer-opt}
 export BENCH_CACHE=${BENCH_CACHE:-/tmp/flowminer-bench-cache}
-# Two engine paths (drift detection, stochastic conformance) walk Python sets, so their
-# results change with the hash seed. Pin it for anything that is compared.
+# Drift detection and stochastic conformance used to walk Python sets, so their results
+# changed with the hash seed. Both are fixed (round 9); the seed stays pinned so that a
+# new dependence on it shows up as a difference between two seeds, not as noise.
 export PYTHONHASHSEED=${PYTHONHASHSEED:-0}
 source "$REPO/backend/venv/bin/activate"
 wait_mem() {

@@ -36,6 +36,20 @@ python backend/scripts/opt_checks/ocel_write_fuzz.py $B/owf_base.pkl
 unset GOLD_BACK GOLD_EXT
 ```
 
+Round 9 fixed four bugs that change results on purpose (drift tie order, the seed of
+stochastic conformance, DBSCAN, timeline and dotted chart on missing values). The
+baseline of those steps is the old build with only these fixes, so after recording the
+above, record them once more from a patched copy and replace the entries:
+
+```bash
+cp -r $B/basetree/backend/app $B/basefix_app && mkdir -p $B/basefix/backend && mv $B/basefix_app $B/basefix/backend/app
+(cd $B/basefix && patch -p1 < "$OLDPWD/backend/scripts/opt_checks/round9_bugfixes.patch")
+export GOLD_BACK=$B/basefix/backend GOLD_EXT=$B/base_ext
+backend/scripts/opt_checks/run_mine.sh $B/minefix cases.timeline,cases.dotted,drift.detect,adv.dbscan,conf.
+unset GOLD_BACK GOLD_EXT
+python backend/scripts/opt_checks/merge_gold.py $B/mine0 $B/minefix --replace
+```
+
 `mine_t.py` calls a few functions with arguments that did not exist at `bfc8a6a`. A step
 that raises is recorded as an exception on both sides, so look at the "EXC" lines of the
 baseline run before trusting it.
