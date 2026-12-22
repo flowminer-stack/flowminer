@@ -85,9 +85,161 @@ impl Symbols {
         id
     }
 
+    /// `id` of a string the caller owns: a new one is kept as it is.
+    fn id_box(&mut self, b: Box<str>) -> u32 {
+        if let Some(&id) = self.ids.get(&*b) {
+            return id;
+        }
+        let id = self.strs.len() as u32;
+        let key: &'static str = unsafe { &*(&*b as *const str) };
+        self.strs.push(b);
+        self.ids.insert(key, id);
+        id
+    }
+
     fn take(&mut self) -> Vec<Box<str>> {
         self.ids = Default::default();
         std::mem::take(&mut self.strs)
+    }
+}
+
+/// The table of a log whose pieces are parsed on several cores. Each core
+/// parses a piece with a table of its own and then looks the piece's
+/// distinct strings up here, so the one thread that puts the pieces in
+/// order has no strings to hash. The table is split by hash into parts
+/// with a lock each. Ids are handed out from one counter, so strings met
+/// around the same time (the same stretch of the file) have ids close to
+/// each other, and reading a column touches the table roughly in order.
+struct SharedSymbols {
+    parts: Vec<std::sync::Mutex<SharedPart>>,
+    next: std::sync::atomic::AtomicU32,
+}
+
+#[derive(Default)]
+struct SharedPart {
+    strs: Vec<(u32, Box<str>)>,
+    /// Keys point into `strs`, as in `Symbols`.
+    ids: rustc_hash::FxHashMap<&'static str, u32>,
+}
+
+impl SharedSymbols {
+    const PARTS: usize = 64;
+
+    fn new() -> Self {
+        SharedSymbols { parts: (0..Self::PARTS).map(|_| Default::default()).collect(), next: Default::default() }
+    }
+
+    fn part_of(s: &str) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        s.hash(&mut h);
+        // Bits the parts' own hash maps do not look at first.
+        (h.finish() >> 40) as usize % Self::PARTS
+    }
+
+    /// The id of a string the caller owns: a new one is kept as it is.
+    fn id_box(&self, b: Box<str>) -> u32 {
+        let mut part = self.parts[Self::part_of(&b)].lock().unwrap();
+        if let Some(&id) = part.ids.get(&*b) {
+            return id;
+        }
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key: &'static str = unsafe { &*(&*b as *const str) };
+        part.strs.push((id, b));
+        part.ids.insert(key, id);
+        id
+    }
+
+    fn id(&self, s: &str) -> u32 {
+        if let Some(&id) = self.parts[Self::part_of(s)].lock().unwrap().ids.get(s) {
+            return id;
+        }
+        self.id_box(s.into())
+    }
+
+    /// The strings by id.
+    fn finish(self) -> Vec<Box<str>> {
+        let n = self.next.into_inner() as usize;
+        let mut placed: Vec<Option<Box<str>>> = (0..n).map(|_| None).collect();
+        for part in self.parts {
+            let mut part = part.into_inner().unwrap();
+            part.ids = Default::default();
+            for (id, s) in part.strs {
+                placed[id as usize] = Some(s);
+            }
+        }
+        placed.into_iter().map(|s| s.expect("every id has its string")).collect()
+    }
+}
+
+/// The distinct strings of a parsed file, by symbol id.
+pub enum Strs {
+    /// As the symbol table made them, one allocation each.
+    Boxes(Vec<Box<str>>),
+    /// One after another in a single buffer; string i ends at `ends[i]`.
+    Packed { text: Vec<u8>, ends: Vec<usize> },
+}
+
+impl Default for Strs {
+    fn default() -> Self {
+        Strs::Boxes(Vec::new())
+    }
+}
+
+impl Strs {
+    fn len(&self) -> usize {
+        match self {
+            Strs::Boxes(v) => v.len(),
+            Strs::Packed { ends, .. } => ends.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn get(&self, i: usize) -> &str {
+        match self {
+            Strs::Boxes(v) => &v[i],
+            Strs::Packed { text, ends } => {
+                let start = if i == 0 { 0 } else { ends[i - 1] };
+                // Whole strings were copied in, so each range is UTF-8.
+                unsafe { std::str::from_utf8_unchecked(&text[start..ends[i]]) }
+            }
+        }
+    }
+
+    /// The strings of `boxes` in one buffer, copied on all cores. The
+    /// boxes come from every core's allocator, scattered over memory;
+    /// read one after another from one buffer, making the Python strs
+    /// takes half the time.
+    fn pack(boxes: Vec<Box<str>>) -> Strs {
+        use rayon::prelude::*;
+        let mut ends = Vec::with_capacity(boxes.len());
+        let mut total = 0usize;
+        for b in &boxes {
+            total += b.len();
+            ends.push(total);
+        }
+        let mut text = vec![0u8; total];
+        const RUN: usize = 1 << 14;
+        let mut rest: &mut [u8] = &mut text;
+        let mut runs: Vec<(&[Box<str>], &mut [u8])> = Vec::new();
+        for (k, run) in boxes.chunks(RUN).enumerate() {
+            let start = if k == 0 { 0 } else { ends[k * RUN - 1] };
+            let (head, tail) = rest.split_at_mut(ends[k * RUN + run.len() - 1] - start);
+            runs.push((run, head));
+            rest = tail;
+        }
+        runs.into_par_iter().for_each(|(run, mut out)| {
+            for b in run {
+                let (head, tail) = out.split_at_mut(b.len());
+                head.copy_from_slice(b.as_bytes());
+                out = tail;
+            }
+        });
+        boxes.into_par_iter().with_min_len(RUN).for_each(drop);
+        Strs::Packed { text, ends }
     }
 }
 
@@ -195,7 +347,35 @@ pub struct Raw {
     pub version: &'static str,
     pub globals: Option<Value>,
     /// The distinct strings the symbol ids of the columns stand for.
-    pub strs: Vec<Box<str>>,
+    pub strs: Strs,
+}
+
+impl Raw {
+    /// Append the rows of `piece`, whose event and object numbers start
+    /// at zero.
+    fn append(&mut self, mut piece: Raw) {
+        let ev0 = self.ev_id.len() as i64;
+        let ob0 = self.ob_id.len() as i64;
+        self.ev_id.0.append(&mut piece.ev_id.0);
+        self.ev_type.0.append(&mut piece.ev_type.0);
+        self.ev_time.0.append(&mut piece.ev_time.0);
+        self.ev_attr_idx.extend(piece.ev_attr_idx.iter().map(|i| i + ev0));
+        self.ev_attr_name.0.append(&mut piece.ev_attr_name.0);
+        self.ev_attr_val.0.append(&mut piece.ev_attr_val.0);
+        self.ob_id.0.append(&mut piece.ob_id.0);
+        self.ob_type.0.append(&mut piece.ob_type.0);
+        self.ob_attr_idx.extend(piece.ob_attr_idx.iter().map(|i| i + ob0));
+        self.ob_attr_name.0.append(&mut piece.ob_attr_name.0);
+        self.ob_attr_val.0.append(&mut piece.ob_attr_val.0);
+        self.ob_attr_time.0.append(&mut piece.ob_attr_time.0);
+        self.ob_attr_change.append(&mut piece.ob_attr_change);
+        self.rel_ev.extend(piece.rel_ev.iter().map(|i| i + ev0));
+        self.rel_oid.0.append(&mut piece.rel_oid.0);
+        self.rel_q.0.append(&mut piece.rel_q.0);
+        self.o2o_src.extend(piece.o2o_src.iter().map(|i| i + ob0));
+        self.o2o_tgt.0.append(&mut piece.o2o_tgt.0);
+        self.o2o_q.0.append(&mut piece.o2o_q.0);
+    }
 }
 
 /// `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 9 digits, optionally `Z`
@@ -266,7 +446,7 @@ fn object_array<'py>(py: Python<'py>, items: Vec<PyObject>) -> Bound<'py, PyAny>
 /// One Python str per distinct string, made the first time a row needs it.
 struct PyStrings<'py> {
     py: Python<'py>,
-    strs: Vec<Box<str>>,
+    strs: Strs,
     made: Vec<Option<PyObject>>,
 }
 
@@ -275,7 +455,7 @@ impl<'py> PyStrings<'py> {
         let py = self.py;
         let strs = &self.strs;
         self.made[id as usize]
-            .get_or_insert_with(|| PyString::new(py, &strs[id as usize]).into_any().unbind())
+            .get_or_insert_with(|| PyString::new(py, strs.get(id as usize)).into_any().unbind())
             .clone_ref(py)
     }
 
@@ -326,17 +506,56 @@ impl Raw {
             }
             last
         };
-        let ev_last = last_rows(&self.ev_id.0);
-        let ob_last = last_rows(&self.ob_id.0);
-        let ev_keep: Vec<bool> = self.ev_id.0.iter().enumerate().map(|(r, &id)| ev_last[id as usize] == r as u32).collect();
-        let ob_keep: Vec<bool> = self.ob_id.0.iter().enumerate().map(|(r, &id)| ob_last[id as usize] == r as u32).collect();
-        let rel_ob: Vec<i64> = self
-            .rel_oid
-            .0
-            .iter()
-            .map(|&id| if ob_last[id as usize] == u32::MAX { -1 } else { ob_last[id as usize] as i64 })
-            .collect();
-        drop((ev_last, ob_last));
+        // The three tables below are independent of each other and of the
+        // event times: each on its own core.
+        let events = || {
+            let ev_last = last_rows(&self.ev_id.0);
+            self.ev_id.0.iter().enumerate().map(|(r, &id)| ev_last[id as usize] == r as u32).collect::<Vec<bool>>()
+        };
+        let objects = || {
+            let ob_last = last_rows(&self.ob_id.0);
+            let ob_keep: Vec<bool> =
+                self.ob_id.0.iter().enumerate().map(|(r, &id)| ob_last[id as usize] == r as u32).collect();
+            let rel_ob: Vec<i64> = self
+                .rel_oid
+                .0
+                .iter()
+                .map(|&id| if ob_last[id as usize] == u32::MAX { -1 } else { ob_last[id as usize] as i64 })
+                .collect();
+            (ob_keep, rel_ob)
+        };
+        // Event times as ns since the epoch when every one is plain ISO
+        // 8601 (`2021-03-04T05:06:07[.123][Z|+01:00]`); the Python side
+        // then skips its own parse of millions of strings.
+        let times = || -> Option<Vec<i64>> {
+            let mut of_sym: Vec<Option<i64>> = vec![None; n];
+            let mut out = Vec::with_capacity(self.ev_time.0.len());
+            // pandas reads a time without an offset as UTC, except in a
+            // column that also holds times with one, where it gives it
+            // theirs. Such a column is left to pandas.
+            let (mut with_offset, mut without) = (false, false);
+            let mut ok = true;
+            for &id in &self.ev_time.0 {
+                let ns = match of_sym[id as usize] {
+                    Some(ns) => ns,
+                    None => match plain_iso_ns(self.strs.get(id as usize)) {
+                        Some((ns, aware)) => {
+                            with_offset |= aware;
+                            without |= !aware;
+                            of_sym[id as usize] = Some(ns);
+                            ns
+                        }
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    },
+                };
+                out.push(ns);
+            }
+            (ok && !(with_offset && without)).then_some(out)
+        };
+        let ((ev_keep, (ob_keep, rel_ob)), ev_time_ns) = rayon::join(|| rayon::join(events, objects), times);
         // The relations that count: of a kept event, to a known object, the
         // last one of each (event, object) pair. Relations are stored event
         // by event, so a repeated pair is found within one event's run.
@@ -365,37 +584,6 @@ impl Raw {
             Some(keep.iter().enumerate().filter(|(_, &k)| k).map(|(i, _)| i as i64).collect())
         } else {
             None
-        };
-        // Event times as ns since the epoch when every one is plain ISO
-        // 8601 (`2021-03-04T05:06:07[.123][Z|+01:00]`); the Python side
-        // then skips its own parse of millions of strings.
-        let ev_time_ns: Option<Vec<i64>> = {
-            let mut of_sym: Vec<Option<i64>> = vec![None; n];
-            let mut out = Vec::with_capacity(self.ev_time.0.len());
-            // pandas reads a time without an offset as UTC, except in a
-            // column that also holds times with one, where it gives it
-            // theirs. Such a column is left to pandas.
-            let (mut with_offset, mut without) = (false, false);
-            let mut ok = true;
-            for &id in &self.ev_time.0 {
-                let ns = match of_sym[id as usize] {
-                    Some(ns) => ns,
-                    None => match plain_iso_ns(&self.strs[id as usize]) {
-                        Some((ns, aware)) => {
-                            with_offset |= aware;
-                            without |= !aware;
-                            of_sym[id as usize] = Some(ns);
-                            ns
-                        }
-                        None => {
-                            ok = false;
-                            break;
-                        }
-                    },
-                };
-                out.push(ns);
-            }
-            (ok && !(with_offset && without)).then_some(out)
         };
         d.set_item("rel_rows", rel_rows.map(|v| v.into_pyarray(py)))?;
         d.set_item("ev_time_ns", ev_time_ns.map(|v| v.into_pyarray(py)))?;
@@ -811,25 +999,16 @@ impl Window {
         if self.eof {
             return false;
         }
+        // read_to_end fills spare capacity without zeroing it first. A
+        // read error ends the file here, as a short read would.
         let old = self.buf.len();
-        self.buf.resize(old + self.stretch.max(old), 0);
-        let mut filled = old;
-        while filled < self.buf.len() {
-            match self.file.read(&mut self.buf[filled..]) {
-                Ok(0) => {
-                    self.eof = true;
-                    break;
-                }
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => {
-                    self.eof = true;
-                    break;
-                }
-            }
+        let want = self.stretch.max(old);
+        self.buf.reserve(want);
+        let got = (&mut self.file).take(want as u64).read_to_end(&mut self.buf);
+        if !matches!(got, Ok(n) if n == want) {
+            self.eof = true;
         }
-        self.buf.truncate(filled);
-        filled > old
+        self.buf.len() > old
     }
 
     fn byte(&mut self, i: usize) -> Option<u8> {
@@ -950,17 +1129,19 @@ enum Elements {
 
 /// What a core made of a piece of an array.
 enum Piece {
-    /// Elements, and the strings of the piece's own symbol table. `stop`
-    /// is where, in the piece, something other than a comma followed an
-    /// element (the array ends there, or the cut was not between two
-    /// elements); None when the elements fill the piece exactly.
-    Parsed { elements: Elements, strs: Vec<Box<str>>, stop: Option<usize> },
+    /// The piece's rows as columns, numbered from zero, with the symbol
+    /// ids of the log's shared table. `stop` is where, in the piece,
+    /// something other than a comma followed an element (the array ends
+    /// there, or the cut was not between two elements); None when the
+    /// elements fill the piece exactly.
+    Parsed { rows: Raw, stop: Option<usize> },
     /// Not a run of elements at all.
     Bad,
 }
 
-/// Parse the elements in `bytes`, with a symbol table of its own.
-fn parse_piece(bytes: &[u8], events: bool) -> Piece {
+/// Parse the elements in `bytes`, with a symbol table of its own, and
+/// turn them into columns on this core.
+fn parse_piece(bytes: &[u8], events: bool, shared: &SharedSymbols) -> Piece {
     fn ws(b: &[u8], mut i: usize) -> usize {
         while matches!(b.get(i), Some(b' ' | b'\n' | b'\t' | b'\r')) {
             i += 1;
@@ -1022,7 +1203,10 @@ fn parse_piece(bytes: &[u8], events: bool) -> Piece {
     if bad {
         return Piece::Bad;
     }
-    Piece::Parsed { elements: if events { Elements::Events(evs) } else { Elements::Objects(obs) }, strs, stop }
+    let map: Vec<u32> = strs.into_iter().map(|s| shared.id_box(s)).collect();
+    let mut rows = Raw::default();
+    add_elements(&mut rows, if events { Elements::Events(evs) } else { Elements::Objects(obs) }, &map);
+    Piece::Parsed { rows, stop }
 }
 
 fn remap_rels(rels: &mut Option<Vec<Rel2>>, map: &[u32]) {
@@ -1032,10 +1216,8 @@ fn remap_rels(rels: &mut Option<Vec<Rel2>>, map: &[u32]) {
     }
 }
 
-/// Add the elements of a piece to the columns, their symbols renumbered
-/// into the table of the calling thread.
-fn add_elements(raw: &mut Raw, elements: Elements, strs: Vec<Box<str>>) {
-    let map: Vec<u32> = strs.iter().map(|s| sym(s)).collect();
+/// Add elements to the columns, their symbols renumbered by `map`.
+fn add_elements(raw: &mut Raw, elements: Elements, map: &[u32]) {
     let cell = |c: &mut CellDe| {
         if let Cell::Text(id) = &mut c.0 {
             *id = map[*id as usize];
@@ -1051,7 +1233,7 @@ fn add_elements(raw: &mut Raw, elements: Elements, strs: Vec<Box<str>>) {
                     a.name.0 = map[a.name.0 as usize];
                     cell(&mut a.value);
                 }
-                remap_rels(&mut ev.relationships, &map);
+                remap_rels(&mut ev.relationships, map);
                 push_event(raw, ev);
             }
         }
@@ -1066,7 +1248,7 @@ fn add_elements(raw: &mut Raw, elements: Elements, strs: Vec<Box<str>>) {
                         t.0 = map[t.0 as usize];
                     }
                 }
-                remap_rels(&mut ob.relationships, &map);
+                remap_rels(&mut ob.relationships, map);
                 push_object(raw, ob);
             }
         }
@@ -1093,24 +1275,53 @@ fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
     // cores. A piece is cut where one element seems to end and the next to
     // begin; whether it was is known once the piece is parsed (see Piece).
     let piece_bytes = (stretch / 8).clamp(1, 2 << 20);
-    rayon::scope(|scope| {
-        // This thread's table is the log's; whatever it held is set aside.
+    // The log's strings: every core adds the ones of its pieces.
+    let shared = SharedSymbols::new();
+    let result = rayon::scope(|scope| {
+        // This thread parses the elements no piece covers, with its own
+        // table like any piece; whatever that held is set aside.
         let saved = SYMBOLS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-        let result = stream_document(scope, file, stretch, piece_bytes);
-        let strs = SYMBOLS.with(|t| std::mem::replace(&mut *t.borrow_mut(), saved).take());
-        result.map(|mut raw| {
-            raw.strs = strs;
-            raw
-        })
+        let result = stream_document(scope, file, stretch, piece_bytes, &shared);
+        SYMBOLS.with(|t| *t.borrow_mut() = saved);
+        result
+    });
+    result.map(|mut raw| {
+        raw.strs = Strs::pack(shared.finish());
+        raw
     })
 }
 
-fn stream_document<'s>(scope: &rayon::Scope<'s>, file: std::fs::File, stretch: usize, piece_bytes: usize) -> Option<Raw> {
+/// The elements this thread parsed itself (`one`), added to the columns.
+/// Its table is piece-local like any other: `known` holds the shared id of
+/// each of its strings so far, and the table starts over now and then so a
+/// file read without cuts does not keep every string twice.
+fn add_own(raw: &mut Raw, one: Elements, known: &mut Vec<u32>, shared: &SharedSymbols) {
+    SYMBOLS.with(|t| {
+        let mut t = t.borrow_mut();
+        for s in &t.strs[known.len()..] {
+            known.push(shared.id(s));
+        }
+        add_elements(raw, one, known);
+        if t.strs.len() > 1 << 16 {
+            t.take();
+            known.clear();
+        }
+    });
+}
+
+fn stream_document<'s>(
+    scope: &rayon::Scope<'s>,
+    file: std::fs::File,
+    stretch: usize,
+    piece_bytes: usize,
+    shared: &'s SharedSymbols,
+) -> Option<Raw> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
 
     let mut w = Window { file, buf: Vec::new(), eof: false, stretch, base: 0 };
     let mut raw = Raw::default();
+    let mut known: Vec<u32> = Vec::new();
     let mut object_types: Option<Vec<TypeDecl>> = None;
     let mut event_types: Option<Vec<TypeDecl>> = None;
     let (mut saw_events, mut saw_objects) = (false, false);
@@ -1168,12 +1379,12 @@ fn stream_document<'s>(scope: &rayon::Scope<'s>, file: std::fs::File, stretch: u
                                     let id = starts.len();
                                     starts.push(w.base + i as u64);
                                     if in_flight.load(Ordering::Relaxed) >= max_in_flight {
-                                        let _ = done.send((id, parse_piece(&piece, events)));
+                                        let _ = done.send((id, parse_piece(&piece, events, shared)));
                                     } else {
                                         in_flight.fetch_add(1, Ordering::Relaxed);
                                         let (done, in_flight) = (done.clone(), in_flight.clone());
                                         scope.spawn(move |_| {
-                                            let _ = done.send((id, parse_piece(&piece, events)));
+                                            let _ = done.send((id, parse_piece(&piece, events, shared)));
                                             in_flight.fetch_sub(1, Ordering::Relaxed);
                                         });
                                     }
@@ -1205,8 +1416,8 @@ fn stream_document<'s>(scope: &rayon::Scope<'s>, file: std::fs::File, stretch: u
                                 }
                                 match piece {
                                     Piece::Bad => return None,
-                                    Piece::Parsed { elements, strs, stop } => {
-                                        add_elements(&mut raw, elements, strs);
+                                    Piece::Parsed { rows, stop } => {
+                                        raw.append(rows);
                                         if let Some(at) = stop {
                                             stop_at = Some(starts[id] + at as u64);
                                             cutting = false;
@@ -1242,11 +1453,11 @@ fn stream_document<'s>(scope: &rayon::Scope<'s>, file: std::fs::File, stretch: u
                         }
                         if events {
                             let (ev, end) = w.value::<Ev2>(i)?;
-                            push_event(&mut raw, ev);
+                            add_own(&mut raw, Elements::Events(vec![ev]), &mut known, shared);
                             i = end;
                         } else {
                             let (ob, end) = w.value::<Ob2>(i)?;
-                            push_object(&mut raw, ob);
+                            add_own(&mut raw, Elements::Objects(vec![ob]), &mut known, shared);
                             i = end;
                         }
                         i = w.trim(i);
@@ -1702,7 +1913,7 @@ fn parse_file(path: &str, json: bool, stretch: usize) -> Result<Raw, String> {
     let strs = SYMBOLS.with(|t| t.borrow_mut().take());
     parsed.map(|mut raw| {
         if !strs.is_empty() || raw.strs.is_empty() {
-            raw.strs = strs; // the plain route fills this thread's table
+            raw.strs = Strs::Boxes(strs); // the plain route fills this thread's table
         }
         raw
     })

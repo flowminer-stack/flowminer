@@ -260,3 +260,39 @@ def test_ocel_json_with_event_like_objects_inside_values_reads_right(stretch, tm
     payloads = [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "payload"]
     assert payloads == [json.dumps(nested, sort_keys=True, separators=(",", ":"))] * 40
     assert [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "n"] == list(range(40))
+
+
+def test_ocel_without_cuts_reads_like_with_cuts(tmp_path):
+    """Elements that do not start with their id are parsed one by one on
+    the reading thread, whose own string table starts over every 65,536
+    strings; elements that do are parsed in pieces on all cores. Both must
+    give the same columns."""
+    n = 45_000
+    objects = [{"id": f"o{k}", "type": "thing", "attributes": [{"name": "label", "time": "1970-01-01T00:00:00Z", "value": f"label {k % 50}"}]}
+               for k in range(300)]
+    events = [
+        {
+            "id": f"e{k}",
+            "type": f"act {k % 7}",
+            "time": f"2024-01-{1 + k % 28:02d}T00:00:{k % 60:02d}Z",
+            "attributes": [{"name": "note", "value": f"note {k}"}, {"name": "kind", "value": f"k{k % 3}"}],
+            "relationships": [{"objectId": f"o{k % 300}", "qualifier": "uses"}, {"objectId": f"o{(k * 7) % 300}", "qualifier": f"q{k % 2}"}],
+        }
+        for k in range(n)
+    ]
+    head = {
+        "objectTypes": [{"name": "thing", "attributes": [{"name": "label", "type": "string"}]}],
+        "eventTypes": [{"name": f"act {k}", "attributes": [{"name": "note", "type": "string"}, {"name": "kind", "type": "string"}]} for k in range(7)],
+    }
+
+    def id_last(el):
+        return {**{k: v for k, v in el.items() if k != "id"}, "id": el["id"]}
+
+    with_cuts, without = tmp_path / "a.json", tmp_path / "b.json"
+    with_cuts.write_text(json.dumps({**head, "events": events, "objects": objects}))
+    without.write_text(json.dumps({**head, "events": [id_last(e) for e in events], "objects": [id_last(o) for o in objects]}))
+    a = rs.ocel_parse_json(str(with_cuts), 1 << 16)
+    b = rs.ocel_parse_json(str(without), 1 << 16)
+    assert len(a["ev_id"]) == n and len(a["rel_ev"]) == 2 * n
+    assert _plain(a) == _plain(b)
+    assert _plain(rs.ocel_parse_json(str(with_cuts))) == _plain(a)
