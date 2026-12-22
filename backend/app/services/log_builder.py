@@ -18,12 +18,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from app.services.infra.id_lists import LIST_SEP, readable, unpack_id_lists
 from app.services.infra.tabular import csv_separator, parse_clock, parse_times, plain_ids
 
 logger = logging.getLogger(__name__)
 
 
 def _load_dataframe(file_path: str) -> pd.DataFrame:
+    """The table, with lists of ids unpacked into columns of their own."""
+    return unpack_id_lists(_read_table(file_path))[0]
+
+
+def _read_table(file_path: str) -> pd.DataFrame:
     ext = Path(file_path).suffix.lower()
     if ext == ".csv":
         try:
@@ -99,8 +105,10 @@ def _is_dated_number(col: pd.Series) -> bool:
 
 def preview_table(file_path: str, limit: int = 20) -> dict:
     """Return columns, sample rows, and inferred column kinds."""
-    df = _load_dataframe(file_path)
+    df, list_kinds = unpack_id_lists(_read_table(file_path))
     sample = df.head(limit).copy()
+    for col in list_kinds:
+        sample[col] = readable(sample[col])
 
     # Serialize datetimes
     for col in sample.columns:
@@ -136,6 +144,8 @@ def preview_table(file_path: str, limit: int = 20) -> dict:
             "kind": kind,
             "nunique": int(df[col].nunique()),
             "null_ratio": round(float(df[col].isna().mean()), 3),
+            # The kind of id, for a column unpacked from a list of ids.
+            "list_of": list_kinds.get(col),
         })
 
     return {
@@ -340,8 +350,16 @@ def _event_rows(
         sub = sub.dropna(subset=[ts_col])
         sub = sub.rename(columns={case_id_column: "case_id", ts_col: "timestamp"})
         sub["case_id"] = plain_ids(sub["case_id"])
+        if not pd.api.types.is_numeric_dtype(sub["case_id"]):
+            # A row that lists several cases is an event in each of them.
+            several = sub["case_id"].astype("string").str.contains(LIST_SEP, regex=False).fillna(False)
+            if several.any():
+                sub["case_id"] = sub["case_id"].astype("string").str.split(LIST_SEP, regex=False)
+                sub = sub.explode("case_id")
         sub["activity"] = _activities(ev, df, sub.index)
         sub = sub.dropna(subset=["activity"])
+        # The app drops events without a case when it reads the log.
+        sub = sub.dropna(subset=["case_id"])
         if ts_col in row_of:
             # One event per row of the table the time came from, however many
             # rows of the main table that row was joined to.
@@ -353,6 +371,8 @@ def _event_rows(
         if ev_cost_col and ev_cost_col in df.columns:
             sub["cost"] = df.loc[sub.index, ev_cost_col].values
 
+        for col in {*passthrough, "resource"} & set(sub.columns):
+            sub[col] = readable(sub[col])
         rows.append(sub)
 
     return pd.concat(rows, ignore_index=True)
@@ -366,7 +386,7 @@ def _merge_rows(sub: pd.DataFrame, source_row: pd.Series, id_columns: list[str])
     out = sub.groupby(source_row, sort=False).first()
     for col in id_columns:
         ids = pd.DataFrame({"r": source_row, "id": sub[col]}).dropna().drop_duplicates()
-        out[col] = ids.groupby("r")["id"].agg(" AND ".join).reindex(out.index).astype("string")
+        out[col] = ids.groupby("r")["id"].agg(LIST_SEP.join).reindex(out.index).astype("string")
     return out
 
 
@@ -431,6 +451,7 @@ def build_ocel(
             activity_column="concept:name",
             timestamp_column="time:timestamp",
             object_types=object_type_columns,
+            obj_separator=LIST_SEP,
         )
     except Exception as e:
         raise ValueError(f"OCEL conversion failed: {e}") from e
@@ -517,7 +538,7 @@ def _object_event_rows(
         name = ((object_type_names or {}).get(col) or col).strip()
         if name in ids.columns:  # two columns of one type, such as an order and its parent
             both = out[col].notna() & ids[name].notna()
-            ids[name] = (ids[name] + " AND " + out[col]).where(both, ids[name].fillna(out[col]))
+            ids[name] = (ids[name] + LIST_SEP + out[col]).where(both, ids[name].fillna(out[col]))
         else:
             ids[name] = out[col]
     return ids.assign(**{"time:timestamp": out["time:timestamp"], "concept:name": out["concept:name"]})

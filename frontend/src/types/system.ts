@@ -62,6 +62,8 @@ export interface LogBuilderColumn {
   kind: 'text' | 'numeric' | 'datetime' | 'datetime_like' | 'clock';
   nunique: number;
   null_ratio: number;
+  /** The kind of id, for a column unpacked from a list of ids in one cell. */
+  list_of?: string | null;
 }
 
 export interface LogBuilderUploadResponse {

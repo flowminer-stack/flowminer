@@ -704,8 +704,13 @@ export default function EventLogBuilderPage() {
   const togglePassthrough = (col: string) =>
     setPassthrough((p) => (p.includes(col) ? p.filter((c) => c !== col) : [...p, col]));
 
-  const toggleObjectType = (col: string) =>
+  const toggleObjectType = (col: string) => {
+    // "related_refs: SALESORDER" is a column name; the objects are SALESORDER,
+    // in this table and in the others that list them.
+    const kind = wideColumns.find((c) => c.name === col)?.list_of;
+    if (kind && kind !== 'ids') setObjectTypeNames((p) => ({ [col]: kind, ...p }));
     setObjectTypeColumns((p) => (p.includes(col) ? p.filter((c) => c !== col) : [...p, col]));
+  };
 
   // Every additional source must have valid join keys before we can build.
   const joinsConfigured = sources
@@ -1326,6 +1331,11 @@ export default function EventLogBuilderPage() {
                         </option>
                       ))}
                     </Select>
+                    {wideColumns.find((c) => c.name === caseIdColumn)?.list_of && (
+                      <p className="m-0 mt-1.5 text-[12px] text-fg-muted">
+                        This column comes from a list of ids. A row that lists several becomes an event in each of those cases.
+                      </p>
+                    )}
                   </Field>
                 )}
                 <Field

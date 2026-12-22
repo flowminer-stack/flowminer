@@ -262,3 +262,54 @@ async def test_a_further_table_can_not_name_a_file_elsewhere(client: AsyncClient
     body = {**table, "project_id": project["id"], "name": "x", "more_tables": [table]}
     r = await client.post("/api/v1/log-builder/build", json=body, headers=headers)
     assert r.status_code == 201 and r.json()["total_events"] == 2
+
+
+def test_id_lists_become_a_column_per_kind():
+    from app.services.infra.id_lists import LIST_SEP, unpack_id_lists
+
+    df = pd.DataFrame({
+        "refs": ['["FF-ORDER-01","FF-ITEM-07","FF-ITEM-08"]', None, '["FF-ORDER-02"]', "[]"],
+        "payload": ['{"by":"x","ids":["U1"]}', '{"ids":[]}', "{}", '{"ids":["U2",null]}'],
+        "plain": ["SO-1;RFQ-1", "SO-2", None, "SO-3"],
+        "note": ["late, twice", "1,234", "a;b", "SO-1; see mail"],
+        "tags": ['[{"a":1}]', "[true]", "[[1]]", "[]"],
+        "n": [1, 2, 3, 4],
+    }, index=[5, 6, 7, 8])
+    out, kinds = unpack_id_lists(df)
+    assert kinds == {
+        "refs: ITEM": "ITEM", "refs: ORDER": "ORDER", "payload.ids: U": "U", "plain: RFQ": "RFQ", "plain: SO": "SO",
+    }
+    assert out["refs: ITEM"].tolist()[0] == f"FF-ITEM-07{LIST_SEP}FF-ITEM-08"
+    assert out["refs: ORDER"].dropna().to_dict() == {5: "FF-ORDER-01", 7: "FF-ORDER-02"}
+    assert out["payload.ids: U"].dropna().to_dict() == {5: "U1", 8: "U2"}
+    assert out[df.columns.tolist()].equals(df)
+
+
+def test_uuids_are_one_kind():
+    import uuid
+
+    from app.services.infra.id_lists import unpack_id_lists
+
+    cells = [f'["{uuid.UUID(int=i * 2**121 + i)}","{uuid.UUID(int=i * 7 * 2**117)}"]' for i in range(1, 60)]
+    _, kinds = unpack_id_lists(pd.DataFrame({"r": cells}))
+    assert list(kinds.values()) == ["ids"]
+
+
+@pytest.mark.parametrize("ocel", [False, True])
+def test_build_on_an_id_list(tmp_path, ocel):
+    from app.services.log_builder import build_event_log, build_ocel, preview_table
+
+    src = tmp_path / "t.csv"
+    src.write_text('key,at,refs\n1,2024-01-01,"[""O-1"",""I-1""]"\n2,2024-01-02,"[""O-1"",""O-2""]"\n3,2024-01-03,[]\n')
+    assert [(c["name"], c["list_of"]) for c in preview_table(str(src))["columns"][3:]] == [("refs: I", "I"), ("refs: O", "O")]
+    assert preview_table(str(src))["sample_rows"][1]["refs: O"] == "O-1, O-2"
+    events = [{"activity_name": "Post", "timestamp_column": "at"}]
+    if ocel:
+        out = build_ocel(str(src), ["refs: O", "refs: I"], events, str(tmp_path / "o.jsonocel"), object_type_names={"refs: O": "O", "refs: I": "I"})
+        assert (out["event_count"], out["object_count"], sorted(out["object_types"])) == (2, 3, ["I", "O"])
+        assert sorted(out["ocel"].relations["ocel:oid"]) == ["I-1", "O-1", "O-1", "O-2"]
+    else:
+        log = str(tmp_path / "log.csv")
+        build_event_log(str(src), "refs: O", events, output_path=log, passthrough_columns=["refs: I", "key"])
+        got = pd.read_csv(log)
+        assert got[["case_id", "key"]].values.tolist() == [["O-1", 1], ["O-1", 2], ["O-2", 2]]
