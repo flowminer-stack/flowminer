@@ -75,6 +75,13 @@ export function useEventLogData(eventLogId: string | undefined): EventLogDataSta
       const version = [log.case_id_column, log.activity_column, log.timestamp_column, log.resource_column, log.cost_column].join('|');
       checkVersion(eventLogId, version);
 
+      // An object-centric log has no row preview or case summary; asking
+      // for them only adds two 400s (its pages read the OCEL endpoints).
+      if (log.log_type === 'ocel') {
+        setPreviewLoading(false);
+        return;
+      }
+
       // Fetch preview in parallel
       setPreviewLoading(true);
       eventLogsApi

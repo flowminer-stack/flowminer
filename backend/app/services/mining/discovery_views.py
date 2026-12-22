@@ -287,16 +287,18 @@ def get_rework(df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
     (consecutive identical activities).
 
     Steps repeated by design (a lab test taken again and again, see rule 3
-    in ``app.services.evidence_rules``) are not rework. By default they are
+    in ``app.services.evidence_rules``) are not rework, and neither are
+    moves between units (step role "transfer", rule 4). By default they are
     left out of ``activities``, ``self_loops`` and the overall rate, and
-    listed under ``routine_repeats``. ``include_routine_repeats`` counts
-    them like any other repeat (they still carry ``routine_repeat``).
+    listed under ``routine_repeats`` and ``transfers``.
+    ``include_routine_repeats`` counts both like any other repeat (they
+    still carry ``routine_repeat`` and ``step_role``).
 
     Returns:
         dict with keys: activities, overall_rework_rate, cases_with_rework,
         total_cases, self_loops, routine_repeats, routine_repeat_label,
-        routine_repeat_note, include_routine_repeats,
-        overall_rework_rate_with_routine
+        routine_repeat_note, transfers, transfer_label, transfer_note,
+        include_routine_repeats, overall_rework_rate_with_routine
     """
     # One encoding of the case and activity columns for the steps below.
     with _enc.shared(df):
@@ -324,38 +326,57 @@ def _get_rework(df: pd.DataFrame, include_routine_repeats: bool) -> dict:
     from app.services.evidence_rules import (
         ROUTINE_REPEAT_LABEL,
         ROUTINE_REPEAT_NOTE,
+        TRANSFER_NOTE,
+        TRANSFER_REWORK_LABEL,
+        PERSON_TRANSFER_REASON,
         detect_routine_repeats,
+        detect_transfers,
     )
 
     result = _get_rework_all(df)
     routine = detect_routine_repeats(df) if result["total_cases"] else None
+    transfers = detect_transfers(df) if result["total_cases"] else set()
+    if routine is not None:
+        routine.activities -= transfers
     result["include_routine_repeats"] = include_routine_repeats
     result["overall_rework_rate_with_routine"] = result["overall_rework_rate"]
     result["routine_repeat_label"] = ROUTINE_REPEAT_LABEL
     result["routine_repeat_note"] = None
     result["routine_repeats"] = []
-    if not routine:
-        for a in result["activities"]:
-            a["routine_repeat"] = False
+    result["transfer_label"] = TRANSFER_REWORK_LABEL
+    result["transfer_note"] = None
+    result["transfers"] = []
+    for a in result["activities"]:
+        name = a["activity"]
+        a["routine_repeat"] = bool(routine) and name in routine
+        a["step_role"] = "transfer" if name in transfers else ("routine" if a["routine_repeat"] else "work")
+    if not routine and not transfers:
         return result
 
-    for a in result["activities"]:
-        a["routine_repeat"] = a["activity"] in routine
-    result["routine_repeats"] = [
-        {**a, "label": ROUTINE_REPEAT_LABEL, "reason": routine.reason(a["activity"])}
-        for a in result["activities"]
-        if a["routine_repeat"]
-    ]
-    result["routine_repeat_note"] = ROUTINE_REPEAT_NOTE
+    if routine:
+        result["routine_repeats"] = [
+            {**a, "label": ROUTINE_REPEAT_LABEL, "reason": routine.reason(a["activity"])}
+            for a in result["activities"]
+            if a["routine_repeat"]
+        ]
+        result["routine_repeat_note"] = ROUTINE_REPEAT_NOTE
+    if transfers:
+        result["transfers"] = [
+            {**a, "label": TRANSFER_REWORK_LABEL, "reason": PERSON_TRANSFER_REASON}
+            for a in result["activities"]
+            if a["step_role"] == "transfer"
+        ]
+        result["transfer_note"] = TRANSFER_NOTE
     if include_routine_repeats:
         return result
 
+    excluded = set(transfers) | (routine.activities if routine else set())
     total_cases = int(result["total_cases"])
-    cases = _repeat_cases(df, routine.activities)
+    cases = _repeat_cases(df, excluded)
     result["cases_with_rework"] = cases
     result["overall_rework_rate"] = round(100.0 * cases / total_cases, 2) if total_cases else 0.0
-    result["activities"] = [a for a in result["activities"] if not a["routine_repeat"]]
-    result["self_loops"] = [s for s in result.get("self_loops", []) if s["activity"] not in routine]
+    result["activities"] = [a for a in result["activities"] if a["step_role"] == "work"]
+    result["self_loops"] = [s for s in result.get("self_loops", []) if s["activity"] not in excluded]
     return result
 
 

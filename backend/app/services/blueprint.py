@@ -69,14 +69,19 @@ import numpy as np
 import pandas as pd
 
 from app.services.evidence_rules import (
+    ENDING_NOTE,
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
     ROUTINE_REPEAT_LABEL,
     ROUTINE_REPEAT_NOTE,
     ReturnVisits,
     RoutineRepeats,
-    detect_return_visits,
-    detect_routine_repeats,
+    PERSON_TRANSFER_REASON,
+    ROUTINE_WAIT_LABEL,
+    ROUTINE_WAIT_NOTE,
+    TRANSFER_LABEL,
+    TRANSFER_NOTE,
+    step_role_sets,
     max_severity,
     sample_label,
 )
@@ -195,7 +200,10 @@ def _ordered_frame(df: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
-def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> list[dict]:
+def _waits(
+    f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None, not_queue: dict[str, str] | None = None,
+    roles=None,
+) -> list[dict]:
     """Hand-offs A -> B where B happens for the first time in the case.
     Waits before a repeat belong to the rework items, so the two never
     count the same time twice. Return visits (``visits``) are kept apart
@@ -214,11 +222,29 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
     })
     table = table[(table["n"] >= min_n) & (table["total"] > 0)]
     visits = visits or ReturnVisits()
+    not_queue = {a: r for a, r in (not_queue or {}).items() if r in ("routine", "transfer")}
     is_return = np.array([visits.is_edge(str(a), str(b)) for a, b in table.index], dtype=bool)
+    is_sched = np.array([str(b) in not_queue for _a, b in table.index], dtype=bool) & ~is_return
+    endings = roles.endings if roles is not None else None
+    is_end = np.array(
+        [bool(endings) and endings.is_edge(str(a), str(b)) for a, b in table.index], dtype=bool,
+    ) & ~is_return & ~is_sched
     keep = pd.concat([
-        table[~is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[~is_return & ~is_sched & ~is_end].sort_values("total", ascending=False).head(MAX_PER_KIND),
         table[is_return].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[is_sched].sort_values("total", ascending=False).head(MAX_PER_KIND),
+        table[is_end].sort_values("total", ascending=False).head(MAX_PER_KIND),
     ])
+
+    def edge_role(src: str, tgt: str) -> str:
+        if visits.is_edge(src, tgt):
+            return "return"
+        if tgt in not_queue:
+            return not_queue[tgt]
+        if endings is not None and endings.is_edge(src, tgt):
+            return "end"
+        return "work"
+
     return [
         {
             "source": str(src),
@@ -230,6 +256,7 @@ def _waits(f: pd.DataFrame, min_n: int, visits: ReturnVisits | None = None) -> l
             "cases": int(row.cases),
             "return_visit": visits.is_edge(str(src), str(tgt)),
             "return_reason": visits.reasons.get((str(src), str(tgt))),
+            "step_role": edge_role(str(src), str(tgt)),
         }
         for (src, tgt), row in keep.iterrows()
     ]
@@ -278,7 +305,8 @@ def _repeats(
             "cases": int(row.cases),
             "mean_logged_cost": mean_cost,
             "routine_repeat": str(act) in routine,
-            "routine_reason": routine.reason(str(act)),
+            "routine_reason": routine.reason(str(act))
+            or (PERSON_TRANSFER_REASON if str(act) in routine and str(act) not in routine.stats else None),
         })
     return out
 
@@ -377,8 +405,15 @@ def measure(
     start, end = f[TIMESTAMP_COL].min(), f[TIMESTAMP_COL].max()
     span_days = float((end - start).total_seconds() / 86400) if pd.notna(start) else 0.0
 
-    visits = detect_return_visits(df)
-    routine = detect_routine_repeats(df)
+    roles = step_role_sets(df)
+    visits = roles.visits
+    # Moves between units are not rework either (rule 4); Blueprint keeps
+    # them with the routine repeats.
+    routine = RoutineRepeats(
+        activities=roles.routine.activities | roles.transfers,
+        stats={a: st for a, st in roles.routine.stats.items() if a not in roles.transfers},
+        marked=roles.routine.marked,
+    )
     repeat_rows = f["_occ"] >= 1
     cases_with_any_repeat = f.loc[repeat_rows, CASE_COL].nunique()
     if routine:
@@ -406,7 +441,8 @@ def measure(
         "rework_rate_pct_with_routine": (
             round(100.0 * cases_with_any_repeat / total_cases, 2) if total_cases else 0.0
         ),
-        "waits": _waits(f, min_n, visits),
+        "waits": _waits(f, min_n, visits, roles.not_queues, roles),
+        "case_ending_label": roles.endings.label,
         "repeats": _repeats(f, min_n, visits, routine),
         "deviations": _deviations(f, durations, min_n),
         "automation": automation,
@@ -463,8 +499,11 @@ def price(
     currency: str = "",
     include_return_visits: bool = False,
     include_routine_repeats: bool = False,
+    include_case_endings: bool = False,
 ) -> dict:
-    """Items with hours and money a year, ranked. Return visits are listed
+    """Items with hours and money a year, ranked. Long waits before the step
+    that ends the case are listed under ``case_endings`` and left out unless
+    ``include_case_endings``. Return visits are listed
     under ``return_visits`` and left out of the items unless
     ``include_return_visits``. Steps repeated by design are listed under
     ``routine_repeats`` and left out unless ``include_routine_repeats``."""
@@ -520,6 +559,9 @@ def price(
     # Waits between two steps. Time between visits is listed on its own.
     wr = fx["wait_reduction"]
     return_visits: list[dict] = []
+    scheduled_waits: list[dict] = []
+    case_endings: list[dict] = []
+    ending_label = base.get("case_ending_label") or "Time until the case ends"
     for w in base.get("waits", []):
         total_h = w["total_wait_seconds"] / 3600.0
         hours = total_h * annual * wr
@@ -527,6 +569,51 @@ def price(
             continue
         share = w["cases"] / total_cases if total_cases else 0.0
         is_return = bool(w.get("return_visit"))
+        sched_role = w.get("step_role") if w.get("step_role") in ("routine", "transfer") else None
+        if sched_role and not is_return:
+            scheduled_waits.append({
+                "id": _item_id("wait", w["source"], w["target"]),
+                "source_activity": w["source"],
+                "activity": w["target"],
+                "step_role": sched_role,
+                "label": ROUTINE_WAIT_LABEL if sched_role == "routine" else TRANSFER_LABEL,
+                "why": (
+                    f'{w["cases"]:,} cases wait {fmt_duration(w["avg_wait_seconds"])} on average before '
+                    f'"{w["target"]}" after "{w["source"]}".'
+                ),
+                "reason": ROUTINE_WAIT_NOTE if sched_role == "routine" else TRANSFER_NOTE,
+                "cases_affected": w["cases"],
+                "case_share": share,
+                "avg_gap_seconds": w["avg_wait_seconds"],
+                "median_gap_seconds": w["median_wait_seconds"],
+                "hours_per_year": hours,
+                "included": include_routine_repeats,
+            })
+            if not include_routine_repeats:
+                continue
+        is_end = w.get("step_role") == "end" and not is_return
+        if is_end:
+            case_endings.append({
+                "id": _item_id("wait", w["source"], w["target"]),
+                "source_activity": w["source"],
+                "activity": w["target"],
+                "step_role": "end",
+                "label": ending_label,
+                "why": (
+                    f'{w["cases"]:,} cases take {fmt_duration(w["avg_wait_seconds"])} on average (median '
+                    f'{fmt_duration(w["median_wait_seconds"])}) from "{w["source"]}" to "{w["target"]}", '
+                    "the step that ends most cases."
+                ),
+                "reason": ENDING_NOTE,
+                "cases_affected": w["cases"],
+                "case_share": share,
+                "avg_gap_seconds": w["avg_wait_seconds"],
+                "median_gap_seconds": w["median_wait_seconds"],
+                "hours_per_year": hours,
+                "included": include_case_endings,
+            })
+            if not include_case_endings:
+                continue
         if is_return:
             return_visits.append({
                 "id": _item_id("wait", w["source"], w["target"]),
@@ -558,14 +645,19 @@ def price(
         )
         if is_return:
             why = f"{why} {RETURN_VISIT_NOTE}"
+        if is_end:
+            why = f"{why} {ENDING_NOTE}"
         items.append({
             "id": _item_id("wait", w["source"], w["target"]),
             "type": "process_fix",
             "kind": "wait",
             "return_visit": is_return,
+            "case_ending": is_end,
             "title": (
                 f'Time between visits, "{w["source"]}" to "{w["target"]}" (not a queue)'
                 if is_return
+                else f'{ending_label}, "{w["source"]}" to "{w["target"]}"'
+                if is_end
                 else f'Cut the wait between "{w["source"]}" and "{w["target"]}"'
             ),
             "why": why,
@@ -874,6 +966,7 @@ def price(
     # Items on a small sample say so (app.services.evidence_rules).
     for item in items:
         item.setdefault("return_visit", False)
+        item.setdefault("case_ending", False)
         if max_severity(item["cases_affected"], total_cases) == "info":
             item["sample_label"] = sample_label(item["cases_affected"], total_cases)
         else:
@@ -928,6 +1021,17 @@ def price(
                 "items with care."
                 if include_return_visits
                 else "not a queue, so they are left out of the ranking and the totals."
+            )
+        )
+    if case_endings:
+        names = ", ".join(sorted({f'"{e["activity"]}"' for e in case_endings})[:3])
+        notes.append(
+            f"{len(case_endings)} wait{'s' if len(case_endings) != 1 else ''} lead into {names}, the step that ends "
+            "most cases. That time is the case staying open until it is done, "
+            + (
+                "and it is included in the ranking because you asked for it, so read those items with care."
+                if include_case_endings
+                else "not a queue to cut, so it is left out of the ranking and the totals."
             )
         )
     if routine_repeats:
@@ -987,7 +1091,12 @@ def price(
         "include_return_visits": include_return_visits,
         "routine_repeats": routine_repeats,
         "routine_repeat_note": ROUTINE_REPEAT_NOTE if routine_repeats else None,
+        "scheduled_waits": scheduled_waits,
         "include_routine_repeats": include_routine_repeats,
+        "case_endings": case_endings,
+        "case_ending_label": ending_label if case_endings else None,
+        "case_ending_note": ENDING_NOTE if case_endings else None,
+        "include_case_endings": include_case_endings,
     }
 
 

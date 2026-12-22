@@ -168,3 +168,16 @@ async def search(
     results = results[:RESULT_LIMIT]
 
     return SearchResponse(query=q, results=results, total=len(results))
+
+
+@router.post("/no-results", status_code=204)
+async def count_no_results(current_user: User = Depends(get_current_active_user)):
+    """Count one command palette search that found nothing.
+
+    Only the count is kept, never the query, so the next IA review has numbers
+    on how often search fails without any search text leaving the browser.
+    Admins see the total on the usage page as "palette_no_results".
+    """
+    from app.services.infra.usage import record_usage
+
+    await record_usage(current_user, "palette_no_results", 1)

@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowMiner information architecture, current and proposed</title>
+<style>
+:root {
+  --bg: #fafafc; --surface: #ffffff; --fg: #18182b; --fg-muted: #65657a;
+  --border: #d8d8e4; --accent: #4338ca;
+  --sans: "Hanken Grotesk", Inter, system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
+  --s5: 20px; --s6: 24px; --s7: 32px; --s8: 48px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18182b; --surface: #1f1f36; --fg: #f0f0f8; --fg-muted: #8888a8;
+    --border: #2a2a44; --accent: #7c6ff0;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: var(--sans); background: var(--bg); color: var(--fg);
+  padding: var(--s7); line-height: 1.5; margin: 0;
+}
+.visual-diagram {
+  margin: 0; padding: var(--s5);
+  background: var(--surface); border-radius: 8px;
+  border: 1px solid var(--border); overflow-x: auto;
+}
+.visual-label {
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  color: var(--fg-muted); letter-spacing: 0.06em;
+  margin-bottom: var(--s4); text-transform: uppercase;
+}
+.sitemap-tabbar {
+  display: flex; align-items: center; justify-content: space-around;
+  padding: var(--s2) var(--s3);
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: var(--s4);
+}
+.sitemap-tab {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 2px; font-size: 10px; color: var(--fg-muted);
+  padding: var(--s1) var(--s2);
+}
+.sitemap-tab svg { color: var(--fg-muted); }
+.sitemap-tab-active { color: var(--accent); }
+.sitemap-tab-active svg { color: var(--accent); }
+.sitemap-tab-post {
+  background: var(--accent); border-radius: 50%;
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center; padding: 0;
+}
+.sitemap-tab-post svg { color: white; }
+.sitemap-tree { padding: var(--s2) 0; }
+.sitemap-root { margin-bottom: var(--s3); }
+.sitemap-root .sitemap-node-label {
+  font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--fg);
+}
+.sitemap-branches { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.sitemap-branch { flex: 1; min-width: 85px; }
+.sitemap-node {
+  padding: var(--s2); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 4px;
+  font-size: 11px; font-weight: 600; color: var(--fg);
+  margin-bottom: var(--s2);
+  display: flex; align-items: center; gap: var(--s1);
+}
+.sitemap-node-primary { border-color: var(--accent); border-width: 2px; }
+.sitemap-node-action {
+  background: var(--accent); color: white; border-color: var(--accent);
+}
+.sitemap-node-tag {
+  font-family: var(--mono); font-size: 9px;
+  color: var(--fg-muted); font-weight: 400; margin-left: auto;
+}
+.sitemap-node-action .sitemap-node-tag { color: rgba(255,255,255,0.7); }
+.sitemap-children {
+  padding-left: var(--s3); border-left: 1px dashed var(--border);
+}
+.sitemap-leaf {
+  font-size: 10.5px; color: var(--fg-muted);
+  padding: 2px 0; line-height: 1.4;
+}
+</style>
+</head>
+<body>
+
+<h1 style="font-size: 20px; margin: 0 0 4px;">FlowMiner information architecture</h1>
+<p style="margin: 0 0 24px; color: var(--fg-muted); font-size: 13px;">v0.4.0, branch feat/ux-round, reviewed 2026-12-20. Built from App.tsx, navConfig.ts, Sidebar.tsx, ProjectSwitcher.tsx, LogFrame.tsx, ProjectSubnav.tsx, AnalysisHub.tsx and AnalysisPalette.tsx, then checked in the running demo and full install. The report is docs/audits/2026-12-20-ia-review.md.</p>
+
+<!-- ───────────── Current ───────────── -->
+<div class="visual-diagram">
+  <div class="visual-label">Current information architecture: FlowMiner v0.4.0</div>
+  <div class="sitemap-tree">
+    <div class="sitemap-root">
+      <span class="sitemap-node-label">FlowMiner sidebar (68 routes: 53 in the shell, 6 connect steps, 9 public)</span>
+    </div>
+
+    <div class="sitemap-branches">
+      <div class="sitemap-branch">
+        <div class="sitemap-node sitemap-node-primary">
+          <span>Projects</span>
+          <span class="sitemap-node-tag">default</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">/projects, where sign-in, / and 404 land</div>
+          <div class="sitemap-leaf">Demo welcome card</div>
+          <div class="sitemap-leaf">Project: Event logs, Data, KPIs, Journeys, Reports</div>
+          <div class="sitemap-leaf">Project tools card: Benchmark, KPIs, Journey maps, Task mining, Data sources, Log builder, Scheduled reports</div>
+          <div class="sitemap-leaf">Log: Map (Map, City, BPMN, Happy path), Variants, Performance, Conformance, Cases, All analyses</div>
+          <div class="sitemap-leaf">Performance pills: Bottlenecks, Rework, Root cause, Timing, Automation candidates</div>
+          <div class="sitemap-leaf">Cases pills: All cases, At risk, Outliers, Tagged</div>
+          <div class="sitemap-leaf">All analyses: 51 in 8 question groups</div>
+          <div class="sitemap-leaf">13 log pages outside the frame (Drift, Simulation, Mission control, Replay, Live pulse, Health, Lineage and more)</div>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>New project (+)</span>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>Upload (+)</span>
+          <span class="sitemap-node-tag">/upload/:id</span>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>Connect a system (+)</span>
+          <span class="sitemap-node-tag">full screen</span>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Overview</span>
+          <span class="sitemap-node-tag">logo</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Workspace roll-up</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Inbox &amp; alerts</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Tasks</div>
+          <div class="sitemap-leaf">Alerts</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Dashboards</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Project and cross-project</div>
+          <div class="sitemap-leaf">Shared link (public)</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Automations</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">/action-rules</div>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Improve</span>
+          <span class="sitemap-node-tag">group</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Initiatives, which redirects to one project</div>
+          <div class="sitemap-leaf">KPIs</div>
+          <div class="sitemap-leaf">Compare logs (/benchmark)</div>
+          <div class="sitemap-leaf">Process landscape (/capability-map)</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Recent logs</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">/process/:id or /ocpm/:id</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Current project switcher</span>
+          <span class="sitemap-node-tag">in context</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Project home, KPIs, Journeys, Compare logs, Initiatives, Log builder, Reports</div>
+          <div class="sitemap-leaf">Process map, Mission control, Data lineage</div>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Settings &amp; connectors</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Profile, Security, Connectors</div>
+          <div class="sitemap-leaf">Admin: Workspace, AI provider, System health</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Account menu</span>
+          <span class="sitemap-node-tag">hidden pages</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Alerts (again)</div>
+          <div class="sitemap-leaf">Connectors (again)</div>
+          <div class="sitemap-leaf">Object-centric mining</div>
+          <div class="sitemap-leaf">Process governance</div>
+          <div class="sitemap-leaf">Process templates</div>
+          <div class="sitemap-leaf">Admin: Usage, Audit log, Users, Teams</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Ctrl K palette</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">49 analyses in 8 method groups, plus 5 project tools</div>
+          <div class="sitemap-leaf">Missing: Happy path, BPMN, 2 pills, 7 OCPM analyses</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="height: 32px;"></div>
+
+<!-- ───────────── Proposed ───────────── -->
+<div class="visual-diagram">
+  <div class="visual-label">Proposed information architecture: FlowMiner</div>
+  <div class="sitemap-tree">
+    <div class="sitemap-root">
+      <span class="sitemap-node-label">FlowMiner sidebar (one home, one analysis taxonomy, every log page in the log frame)</span>
+    </div>
+
+    <div class="sitemap-branches">
+      <div class="sitemap-branch">
+        <div class="sitemap-node sitemap-node-primary">
+          <span>Projects</span>
+          <span class="sitemap-node-tag">default</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Logo, /, sign-in and 404 all land here</div>
+          <div class="sitemap-leaf">Project: Event logs, Data sources, KPIs, Initiatives, Compare logs, Journeys, Scheduled reports, More (Log builder, Task mining)</div>
+          <div class="sitemap-leaf">Log: Map, Variants, Performance, Conformance, Cases, All analyses</div>
+          <div class="sitemap-leaf">Performance pills: Bottlenecks, Rework, Root cause, Waiting times, Steps to automate</div>
+          <div class="sitemap-leaf">All analyses: 9 question groups, the same in Ctrl K</div>
+          <div class="sitemap-leaf">Log header: Export, Share, Compare with another log, Ask</div>
+          <div class="sitemap-leaf">Object-centric log: Overview, Analyses, What to improve</div>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>New project (+)</span>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>Add a log (+)</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Upload a file (CSV, XES, OCEL)</div>
+          <div class="sitemap-leaf">Log builder</div>
+        </div>
+        <div class="sitemap-node sitemap-node-action">
+          <span>Connect a system (+)</span>
+          <span class="sitemap-node-tag">full screen</span>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Overview</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Workspace roll-up</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Inbox</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Tasks</div>
+          <div class="sitemap-leaf">Alerts</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Dashboards</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">One list, filter by project</div>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Track and act</span>
+          <span class="sitemap-node-tag">group</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Initiatives, all projects</div>
+          <div class="sitemap-leaf">KPIs, all projects</div>
+          <div class="sitemap-leaf">Automations</div>
+          <div class="sitemap-leaf">Compare logs (table, or two logs in detail)</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Process library</span>
+          <span class="sitemap-node-tag">when used</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Process landscape</div>
+          <div class="sitemap-leaf">Process governance</div>
+          <div class="sitemap-leaf">Process templates</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Recent logs</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Last opened logs</div>
+        </div>
+      </div>
+
+      <div class="sitemap-branch">
+        <div class="sitemap-node">
+          <span>Settings</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Profile, Security, Connectors</div>
+          <div class="sitemap-leaf">Admin: Workspace, AI provider, System health, Users, Teams, Usage, Audit log</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Your account</span>
+          <span class="sitemap-node-tag">menu</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Profile, theme, sign out</div>
+        </div>
+        <div class="sitemap-node">
+          <span>Ctrl K palette</span>
+        </div>
+        <div class="sitemap-children">
+          <div class="sitemap-leaf">Reads the catalogue: every analysis, both pills, OCPM analyses on OCEL logs</div>
+          <div class="sitemap-leaf">Recent logs and Go to first</div>
+          <div class="sitemap-leaf">Create: New project, Add a log, New dashboard, New KPI</div>
+          <div class="sitemap-leaf">Word matching, synonyms, "Browse all analyses" on zero results</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

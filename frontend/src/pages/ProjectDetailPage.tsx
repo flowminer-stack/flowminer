@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronRight, FolderInput, Lock, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, FolderInput, Layers, Lock, Plug, Plus, Trash2, Upload, Wand2, Sparkles } from 'lucide-react';
 import { format } from 'date-fns';
 import { projects as projectsApi, eventLogs as eventLogsApi, mining } from '@/api/client';
 import { useEventLogsStore, useUIStore, useProjectsStore, useAuthStore, useCanWrite } from '@/store';
@@ -12,12 +12,13 @@ import { PageError } from '@/components/common/PageStates';
 import { describeApiError } from '@/utils/apiError';
 import { Button, ButtonLink, Card, EmptyState, LockNote, Page, PageHeader, Pill, useLockProps, type PillTone } from '@/components/ui';
 import ProjectSubnav, { projectSourcesPath } from '@/components/Project/ProjectSubnav';
+import { MenuButton } from '@/components/Project/MenuButton';
 import ProjectTeamControl from '@/components/Project/ProjectTeamControl';
 import {
   formatRate,
   formatSeconds,
   logBand,
-  readSlaDays,
+  healthPartsText,
   useWorkspaceMetrics,
 } from '@/components/Project/workspaceMetrics';
 import SlaTargetControl from '@/components/Project/SlaTargetControl';
@@ -41,63 +42,6 @@ const STATUS: Record<EventLog['status'], { label: string; tone: PillTone }> = {
 };
 
 const DEMO_PREFIX = /^Demo\s*·\s*/;
-
-/* ── Project tools ──────────────────────────────────────────────────────── */
-
-interface Tool {
-  label: string;
-  desc: string;
-  to: (id: string) => string;
-}
-
-const ANALYZE_TOOLS: Tool[] = [
-  { label: 'Benchmark', desc: "Compare this project's logs side by side", to: (id) => `/benchmark/${id}` },
-  { label: 'KPIs', desc: 'Set targets and track them over time', to: (id) => `/kpis/${id}` },
-  { label: 'Journey maps', desc: 'Customer or employee journeys across logs', to: (id) => `/journeys/${id}` },
-  { label: 'Task mining', desc: 'Find repeated desktop tasks in recordings', to: (id) => `/task-mining/${id}` },
-];
-
-const DATA_TOOLS: Tool[] = [
-  // Slot for the connector pages: this project's data sources.
-  { label: 'Data sources', desc: 'Systems that keep these logs up to date', to: projectSourcesPath },
-  { label: 'Log builder', desc: 'Join tables into an event log', to: (id) => `/builder/${id}` },
-  { label: 'Scheduled reports', desc: 'Email a report on a schedule', to: (id) => `/scheduled-reports/${id}` },
-];
-
-function ToolLink({ tool, projectId }: { tool: Tool; projectId: string }) {
-  return (
-    <Link
-      to={tool.to(projectId)}
-      className="group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-3"
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[14px] font-medium text-fg">{tool.label}</span>
-        <span className="text-[12px] text-fg-muted">{tool.desc}</span>
-      </span>
-      <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
-    </Link>
-  );
-}
-
-function ProjectTools({ projectId }: { projectId: string }) {
-  return (
-    <aside
-      aria-labelledby="tools-h"
-      className="min-w-0 flex-[1_1_300px] rounded-xl border border-line bg-surface-2 px-2 pb-2 pt-4"
-    >
-      <h2 id="tools-h" className="mx-3 mb-1.5 text-[15px] font-semibold text-fg">
-        Project tools
-      </h2>
-      {ANALYZE_TOOLS.map((t) => (
-        <ToolLink key={t.label} tool={t} projectId={projectId} />
-      ))}
-      <div aria-hidden className="mx-3 my-1.5 h-px bg-line-divider" />
-      {DATA_TOOLS.map((t) => (
-        <ToolLink key={t.label} tool={t} projectId={projectId} />
-      ))}
-    </aside>
-  );
-}
 
 /* ── Variant counts ─────────────────────────────────────────────────────── */
 
@@ -230,8 +174,9 @@ export default function ProjectDetailPage() {
     () => logs.filter((l) => l.status === 'ready' && l.log_type !== 'ocel').map((l) => l.id),
     [logs],
   );
-  const slaDays = useMemo(readSlaDays, []);
-  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(slaDays, measurable.length > 0);
+  // Each log against its own target. The Overview's SLA chip only changes
+  // the Overview, so a log's health here matches Process health.
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(null, measurable.length > 0);
   const insights = useLogInsights(measurable);
   const variants = useVariantCounts(measurable);
 
@@ -279,14 +224,26 @@ export default function ProjectDetailPage() {
     }
   };
 
+  // One way in for every kind of new log: a file, a connected system, tables
+  // joined in the log builder, or an object-centric (OCEL) log.
   const uploadButton = canWrite ? (
-    <Button variant="primary" size="lg" icon={<Upload size={15} />} onClick={() => navigate(`/upload/${project.id}`)}>
-      Upload log
-    </Button>
+    <MenuButton
+      label="Add a log"
+      variant="primary"
+      size="lg"
+      icon={<Plus size={15} aria-hidden />}
+      items={[
+        { key: 'upload', label: 'Upload a file', hint: 'CSV, XES or Excel', icon: <Upload size={14} aria-hidden />, onSelect: () => navigate(`/upload/${project.id}`) },
+        { key: 'connect', label: 'Connect a system', hint: 'A database, SAP, Jira, Salesforce and more', icon: <Plug size={14} aria-hidden />, onSelect: () => navigate(`/projects/${project.id}/connect`) },
+        { key: 'find', label: 'Find my process', hint: 'AI reads your tables and proposes a log', icon: <Sparkles size={14} aria-hidden />, onSelect: () => navigate(`/projects/${project.id}/discover`) },
+        { key: 'build', label: 'Build from tables', hint: 'Join tables in the log builder', icon: <Wand2 size={14} aria-hidden />, onSelect: () => navigate(`/builder/${project.id}`) },
+        { key: 'ocel', label: 'Object-centric log (OCEL)', hint: 'Orders, items and invoices linked in one log', icon: <Layers size={14} aria-hidden />, onSelect: () => navigate(`/ocpm?project=${project.id}&upload=1`) },
+      ]}
+    />
   ) : demoMode ? (
     // The public demo refuses uploads. Keep the button so people see where it lives.
     <Button variant="primary" size="lg" lockReason={writeLock} icon={<Lock size={14} />}>
-      Upload log
+      Add a log
     </Button>
   ) : null;
 
@@ -294,6 +251,7 @@ export default function ProjectDetailPage() {
     <Page gap="md">
       <PageHeader
         breadcrumb={[{ label: 'Projects', to: '/projects' }]}
+        documentTitle={title}
         title={
           <span className="flex flex-wrap items-center gap-2.5">
             {title}
@@ -312,9 +270,6 @@ export default function ProjectDetailPage() {
         actions={
           <>
             <ProjectTeamControl project={project} onChange={setProject} />
-            <ButtonLink to={`/initiatives/${project.id}`} size="lg">
-              Initiatives
-            </ButtonLink>
             {uploadButton}
           </>
         }
@@ -384,8 +339,6 @@ export default function ProjectDetailPage() {
             />
           )}
         </div>
-
-        <ProjectTools projectId={project.id} />
       </div>
     </Page>
   );
@@ -599,10 +552,15 @@ function LogBlock({
             <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] border-t border-line-divider">
               <Metric label="Health" loading={metricsLoading}>
                 {band && metrics?.health_score != null ? (
-                  <span className="flex items-baseline gap-1.5">
+                  <Link
+                    to={`/health/${log.id}`}
+                    title={healthPartsText(metrics) ?? undefined}
+                    className="flex items-baseline gap-1.5 rounded text-fg underline-offset-4 hover:underline"
+                  >
                     <span>{Math.round(metrics.health_score)}</span>
                     <span className={`text-[12px] font-medium ${band.text}`}>{band.label}</span>
-                  </span>
+                    <span className="sr-only">. {healthPartsText(metrics)}. Open the breakdown.</span>
+                  </Link>
                 ) : (
                   '—'
                 )}

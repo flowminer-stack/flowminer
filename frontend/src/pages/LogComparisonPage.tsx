@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import cytoscape, { Core, EventObject } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { ArrowLeftRight, GitCompareArrows, Maximize2 } from 'lucide-react';
@@ -7,12 +7,11 @@ import clsx from 'clsx';
 import CyMinimap from '@/components/common/CyMinimap';
 import ErrorState from '@/components/common/ErrorState';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { Button, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Select, Table, num } from '@/components/ui';
+import { Button, Card, CardHeader, EmptyState, SegmentedControl, Select, Table, num } from '@/components/ui';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 import { projects as projectsApi } from '@/api/projects';
 import { eventLogs as eventLogsApi } from '@/api/eventLogs';
 import { logComparison } from '@/api/logComparison';
-import { useEventLogData } from '@/hooks/useProcessMining';
 import { FLUID_CY_OPTS, MIN_ZOOMED_FONT_SIZE } from '@/utils/cyFluid';
 import { formatDate, formatDuration, formatNumber } from '@/utils/format';
 import type { EventLog } from '@/types';
@@ -118,6 +117,7 @@ function relChange(a: number, b: number): string {
 interface LogOption {
   id: string;
   name: string;
+  projectId: string;
   projectName: string;
 }
 
@@ -137,7 +137,7 @@ function useComparableLogs(): { options: LogOption[]; loading: boolean; error: s
           if (res.status !== 'fulfilled') return;
           res.value
             .filter((l: EventLog) => l.log_type !== 'ocel' && !!l.case_id_column && l.status === 'ready')
-            .forEach((l: EventLog) => out.push({ id: l.id, name: l.name, projectName: projects[i].name }));
+            .forEach((l: EventLog) => out.push({ id: l.id, name: l.name, projectId: projects[i].id, projectName: projects[i].name }));
         });
         if (!cancelled) setOptions(out);
       } catch {
@@ -566,35 +566,60 @@ function Swatch({ color, dashed }: { color: string; dashed?: boolean }) {
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
+/** Where the two logs are compared. The project is kept in the path when it is known. */
+export function compareLogsUrl(projectId: string | undefined, a?: string, b?: string): string {
+  const q = new URLSearchParams({ mode: 'logs' });
+  if (a) q.set('a', a);
+  if (b) q.set('b', b);
+  return `${projectId ? `/compare/${projectId}` : '/compare'}?${q.toString()}`;
+}
+
+/** Old /compare-logs URLs land on the merged page. */
 export default function LogComparisonPage() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const { eventLog } = useEventLogData(eventLogId);
-  const { options, loading: logsLoading, error: logsError } = useComparableLogs();
+  const [searchParams] = useSearchParams();
+  return <Navigate to={compareLogsUrl(undefined, eventLogId, searchParams.get('b') ?? undefined)} replace />;
+}
 
-  const logB = searchParams.get('b') ?? '';
+interface LogComparisonViewProps {
+  /** Log A, the baseline. Empty until one is picked. */
+  logA: string;
+  /** Log B, compared with A. Empty until one is picked. */
+  logB: string;
+  /** The project the page sits in, if any. It leads the pickers. */
+  projectId?: string;
+  /** Called with the new pair whenever a picker or the swap button changes it. */
+  onChange: (a: string, b: string) => void;
+}
+
+/**
+ * Two logs in detail, without a page frame. ComparePage supplies the header,
+ * the project tabs and the mode switch around it.
+ */
+export function LogComparisonView({ logA: eventLogId, logB, projectId, onChange }: LogComparisonViewProps) {
+  const { options: allOptions, loading: logsLoading, error: logsError } = useComparableLogs();
+  // With a project and no log chosen yet, offer that project's logs. Once A is
+  // set, any log can be B, in this project or another.
+  const scoped = !!projectId && !eventLogId;
+  const options = useMemo(() => {
+    const own = allOptions.filter((o) => o.projectId === projectId);
+    const rest = allOptions.filter((o) => o.projectId !== projectId);
+    return scoped ? own : [...own, ...rest];
+  }, [allOptions, projectId, scoped]);
+
   const [result, setResult] = useState<LogComparisonResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<ColourMode>('share');
   const [selection, setSelection] = useState<Selection>(null);
 
-  const setLogB = (id: string) => {
-    const next = new URLSearchParams(searchParams);
-    if (id) next.set('b', id);
-    else next.delete('b');
-    setSearchParams(next, { replace: true });
-  };
-
+  const setLogB = (id: string) => onChange(eventLogId, id);
   const setLogA = (id: string) => {
-    if (!id) return;
-    navigate(`/compare-logs/${id}${logB ? `?b=${logB}` : ''}`);
+    if (id) onChange(id, logB);
   };
-
   const swap = () => {
     if (!eventLogId || !logB) return;
-    navigate(`/compare-logs/${logB}?b=${eventLogId}`);
+    onChange(logB, eventLogId);
   };
 
   useEffect(() => {
@@ -630,22 +655,16 @@ export default function LogComparisonPage() {
   const onSelect = useCallback((s: Selection) => setSelection(s), []);
 
   return (
-    <Page width="narrow" gap="md">
-      <PageHeader
-        level="sub"
-        title="Compare two logs"
-        subtitle="Their numbers, their variants and one map with the paths of both. Paths are compared by share of cases, since two logs rarely hold the same number."
-        breadcrumb={[
-          { label: eventLog?.name ?? 'Event log', to: `/process/${eventLogId}`, mono: true },
-          { label: 'Compare logs', to: '/benchmark' },
-        ]}
-      />
-
+    <>
       <Card aria-labelledby="lc-pick-h">
         <CardHeader
           id="lc-pick-h"
           title="Logs"
-          subtitle="Any two logs you can open, in this project or another. Whole logs are compared, so filter chips don't apply."
+          subtitle={
+            scoped
+              ? "This project's logs. Once log A is set, log B can come from any project. Whole logs are compared, so filter chips don't apply."
+              : "Any two logs you can open, in this project or another. Whole logs are compared, so filter chips don't apply."
+          }
         />
         <div className="flex flex-wrap items-end gap-3 px-5 py-4">
           <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
@@ -828,6 +847,6 @@ export default function LogComparisonPage() {
           </Card>
         </>
       )}
-    </Page>
+    </>
   );
 }

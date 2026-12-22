@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Github, Map as MapIcon, Sparkles, Target, X } from 'lucide-react';
 import { eventLogs as eventLogsApi } from '@/api/client';
 import { Button } from '@/components/ui';
-import { useUIStore } from '@/store';
+import { useAuthStore, useProjectsStore, useUIStore } from '@/store';
 import type { Project } from '@/types';
 
 // The public demo signs visitors in on its own, so they skip the login page
@@ -146,4 +146,25 @@ export default function DemoWelcome({ projects, onDismiss }: { projects: Project
       </p>
     </section>
   );
+}
+
+/** The welcome panel where demo visitors land, with its own dismiss state. */
+export function DemoWelcomeSlot() {
+  const demoMode = useAuthStore((s) => s.demoMode);
+  const projects = useProjectsStore((s) => s.projects);
+  const fetchProjects = useProjectsStore((s) => s.fetchProjects);
+  const [dismissed, setDismissed] = useState(demoWelcomeDismissed);
+  useEffect(() => {
+    if (demoMode && !dismissed && projects.length === 0) void fetchProjects();
+  }, [demoMode, dismissed, projects.length, fetchProjects]);
+  if (!demoMode || dismissed || projects.length === 0) return null;
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      localStorage.setItem(DEMO_WELCOME_KEY, '1');
+    } catch {
+      /* private mode: hidden for this visit */
+    }
+  };
+  return <DemoWelcome projects={projects} onDismiss={dismiss} />;
 }

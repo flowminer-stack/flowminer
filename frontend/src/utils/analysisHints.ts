@@ -35,9 +35,9 @@ export function getAnalysisHints(eventLog: EventLog | null): AnalysisHints {
 
   const disabledReason = (id: string): string | null => {
     if (RESOURCE_REQUIRED.has(id) && !hasResource)
-      return 'Needs a resource column — none is mapped for this log';
+      return 'Needs a resource column, and none is mapped for this log';
     if (COST_REQUIRED.has(id) && !hasCost)
-      return 'Needs a cost column — none is mapped for this log';
+      return 'Needs a cost column, and none is mapped for this log';
     return null;
   };
 

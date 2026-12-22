@@ -2,7 +2,6 @@ import {
   FolderKanban,
   LayoutDashboard,
   Bell,
-  Plug,
   BookTemplate,
   Settings,
   Activity,
@@ -14,18 +13,15 @@ import {
   Network,
   Workflow,
   Layers,
-  Users,
-  UsersRound,
-  ClipboardList,
-  BarChart2,
   type LucideIcon,
 } from 'lucide-react';
 
 // Top-level destinations. The command palette lists every item under
-// "Go to". The sidebar places each section by its `placement`, following the
-// redesign. It shows a workspace list, an "Improve" group, recent logs (those
-// come from the store), then "Settings & connectors" at the bottom. Items in
-// the `more` section sit in the account menu instead of the sidebar list.
+// "Go to". The sidebar places each section by its `placement`: the workspace
+// list (Projects is home), "Track and act", the "Process library" (shown to
+// admins and once the library holds something), recent logs (from the store),
+// then Settings at the bottom. Items placed `palette` have no sidebar row and
+// are found through Ctrl K or the page that links them (Alerts is an Inbox tab).
 
 export interface NavItem {
   label: string;
@@ -43,7 +39,7 @@ export interface NavItem {
   count?: 'projects';
 }
 
-export type NavPlacement = 'workspace' | 'improve' | 'footer' | 'more';
+export type NavPlacement = 'workspace' | 'track' | 'library' | 'footer' | 'palette';
 
 export interface NavSection {
   label: string;
@@ -58,57 +54,88 @@ export const NAV_SECTIONS: NavSection[] = [
     label: 'Workspace',
     placement: 'workspace',
     items: [
-      { label: 'Overview', path: '/overview', icon: Home, keywords: ['home', 'executive', 'rollup', 'kpi'] },
-      { label: 'Projects', path: '/projects', icon: FolderKanban, keywords: ['upload', 'logs'], count: 'projects' },
       {
-        label: 'Inbox & alerts',
+        label: 'Projects',
+        path: '/projects',
+        icon: FolderKanban,
+        keywords: ['home', 'upload', 'logs'],
+        count: 'projects',
+        // Object-centric logs live in projects too; their list has no row of its own.
+        alsoActiveOn: ['/ocpm'],
+      },
+      { label: 'Overview', path: '/overview', icon: Home, keywords: ['executive', 'rollup', 'kpi', 'summary'] },
+      {
+        label: 'Inbox',
         path: '/inbox',
         icon: Inbox,
-        hint: 'Tasks assigned to you and the alerts that fired',
-        keywords: ['tasks', 'notifications'],
+        hint: 'Tasks assigned to you, and the alerts that fired',
+        keywords: ['tasks', 'notifications', 'alerts', 'inbox and alerts'],
         alsoActiveOn: ['/alerts'],
       },
       { label: 'Dashboards', path: '/dashboards', icon: LayoutDashboard, keywords: ['reports', 'charts'] },
-      {
-        label: 'Automations',
-        path: '/action-rules',
-        icon: Workflow,
-        hint: 'When-this-then-that rules that watch your processes and act',
-        keywords: ['action rules', 'triggers'],
-      },
     ],
   },
   {
-    label: 'Improve',
-    placement: 'improve',
+    label: 'Track and act',
+    placement: 'track',
     items: [
       {
         label: 'Initiatives',
         path: '/initiatives',
         icon: Target,
-        hint: 'Track improvement initiatives and the savings they realize',
-        keywords: ['initiatives', 'savings tracker', 'value', 'roi'],
+        hint: 'Improvement work across your projects and the savings it realizes',
+        keywords: ['initiatives', 'savings tracker', 'savings', 'value', 'roi', 'improvement projects', 'promised'],
       },
       {
         label: 'KPIs',
         path: '/kpis',
         icon: Activity,
-        hint: 'Define custom KPIs with targets and track their status',
+        hint: 'Targets for the numbers you report on, across your projects',
         keywords: ['metrics', 'targets'],
       },
       {
-        label: 'Compare logs',
-        path: '/benchmark',
-        icon: BarChart3,
-        hint: 'Benchmark KPIs across your event logs side by side',
-        keywords: ['benchmark'],
+        label: 'Automations',
+        path: '/automations',
+        icon: Workflow,
+        hint: 'When-this-then-that rules that watch your processes and act',
+        keywords: ['action rules', 'triggers', 'rules'],
+        alsoActiveOn: ['/action-rules'],
       },
       {
+        label: 'Compare logs',
+        path: '/compare',
+        icon: BarChart3,
+        hint: 'Logs side by side in a table, or two logs in detail',
+        keywords: ['benchmark', 'compare', 'cycle time across logs', 'two logs', 'versus'],
+        alsoActiveOn: ['/benchmark'],
+      },
+    ],
+  },
+  {
+    label: 'Process library',
+    placement: 'library',
+    items: [
+      {
         label: 'Process landscape',
-        path: '/capability-map',
+        path: '/landscape',
         icon: Network,
         hint: 'Map business capabilities to the processes that support them',
         keywords: ['capability map', 'capabilities', 'enterprise architecture'],
+        alsoActiveOn: ['/capability-map'],
+      },
+      {
+        label: 'Process governance',
+        path: '/governance',
+        icon: ShieldCheck,
+        hint: 'Who owns each process model, approvals and change requests',
+        keywords: ['approvals', 'owners', 'change requests', 'official model', 'who approves'],
+      },
+      {
+        label: 'Process templates',
+        path: '/templates',
+        icon: BookTemplate,
+        hint: 'Reference process models to start from',
+        keywords: ['templates', 'reference models'],
       },
     ],
   },
@@ -117,78 +144,28 @@ export const NAV_SECTIONS: NavSection[] = [
     placement: 'footer',
     items: [
       {
-        label: 'Settings & connectors',
+        label: 'Settings',
         path: '/settings',
         icon: Settings,
-        hint: 'Your account, connected systems and, for admins, how this server is set up',
-        keywords: ['preferences', 'profile', 'api keys', 'connectors', 'integrations'],
-        alsoActiveOn: ['/connectors', '/templates', '/admin'],
+        hint: 'Your account, connectors and, for admins, users and how this server is set up',
+        keywords: ['preferences', 'profile', 'api keys', 'connectors', 'integrations', 'admin'],
+        alsoActiveOn: ['/connectors', '/admin'],
       },
     ],
   },
   {
-    // Not in the sidebar list. The account menu at the bottom of the sidebar
-    // holds these, and the palette finds them by name.
+    // No sidebar row. Ctrl K finds these by name.
     label: 'More',
-    placement: 'more',
+    placement: 'palette',
     items: [
-      { label: 'Alerts', path: '/alerts', icon: Bell, keywords: ['notifications', 'thresholds'] },
+      { label: 'Alerts', path: '/alerts', icon: Bell, hint: 'The Alerts tab of the Inbox', keywords: ['notifications', 'thresholds'] },
       {
-        label: 'Connectors',
-        path: '/connectors',
-        icon: Plug,
-        hint: 'Every connected system across your projects',
-        keywords: ['integrations', 'sources', 'connect a system', 'connect database', 'database', 'postgres', 'sap', 'jira'],
-      },
-      {
-        label: 'Object-centric mining',
+        label: 'Object-centric logs',
         path: '/ocpm',
         icon: Layers,
-        hint: 'Mine processes that span linked objects, such as orders, items and invoices (OCEL)',
-        keywords: ['ocel', 'ocpm'],
+        hint: 'Logs that span linked objects, such as orders, items and invoices (OCEL, OCPM)',
+        keywords: ['ocel', 'ocpm', 'object-centric', 'object centric mining'],
       },
-      {
-        label: 'Process governance',
-        path: '/governance',
-        icon: ShieldCheck,
-        hint: 'Process ownership, approvals and change requests',
-        keywords: ['approvals', 'owners', 'change requests'],
-      },
-      { label: 'Process templates', path: '/templates', icon: BookTemplate, keywords: ['templates', 'reference models'] },
-      {
-        label: 'Usage',
-        path: '/admin/usage',
-        icon: BarChart2,
-        hint: 'Admin: AI tokens, connector syncs and mining runs per user',
-        adminOnly: true,
-        keywords: ['tokens', 'ai usage', 'quota', 'admin'],
-      },
-      {
-        label: 'Audit log',
-        path: '/admin/audit',
-        icon: ClipboardList,
-        hint: 'Admin: who signed in, changed a setting or touched data',
-        adminOnly: true,
-        keywords: ['audit', 'history', 'who changed', 'admin'],
-      },
-      {
-        label: 'Users',
-        path: '/admin/users',
-        icon: Users,
-        hint: 'Admin: invite people, change roles, open or close sign-up',
-        adminOnly: true,
-        keywords: ['team', 'members', 'people', 'roles', 'admin'],
-      },
-      {
-        label: 'Teams',
-        path: '/admin/teams',
-        icon: UsersRound,
-        hint: 'Admin: group people so they share projects',
-        adminOnly: true,
-        keywords: ['groups', 'members', 'share projects', 'admin'],
-      },
-      // Mission Control is scoped to /mission-control/:eventLogId. There is no
-      // bare /mission-control route in App.tsx, so it has no top-level link.
     ],
   },
 ];

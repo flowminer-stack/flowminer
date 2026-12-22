@@ -41,6 +41,10 @@ class Bottleneck(BaseModel):
             "a patient coming back). Never flagged as a bottleneck."
         ),
     )
+    step_role: str = Field(
+        default="work",
+        description='"work", or "return", "routine", "transfer", "end" when the wait before it is not a queue',
+    )
 
 
 class WaitingTime(BaseModel):
@@ -55,6 +59,7 @@ class WaitingTime(BaseModel):
         default=False,
         description="True when the gap starts after the case had ended: time between visits, not a queue",
     )
+    step_role: str = Field(default="work", description="The role of the gap: work, return, routine, transfer or end")
 
 
 class ReturnVisit(WaitingTime):
@@ -65,6 +70,11 @@ class ReturnVisit(WaitingTime):
 class ReturnVisitActivity(Bottleneck):
     label: str = Field(..., description="Plain label: time until cases come back, not a queue")
     reason: str | None = Field(default=None, description="Why the gaps before this activity are time between visits")
+
+
+class NotAQueueActivity(Bottleneck):
+    label: str = Field(..., description="Plain label for the group")
+    reason: str | None = Field(default=None, description="Why the wait before this activity is not a queue")
 
 
 class DBSMScore(BaseModel):
@@ -97,6 +107,27 @@ class BottleneckResponse(BaseModel):
     )
     include_return_visits: bool = False
     return_visit_note: str | None = None
+    routine_activities: list[NotAQueueActivity] = Field(
+        default_factory=list,
+        description="Scheduled or routine steps. The wait before them is the schedule, so it is not ranked.",
+    )
+    routine_note: str | None = None
+    include_routine: bool = False
+    transfer_activities: list[NotAQueueActivity] = Field(
+        default_factory=list, description="Moves between units, not delays. Not ranked.",
+    )
+    transfer_note: str | None = None
+    include_transfers: bool = False
+    ending_activities: list[NotAQueueActivity] = Field(
+        default_factory=list,
+        description=(
+            "Steps that close the case after a long gap, like a hospital release. The time before them is "
+            "time until the case ends, so it is not ranked unless include_endings was set."
+        ),
+    )
+    ending_label: str | None = Field(default=None, description='"Time until discharge" or "Time until the case ends"')
+    ending_note: str | None = None
+    include_endings: bool = False
     severity_rule: str | None = Field(default=None, description="How many cases each severity needs")
 
 

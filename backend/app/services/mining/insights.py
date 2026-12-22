@@ -17,6 +17,9 @@ from app.services.ingestion import (
 from app.services.evidence_rules import _by_case_and_time
 from app.services.pm import encoding as _enc
 from app.services.evidence_rules import (
+    WARNING_MIN_CASES,
+    WARNING_MIN_SHARE,
+    max_severity,
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
     ROUTINE_REPEAT_LABEL,
@@ -34,7 +37,11 @@ def _vcount(v: dict) -> int:
 
 def _rework_case_ids(df: pd.DataFrame, rework_result: dict | None) -> set:
     """Cases that repeat a step, leaving out steps repeated by design."""
-    routine = {str(a['activity']) for a in (rework_result or {}).get('routine_repeats') or []}
+    routine = {
+        str(a['activity'])
+        for key in ('routine_repeats', 'transfers')
+        for a in (rework_result or {}).get(key) or []
+    }
     cc = _enc.column_codes(df, CASE_COL)
     ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
     if ac is not None:
@@ -274,7 +281,10 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
             worst = max(critical, key=lambda b: b.get('avg_duration', 0))
             avg_dur = worst['avg_duration']
             dur_str = _fmt_dur(avg_dur)
-            median_all = sorted([b['avg_duration'] for b in bottlenecks if not b.get('return_visit')])
+            median_all = sorted([
+                b['avg_duration'] for b in bottlenecks
+                if not b.get('return_visit') and b.get('step_role', 'work') == 'work'
+            ])
             median_val = median_all[len(median_all) // 2] if median_all else avg_dur
             half_saved = avg_dur * 0.5
 
@@ -314,7 +324,12 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
             all_waits = bottleneck_result.get('waiting_times', [])
             # Time between visits is not a queue: leave it out here and
             # report it on its own below.
-            waiting_times = [w for w in all_waits if not w.get('return_visit')]
+            # Waits before scheduled steps and moves between units (the
+            # log's step roles) are not queues either.
+            waiting_times = [
+                w for w in all_waits
+                if not w.get('return_visit') and w.get('step_role', 'work') == 'work'
+            ]
             returns = [w for w in all_waits if w.get('return_visit')]
             if returns:
                 top_return = max(returns, key=lambda w: w['avg_waiting'] * int(w.get('frequency') or 1))
@@ -1156,6 +1171,14 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
             ins['sample_label'] = label
             if f"{support:,} case" not in ins['description']:
                 ins['description'] = f"{ins['description']} {label}"
+        # A saving needs the same sample as a warning. "Would save ~227 days
+        # per affected case" on 2 cases is a guess, not an estimate.
+        if ins.get('impact_estimate') and max_severity(support, total_cases) == 'info':
+            word = 'case' if support == 1 else 'cases'
+            ins['impact_estimate'] = (
+                f'Too few cases ({support:,} {word}) to estimate a saving. '
+                f"A saving needs at least {WARNING_MIN_CASES} cases and {WARNING_MIN_SHARE:.1%} of the log's cases."
+            )
 
     # ── Sort & summarize ─────────────────────────────────────────────────
     severity_order = {'critical': 0, 'warning': 1, 'info': 2}

@@ -8,8 +8,18 @@ import { mining } from '@/api/client';
 import ErrorState from '@/components/common/ErrorState';
 import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import type { ReworkResponse, ActivityRework } from '@/types';
-import { getCached, setCached } from '@/store/analysisCache';
+import type { ReworkResponse, ActivityRework, LogSettings, StepRole } from '@/types';
+import { clearForEventLog, getCached, setCached } from '@/store/analysisCache';
+import { eventLogs } from '@/api/client';
+import { useUIStore } from '@/store';
+import { errorMessage } from '@/components/Project/workspaceMetrics';
+import {
+  clearBrowserMarks,
+  isExpectedRole,
+  readBrowserMarks,
+  roleForMark,
+  rolesForBrowserMarks,
+} from '@/components/Rework/expectedRepeats';
 import { Button, EmptyState, LockNote, Pill, SegmentedControl, Table, buttonClasses, num } from '@/components/ui';
 import { useLogHeaderActions } from '@/components/Layout/LogFrame';
 import LogExportShare from '@/components/Filters/LogExportShare';
@@ -34,32 +44,17 @@ function pct(v: number): string {
   return `${v.toFixed(1)}%`;
 }
 
-/** Activities the user marked as expected repeats, kept per log in this browser. */
-function useExpectedRepeats(eventLogId: string | undefined) {
-  const key = `flowminer-rework-expected::${eventLogId ?? ''}`;
-  const [expected, setExpected] = useState<Record<string, boolean>>({});
-  useEffect(() => {
-    try {
-      setExpected(JSON.parse(localStorage.getItem(key) ?? '{}'));
-    } catch {
-      setExpected({});
-    }
-  }, [key]);
-  const set = useCallback(
-    (activity: string, value: boolean) => {
-      setExpected((prev) => {
-        const next = { ...prev, [activity]: value };
-        if (!value) delete next[activity];
-        localStorage.setItem(key, JSON.stringify(next));
-        return next;
-      });
-    },
-    [key],
-  );
-  return [expected, set] as const;
+/** "about 20 to 30%", "up to 30%" from under 1%, or "under 1%" and "about 4%" when the ends meet. */
+function rangeText(low: number, high: number): string {
+  const round = (v: number) => (v < 1 ? 'under 1' : String(Math.round(v)));
+  const a = round(low);
+  const b = round(high);
+  if (a === b) return a === 'under 1' ? 'under 1%' : `about ${a}%`;
+  if (a === 'under 1') return `up to ${b}%`;
+  return `about ${a} to ${b}%`;
 }
 
-function downloadCsv(name: string, rows: ActivityRework[], expected: Record<string, boolean>) {
+function downloadCsv(name: string, rows: ActivityRework[]) {
   const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const lines = [
     'activity,cases_with_repeats,repeat_rate_pct,avg_repeats,runs,status',
@@ -70,7 +65,7 @@ function downloadCsv(name: string, rows: ActivityRework[], expected: Record<stri
         r.rework_rate.toFixed(2),
         r.avg_repetitions.toFixed(2),
         r.total_occurrences,
-        expected[r.activity] ? 'expected' : 'rework',
+        isExpectedRole(r.step_role) ? 'expected' : 'rework',
       ].join(','),
     ),
   ];
@@ -101,7 +96,12 @@ export default function ReworkPage() {
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [expected, setExpected] = useExpectedRepeats(eventLogId);
+  const addNotification = useUIStore((s) => s.addNotification);
+  // The log's step roles: who marked what. The Rework page's "expected"
+  // mark is the role "routine" (E4, UX evaluation 3).
+  const [settings, setSettings] = useState<LogSettings | null>(null);
+  const [savingRole, setSavingRole] = useState(false);
+  const [browserMarks, setBrowserMarks] = useState<string[]>([]);
   const [scoping, setScoping] = useState(false);
   const [scopeNote, setScopeNote] = useState<string | null>(null);
 
@@ -135,6 +135,79 @@ export default function ReworkPage() {
       .finally(() => setLoading(false));
   }, [eventLogId, retryCount, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!eventLogId) return;
+    let cancelled = false;
+    setBrowserMarks(readBrowserMarks(eventLogId));
+    eventLogs
+      .getSettings(eventLogId)
+      .then((st) => !cancelled && setSettings(st))
+      .catch(() => !cancelled && setSettings(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [eventLogId]);
+
+  const roleRows = useMemo(() => new Map((settings?.step_roles ?? []).map((r) => [r.activity, r])), [settings]);
+
+  const saveRoles = useCallback(
+    async (roles: Record<string, StepRole | null>, done: string) => {
+      if (!eventLogId || writeLock) return false;
+      setSavingRole(true);
+      try {
+        const next = await eventLogs.updateSettings(eventLogId, { activity_roles: roles });
+        setSettings(next);
+        // Rework, findings and Blueprint all change with the role.
+        clearForEventLog(eventLogId);
+        retry();
+        addNotification({ type: 'success', title: done });
+        return true;
+      } catch (e) {
+        addNotification({ type: 'error', title: errorMessage(e, 'Could not save the step role') });
+        return false;
+      } finally {
+        setSavingRole(false);
+      }
+    },
+    [eventLogId, writeLock, retry, addNotification],
+  );
+
+  const markExpected = useCallback(
+    (activity: string, expected: boolean) => {
+      if (writeLock) {
+        addNotification({ type: 'info', title: writeLock });
+        return;
+      }
+      const role = roleForMark(expected, roleRows.get(activity));
+      if (role === undefined) return;
+      void saveRoles(
+        { [activity]: role },
+        expected
+          ? `"${activity}" is now a scheduled or routine step for everyone using this log`
+          : `"${activity}" counts as rework again`,
+      );
+    },
+    [writeLock, roleRows, saveRoles, addNotification],
+  );
+
+  const saveBrowserMarks = useCallback(async () => {
+    if (!eventLogId) return;
+    const roles = rolesForBrowserMarks(browserMarks, settings?.step_roles ?? []);
+    const ok =
+      Object.keys(roles).length === 0 ||
+      (await saveRoles(roles, `Saved ${plural(Object.keys(roles).length, 'expected repeat')} for everyone`));
+    if (ok) {
+      clearBrowserMarks(eventLogId);
+      setBrowserMarks([]);
+    }
+  }, [eventLogId, browserMarks, settings, saveRoles]);
+
+  const dropBrowserMarks = useCallback(() => {
+    if (!eventLogId) return;
+    clearBrowserMarks(eventLogId);
+    setBrowserMarks([]);
+  }, [eventLogId]);
+
   // Only steps that repeat somewhere, highest share first.
   const rows = useMemo(
     () =>
@@ -160,14 +233,14 @@ export default function ReworkPage() {
                 {
                   label: 'Rework CSV',
                   icon: Download,
-                  onSelect: () => downloadCsv(`rework_${eventLog?.name ?? eventLogId}.csv`, rows, expected),
+                  onSelect: () => downloadCsv(`rework_${eventLog?.name ?? eventLogId}.csv`, rows),
                 },
               ]
             : []
         }
       />
     ) : null,
-    [eventLogId, data, rows, expected, eventLog?.name],
+    [eventLogId, data, rows, eventLog?.name],
   );
 
   const { track, dialog: trackDialog } = useTrackInitiative(eventLog?.project_id);
@@ -236,6 +309,12 @@ export default function ReworkPage() {
   if (!data) return null;
 
   const routine = data.routine_repeats ?? [];
+  const routineNames = routine
+    .map((r) => {
+      const who = roleRows.get(r.activity);
+      return who?.source === 'person' ? `${r.activity} (marked by ${who.set_by ?? 'a person'})` : r.activity;
+    })
+    .join(', ');
   const routineNote = routine.length > 0 && (
     <Callout
       action={
@@ -252,9 +331,56 @@ export default function ReworkPage() {
       <span className="block font-medium">{data.routine_repeat_label ?? 'Repeated by design, like regular lab tests'}</span>
       <span className="block">
         {includeRoutine
-          ? `${routine.map((r) => r.activity).join(', ')} happen several times in most cases, spread over the case. They are counted as rework below because you included them.`
-          : `${routine.map((r) => r.activity).join(', ')} happen several times in most cases, spread over the case, like a measurement taken at intervals. They are not counted as rework. With them, ${pct(data.overall_rework_rate_with_routine ?? data.overall_rework_rate)} of cases would repeat a step.`}
+          ? `${routineNames} are repeated by design or marked as expected. They are counted as rework below because you included them.`
+          : `${routineNames} are repeated by design, like a measurement taken at intervals, or marked as expected. They are not counted as rework. With them, ${pct(data.overall_rework_rate_with_routine ?? data.overall_rework_rate)} of cases would repeat a step.`}
       </span>
+    </Callout>
+  );
+
+  const transfers = data.transfers ?? [];
+  const transferNote = transfers.length > 0 && (
+    <Callout>
+      <span className="block font-medium">{data.transfer_label ?? 'Moves between units, not rework'}</span>
+      <span className="block">
+        {includeRoutine
+          ? `${transfers.map((r) => r.activity).join(', ')} are moves between units, set in this log's step roles. They are counted as rework below because you included them.`
+          : `${transfers.map((r) => r.activity).join(', ')} are moves between units, set in this log's step roles. Moving a case again is not rework, so they are left out.`}
+      </span>
+    </Callout>
+  );
+  const rolesLink = eventLogId && (
+    <p className="m-0 text-[12px] text-fg-muted">
+      <Link
+        to={`/step-roles/${eventLogId}`}
+        className="font-medium text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
+      >
+        Not rework? Set step roles
+      </Link>{' '}
+      to mark scheduled steps, moves between units and returns.
+    </p>
+  );
+
+  const pendingMarks = browserMarks.filter((a) => roleRows.has(a) && !isExpectedRole(roleRows.get(a)?.role));
+  const migrateNote = settings && pendingMarks.length > 0 && (
+    <Callout
+      action={
+        <span className="flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" lockReason={writeLock} disabled={savingRole} onClick={() => void saveBrowserMarks()}>
+            Save for everyone
+          </Button>
+          <Button size="sm" variant="ghost" onClick={dropBrowserMarks}>
+            Discard
+          </Button>
+        </span>
+      }
+    >
+      <span className="block font-medium">Marks kept in this browser</span>
+      <span className="block">
+        Earlier, you marked {pendingMarks.map((a) => `"${a}"`).join(', ')} as expected in this browser only, and no
+        number used it. Save {pendingMarks.length === 1 ? 'it' : 'them'} as scheduled or routine steps so rework rates,
+        findings and Blueprint leave {pendingMarks.length === 1 ? 'it' : 'them'} out for everyone.
+      </span>
+      <LockNote reason={writeLock} />
     </Callout>
   );
 
@@ -265,14 +391,17 @@ export default function ReworkPage() {
     <div className="flex flex-col gap-3.5">
       {trackDialog}
       <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
+      {migrateNote}
       {routineNote}
+      {transferNote}
+      {rolesLink}
       {rows.length === 0 ? (
         <EmptyState
           icon={Repeat}
           title="No step repeats within a case"
           description={
-            routine.length > 0
-              ? 'The only steps that repeat are repeated by design, so there is no rework to look at.'
+            routine.length > 0 || transfers.length > 0
+              ? 'The only steps that repeat are repeated by design or are moves between units, so there is no rework to look at.'
               : 'Every activity runs at most once per case, so there is no rework to look at.'
           }
         />
@@ -289,8 +418,8 @@ export default function ReworkPage() {
               <p className="m-0">
                 Most of it is {top.map((t) => t.activity).join(' and ')}
                 {top.length > 1
-                  ? `, which repeat in about ${Math.round(rateOf(top[1]))} to ${Math.round(rateOf(top[0]))}% of cases.`
-                  : `, which repeats in about ${Math.round(rateOf(top[0]))}% of cases.`}{' '}
+                  ? `, which repeat in ${rangeText(rateOf(top[1]), rateOf(top[0]))} of cases.`
+                  : `, which repeats in ${rangeText(rateOf(top[0]), rateOf(top[0]))} of cases.`}{' '}
                 Repeats can be planned monitoring rather than errors, so mark the ones you expect and the rest stand
                 out.
               </p>
@@ -330,7 +459,7 @@ export default function ReworkPage() {
                 <tbody>
                   {rows.map((r) => {
                     const isSel = current?.activity === r.activity;
-                    const isExp = !!expected[r.activity];
+                    const isExp = isExpectedRole(r.step_role) && roleRows.get(r.activity)?.source === 'person';
                     return (
                       <tr key={r.activity} className={rankedRowClass(isSel)}>
                         <th scope="row" className="!py-1.5">
@@ -373,20 +502,36 @@ export default function ReworkPage() {
                 </DetailHeader>
                 <DetailInset title="Is this repeat expected?">
                   <span className="text-[12.5px] leading-[1.45] text-fg-secondary">
-                    Expected repeats stay visible but turn grey here. The mark is saved in this browser; rework scores
-                    and alerts don't read it yet.
+                    Expected marks the step as scheduled or routine in this log&apos;s step roles. Rework rates,
+                    findings and Blueprint then leave it out for everyone who uses this log.
                   </span>
                   <SegmentedControl
                     label="Expected or not"
                     variant="muted"
                     className="w-full [&>button]:flex-1 [&>button]:justify-center"
-                    value={expected[current.activity] ? 'expected' : 'rework'}
-                    onChange={(v) => setExpected(current.activity, v === 'expected')}
+                    value={isExpectedRole(current.step_role) ? 'expected' : 'rework'}
+                    onChange={(v) => {
+                      if (!savingRole) markExpected(current.activity, v === 'expected');
+                    }}
                     options={[
                       { value: 'rework', label: 'Treat as rework' },
                       { value: 'expected', label: 'Expected' },
                     ]}
                   />
+                  {(() => {
+                    const roleRow = roleRows.get(current.activity);
+                    if (roleRow?.source !== 'person') return null;
+                    return (
+                      <span className="text-[12px] text-fg-muted">
+                        Set by {roleRow.set_by ?? 'a person'} in the{' '}
+                        <Link to={`/step-roles/${eventLogId}`} className="font-medium text-fg-secondary underline-offset-2 hover:underline">
+                          step roles
+                        </Link>
+                        .
+                      </span>
+                    );
+                  })()}
+                  <LockNote reason={writeLock} />
                 </DetailInset>
                 {scopeNote && (
                   <p role="status" className="m-0 text-[12.5px] leading-[1.45] text-fg-secondary">

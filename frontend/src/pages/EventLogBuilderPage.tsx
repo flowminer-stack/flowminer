@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import ProjectSubnav from '@/components/Project/ProjectSubnav';
 import {
   Upload,
   Plus,
@@ -920,7 +921,7 @@ export default function EventLogBuilderPage() {
     <Page gap="md">
       <PageHeader
         breadcrumb={breadcrumb}
-        title="Event log builder"
+        title="Log builder"
         subtitle="Turn your tables, or the tables of a SQLite database, into a standard or object-centric (OCEL) event log."
         actions={
           primary || databases.length > 0 || mapped.length > 0 ? (
@@ -930,6 +931,7 @@ export default function EventLogBuilderPage() {
           ) : undefined
         }
       />
+      {projectId && <ProjectSubnav projectId={projectId} active="builder" className="" />}
 
       {mappedCard}
 

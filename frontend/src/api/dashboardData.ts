@@ -1,10 +1,12 @@
 import api from './http';
 import { installDashboardMock } from '@/components/Dashboard/devMock';
-import type { Dashboard } from '@/types';
+import type { Dashboard, ProcessFilter } from '@/types';
+import { filterParams } from './mining';
 import type {
   DashboardFilterOptions,
   DashboardTemplate,
   DataSourceLog,
+  LogHealthResponse,
   OverviewMetricsResponse,
   WidgetDataEnvelope,
   WidgetDataRequest,
@@ -74,15 +76,24 @@ export const dashboardData = {
 
 export const overviewMetrics = {
   /**
-   * `slaDays` null measures each log against its own target: `logTargets`
-   * (log id to days) where the user set one, else the target the server
-   * derives from the log's typical duration.
+   * `slaDays` null measures each log against its own target: the one saved
+   * in the log's settings, else the target the server derives from the
+   * log's typical duration.
    */
-  get: async (slaDays: number | null = null, logTargets: Record<string, number> = {}): Promise<OverviewMetricsResponse> => {
+  get: async (slaDays: number | null = null): Promise<OverviewMetricsResponse> => {
     const params = new URLSearchParams();
     if (slaDays !== null) params.set('sla_days', String(slaDays));
-    else for (const [id, days] of Object.entries(logTargets)) params.append('log_sla', `${id}:${days}`);
     const response = await api.get<OverviewMetricsResponse>('/overview/metrics', { params });
+    return response.data;
+  },
+  /**
+   * One log's health against its own target: the same score the Overview
+   * and the project page show, with its parts. Process health reads this.
+   */
+  log: async (eventLogId: string, filters?: ProcessFilter | null): Promise<LogHealthResponse> => {
+    const response = await api.get<LogHealthResponse>(`/overview/metrics/logs/${eventLogId}`, {
+      params: filterParams(filters),
+    });
     return response.data;
   },
 };

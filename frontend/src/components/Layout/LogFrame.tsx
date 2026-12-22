@@ -1,14 +1,16 @@
-import { Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { LayoutGrid, Sparkles } from 'lucide-react';
-import clsx from 'clsx';
+import { Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { LayoutGrid, MoreHorizontal, Sparkles } from 'lucide-react';
 import { useUIStore } from '@/store';
 import { formatDate } from '@/utils/format';
 import { Breadcrumb, type Crumb } from '@/components/ui/Breadcrumb';
 import { Button } from '@/components/ui/Button';
 import { SectionTabs, type SectionTab } from '@/components/ui/SectionTabs';
 import { usePageHeader } from '@/components/ui/usePageHeader';
+import { useDocumentTitle } from '@/components/ui/documentTitle';
+import { MenuButton } from '@/components/Project/MenuButton';
+import { LOG_PAGES, catalogueHref } from '@/components/AnalysisHub/catalogue';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import LogExportShare from '@/components/Filters/LogExportShare';
 import { useActiveContextStore } from './useActiveContext';
@@ -96,12 +98,12 @@ const SUBVIEWS: Partial<Record<LogTabId, { id: LogSubviewId; label: string; to: 
     { id: 'bottlenecks', label: 'Bottlenecks', to: (id) => `/bottlenecks/${id}` },
     { id: 'rework', label: 'Rework', to: (id) => `/rework/${id}` },
     { id: 'root-cause', label: 'Root cause', to: (id) => `/root-cause/${id}` },
-    { id: 'timing', label: 'Timing', to: (id) => `/bottlenecks/${id}?view=timing` },
-    { id: 'automation', label: 'Automation candidates', to: (id) => `/bottlenecks/${id}?view=automation` },
+    { id: 'timing', label: 'Waiting times', to: (id) => `/bottlenecks/${id}?view=timing` },
+    { id: 'automation', label: 'Steps to automate', to: (id) => `/bottlenecks/${id}?view=automation` },
   ],
   cases: [
     { id: 'all-cases', label: 'All cases', to: (id) => `/process/${id}?tab=cases` },
-    { id: 'at-risk', label: 'At risk', to: (id) => `/cases-at-risk/${id}` },
+    { id: 'at-risk', label: 'Cases at risk', to: (id) => `/cases-at-risk/${id}` },
     { id: 'outliers', label: 'Outliers', to: (id) => `/process/${id}?tab=analysis&analysis=density-clusters` },
     { id: 'tagged', label: 'Tagged', to: (id) => `/process/${id}?tab=analysis&analysis=case-tags` },
   ],
@@ -161,15 +163,45 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
   const ctx = useActiveContextStore();
   const log = ctx.log?.id === logId ? ctx.log : null;
   const project = log && ctx.project?.id === log.project_id ? ctx.project : null;
-  const current = active === undefined ? logTabFor(location.pathname, search).tab : active;
+  const where = logTabFor(location.pathname, search);
+  const current = active === undefined ? where.tab : active;
   const isOcel = log?.log_type === 'ocel';
+  const navigate = useNavigate();
+
+  // Browser tab: the pill or tab name and the log. A page inside the frame
+  // with its own title (an analysis) claims a higher priority.
+  const tabLabel =
+    (where.subview && SUBVIEWS[where.tab]?.find((p) => p.id === where.subview)?.label) ||
+    logTabs(logId).find((t) => t.id === current)?.label;
+  useDocumentTitle([typeof tabLabel === 'string' ? tabLabel : null, log?.name]);
+
+  // Pages about this log that are not tabs: priorities, health, what uses it,
+  // step roles and comparing it with another log. Export and Share sit next
+  // to this menu, tags under the Cases tab.
+  const logPages = LOG_PAGES.filter((p) => p.key !== 'export-log' && p.key !== 'case-tags');
 
   const crumbs: Crumb[] = [{ label: 'Projects', to: '/projects' }];
   if (log) crumbs.push({ label: project?.name ?? 'Project', to: `/projects/${log.project_id}` });
 
+  // The tab bar sticks under the top of the page. Once the header above it
+  // has scrolled away, the bar shows the log name so you still know where
+  // you are.
+  const headerRef = useRef<HTMLElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    // 56px is the phone top bar, which is sticky too.
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: '-56px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
   return (
-    <div className="flex flex-col gap-3.5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    // `contents` so the sticky tab bar belongs to the page column, not to this
+    // short wrapper, and stays stuck for the whole page.
+    <div className="contents">
+      <header ref={headerRef} className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <Breadcrumb items={crumbs} />
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -188,13 +220,39 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {actions}
+          {!isOcel && (
+            <MenuButton
+              label="About this log"
+              icon={<MoreHorizontal size={14} aria-hidden />}
+              size="md"
+              items={logPages.map((p) => ({
+                key: p.key,
+                label: p.name,
+                hint: p.description,
+                icon: <p.icon size={14} aria-hidden />,
+                onSelect: () => navigate(catalogueHref(p, logId)),
+              }))}
+            />
+          )}
           <Button variant="primary" icon={<Sparkles size={14} />} onClick={toggleAiChat} data-tour="ask-ai">
             Ask about this log
           </Button>
         </div>
       </header>
       {!hideTabs && !isOcel && (
-        <SectionTabs label="Log views" tabs={logTabs(logId, badges)} active={current} />
+        <div className="sticky top-14 z-20 flex min-w-0 items-end gap-3 bg-surface-0 md:top-0">
+          {stuck && log && (
+            <span
+              className="hidden max-w-[220px] shrink-0 truncate py-2.5 font-mono text-[13px] text-fg sm:block"
+              title={log.name}
+            >
+              {log.name}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <SectionTabs label="Log views" tabs={logTabs(logId, badges)} active={current} />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -202,13 +260,13 @@ export function LogPageHeader({ logId, active, meta, actions, badges, hideTabs }
 
 /**
  * Layout route for log pages. Renders LogPageHeader, the sub-view pills for
- * tabs that have them, then the page. `fill` makes the page take the rest of
- * the viewport (the process map needs a fixed-height canvas).
+ * tabs that have them, then the page. The document is the one scroller, so
+ * pages never take a viewport-derived height here.
  *
  * In App.tsx:
  *   <Route element={<LogFrame />}>  <Route path="/variants/:eventLogId" ... />  </Route>
  */
-export default function LogFrame({ fill = false }: { fill?: boolean }) {
+export default function LogFrame() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const location = useLocation();
   const [search] = useSearchParams();
@@ -222,7 +280,9 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
   const pills = SUBVIEWS[tab];
 
   return (
-    <div className={clsx('mx-auto flex w-full max-w-[1320px] flex-col gap-3.5', fill && 'h-canvas-page')}>
+    // The page grows with its content and the document scrolls. Canvases set
+    // their own height (see .h-canvas in index.css).
+    <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-3.5">
       {/* Every log tab gets Export and Share. A page that sets no actions gets
           the plain pair, whose Export menu offers the event log file. */}
       <LogPageHeader
@@ -238,7 +298,7 @@ export default function LogFrame({ fill = false }: { fill?: boolean }) {
           tabs={pills.map((p) => ({ id: p.id, label: p.label, to: p.to(eventLogId) }))}
         />
       )}
-      <div className={clsx('min-w-0', fill && 'flex min-h-0 flex-1 flex-col')}>
+      <div className="min-w-0">
         {/* Its own boundary, so the header stays put while a page chunk loads. */}
         <Suspense
           fallback={

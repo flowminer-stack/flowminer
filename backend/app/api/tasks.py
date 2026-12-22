@@ -12,7 +12,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +67,16 @@ class TaskResponse(BaseModel):
     updated_at: datetime
     snoozed_until: Optional[datetime]
     resolved_at: Optional[datetime]
+
+    @model_validator(mode="after")
+    def _plain_drift_text(self):
+        """Old drift tasks said "max JSD 0.513 around 2011-01-06T08:02...".
+        Show today's wording; the stored text stays as it was."""
+        if self.description and "JSD" in self.description:
+            from app.services.drift import plain_drift_text
+
+            self.description = plain_drift_text(self.description)
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property

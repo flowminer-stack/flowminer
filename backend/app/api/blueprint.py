@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Bump when measure() changes what it returns.
-CACHE_KIND = "blueprint_v3"
+CACHE_KIND = "blueprint_v5"
 
 
 def _measure(df, event_log_id: UUID, risk_kinds: list[str]) -> dict:
@@ -73,6 +73,7 @@ async def _blueprint(
     currency: str | None,
     include_return_visits: bool = False,
     include_routine_repeats: bool = False,
+    include_case_endings: bool = False,
 ) -> tuple[dict, object]:
     await _assert_event_log_access(event_log_id, db, user)
     risk = bp.trained_outcome_models(event_log_id)
@@ -101,6 +102,7 @@ async def _blueprint(
         currency=(currency or "").strip()[:8],
         include_return_visits=include_return_visits,
         include_routine_repeats=include_routine_repeats,
+        include_case_endings=include_case_endings,
     )
     risk_block = base.get("cases_at_risk")
     result["cases_at_risk"] = (
@@ -180,6 +182,13 @@ async def get_blueprint(
             "they are listed under routine_repeats instead."
         ),
     ),
+    include_case_endings: bool = Query(
+        False,
+        description=(
+            "Rank the long waits before the step that ends most cases (a hospital stay before release) like "
+            "other waits. Off by default: they are listed under case_endings instead."
+        ),
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -213,6 +222,7 @@ async def get_blueprint(
         currency=currency,
         include_return_visits=include_return_visits,
         include_routine_repeats=include_routine_repeats,
+        include_case_endings=include_case_endings,
     )
     return result
 
@@ -233,6 +243,7 @@ async def get_blueprint_pdf(
     currency: str | None = Query(None, max_length=8),
     include_return_visits: bool = Query(False),
     include_routine_repeats: bool = Query(False),
+    include_case_endings: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -269,6 +280,7 @@ async def get_blueprint_pdf(
         currency=currency,
         include_return_visits=include_return_visits,
         include_routine_repeats=include_routine_repeats,
+        include_case_endings=include_case_endings,
     )
     if event_log is None:
         from sqlalchemy import select
@@ -389,6 +401,20 @@ async def get_blueprint_pdf(
                 + (f" <i>{esc(v['reason'])}.</i>" if v.get("reason") else ""),
                 small,
             ))
+    endings = result.get("case_endings") or []
+    if endings:
+        story.append(Paragraph(esc(result.get("case_ending_label") or "Time until the case ends"), h2))
+        story.append(Paragraph(
+            esc(result.get("case_ending_note") or "")
+            + (
+                " These waits are included in the ranking above because the report was made with them switched on."
+                if result.get("include_case_endings")
+                else " These waits are not in the ranking or the totals above."
+            ),
+            body,
+        ))
+        for v in endings:
+            story.append(Paragraph(esc(f'"{v["source_activity"]}" to "{v["activity"]}". {v["why"]}'), small))
     routine = result.get("routine_repeats") or []
     if routine:
         story.append(Paragraph("Repeated by design, not rework", h2))

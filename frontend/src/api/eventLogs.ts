@@ -5,6 +5,8 @@ import type {
   EventLogPreview,
   ColumnMapping,
   TimestampRepairResult,
+  LogSettings,
+  LogSettingsUpdate,
 } from '@/types';
 
 // ─── Event Logs ──────────────────────────────────────────────────────────────
@@ -14,6 +16,7 @@ export const eventLogs = {
     projectId: string,
     file: File,
     onProgress?: (event: AxiosProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<EventLog> => {
     const formData = new FormData();
     formData.append('file', file);
@@ -23,6 +26,7 @@ export const eventLogs = {
       formData,
       {
         onUploadProgress: onProgress,
+        signal,
       },
     );
     return response.data;
@@ -79,6 +83,16 @@ export const eventLogs = {
     const response = await api.post<TimestampRepairResult>(
       `/event-logs/${id}/repair-timestamps`,
     );
+    return response.data;
+  },
+
+  getSettings: async (id: string): Promise<LogSettings> => {
+    const response = await api.get<LogSettings>(`/event-logs/${id}/settings`);
+    return response.data;
+  },
+
+  updateSettings: async (id: string, body: LogSettingsUpdate): Promise<LogSettings> => {
+    const response = await api.patch<LogSettings>(`/event-logs/${id}/settings`, body);
     return response.data;
   },
 };

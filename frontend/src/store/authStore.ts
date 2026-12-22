@@ -225,6 +225,10 @@ setUnauthorizedHandler(() => useAuthStore.getState().expireSession());
 // demo user is a viewer too, so demo mode is covered by the same check.
 
 /** True when the signed-in user may create, edit or delete project data. */
+/** Where "home" is. Demo visitors land on Overview, everyone else on Projects. */
+export const homePath = (demoMode: boolean): string => (demoMode ? '/overview' : '/projects');
+export const useHomePath = (): string => useAuthStore((s) => homePath(s.demoMode));
+
 export const useCanWrite = () =>
   useAuthStore((s) => !s.demoMode && (s.user?.role === 'admin' || s.user?.role === 'analyst'));
 

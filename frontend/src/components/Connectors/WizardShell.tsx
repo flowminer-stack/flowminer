@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react';
+import { useDocumentTitle } from '@/components/ui/documentTitle';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Check } from 'lucide-react';
@@ -92,6 +93,7 @@ export interface WizardShellProps {
 }
 
 export function WizardShell({ projectName, stepList, closeTo, closeLabel = 'Cancel', footer, children }: WizardShellProps) {
+  useDocumentTitle(['Connect a system', projectName]);
   return (
     <div className="flex min-h-screen flex-col bg-surface-0 text-fg antialiased">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-line bg-surface-2 px-[clamp(16px,3vw,32px)] py-3.5">

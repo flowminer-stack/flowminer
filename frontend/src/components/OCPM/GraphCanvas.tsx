@@ -20,29 +20,63 @@ const FIT_PADDING = 32;
 // A small graph framed at the canvas size would blow its labels up.
 const FIT_MAX_ZOOM = 1.4;
 
-/** Frame every visible element. Returns false while the canvas has no size yet. */
-export function frameGraph(cy: Core, animate = false): boolean {
+/**
+ * Below this zoom, 11 to 12px labels render at 6 to 8px on screen, which reads
+ * as blurry however the canvas draws it. A graph that only fits below it
+ * opens at this zoom instead, from where the process starts.
+ */
+export const READABLE_ZOOM = 0.85;
+
+/**
+ * Frame every visible element. Returns false while the canvas has no size yet.
+ * With `readable`, a graph too big to fit at READABLE_ZOOM opens at that zoom,
+ * aligned to its start (left for a left-to-right graph, top for a top-down one)
+ * and centred on the other axis. The Fit button passes false to see it all.
+ */
+export function frameGraph(cy: Core, animate = false, readable = false): boolean {
   cy.resize();
   if (cy.width() === 0 || cy.height() === 0) return false;
   const eles = cy.elements(':visible');
   if (eles.empty()) return true;
   const bb = eles.boundingBox();
-  const zoom = Math.max(
-    cy.minZoom(),
-    Math.min(
-      FIT_MAX_ZOOM,
-      (cy.width() - FIT_PADDING * 2) / Math.max(bb.w, 1),
-      (cy.height() - FIT_PADDING * 2) / Math.max(bb.h, 1),
-    ),
+  const fitZoom = Math.min(
+    FIT_MAX_ZOOM,
+    (cy.width() - FIT_PADDING * 2) / Math.max(bb.w, 1),
+    (cy.height() - FIT_PADDING * 2) / Math.max(bb.h, 1),
   );
-  const pan = {
+  let zoom = Math.max(cy.minZoom(), fitZoom);
+  let pan = {
     x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * zoom,
     y: cy.height() / 2 - ((bb.y1 + bb.y2) / 2) * zoom,
   };
+  if (readable && fitZoom < READABLE_ZOOM) {
+    zoom = Math.min(READABLE_ZOOM, cy.maxZoom());
+    const wide = bb.w / Math.max(cy.width(), 1) >= bb.h / Math.max(cy.height(), 1);
+    pan = wide
+      ? {
+          x: FIT_PADDING - bb.x1 * zoom,
+          y: bb.h * zoom <= cy.height() - FIT_PADDING * 2
+            ? cy.height() / 2 - ((bb.y1 + bb.y2) / 2) * zoom
+            : FIT_PADDING - bb.y1 * zoom,
+        }
+      : {
+          x: bb.w * zoom <= cy.width() - FIT_PADDING * 2
+            ? cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * zoom
+            : FIT_PADDING - bb.x1 * zoom,
+          y: FIT_PADDING - bb.y1 * zoom,
+        };
+  }
   cy.stop();
   if (animate) cy.animate({ zoom, pan }, { duration: 300, easing: 'ease-in-out-cubic' });
   else cy.viewport({ zoom, pan });
   return true;
+}
+
+/** True when every visible element is inside the viewport. */
+function graphInView(cy: Core): boolean {
+  const bb = cy.elements(':visible').boundingBox();
+  const ext = cy.extent();
+  return bb.x1 >= ext.x1 && bb.x2 <= ext.x2 && bb.y1 >= ext.y1 && bb.y2 <= ext.y2;
 }
 
 /**
@@ -102,7 +136,8 @@ export default function GraphCanvas({
     const el = containerRef.current;
     if (!cy || !el || cyEpoch === 0) return;
     userMovedRef.current = false;
-    frameGraph(cy);
+    frameGraph(cy, false, true);
+    if (!graphInView(cy)) setShowMinimap(true);
     const markMoved = () => { userMovedRef.current = true; cy.stop(); };
     el.addEventListener('wheel', markMoved, { passive: true });
     el.addEventListener('pointerdown', markMoved);
@@ -127,7 +162,7 @@ export default function GraphCanvas({
         const cy = cyRef.current;
         if (!cy || cy.destroyed()) return;
         if (userMovedRef.current) cy.resize();
-        else frameGraph(cy);
+        else frameGraph(cy, false, true);
       }, 80);
     });
     ro.observe(el);

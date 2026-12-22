@@ -43,12 +43,17 @@ SELF_SERVICE = {
     "POST /api/v1/auth/sso/callback", "POST /api/v1/auth/mfa/enroll", "POST /api/v1/auth/mfa/verify",
     "POST /api/v1/auth/mfa/disable", "POST /api/v1/auth/forgot-password",
     "POST /api/v1/auth/reset-password", "POST /api/v1/auth/send-verification",
+    "POST /api/v1/search/no-results",
     "POST /api/v1/auth/verify-email", "POST /api/v1/api-keys", "DELETE /api/v1/api-keys/{key_id}",
 }
 
 # Writes that touch disk, Redis or process memory rather than a table, so the
 # DB fingerprint can't see them.
 NON_DB_WRITES = {
+    # The sweep has no AI model and no finished run, so the analyst call stops
+    # early. Both write, so a viewer must be refused.
+    "POST /api/v1/discovery/runs": "starts the discovery agent",
+    "POST /api/v1/discovery/runs/{run_id}/build": "builds an event log",
     "POST /api/v1/event-logs/{event_log_id}/repair-timestamps": "overwrites the log file",
     "POST /api/v1/streaming/ingest/{event_log_id}": "appends events to the live stream",
     "POST /api/v1/log-builder/upload-raw": "writes a staging file",

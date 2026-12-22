@@ -24,8 +24,13 @@ from app.services.evidence_rules import (
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
     SEVERITY_RULE,
+    ROUTINE_WAIT_LABEL,
+    ROUTINE_WAIT_NOTE,
+    TRANSFER_LABEL,
+    TRANSFER_NOTE,
+    ENDING_NOTE,
     calibrate_bottleneck_severity,
-    detect_return_visits,
+    step_role_sets,
 )
 
 logger = logging.getLogger(__name__)
@@ -127,7 +132,7 @@ def gaps_before(df: pd.DataFrame, activity: str) -> pd.Series:
     return pd.Series(secs[mask].to_numpy(), index=frame.loc[mask, CASE_COL].to_numpy(), dtype=float)
 
 
-def _activity_reason(activity: str, reasons: dict[tuple[str, str], str]) -> str | None:
+def _activity_reason(activity: str, reasons: dict[tuple[str, str], str]) -> str | None:  # noqa: D401 - kept for callers
     """The reason of the first return-visit hand-off into ``activity``."""
     for (_src, tgt), why in reasons.items():
         if tgt == activity:
@@ -138,7 +143,14 @@ def _activity_reason(activity: str, reasons: dict[tuple[str, str], str]) -> str 
 class BottleneckService:
     """Service for bottleneck detection and waiting time analysis."""
 
-    def analyze_bottlenecks(self, df: pd.DataFrame, include_return_visits: bool = False) -> dict:
+    def analyze_bottlenecks(
+        self,
+        df: pd.DataFrame,
+        include_return_visits: bool = False,
+        include_routine: bool = False,
+        include_transfers: bool = False,
+        include_endings: bool = False,
+    ) -> dict:
         """
         Rank activities by the time cases spend reaching them.
 
@@ -163,6 +175,19 @@ class BottleneckService:
         prices them. ``include_return_visits`` keeps them in "bottlenecks"
         (still unflagged, with ``return_visit`` True).
 
+        Steps with the role "routine" or "transfer" (rule 4 in
+        ``app.services.evidence_rules``) get the same treatment: the time
+        before a scheduled lab test or a move between units is not a queue.
+        They are listed under "routine_activities" and
+        "transfer_activities", and ``include_routine`` and
+        ``include_transfers`` keep them in "bottlenecks", unflagged. Every
+        row carries its ``step_role``.
+
+        Long waits into the step that closes the case (rule 5, a hospital
+        stay before release) have the role "end". They are listed under
+        "ending_activities" with ``ending_label`` and kept in "bottlenecks",
+        unflagged, only with ``include_endings``.
+
         Returns:
             dict with "bottlenecks", "waiting_times", "dbsm_scores",
             "min_events_to_rate", "return_visits" (hand-offs) and
@@ -171,6 +196,9 @@ class BottleneckService:
         empty = {
             "bottlenecks": [], "waiting_times": [], "dbsm_scores": [], "min_events_to_rate": _MIN_EVENTS_TO_RATE,
             "return_visits": [], "return_visit_activities": [], "include_return_visits": include_return_visits,
+            "routine_activities": [], "transfer_activities": [],
+            "include_routine": include_routine, "include_transfers": include_transfers,
+            "ending_activities": [], "include_endings": include_endings,
         }
         if df.empty:
             return empty
@@ -184,33 +212,63 @@ class BottleneckService:
                 return empty
 
             total_cases = _enc.nunique(df, CASE_COL)
-            visits = detect_return_visits(df)
+            roles = step_role_sets(df)
+            visits = roles.visits
+            not_queues = roles.not_queues
             activity_stats = self._compute_activity_stats(tgt, secs, labels, cases)
             min_events = max(_MIN_EVENTS_TO_RATE, int(secs.size * _MIN_SHARE_TO_RATE))
             bottlenecks = self._classify_bottlenecks(
-                activity_stats, min_events, total_cases=total_cases, return_activities=visits.activities,
+                activity_stats, min_events, total_cases=total_cases, return_activities=set(not_queues),
             )
+            for b in bottlenecks:
+                b["step_role"] = not_queues.get(b["activity"], "work")
+                b["return_visit"] = b["step_role"] == "return"
             waiting_times = self._compute_waiting_times(src, tgt, secs, labels, cases)
             for w in waiting_times:
                 w["return_visit"] = visits.is_edge(w["source"], w["target"])
+                w["step_role"] = roles.edge_role(w["source"], w["target"])
             dbsm_scores = self.compute_dbsm_scores(
                 None,
-                [s for s in activity_stats if s["activity"] not in visits.activities],
-                [w for w in waiting_times if not w["return_visit"]],
+                [s for s in activity_stats if s["activity"] not in not_queues],
+                [w for w in waiting_times if w["step_role"] == "work"],
             )
 
-            return_activities = [
-                {**b, "label": RETURN_VISIT_LABEL, "reason": _activity_reason(b["activity"], visits.reasons)}
-                for b in bottlenecks
-                if b["return_visit"]
-            ]
-            if not include_return_visits:
-                bottlenecks = [b for b in bottlenecks if not b["return_visit"]]
+            def _listed(role: str, label: str) -> list[dict]:
+                return [
+                    {**b, "label": label, "reason": roles.reason(b["activity"])}
+                    for b in bottlenecks
+                    if b["step_role"] == role
+                ]
+
+            return_activities = _listed("return", RETURN_VISIT_LABEL)
+            routine_activities = _listed("routine", ROUTINE_WAIT_LABEL)
+            transfer_activities = _listed("transfer", TRANSFER_LABEL)
+            ending_activities = _listed("end", roles.endings.label)
+            keep = {"work"}
+            if include_endings:
+                keep.add("end")
+            if include_return_visits:
+                keep.add("return")
+            if include_routine:
+                keep.add("routine")
+            if include_transfers:
+                keep.add("transfer")
+            bottlenecks = [b for b in bottlenecks if b["step_role"] in keep]
 
             return {
                 "bottlenecks": bottlenecks,
                 "return_visit_activities": return_activities,
                 "include_return_visits": include_return_visits,
+                "routine_activities": routine_activities,
+                "routine_note": ROUTINE_WAIT_NOTE if routine_activities else None,
+                "include_routine": include_routine,
+                "transfer_activities": transfer_activities,
+                "transfer_note": TRANSFER_NOTE if transfer_activities else None,
+                "include_transfers": include_transfers,
+                "ending_activities": ending_activities,
+                "ending_label": roles.endings.label if ending_activities else None,
+                "ending_note": ENDING_NOTE if ending_activities else None,
+                "include_endings": include_endings,
                 "waiting_times": waiting_times,
                 "dbsm_scores": dbsm_scores,
                 "min_events_to_rate": min_events,

@@ -164,7 +164,7 @@ function InviteForm({
   );
 }
 
-export default function UserManagementPage() {
+export default function UserManagementPage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
@@ -287,43 +287,61 @@ export default function UserManagementPage() {
   };
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Loading users..." fullPage />;
+    return <LoadingSpinner size="lg" text="Loading users..." fullPage={!embedded} />;
   }
 
   const pendingCount = users.filter((u) => u.invite_pending).length;
 
-  return (
-    <Page gap="lg">
-      <PageHeader
-        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Users' }]}
-        title="Users"
-        subtitle={
-          <>
-            <span className="font-mono">{users.length}</span> {users.length === 1 ? 'person' : 'people'} on this server
-            {pendingCount > 0 && (
-              <>
-                , <span className="font-mono">{pendingCount}</span> invited and not signed up yet
-              </>
-            )}
-          </>
-        }
-        actions={
-          <>
-            <ButtonLink to="/admin/teams" size="lg" icon={<UsersRound size={15} />}>
-              Teams
-            </ButtonLink>
-            <Button
-              variant="primary"
-              size="lg"
-              icon={<UserPlus size={15} />}
-              onClick={() => setInviting(true)}
-              lockReason={lock}
-            >
-              Invite user
-            </Button>
-          </>
-        }
-      />
+  const summaryText = (
+    <>
+      <span className="font-mono">{users.length}</span> {users.length === 1 ? 'person' : 'people'} on this server
+      {pendingCount > 0 && (
+        <>
+          , <span className="font-mono">{pendingCount}</span> invited and not signed up yet
+        </>
+      )}
+    </>
+  );
+
+  const header = embedded ? (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="m-0 text-[14px] text-fg-secondary">{summaryText}</p>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <ButtonLink to="/settings?tab=teams" icon={<UsersRound size={15} />}>
+          Teams
+        </ButtonLink>
+        <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setInviting(true)} lockReason={lock}>
+          Invite user
+        </Button>
+      </div>
+    </div>
+  ) : (
+    <PageHeader
+      breadcrumb={[{ label: 'Settings', to: '/settings?tab=users' }, { label: 'Users' }]}
+      title="Users"
+      subtitle={summaryText}
+      actions={
+        <>
+          <ButtonLink to="/settings?tab=teams" size="lg" icon={<UsersRound size={15} />}>
+            Teams
+          </ButtonLink>
+          <Button
+            variant="primary"
+            size="lg"
+            icon={<UserPlus size={15} />}
+            onClick={() => setInviting(true)}
+            lockReason={lock}
+          >
+            Invite user
+          </Button>
+        </>
+      }
+    />
+  );
+
+  const content = (
+    <>
+      {header}
       <LockNote reason={lock} />
 
       {registration && <RegistrationCard state={registration} onChange={setRegistration} />}
@@ -463,6 +481,8 @@ export default function UserManagementPage() {
           </div>
         )}
       </Modal>
-    </Page>
+    </>
   );
+
+  return embedded ? <div className="flex w-full flex-col gap-6">{content}</div> : <Page gap="lg">{content}</Page>;
 }

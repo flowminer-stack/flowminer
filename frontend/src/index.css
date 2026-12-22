@@ -336,26 +336,16 @@
     min-height: 100vh;
     min-height: 100dvh;
   }
-  /* A canvas page fills the viewport inside <main>, whose padding is 28px
-     on top and 48px below (76px). Below md the page grows with its content
-     and the canvas takes its own height instead. */
-  .h-canvas-page {
-    height: auto;
+  /* Height of a canvas (process map, City, BPMN) on a page that scrolls as
+     one document. Fits the viewport with room for the toolbar, never under
+     420px and never so tall that a wide screen loses the page around it. */
+  .h-canvas {
+    height: max(420px, min(70vh, 720px));
+    height: max(420px, min(70dvh, 720px));
   }
-  @media (min-width: 768px) {
-    .h-canvas-page {
-      height: calc(100vh - 76px);
-      height: calc(100dvh - 76px);
-    }
-  }
-  .h-canvas-page-lg {
-    height: calc(100vh - 76px);
-    height: calc(100dvh - 76px);
-  }
-  .h-canvas-city {
-    height: calc(100vh - 19rem);
-    height: calc(100dvh - 19rem);
-    min-height: 18rem;
+  .min-h-canvas {
+    min-height: max(420px, min(70vh, 720px));
+    min-height: max(420px, min(70dvh, 720px));
   }
   /* Scrolls, but draws no scrollbar. For tab rows that scroll sideways on
      a phone. */

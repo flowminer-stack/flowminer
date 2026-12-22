@@ -1,7 +1,8 @@
-import { Link, useSearchParams } from 'react-router-dom';
-import { BarChart2, ChevronRight, Lock, ScrollText, Users, UsersRound } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Lock } from 'lucide-react';
+import clsx from 'clsx';
 import { useAuthStore } from '@/store';
-import { Card, CardHeader, PageHeader, SectionTabs } from '@/components/ui';
+import { PageHeader, SectionTabs } from '@/components/ui';
 import { Callout } from '@/components/patterns';
 import ProfileTab from '@/components/Settings/ProfileTab';
 import SecurityTab from '@/components/Settings/SecurityTab';
@@ -9,39 +10,24 @@ import AISettingsTab from '@/components/Settings/AISettingsTab';
 import HealthTab from '@/components/Settings/HealthTab';
 import ConnectorsTab from '@/components/Settings/ConnectorsTab';
 import VersionNote from '@/components/Settings/VersionNote';
+import UserManagementPage from '@/pages/UserManagementPage';
+import TeamsPage from '@/pages/TeamsPage';
+import UsageAdminPage from '@/pages/UsageAdminPage';
+import AuditLogPage from '@/pages/AuditLogPage';
 
-type Tab = 'profile' | 'security' | 'connectors' | 'workspace' | 'ai' | 'health';
+type Tab = 'profile' | 'security' | 'connectors' | 'users' | 'teams' | 'usage' | 'audit' | 'ai' | 'health';
 
-const ADMIN_LINKS = [
-  { to: '/admin/users', icon: Users, title: 'Users', text: 'Invite people, change roles and decide who can sign up.' },
-  { to: '/admin/teams', icon: UsersRound, title: 'Teams', text: 'Group people so they share projects.' },
-  { to: '/admin/audit', icon: ScrollText, title: 'Audit log', text: 'Who signed in, changed a setting or touched data.' },
-  { to: '/admin/usage', icon: BarChart2, title: 'Usage', text: 'AI tokens, connector syncs and mining runs per user.' },
+const ALL_TABS: { id: Tab; label: string; admin: boolean; wide: boolean }[] = [
+  { id: 'profile', label: 'Profile', admin: false, wide: false },
+  { id: 'security', label: 'Security', admin: false, wide: false },
+  { id: 'connectors', label: 'Connectors', admin: false, wide: false },
+  { id: 'users', label: 'Users', admin: true, wide: true },
+  { id: 'teams', label: 'Teams', admin: true, wide: true },
+  { id: 'usage', label: 'Usage', admin: true, wide: true },
+  { id: 'audit', label: 'Audit log', admin: true, wide: true },
+  { id: 'ai', label: 'AI provider', admin: true, wide: false },
+  { id: 'health', label: 'System health', admin: true, wide: false },
 ];
-
-function WorkspaceTab() {
-  return (
-    <Card aria-labelledby="workspace-h">
-      <CardHeader id="workspace-h" title="Workspace" subtitle="Admin pages for the people and records on this server." />
-      <ul className="divide-y divide-line-divider">
-        {ADMIN_LINKS.map(({ to, icon: Icon, title, text }) => (
-          <li key={to}>
-            <Link to={to} className="flex items-center gap-3.5 px-5 py-3.5 transition-colors hover:bg-row-hover">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-tint text-fg-secondary">
-                <Icon size={15} aria-hidden />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-medium text-fg">{title}</span>
-                <span className="block text-[12px] text-fg-muted">{text}</span>
-              </span>
-              <ChevronRight size={15} className="shrink-0 text-fg-muted" aria-hidden />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
 
 export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
@@ -49,30 +35,20 @@ export default function SettingsPage() {
   const isAdmin = user?.role === 'admin';
 
   const [searchParams] = useSearchParams();
-  const requested = searchParams.get('tab') as Tab | null;
-  const adminOnly: Tab[] = ['workspace', 'ai', 'health'];
-  const activeTab: Tab =
-    requested && ['profile', 'security', 'connectors', ...adminOnly].includes(requested) && (isAdmin || !adminOnly.includes(requested))
-      ? requested
-      : 'profile';
+  // The old Workspace tab was a list of links to the admin pages. Users is its first stop.
+  const rawTab = searchParams.get('tab');
+  const requested = rawTab === 'workspace' ? 'users' : rawTab;
+  const visibleTabs = ALL_TABS.filter((t) => isAdmin || !t.admin);
+  const current = visibleTabs.find((t) => t.id === requested) ?? visibleTabs[0];
+  const activeTab = current.id;
 
-  const tabs = [
-    { id: 'profile', label: 'Profile', to: '?tab=profile' },
-    { id: 'security', label: 'Security', to: '?tab=security' },
-    { id: 'connectors', label: 'Connectors', to: '?tab=connectors' },
-    ...(isAdmin
-      ? [
-          { id: 'workspace', label: 'Workspace', to: '?tab=workspace' },
-          { id: 'ai', label: 'AI provider', to: '?tab=ai' },
-          { id: 'health', label: 'System health', to: '?tab=health' },
-        ]
-      : []),
-  ];
+  const tabs = visibleTabs.map((t) => ({ id: t.id, label: t.label, to: `?tab=${t.id}` }));
 
   return (
-    <div className="mx-auto flex w-full max-w-[860px] flex-col gap-6">
+    <div className={clsx('mx-auto flex w-full flex-col gap-6', current.wide ? 'max-w-[1140px]' : 'max-w-[860px]')}>
       <PageHeader
         title="Settings"
+        documentTitle={`${current.label} · Settings`}
         subtitle={isAdmin ? 'Your account, and how this server is set up.' : 'Your account and how you sign in.'}
       />
 
@@ -88,7 +64,10 @@ export default function SettingsPage() {
       {activeTab === 'profile' && <ProfileTab />}
       {activeTab === 'security' && <SecurityTab />}
       {activeTab === 'connectors' && <ConnectorsTab />}
-      {activeTab === 'workspace' && isAdmin && <WorkspaceTab />}
+      {activeTab === 'users' && isAdmin && <UserManagementPage embedded />}
+      {activeTab === 'teams' && isAdmin && <TeamsPage embedded />}
+      {activeTab === 'usage' && isAdmin && <UsageAdminPage embedded />}
+      {activeTab === 'audit' && isAdmin && <AuditLogPage embedded />}
       {activeTab === 'ai' && isAdmin && <AISettingsTab />}
       {activeTab === 'health' && isAdmin && <HealthTab />}
 

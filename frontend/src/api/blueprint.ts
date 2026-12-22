@@ -45,12 +45,30 @@ export interface BlueprintItem {
   initiative: { metric: string; unit: string; baseline_value: number; target_value: number };
   /** True for a wait that starts after the case had ended (only when return visits are included). */
   return_visit?: boolean;
+  /** True for a long wait into the step that ends the case (only when those are included). */
+  case_ending?: boolean;
   /** "Based on 3 cases of 1,050." when the item rests on too few cases to be sure. */
   sample_label?: string | null;
 }
 
 /** A wait that starts after the case had ended: time between visits, not a queue. */
 export interface BlueprintReturnVisit {
+  id: string;
+  source_activity: string;
+  activity: string;
+  label: string;
+  why: string;
+  reason: string | null;
+  cases_affected: number;
+  case_share: number;
+  avg_gap_seconds: number;
+  median_gap_seconds: number;
+  hours_per_year: number;
+  included: boolean;
+}
+
+/** A long wait into the step that ends most cases: time until the case ends. */
+export interface BlueprintCaseEnding {
   id: string;
   source_activity: string;
   activity: string;
@@ -125,6 +143,12 @@ export interface BlueprintResponse {
   routine_repeats?: BlueprintRoutineRepeat[];
   routine_repeat_note?: string | null;
   include_routine_repeats?: boolean;
+  /** Left out of items and totals unless include_case_endings was set. */
+  case_endings?: BlueprintCaseEnding[];
+  /** "Time until discharge" or "Time until the case ends". */
+  case_ending_label?: string | null;
+  case_ending_note?: string | null;
+  include_case_endings?: boolean;
   cases_at_risk: {
     sla_seconds: number;
     open_cases: number;
@@ -146,6 +170,8 @@ export interface BlueprintInputs {
   include_return_visits?: boolean;
   /** Rank steps repeated by design as rework. Off by default. */
   include_routine_repeats?: boolean;
+  /** Rank the long waits into the step that ends the case. Off by default. */
+  include_case_endings?: boolean;
 }
 
 function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
@@ -156,6 +182,7 @@ function inputParams(inputs: BlueprintInputs): Record<string, unknown> {
   if (inputs.currency) out.currency = inputs.currency;
   if (inputs.include_return_visits) out.include_return_visits = true;
   if (inputs.include_routine_repeats) out.include_routine_repeats = true;
+  if (inputs.include_case_endings) out.include_case_endings = true;
   for (const [k, v] of Object.entries(inputs.factors ?? {})) if (v != null) out[k] = v;
   return out;
 }

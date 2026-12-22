@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "tsc --noEmit && node scripts/check-chart-html.mjs && node scripts/check-nav-coverage.mjs && node scripts/check-flow-layout.mjs",
+    "test": "tsc --noEmit && node scripts/check-chart-html.mjs && node scripts/check-nav-coverage.mjs && node scripts/check-flow-layout.mjs && vitest run",
     "typecheck": "tsc --noEmit",
     "check:chart-html": "node scripts/check-chart-html.mjs",
     "check:design-tokens": "node scripts/check-design-tokens.mjs",
@@ -55,6 +55,7 @@
     "postcss": "^8.4.31",
     "tailwindcss": "^3.3.5",
     "typescript": "^5.2.2",
-    "vite": "^5.4.14"
+    "vite": "^5.4.14",
+    "vitest": "^2.1.9"
   }
 }

@@ -308,7 +308,7 @@ def test_label_is_unchanged_without_return_visits():
 
 def test_custom_target_says_time_between_visits_is_not_counted():
     s = compute_log_summary(_clinic(), sla_days=2, sla_source="custom")
-    assert s["sla_label"] == "Target: 2 days (set by you for this log, not counting time between visits)"
+    assert s["sla_label"] == "Target: 2 days (set for this log, not counting time between visits)"
 
 
 # ─── 5. Variant findings ────────────────────────────────────────────────────
@@ -453,7 +453,7 @@ async def test_boot_rewrites_a_drift_task_that_still_passes(session, tmp_path, m
     from app.services import demo_showcase
 
     passing = {
-        "windows": [{"case_count": 50}] * 5,
+        "windows": [{"case_count": 250}] * 5,
         "jsd_series": [0.04, 0.05, 0.513, 0.06],
         "drifts": [{"window_index": 3, "jsd": 0.513, "timestamp": "2011-01-06T08:02:00+00:00"}],
     }

@@ -11,7 +11,7 @@ interface ProjectPickerPageProps {
   /** Kept for callers; the redesigned header has no icon. */
   icon?: LucideIcon;
   // Template path where `:projectId` will be replaced, e.g.
-  // "/initiatives/:projectId" or "/benchmark/:projectId".
+  // "/initiatives/:projectId" or "/compare/:projectId".
   nextPathTemplate: string;
 }
 

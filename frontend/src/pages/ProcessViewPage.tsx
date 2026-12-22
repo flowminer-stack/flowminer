@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense, type CSSProperties } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { type Core } from 'cytoscape';
 import { FileCode2, Minus, Plus, Play, SlidersHorizontal, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useEventLogData, useProcessMap } from '@/hooks/useProcessMining';
+import { useFitHeight } from '@/hooks/useFitHeight';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageLoading } from '@/components/common/PageStates';
 import Markdown from '@/components/common/Markdown';
@@ -57,7 +58,7 @@ type MapView = 'map' | 'city' | 'bpmn' | 'happy_path';
 
 const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: 'map', label: 'Map' },
-  { id: 'city', label: 'City' },
+  { id: 'city', label: 'City view' },
   { id: 'bpmn', label: 'BPMN' },
   { id: 'happy_path', label: 'Happy path' },
 ];
@@ -153,7 +154,26 @@ function PanelCard({ title, onClose, children }: { title: React.ReactNode; onClo
 
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
+/**
+ * An object-centric log has no process map here: a typed or old
+ * /process/:id link to one goes to its OCEL view instead of failing with
+ * 400s. The map's requests wait for the log's type, which is usually cached.
+ */
 export default function ProcessViewPage() {
+  const { eventLogId } = useParams<{ eventLogId: string }>();
+  const { eventLog, loading, error } = useEventLogData(eventLogId);
+  if (eventLog?.log_type === 'ocel' && eventLogId) return <Navigate to={`/ocpm/${eventLogId}`} replace />;
+  if (!eventLog && loading && !error) {
+    return (
+      <div role="status" className="flex min-h-[40vh] items-center justify-center">
+        <LoadingSpinner size="md" text="Opening the log…" />
+      </div>
+    );
+  }
+  return <ProcessView />;
+}
+
+function ProcessView() {
   const { eventLogId } = useParams<{ eventLogId: string }>();
   const navigate = useNavigate();
 
@@ -196,6 +216,8 @@ export default function ProcessViewPage() {
   const initialAnalysisId = searchParams.get('analysis') ?? undefined;
   const initialCaseId = searchParams.get('case') ?? undefined;
   const [tab, setTab] = useState<Tab>(tabParam ?? 'map');
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageHeight = useFitHeight(stageRef, [tab, eventLogLoading, !!discovery, !!mapError]);
 
   // Only force the tab from the URL when a `?tab=` param is present. A
   // no-param landing opens on the map.
@@ -563,10 +585,10 @@ export default function ProcessViewPage() {
   /* ── Cases and All analyses keep their own layouts ─────────────────── */
   if (tab === 'cases' && eventLogId) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-col gap-3">
         {/* The chips scope the case list; say so, with a way out (P2-6). */}
         <FilterScopeNotice eventLogId={eventLogId} applied className="mt-0" />
-        <div className="flex-1 overflow-hidden">
+        <div>
           <CaseExplorer
             eventLogId={eventLogId}
             isOpen={true}
@@ -582,7 +604,7 @@ export default function ProcessViewPage() {
   }
   if (tab === 'analysis' && eventLogId) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div>
         <AnalysisHub eventLogId={eventLogId} initialAnalysisId={initialAnalysisId} />
       </div>
     );
@@ -845,7 +867,7 @@ export default function ProcessViewPage() {
   const inspector = (
     <aside
       aria-label="Inspector"
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface-2 p-[18px] xl:w-[320px] xl:shrink-0 xl:overflow-y-auto"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface-2 p-[18px] xl:w-[320px] xl:shrink-0"
     >
       {selectedNodeData && eventLogId ? (
         <StepInspector
@@ -1099,7 +1121,8 @@ export default function ProcessViewPage() {
     ) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+    // No height or overflow here. The document is the page's one scroller.
+    <div className="flex flex-col gap-3.5">
       {trackDialog}
       {eventLogId && isMapView && (
         <JustBuiltNotice eventLogId={eventLogId} cases={eventLog.total_cases} events={eventLog.total_events} />
@@ -1124,18 +1147,13 @@ export default function ProcessViewPage() {
         </div>
       )}
 
-      <div
-        className={clsx(
-          'flex flex-col gap-3.5 xl:flex-row',
-          // On wide screens the map row takes the rest of the viewport, and at
-          // least the artboard's height, so a medium-detail map fits readably;
-          // below that the map gets a share of the screen and the page scrolls.
-          'xl:min-h-[52rem] xl:flex-1',
-        )}
-      >
+      {/* The canvas has its own height (.h-canvas) and the card around it
+          grows with its toolbar and panels. The side panel grows with the
+          page too, so nothing in this row scrolls on its own. */}
+      <div className="flex flex-col gap-3.5 xl:flex-row xl:items-start">
         <section
           aria-label="Process map"
-          className="flex h-[68dvh] min-h-[24rem] min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface-2 xl:h-auto xl:min-h-0 xl:flex-1"
+          className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface-2 xl:flex-1"
         >
           {toolbar}
 
@@ -1290,13 +1308,36 @@ export default function ProcessViewPage() {
             </PanelCard>
           )}
 
-          {/* The stage */}
+          {/* The stage. Its height is the room left below its top, so the
+              controls at its bottom are in view on load (E1, UX evaluation 3). */}
           {tab === 'map' ? (
-            <div className="relative min-h-0 flex-1 bg-surface-1" style={STAGE_STYLE}>
+            <div
+              ref={stageRef}
+              className="relative h-canvas bg-surface-1"
+              style={stageHeight ? { ...STAGE_STYLE, height: stageHeight } : STAGE_STYLE}
+            >
               {mapStage}
             </div>
+          ) : tab === 'city' || tab === 'bpmn' ? (
+            // City and BPMN zoom inside their stage, so they get its height
+            // exactly and their controls stay in view.
+            <div
+              ref={stageRef}
+              className="relative flex h-canvas flex-col overflow-hidden"
+              style={stageHeight ? { height: stageHeight } : undefined}
+            >
+              {otherView}
+            </div>
           ) : (
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-auto">{otherView}</div>
+            // Happy path is a drawing you read, not zoom. It grows with the
+            // page and scrolls sideways only.
+            <div
+              ref={stageRef}
+              className="relative flex min-h-canvas flex-col"
+              style={stageHeight ? { minHeight: stageHeight } : undefined}
+            >
+              {otherView}
+            </div>
           )}
 
           {tab === 'map' && animationOpen && discovery && eventLogId && (
@@ -1335,7 +1376,7 @@ export default function ProcessViewPage() {
         {tab === 'map' ? (
           inspector
         ) : (
-          <div ref={setAsideSlot} className="flex min-w-0 flex-col gap-3.5 xl:w-[320px] xl:shrink-0 xl:overflow-y-auto" />
+          <div ref={setAsideSlot} className="flex min-w-0 flex-col gap-3.5 xl:w-[320px] xl:shrink-0" />
         )}
       </div>
 

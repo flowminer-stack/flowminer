@@ -125,6 +125,7 @@ export default function TemplatesPage() {
 
   const header = (
     <PageHeader
+      breadcrumb={[{ label: 'Process library' }]}
       title="Process templates"
       subtitle="Reference models for common processes: the steps you expect, the KPIs to hit and the patterns to avoid."
       actions={

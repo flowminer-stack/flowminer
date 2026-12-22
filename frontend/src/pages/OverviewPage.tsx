@@ -9,6 +9,7 @@ import type { OverviewLogMetrics, OverviewMetricsResponse } from '@/types/dashbo
 import { useUIStore } from '@/store';
 import { useWriteLock } from '@/store/authStore';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
+import { DemoWelcomeSlot } from '@/components/Onboarding/DemoWelcome';
 import ErrorState from '@/components/common/ErrorState';
 import {
   Button,
@@ -38,6 +39,7 @@ import {
   plural,
   readSlaDays,
   slaSourceText,
+  healthPartsText,
   useWorkspaceMetrics,
   writeSlaDays,
 } from '@/components/Project/workspaceMetrics';
@@ -162,7 +164,7 @@ export default function OverviewPage() {
         actions={
           <>
             <SegmentedControl
-              label="SLA target"
+              label="SLA target on this page"
               showLabel
               value={slaDays === null ? 'log' : String(slaDays)}
               onChange={changeSla}
@@ -175,7 +177,7 @@ export default function OverviewPage() {
                 ...SLA_OPTIONS.map((d) => ({
                   value: String(d),
                   label: `${d}d`,
-                  title: `Count a case as breached in every log when it takes longer than ${plural(d, 'day')}`,
+                  title: `On the Overview only, count a case as breached in every log when it takes longer than ${plural(d, 'day')}. Project pages keep each log's own target.`,
                 })),
               ]}
             />
@@ -185,6 +187,8 @@ export default function OverviewPage() {
           </>
         }
       />
+
+      <DemoWelcomeSlot />
 
       <section aria-label="Process health" aria-busy={metricsLoading}>
         {metricsError ? (
@@ -300,9 +304,10 @@ function HealthTile({ metrics }: { metrics: OverviewMetricsResponse }) {
             <span className="block font-semibold text-fg">How it's calculated</span>
             <span className="mt-1 block font-mono text-[11px] text-fg">{metrics.health_formula}</span>
             <span className="mt-1.5 block">
-              Throughput trend score is 0.5 plus half the throughput change, capped between 0 and 1. It stays at
-              0.5 for a log with fewer than 30 cases per period or whose last event is more than one period old.
-              The rollup weights each log by its case count.
+              Throughput trend score is 0.5 plus half the throughput change, capped between 0 and 1. It is not
+              scored, and counts as 0.5, for a log with fewer than 30 cases per period or whose last event is more
+              than one period old. Process health shows each log's parts. The rollup weights each log by its case
+              count.
             </span>
             <span className="mt-1.5 block">{slaSourceText(metrics)}</span>
             <span className="mt-1.5 block">
@@ -572,7 +577,10 @@ function LogHealthTable({
                     )}
                   </td>
                   <td className={num}>{formatRate(log.rework_rate)}</td>
-                  <td className="relative text-right" title={log.health_note ?? undefined}>
+                  <td
+                    className="relative text-right"
+                    title={[healthPartsText(log), log.health_note].filter(Boolean).join('. ') || undefined}
+                  >
                     {band && log.health_score !== null ? (
                       <span className="inline-flex items-center gap-1.5 font-mono font-medium tabular-nums text-fg">
                         <Dot tone={band.dot} />
@@ -580,6 +588,7 @@ function LogHealthTable({
                         <span className="sr-only">
                           {' '}
                           out of 100, {band.label}
+                          {healthPartsText(log) ? `. ${healthPartsText(log)}` : ''}
                           {log.health_note ? `. ${log.health_note}` : ''}
                         </span>
                       </span>

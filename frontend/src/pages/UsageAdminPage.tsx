@@ -15,7 +15,18 @@ const WINDOW_OPTIONS = [
   { label: '1y', value: '365' },
 ];
 
+// Readable names for the usage kinds the server records.
+const KIND_LABEL: Record<string, string> = {
+  llm_tokens: 'AI tokens',
+  mining_minutes: 'Analysis minutes',
+  connector_sync: 'Connector syncs',
+  event_ingested: 'Events loaded',
+  task_event: 'Task events',
+  api_call: 'API calls',
+};
+
 function formatKind(kind: string): string {
+  if (KIND_LABEL[kind]) return KIND_LABEL[kind];
   const words = kind.replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -28,7 +39,7 @@ function formatQuantity(value: number): string {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default function UsageAdminPage() {
+export default function UsageAdminPage({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const addNotification = useUIStore((s) => s.addNotification);
@@ -86,37 +97,46 @@ export default function UsageAdminPage() {
     ? new Date(summary.since).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : null;
 
-  return (
-    <Page gap="lg">
-      <PageHeader
-        breadcrumb={[{ label: 'Settings', to: '/settings?tab=workspace' }, { label: 'Usage' }]}
-        title="Usage"
-        subtitle={
-          sinceDate ? (
-            <>
-              AI tokens, connector syncs and mining runs since <span className="font-mono">{sinceDate}</span>.
-            </>
-          ) : (
-            'AI tokens, connector syncs and mining runs on this server.'
-          )
-        }
-        actions={
-          <>
-            <SegmentedControl
-              label="Window"
-              value={String(sinceDays)}
-              onChange={(v) => setSinceDays(Number(v))}
-              options={WINDOW_OPTIONS}
-            />
-            <Button size="lg" onClick={load} disabled={loading} icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />}>
-              Refresh
-            </Button>
-            <Button size="lg" onClick={handleExport} disabled={exporting || loading} icon={<Download size={15} />}>
-              {exporting ? 'Exporting...' : 'Export CSV'}
-            </Button>
-          </>
-        }
+  const btn = embedded ? 'md' : 'lg';
+  const subtitle = sinceDate ? (
+    <>
+      AI tokens, connector syncs and mining runs since <span className="font-mono">{sinceDate}</span>.
+    </>
+  ) : (
+    'AI tokens, connector syncs and mining runs on this server.'
+  );
+  const controls = (
+    <>
+      <SegmentedControl
+        label="Window"
+        value={String(sinceDays)}
+        onChange={(v) => setSinceDays(Number(v))}
+        options={WINDOW_OPTIONS}
       />
+      <Button size={btn} onClick={load} disabled={loading} icon={<RefreshCw size={15} className={loading ? 'animate-spin' : ''} />}>
+        Refresh
+      </Button>
+      <Button size={btn} onClick={handleExport} disabled={exporting || loading} icon={<Download size={15} />}>
+        {exporting ? 'Exporting...' : 'Export CSV'}
+      </Button>
+    </>
+  );
+
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="m-0 text-[14px] text-fg-secondary">{subtitle}</p>
+          <div className="flex flex-wrap items-center gap-2.5">{controls}</div>
+        </div>
+      ) : (
+        <PageHeader
+          breadcrumb={[{ label: 'Settings', to: '/settings?tab=usage' }, { label: 'Usage' }]}
+          title="Usage"
+          subtitle={subtitle}
+          actions={controls}
+        />
+      )}
 
       {loading ? (
         <div className="py-16">
@@ -159,8 +179,9 @@ export default function UsageAdminPage() {
                   return (
                     <tr key={row.kind}>
                       <th scope="row">
-                        <span className="font-medium text-fg">{formatKind(row.kind)}</span>
-                        <span className="ml-2 font-mono text-[12px] font-normal text-fg-muted">{row.kind}</span>
+                        <span className="font-medium text-fg" title={row.kind}>
+                          {formatKind(row.kind)}
+                        </span>
                       </th>
                       <td className={num}>{row.total.toLocaleString()}</td>
                       <td className={`${num} text-fg-secondary`}>{(share * 100).toFixed(1)}%</td>
@@ -175,6 +196,8 @@ export default function UsageAdminPage() {
           </Card>
         </>
       )}
-    </Page>
+    </>
   );
+
+  return embedded ? <div className="flex w-full flex-col gap-6">{content}</div> : <Page gap="lg">{content}</Page>;
 }

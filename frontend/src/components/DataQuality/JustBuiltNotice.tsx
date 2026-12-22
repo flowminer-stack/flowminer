@@ -33,7 +33,7 @@ export default function JustBuiltNotice({
             {cases != null && events != null
               ? `: ${plural(cases, 'case')}, ${plural(events, 'event')}`
               : ''}
-            . This is its process map. Mission control and every other analysis are under{' '}
+            . This is its process map. Priorities and every other analysis are under{' '}
             <Link to={`/process/${eventLogId}?tab=analysis`} className="font-medium text-accent hover:underline">
               All analyses
             </Link>

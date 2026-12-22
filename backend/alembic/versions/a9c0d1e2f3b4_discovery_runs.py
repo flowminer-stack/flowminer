@@ -1,7 +1,7 @@
 """Runs of the process discovery agent
 
 Revision ID: a9c0d1e2f3b4
-Revises: f8b9c0d1e2f3
+Revises: a9c0d1e2f3a4
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "a9c0d1e2f3b4"
-down_revision = "f8b9c0d1e2f3"
+down_revision = "a9c0d1e2f3a4"
 branch_labels = None
 depends_on = None
 

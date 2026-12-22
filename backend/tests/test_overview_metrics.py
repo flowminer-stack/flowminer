@@ -176,7 +176,7 @@ def test_derive_sla_rounds_up_the_80th_percentile():
     assert derive_sla_seconds([120, 130]) == 180
     assert derive_sla_seconds([]) is None
     assert sla_label(9 * day, "derived") == "Target: 9 days (set from this log's typical duration)"
-    assert sla_label(6 * 3600, "custom") == "Target: 6 hours (set by you for this log)"
+    assert sla_label(6 * 3600, "custom") == "Target: 6 hours (set for this log)"
     assert sla_label(7 * day, "override") == "Target: 7 days (the Overview setting for every log)"
 
 
@@ -235,7 +235,7 @@ async def test_overview_per_log_targets(client, db_session, make_user, tmp_path)
     assert rows[log_a]["sla_source"] == "derived"
     assert "typical duration" in rows[log_a]["sla_label"]
     assert rows[log_b]["sla_source"] == "custom" and rows[log_b]["sla_days"] == 3.5
-    assert rows[log_b]["sla_label"] == "Target: 3.5 days (set by you for this log)"
+    assert rows[log_b]["sla_label"] == "Target: 3.5 days (set for this log)"
     assert rows[log_a]["health_band"] in ("Good", "Fair")
 
     # The Overview switch wins over per-log targets.

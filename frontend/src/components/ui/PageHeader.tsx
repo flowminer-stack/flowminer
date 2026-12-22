@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Breadcrumb, type Crumb } from './Breadcrumb';
 import { usePageHeader } from './usePageHeader';
+import { useDocumentTitle } from './documentTitle';
 
 export interface PageHeaderProps {
   title: ReactNode;
@@ -16,6 +17,11 @@ export interface PageHeaderProps {
    * `sub` is a page inside a project or log, such as one analysis (24px title).
    */
   level?: 'page' | 'sub';
+  /**
+   * The browser tab title for this page. Defaults to `title` when it is
+   * plain text, followed by the nearest breadcrumb (the project, say).
+   */
+  documentTitle?: string;
   className?: string;
 }
 
@@ -25,8 +31,10 @@ export interface PageHeaderProps {
  *
  *   <PageHeader title="Projects" subtitle="5 projects" actions={<Button variant="primary" size="lg">New project</Button>} />
  */
-export function PageHeader({ title, subtitle, actions, breadcrumb, level = 'page', className }: PageHeaderProps) {
+export function PageHeader({ title, subtitle, actions, breadcrumb, level = 'page', documentTitle, className }: PageHeaderProps) {
   usePageHeader();
+  const parent = breadcrumb?.length ? breadcrumb[breadcrumb.length - 1].label : null;
+  useDocumentTitle([documentTitle ?? (typeof title === 'string' ? title : null), parent]);
   return (
     <header className={clsx('flex flex-wrap items-end justify-between gap-4', className)}>
       <div className="flex min-w-0 flex-col gap-1.5">

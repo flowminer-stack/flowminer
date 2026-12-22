@@ -460,6 +460,7 @@ class ActivityRework(BaseModel):
         default=False,
         description="True when the step repeats by design (a regular measurement or check), not as rework",
     )
+    step_role: str = Field(default="work", description='The step role: "work", "routine" or "transfer"')
 
 
 class RoutineRepeat(ActivityRework):
@@ -487,6 +488,12 @@ class ReworkResponse(BaseModel):
     )
     routine_repeat_label: str | None = None
     routine_repeat_note: str | None = None
+    transfers: list[RoutineRepeat] = Field(
+        default_factory=list,
+        description="Moves between units (step role 'transfer'). Left out like routine repeats.",
+    )
+    transfer_label: str | None = None
+    transfer_note: str | None = None
     include_routine_repeats: bool = False
     overall_rework_rate_with_routine: float | None = Field(
         default=None, description="PERCENT of cases with any repeated activity, routine repeats included",

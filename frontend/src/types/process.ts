@@ -171,6 +171,7 @@ export interface ActivityRework {
   avg_repetitions: number;
   /** Repeated by design (a regular measurement or check), not rework. */
   routine_repeat?: boolean;
+  step_role?: 'work' | 'routine' | 'transfer';
 }
 
 export interface RoutineRepeat extends ActivityRework {
@@ -190,6 +191,10 @@ export interface ReworkResponse {
   routine_repeat_note?: string | null;
   include_routine_repeats?: boolean;
   overall_rework_rate_with_routine?: number | null;
+  /** Moves between units (step roles): out of the rate like routine repeats. */
+  transfers?: RoutineRepeat[];
+  transfer_label?: string | null;
+  transfer_note?: string | null;
 }
 
 // ─── Activity Detail ─────────────────────────────────────────────────────────

@@ -1,11 +1,10 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { logOptionLabel } from '@/utils/logLabel';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Plus, Target, RefreshCw, Trash2, Pencil, Play, ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import clsx from 'clsx';
 import { formatDistanceToNow } from 'date-fns';
 import { customKpis as kpisApi } from '@/api/customKpis';
-import { firstProjectWith } from '@/utils/firstProjectWith';
 import type { CustomKpi, KpiCreate, KpiUpdate, KpiStatus, KpiMetric } from '@/types/customKpi';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ProjectSubnav from '@/components/Project/ProjectSubnav';
@@ -141,9 +140,11 @@ interface KpiCardProps {
   onComputed: (updated: CustomKpi) => void;
   onEdit: (kpi: CustomKpi) => void;
   onDelete: (kpi: CustomKpi) => void;
+  /** Set on the all-projects view, where no log is picked and the card names its project. */
+  projectName?: string;
 }
 
-function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCardProps) {
+function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete, projectName }: KpiCardProps) {
   const addNotification = useUIStore((s) => s.addNotification);
   const [computing, setComputing] = useState(false);
   const status = deriveStatus(kpi);
@@ -154,11 +155,19 @@ function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCar
 
   const handleCompute = async () => {
     if (!eventLogId) {
-      addNotification({
-        type: 'error',
-        title: 'Pick an event log first',
-        message: 'Choose the log to measure against in the bar above the cards.',
-      });
+      addNotification(
+        projectName
+          ? {
+              type: 'error',
+              title: 'Pick a project first',
+              message: 'Choose the project above, then the log to measure against.',
+            }
+          : {
+              type: 'error',
+              title: 'Pick a log first',
+              message: 'Choose the log to measure against in the bar above the cards.',
+            },
+      );
       return;
     }
     setComputing(true);
@@ -185,7 +194,10 @@ function KpiCard({ kpi, eventLogId, lock, onComputed, onEdit, onDelete }: KpiCar
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <h3 className="m-0 truncate text-[14px] font-semibold text-fg">{kpi.name}</h3>
-            <span className="truncate text-[12px] text-fg-muted">{METRIC_LABELS[kpi.metric] ?? kpi.metric}</span>
+            <span className="truncate text-[12px] text-fg-muted">
+              {METRIC_LABELS[kpi.metric] ?? kpi.metric}
+              {projectName && <> · {projectName}</>}
+            </span>
           </div>
           <StatusPill kpi={kpi} />
         </div>
@@ -458,7 +470,7 @@ function KpisEmpty({ projectName, lock, onCreate }: { projectName?: string; lock
       <div className="flex min-w-0 flex-[1_1_380px] flex-col gap-3 px-6 py-6 max-sm:px-4">
         <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-fg">Track the numbers you report on</h2>
         <p className="m-0 max-w-[520px] text-[14px] leading-normal text-fg-secondary">
-          A KPI watches one number from {projectName ? <span className="text-fg">{projectName}</span> : 'this project'},
+          A KPI watches one number from {projectName ? <span className="text-fg">{projectName}</span> : 'a project'},
           such as cycle time, rework or conformance. Give it a target and warning bands, and each card shows where it
           stands and how it moved since the last measurements.
         </p>
@@ -504,8 +516,11 @@ export default function KpisPage() {
   const { eventLogs, fetchEventLogs } = useEventLogsStore();
   const lock = useWriteLock();
 
-  // Without a project in the URL (/kpis), the page offers a project picker.
+  // Without a project in the URL (/kpis), the page lists the KPIs of every
+  // project and offers a project filter. An empty id means all projects.
   const [activeProjectId, setActiveProjectId] = useState<string>(projectId ?? '');
+  const [createProjectId, setCreateProjectId] = useState<string>('');
+  const loadSeq = useRef(0);
   const [kpis, setKpis] = useState<CustomKpi[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedLogId, setSelectedLogId] = useState<string>('');
@@ -529,42 +544,30 @@ export default function KpisPage() {
     fetchProjects();
   }, [fetchProjects]);
 
-  // Default to the project the user was last in, else the first project
-  // that has KPIs, else the first project.
-  useEffect(() => {
-    if (activeProjectId || projects.length === 0) return;
-    const last = useUIStore.getState().lastProjectId;
-    const lastId = projects.find((p) => p.id === last)?.id;
-    if (lastId) {
-      setActiveProjectId(lastId);
-      return;
-    }
-    let live = true;
-    firstProjectWith(projects, async (pid) => (await kpisApi.list(pid)).length > 0).then((pid) => {
-      if (live && pid) setActiveProjectId((cur) => cur || pid);
-    });
-    return () => {
-      live = false;
-    };
-  }, [projects, activeProjectId]);
-
   const loadKpis = useCallback(async () => {
-    if (!activeProjectId) return;
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      setKpis(await kpisApi.list(activeProjectId));
+      let list: CustomKpi[];
+      if (activeProjectId) {
+        list = await kpisApi.list(activeProjectId);
+      } else {
+        const results = await Promise.allSettled(projects.map((p) => kpisApi.list(p.id)));
+        list = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+        if (projects.length > 0 && results.every((r) => r.status === 'rejected')) throw new Error('all failed');
+      }
+      if (seq === loadSeq.current) setKpis(list);
     } catch {
-      addNotification({ type: 'error', title: "Couldn't load KPIs" });
+      if (seq === loadSeq.current) addNotification({ type: 'error', title: "Couldn't load KPIs" });
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [activeProjectId, addNotification]);
+  }, [activeProjectId, projects, addNotification]);
 
   useEffect(() => {
-    if (activeProjectId) {
-      loadKpis();
-      fetchEventLogs(activeProjectId);
-    }
+    if (!activeProjectId) setKpis([]);
+    loadKpis();
+    if (activeProjectId) fetchEventLogs(activeProjectId);
   }, [activeProjectId, loadKpis, fetchEventLogs]);
 
   useEffect(() => {
@@ -581,11 +584,12 @@ export default function KpisPage() {
   const num = (s: string) => (s !== '' ? Number(s) : undefined);
 
   const handleCreate = async () => {
-    if (lock || !createForm.name.trim() || !activeProjectId) return;
+    const targetProjectId = activeProjectId || createProjectId;
+    if (lock || !createForm.name.trim() || !targetProjectId) return;
     setCreating(true);
     try {
       const payload: KpiCreate = {
-        project_id: activeProjectId,
+        project_id: targetProjectId,
         name: createForm.name.trim(),
         description: createForm.description.trim() || undefined,
         metric: createForm.metric,
@@ -681,6 +685,8 @@ export default function KpisPage() {
   );
 
   const currentProject = projects.find((p) => p.id === activeProjectId);
+  const allProjects = !activeProjectId;
+  const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const lastMeasured = useMemo(() => {
     const ts = kpis.map((k) => k.last_computed_at).filter((t): t is string => !!t).sort();
     return ts.length ? ts[ts.length - 1] : null;
@@ -699,8 +705,22 @@ export default function KpisPage() {
   const openCreate = () => {
     if (lock) return;
     setCreateForm(EMPTY_FORM);
+    if (!activeProjectId) {
+      const last = useUIStore.getState().lastProjectId;
+      setCreateProjectId(projects.find((p) => p.id === last)?.id ?? projects[0]?.id ?? '');
+    }
     setCreateOpen(true);
   };
+  // ?new=1 (Ctrl K "New KPI") opens the form once the projects are in.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1' || projects.length === 0) return;
+    searchParams.delete('new');
+    setSearchParams(searchParams, { replace: true });
+    openCreate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, projects.length]);
+
 
   return (
     <Page width="default" gap="md">
@@ -735,7 +755,7 @@ export default function KpisPage() {
                 icon={<Plus size={15} />}
                 onClick={openCreate}
                 lockReason={lock}
-                disabled={!activeProjectId}
+                disabled={projects.length === 0}
               >
                 New KPI
               </Button>
@@ -745,7 +765,7 @@ export default function KpisPage() {
       />
 
       <LockNote reason={lock} />
-      {activeProjectId && <ProjectSubnav projectId={activeProjectId} active="kpis" className="" />}
+      {projectId && <ProjectSubnav projectId={projectId} active="kpis" className="" />}
 
       {!projectId && projects.length > 1 && (
         <div className="flex items-center gap-2">
@@ -758,12 +778,13 @@ export default function KpisPage() {
             className="min-w-[220px]"
             value={activeProjectId}
             onChange={(e) => setActiveProjectId(e.target.value)}
+            placeholder="All projects"
             options={projects.map((p) => ({ value: p.id, label: p.name }))}
           />
         </div>
       )}
 
-      {!activeProjectId ? (
+      {allProjects && projects.length === 0 ? (
         <EmptyState icon={Target} title="No project yet" description="KPIs belong to a project. Create a project and add a log first." />
       ) : loading && kpis.length === 0 ? (
         <LoadingSpinner size="lg" text="Loading KPIs…" />
@@ -815,23 +836,27 @@ export default function KpisPage() {
                 { value: 'newest', label: 'Newest' },
               ]}
             />
-            <div className="ml-auto flex items-center gap-2">
-              <label htmlFor="kpi-log" className="text-[13px] text-fg-secondary">
-                Measure against
-              </label>
-              <Select
-                id="kpi-log"
-                aria-label="Measure against"
-                size="sm"
-                className="min-w-[180px] max-w-[260px]"
-                value={selectedLogId}
-                onChange={(e) => setSelectedLogId(e.target.value)}
-                disabled={!!lock}
-                title={lock ?? undefined}
-                placeholder="Pick a log…"
-                options={eventLogs.map((el) => ({ value: el.id, label: logOptionLabel(el, eventLogs) }))}
-              />
-            </div>
+            {allProjects ? (
+              <span className="ml-auto text-[12px] text-fg-muted">Pick a project to measure a KPI against one of its logs.</span>
+            ) : (
+              <div className="ml-auto flex items-center gap-2">
+                <label htmlFor="kpi-log" className="text-[13px] text-fg-secondary">
+                  Measure against
+                </label>
+                <Select
+                  id="kpi-log"
+                  aria-label="Measure against"
+                  size="sm"
+                  className="min-w-[180px] max-w-[260px]"
+                  value={selectedLogId}
+                  onChange={(e) => setSelectedLogId(e.target.value)}
+                  disabled={!!lock}
+                  title={lock ?? undefined}
+                  placeholder="Pick a log…"
+                  options={eventLogs.map((el) => ({ value: el.id, label: logOptionLabel(el, eventLogs) }))}
+                />
+              </div>
+            )}
           </div>
 
           {displayed.length === 0 ? (
@@ -851,6 +876,7 @@ export default function KpisPage() {
                   key={kpi.id}
                   kpi={kpi}
                   eventLogId={selectedLogId || null}
+                  projectName={allProjects ? projectNames.get(kpi.project_id) : undefined}
                   lock={lock}
                   onComputed={handleComputed}
                   onEdit={openEdit}
@@ -870,7 +896,11 @@ export default function KpisPage() {
         footer={
           <>
             <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleCreate} disabled={creating || !createForm.name.trim()}>
+            <Button
+              variant="primary"
+              onClick={handleCreate}
+              disabled={creating || !createForm.name.trim() || !(activeProjectId || createProjectId)}
+            >
               {creating ? 'Creating…' : 'Create KPI'}
             </Button>
           </>
@@ -909,6 +939,15 @@ export default function KpisPage() {
             })}
           </div>
         </div>
+        {allProjects && projects.length > 1 && (
+          <Select
+            label="Project"
+            className="mb-4"
+            value={createProjectId}
+            onChange={(e) => setCreateProjectId(e.target.value)}
+            options={projects.map((p) => ({ value: p.id, label: p.name }))}
+          />
+        )}
         <KpiForm form={createForm} onChange={setCreateForm} mode="create" />
       </Modal>
 

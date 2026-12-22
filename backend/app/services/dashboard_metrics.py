@@ -50,10 +50,11 @@ DAY_NS = 86_400 * 10**9
 VARIANT_SEPARATOR = " → "
 SPARKLINE_POINTS = 24
 HEALTH_FORMULA = (
-    "100 x (0.5 x (1 - SLA breach rate) + 0.3 x (1 - rework rate)"
-    " + 0.2 x throughput trend score). The trend score is 0.5 (neutral) when"
-    " the period comparison is not a trend: fewer than 30 cases ended in a"
-    " period, or the log ended more than one period ago"
+    "100 x (0.5 x share of cases on time + 0.3 x share of cases without rework"
+    " + 0.2 x throughput trend score). On time uses the log's SLA target and leaves out time between"
+    " visits. Rework leaves out steps repeated by design and moves between units (the log's step roles)."
+    " The trend is not scored, and counts as neutral (50%), when the period comparison is not a trend:"
+    " fewer than 30 cases ended in a period, or the log ended more than one period ago"
 )
 
 # ─── SLA target and health band ─────────────────────────────────────────────
@@ -73,6 +74,44 @@ HEALTH_FORMULA = (
 # app.services.evidence_rules) and a clear miss, meaning at least 25% of
 # cases over the target or rework in half the cases. Otherwise it stays
 # Fair and ``health_note`` says why.
+
+# The parts of the health score, in the order pages show them. Every page
+# that shows a health number (Overview, the project page, Process health)
+# reads this one definition from ``compute_log_summary``.
+HEALTH_WEIGHTS = (("sla", "On time", 0.5), ("rework", "Rework-free", 0.3), ("trend", "Throughput trend", 0.2))
+NOT_SCORED_TEXT = "Not scored"
+
+
+def health_parts(
+    sla_rate: float | None, rework_rate: float | None, trend_score: float | None, trend_why: str | None = None,
+) -> list[dict]:
+    """The health score's parts: ``{key, label, weight, value, scored,
+    note}``. ``value`` is 0 to 1, higher is healthier. A part that can't be
+    measured has ``scored`` False and a note that says so, and counts as
+    neutral (0.5)."""
+    values = {
+        "sla": None if sla_rate is None else 1.0 - sla_rate,
+        "rework": None if rework_rate is None else 1.0 - rework_rate,
+        "trend": trend_score,
+    }
+    out = []
+    for key, label, weight in HEALTH_WEIGHTS:
+        v = values[key]
+        scored = v is not None
+        note = None
+        if not scored:
+            why = trend_why if key == "trend" and trend_why else "It could not be measured."
+            note = f"{NOT_SCORED_TEXT}, counted as neutral (50%). {why}"
+        out.append({
+            "key": key, "label": label, "weight": weight,
+            "value": round(float(v if scored else 0.5), 4), "scored": scored, "note": note,
+        })
+    return out
+
+
+def health_from_parts(parts: list[dict]) -> float:
+    return 100.0 * sum(p["weight"] * p["value"] for p in parts)
+
 
 SLA_TARGET_PERCENTILE = 80
 POOR_MIN_BREACH_RATE = 0.25
@@ -107,7 +146,9 @@ def _target_text(seconds: float) -> str:
     return f"{n} minute{'s' if n != 1 else ''}"
 
 
-def sla_label(seconds: float | None, source: str, without_return_gaps: bool = False) -> str | None:
+def sla_label(
+    seconds: float | None, source: str, without_return_gaps: bool = False, set_by: str | None = None,
+) -> str | None:
     """"Target: 9 days (set from this log's typical duration)". With
     ``without_return_gaps`` the label says time between visits is left out
     of the durations the target is set from and checked against."""
@@ -118,7 +159,7 @@ def sla_label(seconds: float | None, source: str, without_return_gaps: bool = Fa
     else:
         why = {
             "derived": "set from this log's typical duration",
-            "custom": "set by you for this log",
+            "custom": f"set by {set_by}" if set_by else "set for this log",
             "override": "the Overview setting for every log",
         }.get(source, source)
         if without_return_gaps:
@@ -574,10 +615,13 @@ class _Log:
         """``repeat_rows`` without steps repeated by design: a regular lab
         test taken again is monitoring, not rework."""
         rows = self.repeat_rows
-        routine = self.routine_repeats
-        if not routine or not rows.any():
+        from app.services.evidence_rules import detect_transfers
+
+        # Moves between units (step role "transfer") are not rework either.
+        excluded = set(self.routine_repeats.activities) | detect_transfers(self.df)
+        if not excluded or not rows.any():
             return rows
-        codes = [i for i, label in enumerate(self.act_labels) if str(label) in routine.activities]
+        codes = [i for i, label in enumerate(self.act_labels) if str(label) in excluded]
         return rows & ~np.isin(self.act_codes, codes)
 
     @cached_property
@@ -1197,7 +1241,9 @@ def _compute(log: _Log, kind: str, p: dict, reference_model: dict | None) -> dic
     return _process_map(log, p)
 
 
-def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_source: str | None = None) -> dict:
+def compute_log_summary(
+    df: pd.DataFrame, *, sla_days: float | None = None, sla_source: str | None = None, sla_set_by: str | None = None,
+) -> dict:
     """Per-log health numbers for ``GET /overview/metrics``.
 
     ``sla_days`` None uses this log's own target (``derive_sla_seconds``);
@@ -1236,9 +1282,11 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         "health_score": None,
         "health_band": None,
         "health_note": None,
+        "health_parts": [],
         "sla_days": None,
         "sla_source": None,
         "sla_label": None,
+        "sla_set_by": None,
         "sparkline": [],
     }
     if n == 0:
@@ -1261,8 +1309,9 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
     )
     sla_rate = log.metric_all("sla_breach_rate", sla_s)
     rework_rate = log.metric_all("rework_rate", sla_s)
-    trend_score = 0.5 if change is None else min(1.0, max(0.0, 0.5 + change / 200.0))
-    health = 100.0 * (0.5 * (1 - sla_rate) + 0.3 * (1 - rework_rate) + 0.2 * trend_score)
+    trend_score = None if change is None else min(1.0, max(0.0, 0.5 + change / 200.0))
+    parts = health_parts(sla_rate, rework_rate, trend_score, note or "there is no earlier period to compare with")
+    health = health_from_parts(parts)
 
     _unit, starts, groups = log.end_buckets()
     out.update(
@@ -1279,9 +1328,11 @@ def compute_log_summary(df: pd.DataFrame, *, sla_days: float | None = None, sla_
         sla_breach_rate=sla_rate,
         rework_rate=rework_rate,
         health_score=round(health, 1),
+        health_parts=parts,
         sla_days=round(sla_s / 86400, 4),
         sla_source=source,
-        sla_label=sla_label(sla_s, source, log.has_return_gaps),
+        sla_label=sla_label(sla_s, source, log.has_return_gaps, set_by=sla_set_by if source == "custom" else None),
+        sla_set_by=sla_set_by if source == "custom" else None,
         sparkline=log.series(starts, log.metric_groups("total_cases", groups, len(starts), sla_s)),
     )
     out["health_band"], out["health_note"] = health_band(out["health_score"], n, sla_rate, rework_rate)

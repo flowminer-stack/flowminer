@@ -1,38 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import {
-  Timer,
-  GitFork,
-  Clock,
-  Layers,
-  BarChart3,
-  Users,
-  Network,
-  PieChart,
-  Bone,
-  FileCheck,
-  Eye,
-  Activity,
-  Download,
-  Bot,
-  CalendarDays,
-  Database,
-  MessageSquare,
-  ShieldCheck,
-  Lock,
-  Search,
-  Sparkles,
-  Wand2,
-  Dices,
-  ListChecks,
-  UserCheck,
-  ScatterChart,
-  FileDown,
-  Tags,
-  ClipboardList,
-} from 'lucide-react';
+import { Link, useNavigationType } from 'react-router-dom';
+import { Lock, Search } from 'lucide-react';
 import clsx from 'clsx';
-import type { LucideIcon } from 'lucide-react';
 
 import PerformanceDFG from './PerformanceDFG';
 import EventuallyFollowsGraph from './EventuallyFollowsGraph';
@@ -68,6 +37,21 @@ import { Button, ButtonLink, EmptyState, LockNote, useLockProps } from '@/compon
 import { AnalysisHeaderSlotProvider } from './analysisHeader';
 import { Callout, calloutButtonClass } from '@/components/patterns';
 import { useWriteLock } from '@/store/authStore';
+import { useDocumentTitle } from '@/components/ui/documentTitle';
+import { useActiveContextStore } from '@/components/Layout/useActiveContext';
+import {
+  ANALYSIS_CATALOGUE,
+  HUB_ANALYSES,
+  LOG_PAGES,
+  catalogueHintKey,
+  catalogueHref,
+  type CatalogueEntry,
+  type HubAnalysis,
+} from './catalogue';
+import { closestMatches, matchesAllWords } from '@/components/Layout/paletteSearch';
+
+export { ANALYSIS_CATALOGUE, catalogueHref } from './catalogue';
+export type { CatalogueEntry, CatalogueGroup, CatalogueTarget } from './catalogue';
 
 interface AnalysisHubProps {
   eventLogId: string;
@@ -75,433 +59,41 @@ interface AnalysisHubProps {
   initialAnalysisId?: string;
 }
 
-// Intent-first groups, matching the analysis palette's taxonomy. Ordered.
-export const HUB_GROUP_ORDER = [
-  'Plan',
-  'Performance',
-  'Conformance',
-  'Behavior & Variants',
-  'Organization',
-  'Prediction & what-if',
-  'Advanced & Data',
-] as const;
+type AnalysisItem = HubAnalysis & { component: React.ComponentType<{ eventLogId: string }> };
 
-type HubGroup = (typeof HUB_GROUP_ORDER)[number];
+/** The module behind each hub analysis. The copy lives in ./catalogue. */
+const COMPONENTS: Record<string, React.ComponentType<{ eventLogId: string }>> = {
+  'performance-dfg': PerformanceDFG,
+  'temporal-profile': TemporalProfile,
+  spectrum: PerformanceSpectrum,
+  'case-overlap': CaseOverlap,
+  'batch-detection': BatchDetection,
+  'calendar-heatmap': CalendarHeatmap,
+  'timed-compliance': ComplianceDashboard,
+  declare: DeclareRules,
+  'log-skeleton': LogSkeleton,
+  'four-eyes': FourEyes,
+  efg: EventuallyFollowsGraph,
+  clustering: CaseClustering,
+  'org-roles': OrgRoles,
+  sna: SNAView,
+  'agent-mining': AgentMining,
+  ask: AskAI,
+  'sql-sandbox': SqlSandbox,
+  features: FeatureExport,
+  'ltl-check': RuleCheck,
+  'density-clusters': DensityClusters,
+  'staff-assignment': StaffAssignment,
+  predictions: Predictions,
+  counterfactual: Counterfactual,
+  'monte-carlo': SimulationRanges,
+  'export-log': ExportLog,
+  'case-tags': CaseTags,
+  blueprint: Blueprint,
+};
 
-interface AnalysisItem {
-  id: string;
-  label: string;
-  icon: LucideIcon;
-  /** Outcome-first copy: "see / find / spot …", not the algorithm name. Shown on the catalogue card. */
-  description: string;
-  /** The longer line under the title when the analysis is open. Defaults to `description`. */
-  subtitle?: string;
-  /**
-   * The module still prints its own subtitle, so the header leaves it out.
-   * Drop this once the module stops doing that.
-   */
-  subtitleInModule?: boolean;
-  /** Search aliases: the words users actually type (jargon, synonyms, tool names). */
-  keywords?: string[];
-  /**
-   * The technical name for analysts who know it ("DECLARE constraints"),
-   * when the label is a plain-words name. Shown small on the catalogue card
-   * and under the title, and searchable.
-   */
-  term?: string;
-  /** Intent group the item is filed under in the hub + palette. */
-  group: HubGroup;
-  /** A good first analysis to try — flagged with a "Start here" star. */
-  recommended?: boolean;
-  /** The view sends the filter chips to its endpoint. Others show the
-   *  "doesn't apply filters" notice (A-126). */
-  appliesFilters?: boolean;
-  component: React.ComponentType<{ eventLogId: string }>;
-}
+export const ANALYSIS_ITEMS: AnalysisItem[] = HUB_ANALYSES.map((m) => ({ ...m, component: COMPONENTS[m.id] }));
 
-export const ANALYSIS_ITEMS: AnalysisItem[] = [
-  {
-    id: 'performance-dfg',
-    label: 'Performance map',
-    icon: Timer,
-    description: 'Wait and work time on every step and hand-off.',
-    subtitle: 'Average time between every pair of steps. Rows are where a case is, columns where it goes next.',
-    keywords: ['slow', 'wait', 'duration', 'cycle time', 'dfg'],
-    group: 'Performance',
-    recommended: true,
-    appliesFilters: true,
-    component: PerformanceDFG,
-  },
-  {
-    id: 'temporal-profile',
-    label: 'Timing variability',
-    icon: Clock,
-    description: 'Hand-offs with unusually variable timing.',
-    subtitle: 'The usual time between two steps, and the cases that fall far outside it.',
-    keywords: ['variance', 'deviation', 'outlier', 'timing', 'temporal profile'],
-    group: 'Performance',
-    appliesFilters: true,
-    component: TemporalProfile,
-  },
-  {
-    id: 'spectrum',
-    label: 'Hand-off timeline',
-    term: 'Performance spectrum',
-    icon: Activity,
-    description: 'Per-case timeline showing where time goes.',
-    keywords: ['gantt', 'timeline', 'spectrum', 'perf spectrum', 'performance spectrum'],
-    group: 'Performance',
-    appliesFilters: true,
-    component: PerformanceSpectrum,
-  },
-  {
-    id: 'case-overlap',
-    label: 'Workload',
-    icon: BarChart3,
-    description: 'How many cases run at once over time.',
-    subtitle: 'How many cases are open at the same time, from first to last event.',
-    keywords: ['case overlap', 'load', 'wip', 'concurrency', 'work in progress'],
-    group: 'Performance',
-    appliesFilters: true,
-    component: CaseOverlap,
-  },
-  {
-    id: 'batch-detection',
-    label: 'Batch detection',
-    icon: Layers,
-    description: 'Work that piles up and is handled in batches.',
-    keywords: ['batching', 'queue', 'pile up'],
-    group: 'Performance',
-    appliesFilters: true,
-    component: BatchDetection,
-  },
-  {
-    id: 'calendar-heatmap',
-    label: 'Calendar',
-    icon: CalendarDays,
-    description: 'Activity volume by weekday and hour.',
-    subtitle: 'When events happen, by weekday and hour.',
-    keywords: ['heatmap', 'weekday', 'hour', 'busy', 'workload'],
-    group: 'Performance',
-    component: CalendarHeatmap,
-  },
-  {
-    id: 'timed-compliance',
-    label: 'SLA and timing rules',
-    icon: ShieldCheck,
-    description: 'No-code time limits, no model needed.',
-    keywords: ['sla', 'deadline', 'compliance', 'rules'],
-    group: 'Conformance',
-    component: ComplianceDashboard,
-  },
-  {
-    id: 'declare',
-    label: 'Rules your cases follow',
-    term: 'DECLARE constraints',
-    icon: FileCheck,
-    description: 'Discover the rules your cases already follow.',
-    keywords: ['constraints', 'rules', 'declarative', 'declare', 'declare rules'],
-    group: 'Conformance',
-    appliesFilters: true,
-    component: DeclareRules,
-  },
-  {
-    id: 'log-skeleton',
-    label: 'Always or never together',
-    term: 'Log skeleton',
-    icon: Bone,
-    description: 'Steps that always or never go together.',
-    keywords: ['ordering', 'always', 'never', 'invariants', 'log skeleton'],
-    group: 'Conformance',
-    appliesFilters: true,
-    component: LogSkeleton,
-  },
-  {
-    id: 'four-eyes',
-    label: 'Separation of duties',
-    term: 'Four-eyes principle',
-    icon: Eye,
-    description: 'Same person doing two steps that need two people.',
-    keywords: ['segregation of duties', 'fraud', 'approval', 'audit', 'four-eyes', 'four eyes', 'sod'],
-    group: 'Conformance',
-    appliesFilters: true,
-    component: FourEyes,
-  },
-  {
-    id: 'efg',
-    label: 'What happens later',
-    term: 'Eventually-follows graph',
-    icon: GitFork,
-    description: 'Which steps follow which, even far apart.',
-    subtitle: 'How often one step happens anywhere after another in the same case, not just straight after.',
-    keywords: ['order', 'precedence', 'follows', 'eventually-follows', 'eventually follows', 'efg'],
-    group: 'Behavior & Variants',
-    appliesFilters: true,
-    component: EventuallyFollowsGraph,
-  },
-  {
-    id: 'clustering',
-    label: 'Case clusters',
-    icon: PieChart,
-    description: 'Group similar cases into process families.',
-    subtitle: 'Too many variants to read one by one. Clustering folds near-identical cases into a few process families.',
-    keywords: ['segments', 'groups', 'similar', 'clusters'],
-    group: 'Behavior & Variants',
-    appliesFilters: true,
-    component: CaseClustering,
-  },
-  {
-    id: 'org-roles',
-    label: 'Org roles',
-    icon: Users,
-    description: 'Roles found from who does what.',
-    keywords: ['teams', 'staff', 'people', 'who'],
-    group: 'Organization',
-    appliesFilters: true,
-    component: OrgRoles,
-  },
-  {
-    id: 'sna',
-    label: 'Collaboration measures',
-    term: 'Social network analysis',
-    icon: Network,
-    description: 'Network measures for each resource.',
-    keywords: ['handover', 'handoff', 'social network', 'collaboration', 'sna', 'centrality'],
-    group: 'Organization',
-    appliesFilters: true,
-    component: SNAView,
-  },
-  {
-    id: 'agent-mining',
-    label: 'People and bots',
-    term: 'Agent mining',
-    icon: Bot,
-    description: 'How people and systems act on cases.',
-    keywords: ['bots', 'rpa', 'robots', 'automation', 'agent mining', 'agents'],
-    group: 'Organization',
-    component: AgentMining,
-  },
-  {
-    id: 'ask',
-    label: 'Ask',
-    icon: MessageSquare,
-    description: 'Plain-English questions, answered with a chart.',
-    keywords: ['ai', 'question', 'natural language', 'chat'],
-    group: 'Advanced & Data',
-    recommended: true,
-    component: AskAI,
-  },
-  {
-    id: 'sql-sandbox',
-    label: 'SQL sandbox',
-    icon: Database,
-    description: 'Run SELECT queries on the log.',
-    keywords: ['query', 'duckdb', 'select'],
-    group: 'Advanced & Data',
-    component: SqlSandbox,
-  },
-  {
-    id: 'features',
-    label: 'Case table for ML',
-    term: 'Feature export',
-    icon: Download,
-    description: 'Per-case features as CSV for ML or BI.',
-    keywords: ['csv', 'ml', 'machine learning', 'export', 'download', 'feature export', 'features'],
-    group: 'Advanced & Data',
-    appliesFilters: true,
-    component: FeatureExport,
-  },
-  // R-006: analyses that had a backend and no page.
-  { id: 'ltl-check', label: 'Rule check', icon: ListChecks, description: 'Order and must-happen rules for every case.', keywords: ['ltl', 'rule', 'before', 'after', 'compliance', 'property'], group: 'Conformance', appliesFilters: true, component: RuleCheck },
-  { id: 'density-clusters', label: 'Outlier cases', icon: ScatterChart, description: 'Cases that fit no group.', keywords: ['dbscan', 'outliers', 'density', 'clusters', 'anomaly'], group: 'Behavior & Variants', appliesFilters: true, component: DensityClusters },
-  { id: 'staff-assignment', label: 'Who does what', icon: UserCheck, description: 'People and teams by activity.', keywords: ['staff', 'assignment', 'people', 'resources', 'who'], group: 'Organization', appliesFilters: true, component: StaffAssignment },
-  { id: 'predictions', label: 'Predictions', icon: Sparkles, description: 'Next step and time left for each case.', keywords: ['predict', 'next activity', 'remaining time', 'outcome', 'suffix', 'forecast'], group: 'Prediction & what-if', component: Predictions },
-  { id: 'counterfactual', label: 'Make a case fit', icon: Wand2, description: 'The smallest change that brings a case in line.', keywords: ['counterfactual', 'what if', 'fix', 'deviation'], group: 'Prediction & what-if', appliesFilters: true, component: Counterfactual },
-  { id: 'monte-carlo', label: 'Simulation ranges', icon: Dices, description: 'Rerun a what-if to see how much it moves.', keywords: ['monte carlo', 'simulation', 'uncertainty', 'range', 'what if'], group: 'Prediction & what-if', component: SimulationRanges },
-  { id: 'export-log', label: 'Export log', icon: FileDown, description: 'Original file, XES or simulation inputs.', keywords: ['xes', 'download', 'export', 'digital twin', 'simulation parameters'], group: 'Advanced & Data', component: ExportLog },
-  { id: 'case-tags', label: 'Case tags', icon: Tags, description: 'Label cases and see tags added by rules.', keywords: ['tags', 'labels', 'annotate'], group: 'Advanced & Data', component: CaseTags },
-  {
-    id: 'blueprint',
-    label: 'Blueprint',
-    icon: ClipboardList,
-    description: 'What to fix or automate first, with a yearly saving.',
-    subtitle: 'Waits, repeats, automation candidates and off-path cases, ranked by the time or money each could save in a year.',
-    keywords: ['roadmap', 'savings', 'roi', 'priorities', 'opportunities', 'fix first', 'automate', 'report', 'business case'],
-    group: 'Plan',
-    appliesFilters: true,
-    component: Blueprint,
-  },
-];
-
-
-// ─── The All analyses catalogue ───────────────────────────────────────────
-// Every analysis the app has for one log, grouped by the question it answers
-// (Analyses.dc.html). Hub analyses open inside this tab; full-page analyses
-// open their own route. The dev guard below fails loudly when a hub item or
-// a palette page is missing, so the catalogue stays complete.
-
-export type CatalogueTarget =
-  | { kind: 'hub'; id: string }
-  | { kind: 'page'; path: string; search?: string };
-
-export interface CatalogueEntry {
-  key: string;
-  name: string;
-  /** Technical name shown small under `name`, see AnalysisItem.term. */
-  term?: string;
-  description: string;
-  target: CatalogueTarget;
-  keywords?: string[];
-}
-
-export interface CatalogueGroup {
-  title: string;
-  entries: CatalogueEntry[];
-}
-
-const HUB_ITEM_BY_ID = Object.fromEntries(ANALYSIS_ITEMS.map((i) => [i.id, i]));
-
-function hubEntry(id: string): CatalogueEntry {
-  const item = HUB_ITEM_BY_ID[id];
-  return {
-    key: id,
-    name: item.label,
-    term: item.term,
-    description: item.description,
-    target: { kind: 'hub', id },
-    keywords: item.term ? [...(item.keywords ?? []), item.term] : item.keywords,
-  };
-}
-
-function pageEntry(
-  path: string,
-  name: string,
-  description: string,
-  keywords: string[] = [],
-  search?: string,
-): CatalogueEntry {
-  return { key: `${path}${search ?? ''}`, name, description, target: { kind: 'page', path, search }, keywords };
-}
-
-export const ANALYSIS_CATALOGUE: CatalogueGroup[] = [
-  {
-    title: 'Where is time lost?',
-    entries: [
-      pageEntry('bottlenecks', 'Bottlenecks', 'Slowest steps and where cases queue.', ['slow', 'queue', 'wait', 'delay', 'stuck']),
-      hubEntry('performance-dfg'),
-      pageEntry('rework', 'Rework', 'Steps that repeat within the same case.', ['loops', 'repeat', 'ping-pong', 'redo']),
-      pageEntry('root-cause', 'Root cause', 'Case attributes that predict slow cases.', ['why', 'drivers', 'correlation', 'factors']),
-      pageEntry('causal-map', 'Causal influence map', 'What actually drives the slowdowns.', ['causal map', 'causality', 'cause', 'why']),
-      hubEntry('temporal-profile'),
-      hubEntry('spectrum'),
-      hubEntry('case-overlap'),
-      hubEntry('batch-detection'),
-      hubEntry('calendar-heatmap'),
-    ],
-  },
-  {
-    title: 'Do cases follow the rules?',
-    entries: [
-      pageEntry('conformance', 'Conformance', 'Check cases against your designed process.', ['fitness', 'deviations', 'compliance', 'model', 'violations', 'bpmn']),
-      hubEntry('timed-compliance'),
-      hubEntry('ltl-check'),
-      hubEntry('declare'),
-      hubEntry('log-skeleton'),
-      hubEntry('counterfactual'),
-      hubEntry('four-eyes'),
-    ],
-  },
-  {
-    title: 'How do cases differ?',
-    entries: [
-      pageEntry('variants', 'Variants', 'Every distinct path cases take.', ['paths', 'flows', 'sequences', 'traces']),
-      hubEntry('clustering'),
-      hubEntry('density-clusters'),
-      pageEntry('drift', 'Concept drift', 'When the process changed its behaviour.', ['change', 'shift', 'over time']),
-      pageEntry('comparison', 'Compare two groups', 'Split the log by an attribute and see which paths only one group takes.', ['compare periods', 'segments', 'split', 'diff', 'before', 'after', 'periods', 'compare']),
-      pageEntry('compare-logs', 'Compare two logs', 'Map, variants and numbers side by side.', ['diff', 'versus', 'benchmark', 'compare']),
-      pageEntry('dotted-chart', 'Case timelines', 'One row per case, one mark per event.', ['dotted chart', 'gantt', 'scatter', 'events', 'timeline']),
-      hubEntry('efg'),
-    ],
-  },
-  {
-    title: 'What happens next?',
-    entries: [
-      pageEntry('cases-at-risk', 'Cases at risk', 'Open cases likely to breach the SLA.', ['sla', 'breach', 'prediction', 'risk', 'late']),
-      hubEntry('predictions'),
-      pageEntry('simulate', 'Simulation', 'Try a change and see the effect.', ['what-if', 'scenario', 'forecast']),
-      hubEntry('monte-carlo'),
-      pageEntry('health', 'Process health', 'One composite score for this log.', ['score', 'grade']),
-      pageEntry('mission-control', 'Mission control', 'Priorities, risks and ROI in one place.', ['dashboard', 'overview', 'kpi']),
-    ],
-  },
-  {
-    title: 'See it move',
-    entries: [
-      pageEntry('process', 'Process map', 'The discovered flow of this process.', ['flow', 'dfg', 'diagram', 'graph', 'model'], '?tab=map'),
-      pageEntry('process', 'Happy path', 'The most common route, with the rest folded away.', ['main path', 'typical', 'mainline'], '?tab=happy_path'),
-      pageEntry('process', 'BPMN model', 'The discovered process as a BPMN diagram.', ['bpmn', 'petri', 'model', 'diagram'], '?tab=bpmn'),
-      pageEntry('process-city', 'Process city', 'The process as a 3D city.', ['3d', 'skyline', 'city']),
-      pageEntry('animation', 'Replay', 'Watch cases move through the process.', ['animation', 'token', 'movie', 'playback']),
-      pageEntry('pulse', 'Live process pulse', 'Watch cases flow through the map.', ['live pulse', 'live', 'streaming', 'real-time']),
-    ],
-  },
-  {
-    title: 'Who does the work?',
-    entries: [
-      hubEntry('staff-assignment'),
-      pageEntry('social-network', 'Resource handover network', 'Hand-offs between people.', ['social network', 'handover', 'handoff', 'people', 'collaboration']),
-      hubEntry('org-roles'),
-      hubEntry('sna'),
-      hubEntry('agent-mining'),
-    ],
-  },
-  {
-    title: 'Money and impact',
-    entries: [
-      hubEntry('blueprint'),
-      pageEntry('automation-roi', 'Automation ROI', 'Which steps are worth automating.', ['savings', 'cost', 'money', 'rpa']),
-      pageEntry('sustainability', 'Sustainability', 'Footprint of the process.', ['co2', 'carbon', 'esg', 'green']),
-    ],
-  },
-  {
-    title: 'Data and export',
-    entries: [
-      hubEntry('ask'),
-      hubEntry('sql-sandbox'),
-      hubEntry('features'),
-      hubEntry('export-log'),
-      pageEntry('lineage', 'Lineage and impact', 'What depends on this log.', ['data lineage', 'dependencies', 'provenance']),
-      hubEntry('case-tags'),
-    ],
-  },
-];
-
-if (import.meta.env?.DEV) {
-  const hubIds = new Set(
-    ANALYSIS_CATALOGUE.flatMap((g) => g.entries)
-      .map((e) => e.target)
-      .filter((t): t is { kind: 'hub'; id: string } => t.kind === 'hub')
-      .map((t) => t.id),
-  );
-  const missing = ANALYSIS_ITEMS.filter((i) => !hubIds.has(i.id)).map((i) => i.id);
-  if (missing.length) {
-    // eslint-disable-next-line no-console
-    console.warn('[AnalysisHub] hub analyses missing from the All analyses catalogue:', missing);
-  }
-}
-
-/** Route that opens a catalogue entry for this log. */
-export function catalogueHref(entry: CatalogueEntry, eventLogId: string): string {
-  const t = entry.target;
-  if (t.kind === 'hub') return `/process/${eventLogId}?tab=analysis&analysis=${t.id}`;
-  return `/${t.path}/${eventLogId}${t.search ?? ''}`;
-}
-
-/** The id analysis hints use: the hub id, or the page's route segment. */
-function hintKey(entry: CatalogueEntry): string {
-  return entry.target.kind === 'hub' ? entry.target.id : entry.target.path;
-}
 
 /** "Needs a resource column", without the hint's longer explanation. */
 function shortLockReason(reason: string): string {
@@ -510,10 +102,12 @@ function shortLockReason(reason: string): string {
   return reason;
 }
 
+function entryFields(e: CatalogueEntry) {
+  return { label: e.name, term: e.term, keywords: e.keywords, description: e.description };
+}
+
 function matches(entry: CatalogueEntry, q: string): boolean {
-  if (!q) return true;
-  const hay = `${entry.name} ${entry.description} ${(entry.keywords ?? []).join(' ')}`.toLowerCase();
-  return q.split(/\s+/).every((w) => hay.includes(w));
+  return !q || matchesAllWords(q, [entry.name, entry.term, entry.description, ...(entry.keywords ?? [])]);
 }
 
 /** The three "Start here" tiles. The first is drawn in ink. */
@@ -529,15 +123,17 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
   const { eventLog } = useEventLogData(eventLogId);
   const hints = useMemo(() => getAnalysisHints(eventLog), [eventLog]);
   const active = initialAnalysisId ? ANALYSIS_ITEMS.find((a) => a.id === initialAnalysisId) ?? null : null;
-  const scroller = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
 
-  // A new view starts at the top, not where the catalogue was scrolled to.
+  // A new view starts at its top, not where the catalogue was scrolled to.
+  // The page scrolls as a whole, so bring the hub's top back into view.
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    const el = top.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
   }, [active?.id]);
 
   return (
-    <div ref={scroller} className="mt-3 min-h-0 flex-1 overflow-y-auto">
+    <div ref={top} className="mt-3 scroll-mt-16">
       {active ? (
         <AnalysisView eventLogId={eventLogId} item={active} blockedReason={hints.disabledReason(active.id)} projectId={eventLog?.project_id} />
       ) : (
@@ -545,6 +141,49 @@ export default function AnalysisHub({ eventLogId, initialAnalysisId }: AnalysisH
       )}
     </div>
   );
+}
+
+/**
+ * Back to the catalogue lands where it was scrolled to. The page scrolls as
+ * a whole and the catalogue renders after the log loads, so the browser's
+ * own restoration finds a short page and stops at the top.
+ */
+function useCatalogueScroll(eventLogId: string) {
+  const navType = useNavigationType();
+  useEffect(() => {
+    const key = `flowminer-catalogue-scroll::${eventLogId}`;
+    let frame = 0;
+    if (navType === 'POP') {
+      const y = Number(sessionStorage.getItem(key) ?? 0);
+      let tries = 0;
+      const restore = () => {
+        const room = document.documentElement.scrollHeight - window.innerHeight;
+        if (room >= y || tries++ > 60) window.scrollTo(0, y);
+        else frame = requestAnimationFrame(restore);
+      };
+      if (y > 0) frame = requestAnimationFrame(restore);
+    }
+    let pending = 0;
+    const save = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        try {
+          sessionStorage.setItem(key, String(Math.round(window.scrollY)));
+        } catch {
+          /* sessionStorage unavailable */
+        }
+      });
+    };
+    window.addEventListener('scroll', save, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pending);
+      window.removeEventListener('scroll', save);
+    };
+    // Once per visit to the catalogue.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventLogId]);
 }
 
 function Catalogue({
@@ -561,6 +200,7 @@ function Catalogue({
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
+  useCatalogueScroll(eventLogId);
 
   // "/" focuses this search while the catalogue is open. The listener runs
   // in the capture phase so the global palette (which also opens on "/")
@@ -580,14 +220,17 @@ function Catalogue({
   }, []);
 
   const all = ANALYSIS_CATALOGUE.flatMap((g) => g.entries);
-  const lockOf = (e: CatalogueEntry) => hints.disabledReason(hintKey(e));
+  const lockOf = (e: CatalogueEntry) => hints.disabledReason(catalogueHintKey(e));
   const lockedCount = all.filter((e) => lockOf(e)).length;
   const needResource = all.filter((e) => /resource/i.test(lockOf(e) ?? '')).length;
   const needCost = all.filter((e) => /cost/i.test(lockOf(e) ?? '')).length;
 
-  const groups = ANALYSIS_CATALOGUE.map((g) => ({ ...g, entries: g.entries.filter((e) => matches(e, q)) })).filter(
+  // A search also looks at the log pages under the catalogue.
+  const searchable = q ? [...ANALYSIS_CATALOGUE, { title: 'Also for this log', entries: LOG_PAGES }] : ANALYSIS_CATALOGUE;
+  const groups = searchable.map((g) => ({ ...g, entries: g.entries.filter((e) => matches(e, q)) })).filter(
     (g) => g.entries.length > 0,
   );
+  const closest = groups.length === 0 && q ? closestMatches(q, [...all, ...LOG_PAGES], entryFields, 3) : [];
 
   const lockParts = [
     needResource ? `${needResource} need${needResource === 1 ? 's' : ''} a resource column (who did each step)` : '',
@@ -720,6 +363,8 @@ function Catalogue({
                       <span className="text-[14px] font-medium">{e.name}</span>
                       {e.term && <span className="text-[11.5px] text-fg-muted">{e.term}</span>}
                       <span className="text-[12.5px] leading-[1.4] text-fg-secondary">{e.description}</span>
+                      {e.useWhen && <span className="text-[12px] leading-[1.4] text-fg-muted">{e.useWhen}</span>}
+                      {e.opensTab && <span className="text-[11.5px] text-fg-muted">Opens the {e.opensTab} tab</span>}
                     </Link>
                   )}
                 </li>
@@ -729,9 +374,37 @@ function Catalogue({
         </section>
       ))}
 
+      {!q && (
+        <nav aria-labelledby="log-pages-h" className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 border-t border-line-divider pt-3.5">
+          <h3 id="log-pages-h" className="m-0 text-[13px] font-medium text-fg-secondary">
+            Also for this log
+          </h3>
+          {LOG_PAGES.map((p) => (
+            <Link key={p.key} to={catalogueHref(p, eventLogId)} title={p.description} className="text-[13px] font-medium text-fg underline-offset-2 hover:underline">
+              {p.name}
+            </Link>
+          ))}
+        </nav>
+      )}
+
       {groups.length === 0 && (
         <div className="rounded-xl border border-dashed border-line-strong p-8 text-center text-[14px] text-fg-secondary">
-          Nothing matches "{query.trim()}". Try{' '}
+          Nothing matches "{query.trim()}".{' '}
+          {closest.length > 0 && (
+            <>
+              Did you mean{' '}
+              {closest.map((c, i) => (
+                <span key={c.key}>
+                  {i > 0 && (i === closest.length - 1 ? ' or ' : ', ')}
+                  <Link to={catalogueHref(c, eventLogId)} className="font-medium text-fg underline">
+                    {c.name}
+                  </Link>
+                </span>
+              ))}
+              ?{' '}
+            </>
+          )}
+          Or try{' '}
           <Link to={`/process/${eventLogId}?tab=analysis&analysis=ask`} className="font-medium text-fg underline">
             Ask
           </Link>
@@ -797,6 +470,8 @@ function AnalysisView({
     );
   }
   const subtitle = subtitleOverride ?? (item.subtitleInModule ? null : item.subtitle ?? item.description);
+  const logName = useActiveContextStore((st) => (st.log?.id === eventLogId ? st.log.name : null));
+  useDocumentTitle([item.label, logName], 2);
   return (
     <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-4 pb-6">
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">

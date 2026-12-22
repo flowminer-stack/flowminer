@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import DemoWelcome, { DEMO_WELCOME_KEY, demoWelcomeDismissed } from '@/components/Onboarding/DemoWelcome';
+import { demoWelcomeDismissed } from '@/components/Onboarding/DemoWelcome';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Download,
@@ -29,7 +29,6 @@ import { MenuButton } from '@/components/Project/MenuButton';
 import {
   groupBand,
   plural,
-  readSlaDays,
   slaSourceText,
   useWorkspaceMetrics,
   weightedHealth,
@@ -104,15 +103,8 @@ export default function ProjectsPage() {
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const [welcomeDismissed, setWelcomeDismissed] = useState(demoWelcomeDismissed);
-  const dismissWelcome = () => {
-    setWelcomeDismissed(true);
-    try {
-      localStorage.setItem(DEMO_WELCOME_KEY, '1');
-    } catch {
-      /* private mode: hidden for this visit */
-    }
-  };
+  // The demo welcome lives on Overview; the tip stays hidden until it is closed.
+  const [welcomeDismissed] = useState(demoWelcomeDismissed);
   const [tipDismissed, setTipDismissed] = useState(() => {
     try {
       return !!localStorage.getItem(TIP_KEY);
@@ -124,7 +116,7 @@ export default function ProjectsPage() {
   // Cases and health per project come from the same per-log metrics the
   // Overview uses, grouped by project.
   const hasLogs = projects.some((p) => (p.event_log_count ?? 0) > 0);
-  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(readSlaDays(), hasLogs);
+  const { metrics, loading: metricsLoading } = useWorkspaceMetrics(null, hasLogs);
   const logsByProject = useMemo(() => {
     const m = new Map<string, OverviewLogMetrics[]>();
     for (const l of metrics?.logs ?? []) {
@@ -379,9 +371,9 @@ export default function ProjectsPage() {
     <>
       {canWrite ? (
         <MenuButton
-          label="Upload a log"
+          label="Add a log"
           align="right"
-          heading="Upload to which project?"
+          heading="Add a log to which project?"
           items={[
             ...projects.map((p) => ({
               key: p.id,
@@ -393,7 +385,7 @@ export default function ProjectsPage() {
         />
       ) : writeLock ? (
         <Button size="lg" lockReason={writeLock} icon={<Lock size={14} />}>
-          Upload a log
+          Add a log
         </Button>
       ) : null}
       {canWrite ? (
@@ -473,7 +465,6 @@ export default function ProjectsPage() {
         <OnboardingWizard onDismiss={toggleOnboarding} onNavigate={(path) => navigate(path)} />
       )}
 
-      {showWelcome && <DemoWelcome projects={projects} onDismiss={dismissWelcome} />}
 
       {showTip && starter && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-surface-2 py-3.5 pl-5 pr-4">

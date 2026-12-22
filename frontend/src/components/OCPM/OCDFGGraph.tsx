@@ -39,8 +39,8 @@ function filterEdges(edges: OCDFGEdge[], detail: Detail): OCDFGEdge[] {
   return edges.filter((e) => e.frequency >= share * (maxByType.get(e.object_type) ?? 0));
 }
 
-const BOX_W = 128;
-const LABEL_FONT = '500 11px Geist, system-ui, sans-serif';
+const BOX_W = 136;
+const LABEL_FONT = '500 12px Geist, system-ui, sans-serif';
 let ruler: CanvasRenderingContext2D | null = null;
 
 /** Box height for a label that wraps at BOX_W. */
@@ -57,7 +57,7 @@ function boxHeight(label: string): number {
       line = word;
     } else line = next;
   }
-  return 20 + lines * 14;
+  return 20 + lines * 15;
 }
 
 /** Typical order of the activities, over all object types together. */
@@ -98,7 +98,7 @@ export default function OCDFGGraph({
           'label': 'data(label)',
           'text-wrap': 'wrap',
           'text-max-width': `${BOX_W - 18}px`,
-          'font-size': '11px',
+          'font-size': '12px',
           'font-family': 'Geist, system-ui, sans-serif',
           'font-weight': 500,
           'background-color': colors.nodeBg,

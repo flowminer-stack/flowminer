@@ -213,7 +213,7 @@ export default function OnboardingWizard({ onDismiss, onNavigate }: OnboardingWi
               title="Connect a system"
               blurb="Databases, Jira/GitHub/Zendesk, SAP, Salesforce, ServiceNow and more."
               cta="Set up a connector"
-              onClick={() => onNavigate('/connectors')}
+              onClick={() => onNavigate('/settings?tab=connectors')}
             />
           </div>
 

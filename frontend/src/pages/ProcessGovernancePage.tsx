@@ -146,6 +146,7 @@ export default function ProcessGovernancePage() {
 
   const header = (
     <PageHeader
+      breadcrumb={[{ label: 'Process library' }]}
       title="Process governance"
       subtitle="Approve process models step by step. Every move is logged with who made it and why."
       actions={

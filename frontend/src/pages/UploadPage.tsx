@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Upload } from 'lucide-react';
 import { eventLogs as eventLogsApi, projects as projectsApi } from '@/api/client';
 import type { Project, EventLogPreview, ColumnMapping } from '@/types';
@@ -87,11 +87,11 @@ export default function UploadPage() {
     }
   };
 
-  const handleUpload = async (file: File) => {
+  const handleUpload = async (file: File, signal?: AbortSignal) => {
     if (!projectId) return;
     setError(null);
     setFileName(file.name);
-    const log = await eventLogsApi.upload(projectId, file);
+    const log = await eventLogsApi.upload(projectId, file, undefined, signal);
     setEventLogId(log.id);
     setUploadedLogType(log.log_type ?? 'standard');
     // Not added to the log list yet: it has no cases until it is built.
@@ -251,6 +251,14 @@ export default function UploadPage() {
             <FileUpload onUpload={handleUpload} accept={ACCEPT} />
           )}
         </section>
+      )}
+      {step === 'upload' && !uploading && (
+        <p className="m-0 text-[12px] text-fg-muted">
+          Object-centric log (OCEL 2.0)?{' '}
+          <Link to={`/ocpm?project=${projectId}&upload=1`} className="text-fg-secondary underline hover:text-accent-strong">
+            Upload it here
+          </Link>
+        </p>
       )}
 
       {step === 'mapping' && (

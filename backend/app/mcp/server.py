@@ -58,7 +58,7 @@ from uuid import UUID
 import mcp.types as types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, INSIGHTS_CACHE_KEY
+from app.services.cache_versions import BOTTLENECKS_CACHE_KEY, INSIGHTS_CACHE_KEY, REWORK_CACHE_KEY
 
 logger = logging.getLogger("flowminer.mcp")
 
@@ -936,9 +936,18 @@ async def _tool_get_kpis(args: dict) -> dict:
     from app.services.dashboard_metrics import _Log, compute_log_summary
 
     # Without sla_days the log's own target is used, as on the Overview.
+    from app.services import log_settings
+
     sla_days = _sla(args) if args.get("sla_days") is not None else None
     event_log, _df, df, env = await _load_filtered(args)
-    s = await _in_thread(compute_log_summary, df, sla_days=sla_days, sla_source="custom")
+    if sla_days is not None:
+        target, source, set_by = sla_days, "custom", None
+    else:
+        # The target someone on the team saved for this log, else derived.
+        target = log_settings.sla_target_of(event_log.settings)
+        source = "custom" if target is not None else "derived"
+        set_by = log_settings.sla_set_by(event_log.settings)
+    s = await _in_thread(compute_log_summary, df, sla_days=target, sla_source=source, sla_set_by=set_by)
     log_view = _Log(df) if len(df) else None
     period = await _in_thread(log_view.period, None) if log_view is not None else {}
     bucket = log_view.end_buckets()[0] if log_view is not None else None
@@ -1025,7 +1034,13 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
             "is_bottleneck": b.get("is_bottleneck"),
             "severity": b.get("severity"),
         })
-    waits = sorted(result.get("waiting_times") or [], key=lambda w: -(w.get("avg_waiting") or 0))
+    # Time between visits, scheduled or routine steps and moves between units
+    # are not queues (the log's step roles), so they are not ranked here.
+    waits = sorted(
+        (w for w in result.get("waiting_times") or [] if (w.get("step_role") or "work") == "work"
+         and not w.get("return_visit")),
+        key=lambda w: -(w.get("avg_waiting") or 0),
+    )
     transitions = [
         {
             "source": w.get("source"),
@@ -1041,7 +1056,21 @@ async def _tool_get_bottlenecks(args: dict) -> dict:
     rare = [a["activity"] for a in acts if (a["events"] or 0) < 5]
     if rare:
         notes.append(f"Based on fewer than 5 events, so weak evidence: {rare[:5]}.")
+    not_queues = {
+        "time_between_visits": [b.get("activity") for b in result.get("return_visit_activities") or []],
+        "scheduled_or_routine_steps": [b.get("activity") for b in result.get("routine_activities") or []],
+        "moves_between_units": [b.get("activity") for b in result.get("transfer_activities") or []],
+        "time_until_case_ends": [b.get("activity") for b in result.get("ending_activities") or []],
+    }
+    not_queues = {k: v for k, v in not_queues.items() if v}
+    if not_queues:
+        notes.append(
+            "not_ranked lists steps whose wait is not a queue: time between visits, scheduled or routine steps "
+            "(the wait is the schedule) and moves between units (set in the log's step roles). They are left "
+            "out of activities and slowest_transitions; don't call them bottlenecks."
+        )
     return {**env, "activities": acts, "slowest_transitions": transitions, "notes": notes,
+            **({"not_ranked": not_queues} if not_queues else {}),
             "ui_url": _ui_url(f"/bottlenecks/{event_log.id}")}
 
 
@@ -1075,7 +1104,7 @@ async def _tool_get_rework(args: dict) -> dict:
     from app.services.mining_engine import mining_engine
 
     event_log, _df, df, env, pf = await _load_filtered_pf(args)
-    r = await _shared(event_log.id, "rework_v2", pf, None, mining_engine.get_rework, df)
+    r = await _shared(event_log.id, REWORK_CACHE_KEY, pf, None, mining_engine.get_rework, df)
     acts = sorted(r.get("activities") or [], key=lambda a: -(a.get("cases_with_rework") or 0))
     return {
         **env,
@@ -1094,6 +1123,12 @@ async def _tool_get_rework(args: dict) -> dict:
             if (a.get("cases_with_rework") or 0) > 0
         ],
         "self_loops": r.get("self_loops") or [],
+        "repeated_by_design": [a.get("activity") for a in r.get("routine_repeats") or []],
+        "moves_between_units": [a.get("activity") for a in r.get("transfers") or []],
+        "notes": [
+            "repeated_by_design (regular measurements or checks) and moves_between_units (set in the log's "
+            "step roles) are not rework and are left out of overall_rework_pct and activities."
+        ],
         "ui_url": _ui_url(f"/rework/{event_log.id}"),
     }
 

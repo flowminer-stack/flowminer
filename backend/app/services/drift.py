@@ -15,6 +15,7 @@ calls `DriftDetector.detect_drifts` too.
 """
 
 import logging
+import re
 from collections import defaultdict
 from typing import Literal
 
@@ -161,6 +162,8 @@ class DriftDetector:
             windowed_frames = self._build_windows(df, window_used)
             windows_meta = [self._window_meta(w) for w in windowed_frames]
             distributions = window_starts = None
+            if windows_meta and self._last_window_is_partial(windowed_frames[-1], window_used):
+                windows_meta[-1]["partial"] = True
 
         if len(windows_meta) < 2:
             result = _empty_result(self._too_few_windows_note(window_used, len(windows_meta)), window_used)
@@ -383,6 +386,14 @@ class DriftDetector:
                 (names[e // n_act], names[e % n_act]): n / total
                 for e, n in zip(edges.tolist(), counts.tolist())
             })
+        if metas:
+            members = cases_by_win[case_cut[n_win - 1]:case_cut[n_win]]
+            if window.endswith("cases"):
+                partial = len(members) * 2 < int(window[:-5])
+            else:
+                partial = self._starts_are_partial(stamps.iloc[first_row[members]], _PERIOD_FREQ[window])
+            if partial:
+                metas[-1]["partial"] = True
         return metas, distributions, window_starts
 
     def _build_windows(self, df: pd.DataFrame, window: str) -> list[pd.DataFrame]:
@@ -418,6 +429,38 @@ class DriftDetector:
                 frames.append(chunk.reset_index(drop=True))
 
         return frames
+
+    @staticmethod
+    def _last_window_is_partial(frame: pd.DataFrame, window: str) -> bool:
+        """True when the last window covers less than half its period: the
+        log stops part way through it (a quarter with one month of cases),
+        or a case-count window has fewer than half its cases."""
+        if frame is None or frame.empty:
+            return False
+        if window.endswith("cases"):
+            try:
+                return int(frame[CASE_COL].nunique()) * 2 < int(window[:-5])
+            except ValueError:
+                return False
+        freq = _PERIOD_FREQ.get(window)
+        if freq is None:
+            return False
+        return DriftDetector._starts_are_partial(frame.groupby(CASE_COL)[TIMESTAMP_COL].min(), freq)
+
+    @staticmethod
+    def _starts_are_partial(starts: pd.Series, freq: str) -> bool:
+        """True when the case starts of a window reach less than half its period."""
+        if starts.dt.tz is not None:
+            starts = starts.dt.tz_convert("UTC").dt.tz_localize(None)
+        first, last = starts.min(), starts.max()
+        if pd.isna(first) or pd.isna(last):
+            return False
+        period = first.to_period(freq)
+        begin, end = period.start_time, period.end_time
+        length = (end - begin).total_seconds()
+        if length <= 0:
+            return False
+        return (last - begin).total_seconds() < 0.5 * length
 
     def _build_case_count_windows(self, df: pd.DataFrame, n: int) -> list[pd.DataFrame]:
         """Partition cases into groups of n, ordered by case start time."""
@@ -601,6 +644,12 @@ DRIFT_TASK_MIN_JSD = 0.2
 # change of the same log (the median of the other comparisons), so a log
 # that is noisy all the time does not raise one.
 DRIFT_TASK_NOISE_FACTOR = 2.0
+# The two windows a drift compares need at least this many cases each, and
+# the smaller needs at least DRIFT_TASK_MIN_WINDOW_RATIO of the larger. The
+# demo had a High task comparing 56,599 cases with the 202 that started in
+# the last, unfinished quarter.
+DRIFT_TASK_MIN_CASES_COMPARED = 200
+DRIFT_TASK_MIN_WINDOW_RATIO = 0.05
 # A change score at or above this opens the task as High priority instead
 # of Medium. 0.4 means well over a third of the path mix moved, which on a
 # window of 30+ cases is a different process, not a busy week.
@@ -618,7 +667,11 @@ def drift_task_decision(result: dict) -> dict | None:
 
     - at least ``DRIFT_TASK_MIN_WINDOWS`` windows with at least
       ``DRIFT_TASK_MIN_CASES_PER_WINDOW`` cases each,
-    - the drift compares two such windows,
+    - the drift compares two such windows, each with at least
+      ``DRIFT_TASK_MIN_CASES_COMPARED`` cases, the smaller at least
+      ``DRIFT_TASK_MIN_WINDOW_RATIO`` of the larger,
+    - the later window is not the log's last, unfinished period (the
+      detector marks it ``partial``),
     - its JSD is at least ``DRIFT_TASK_MIN_JSD`` and at least
       ``DRIFT_TASK_NOISE_FACTOR`` times the median of the log's other
       comparisons between such windows.
@@ -649,10 +702,20 @@ def drift_task_decision(result: dict) -> dict | None:
         and cases(i) >= DRIFT_TASK_MIN_CASES_PER_WINDOW
     }
 
+    last_partial = bool(windows) and bool((windows[-1] or {}).get("partial"))
+
+    def comparable(i: int) -> bool:
+        a, b = cases(i - 1), cases(i)
+        if min(a, b) < DRIFT_TASK_MIN_CASES_COMPARED:
+            return False
+        if min(a, b) < DRIFT_TASK_MIN_WINDOW_RATIO * max(a, b):
+            return False
+        return not (last_partial and i == len(windows) - 1)
+
     passing = []
     for d in drifts:
         i = d.get("window_index")
-        if i not in usable:
+        if i not in usable or not comparable(i):
             continue
         jsd = float(d.get("jsd") or 0.0)
         if jsd < DRIFT_TASK_MIN_JSD:
@@ -710,6 +773,32 @@ def drift_task_description(decision: dict) -> str:
     if count > 1:
         parts.append(f"FlowMiner found {count} changes like this. This is the largest.")
     return " ".join(parts)
+
+
+_OLD_DRIFT_TEXT = re.compile(r"max JSD\s+([0-9.]+)(?:\s+around\s+(\S+?))?\.?\s*$", re.I)
+
+
+def plain_drift_text(description: str | None) -> str | None:
+    """Today's wording for a drift task an older job wrote ("Drift detected:
+    max JSD 0.513 around 2011-01-06T08:02:00+00:00."). Closed tasks keep
+    their stored text, so lists show this instead. Other text is returned
+    as it is."""
+    if not description:
+        return description
+    m = _OLD_DRIFT_TEXT.search(description)
+    if not m:
+        return description
+    try:
+        jsd = float(m.group(1))
+    except ValueError:
+        return description
+    when = _plain_date(m.group(2)) if m.group(2) else None
+    lead = (
+        f"The mix of paths through the process changed around {when}."
+        if when
+        else "The mix of paths through the process changed."
+    )
+    return f"{lead} The change score was {jsd:.2f}, which is {JSD_PLAIN} (0 means no change)."
 
 
 # The nightly job marks its tasks with context.source.

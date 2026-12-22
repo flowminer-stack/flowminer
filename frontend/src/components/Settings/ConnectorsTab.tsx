@@ -18,9 +18,9 @@ function statusOf(c: Connector): { label: string; tone: PillTone } {
 }
 
 /**
- * Every connected system across the projects you can see. Sources are set up
- * and edited from each project's Data tab, so each row links there. The full
- * Connectors page adds BI export and the extraction copilot.
+ * Every connected system across the projects you can see. This card is the
+ * list; sources are set up and edited on each project's Data sources tab, so
+ * each row links there.
  */
 export default function ConnectorsTab() {
   const canWrite = useCanWrite();
@@ -57,13 +57,8 @@ export default function ConnectorsTab() {
         title="Connectors"
         subtitle={
           list
-            ? `${plural(total, 'connected system')} across ${plural(groups.filter((g) => g.items.length).length, 'project')}. Each project sets up its own on its Data tab.`
+            ? `${plural(total, 'connected system')} across ${plural(groups.filter((g) => g.items.length).length, 'project')}. Each project sets up its own on its Data sources tab.`
             : 'Systems that feed event logs into your projects.'
-        }
-        action={
-          <ButtonLink to="/connectors" size="sm" variant="secondary">
-            Open Connectors
-          </ButtonLink>
         }
       />
       {error ? (
@@ -77,7 +72,7 @@ export default function ConnectorsTab() {
           variant="inline"
           icon={Plug}
           title="No projects yet"
-          description="Connectors belong to a project. Create a project first, then connect a system from its Data tab."
+          description="Connectors belong to a project. Create a project first, then connect a system from its Data sources tab."
           action={<ButtonLink to="/projects">Go to projects</ButtonLink>}
         />
       ) : (
@@ -91,7 +86,7 @@ export default function ConnectorsTab() {
                 >
                   <span className="truncate">{project.name}</span>
                   <ChevronRight size={14} aria-hidden className="shrink-0 text-fg-muted" />
-                  <span className="sr-only">, open its Data tab</span>
+                  <span className="sr-only">, open its Data sources tab</span>
                 </Link>
                 {canWrite && (
                   <Link

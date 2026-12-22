@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import type { EChartsOption } from 'echarts';
 import { BarChart3, ChevronDown, GitCompareArrows } from 'lucide-react';
@@ -8,7 +8,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import EChart, { safeHtml } from '@/components/common/EChart';
 import { useResolvedColors } from '@/components/viz/echartsViz';
-import { Button, ButtonLink, Card, CardHeader, EmptyState, Page, PageHeader, SegmentedControl, Table } from '@/components/ui';
+import { Button, ButtonLink, Card, CardHeader, EmptyState, SegmentedControl, Table } from '@/components/ui';
 import { useUIStore } from '@/store';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWriteLock } from '@/store/authStore';
@@ -287,8 +287,17 @@ function DurationChart({ rows, nameFor }: { rows: (ProcessRow & { kpis: Kpis })[
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
+/** Old /benchmark URLs land on the merged page. */
 export default function BenchmarkPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  return <Navigate to={projectId ? `/compare/${projectId}` : '/compare'} replace />;
+}
+
+/**
+ * The side by side table, without a page frame. ComparePage supplies the
+ * header, the project tabs and the mode switch around it.
+ */
+export function BenchmarkView({ projectId }: { projectId?: string }) {
   const [params, setParams] = useSearchParams();
   const view: View = params.get('view') === 'private' ? 'private' : 'kpis';
   const setView = (v: View) => {
@@ -395,60 +404,34 @@ export default function BenchmarkPage() {
   const compareA = pickedCase[0] ?? logs.find((l) => l.objectTypes.length === 0)?.id;
   const compareB = pickedCase[1];
 
-  const header = (
-    <PageHeader
-      title="Compare logs"
-      subtitle="The same numbers for each log, side by side. Each log is summed up on its own, so no raw events are shared between them."
-      actions={
-        compareA ? (
-          <ButtonLink
-            to={`/compare-logs/${compareA}${compareB ? `?b=${compareB}` : ''}`}
-            size="lg"
-            icon={<GitCompareArrows size={15} />}
-            title="Maps, variants and numbers of two logs"
-          >
-            Compare two in detail
-          </ButtonLink>
-        ) : undefined
-      }
-    />
-  );
+  const compareUrl = compareA
+    ? `${projectId ? `/compare/${projectId}` : '/compare'}?mode=logs&a=${compareA}${compareB ? `&b=${compareB}` : ''}`
+    : null;
 
   if (loading) {
     return (
-      <Page>
-        {header}
-        <LoadingSpinner size="md" text="Loading your logs…" />
-      </Page>
+      <LoadingSpinner size="md" text="Loading your logs…" />
     );
   }
 
   if (logsError) {
     return (
-      <Page>
-        {header}
-        <ErrorState message={logsError} />
-      </Page>
+      <ErrorState message={logsError} />
     );
   }
 
   if (logs.length === 0) {
     return (
-      <Page>
-        {header}
-        <EmptyState
-          icon={BarChart3}
-          title="No logs to compare yet"
-          description="Add an event log to a project. Every ready log you can open shows up here."
-        />
-      </Page>
+      <EmptyState
+        icon={BarChart3}
+        title="No logs to compare yet"
+        description="Add an event log to a project. Every ready log you can open shows up here."
+      />
     );
   }
 
   return (
-    <Page>
-      {header}
-
+    <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl
           label="View"
@@ -459,15 +442,26 @@ export default function BenchmarkPage() {
             { value: 'private', label: 'Privacy-preserving' },
           ]}
         />
-        <button
-          type="button"
-          aria-expanded={howOpen}
-          onClick={() => setHowOpen((o) => !o)}
-          className="inline-flex items-center gap-1 text-[13px] text-fg-secondary hover:text-fg"
-        >
-          How it works
-          <ChevronDown size={14} className={clsx('transition-transform', howOpen && 'rotate-180')} aria-hidden />
-        </button>
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            aria-expanded={howOpen}
+            onClick={() => setHowOpen((o) => !o)}
+            className="inline-flex items-center gap-1 text-[13px] text-fg-secondary hover:text-fg"
+          >
+            How it works
+            <ChevronDown size={14} className={clsx('transition-transform', howOpen && 'rotate-180')} aria-hidden />
+          </button>
+          {compareUrl && (
+            <ButtonLink
+              to={compareUrl}
+              icon={<GitCompareArrows size={15} />}
+              title="Maps, variants and numbers of two logs"
+            >
+              Compare two in detail
+            </ButtonLink>
+          )}
+        </div>
       </div>
 
       {howOpen && (
@@ -567,6 +561,6 @@ export default function BenchmarkPage() {
           {rows.length >= 2 && <DurationChart rows={rows} nameFor={nameFor} />}
         </>
       )}
-    </Page>
+    </>
   );
 }
