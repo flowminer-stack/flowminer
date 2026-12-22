@@ -468,6 +468,18 @@ struct Columns {
 }
 
 impl Columns {
+    /// The position of the column `name`, made if it is new.
+    fn index_of(&mut self, name: &str) -> usize {
+        match self.idx.get(name) {
+            Some(&i) => i,
+            None => {
+                self.cols.push(Column::new(name.to_string()));
+                self.idx.insert(name.to_string(), self.cols.len() - 1);
+                self.cols.len() - 1
+            }
+        }
+    }
+
     fn get(&mut self, name: &str) -> &mut Column {
         let i = if self.cols.get(self.hint).is_some_and(|c| c.name == name) {
             self.hint
@@ -977,51 +989,58 @@ struct Joined {
     events: Columns,
     traces: Columns,
     n_rows: u32,
+    /// How many pieces have been added.
+    pieces: usize,
 }
 
 impl Joined {
     fn add(&mut self, piece: Parsed) {
+        use rayon::prelude::*;
+        let offset = self.n_rows;
+        // Where each column of the piece goes (new columns are made here,
+        // in the piece's order), then every column is appended on its own
+        // core: a column of ids renumbers thousands of strings per piece.
+        let mut pairs: Vec<(bool, usize, Column)> = Vec::new();
         for c in piece.event_cols {
-            let name = c.name.clone();
-            self.events.get(&name).append(c, self.n_rows);
+            let at = self.events.index_of(&c.name);
+            pairs.push((true, at, c));
         }
         for c in piece.trace_cols {
-            let name = c.name.clone();
-            self.traces.get(&name).append(c, self.n_rows);
+            let at = self.traces.index_of(&c.name);
+            pairs.push((false, at, c));
+        }
+        // One slot per target column, so the appends can run side by side.
+        let mut slots: Vec<Option<Column>> = Vec::with_capacity(pairs.len());
+        let mut targets: Vec<Column> = Vec::with_capacity(pairs.len());
+        for (is_event, at, c) in pairs.iter_mut().map(|p| (p.0, p.1, &mut p.2)) {
+            let cols = if is_event { &mut self.events.cols } else { &mut self.traces.cols };
+            targets.push(std::mem::replace(&mut cols[at], Column::new(String::new())));
+            slots.push(Some(std::mem::replace(c, Column::new(String::new()))));
+        }
+        targets.par_iter_mut().zip(slots.par_iter_mut()).for_each(|(dst, src)| {
+            dst.append(src.take().expect("one piece column per target"), offset);
+        });
+        for ((is_event, at, _), dst) in pairs.into_iter().zip(targets) {
+            let cols = if is_event { &mut self.events.cols } else { &mut self.traces.cols };
+            cols[at] = dst;
         }
         self.n_rows += piece.n_rows;
+        self.pieces += 1;
     }
 }
 
 /// Parse a document read from `src`, in pieces on all cores.
 fn parse_pieces<R: std::io::Read + Send>(mut src: R, piece_bytes: usize) -> Result<Parsed, String> {
     let piece_bytes = piece_bytes.clamp(16, 64 << 20);
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
 
-    let done: Mutex<Vec<(usize, Result<Parsed, String>)>> = Mutex::new(Vec::new());
-    // Pieces are joined as soon as every earlier one is, so finished pieces
+    // Three jobs side by side: this thread reads, gunzips and cuts; the
+    // pool parses the pieces; one more thread joins them, in document
+    // order, as soon as every earlier piece is joined, so finished pieces
     // do not pile up next to the columns they end up in.
-    let mut joined = Joined::default();
-    let mut next_join = 0usize;
-    let mut failed: Option<String> = None;
-    let mut drain = |joined: &mut Joined, next_join: &mut usize, failed: &mut Option<String>| loop {
-        let ready = {
-            let mut d = done.lock().unwrap();
-            match d.iter().position(|p| p.0 == *next_join) {
-                Some(i) => d.swap_remove(i).1,
-                None => break,
-            }
-        };
-        *next_join += 1;
-        match ready {
-            Ok(p) if failed.is_none() => joined.add(p),
-            Ok(_) => {}
-            Err(e) => {
-                failed.get_or_insert(e);
-            }
-        }
-    };
+    let (done, ready) = mpsc::channel::<(usize, Result<Parsed, String>)>();
+    let failed = AtomicBool::new(false);
     let in_flight = AtomicUsize::new(0);
     let max_in_flight = 2 * rayon::current_num_threads().max(1);
     let mut seq = 0usize;
@@ -1029,85 +1048,105 @@ fn parse_pieces<R: std::io::Read + Send>(mut src: R, piece_bytes: usize) -> Resu
     let mut tail: Option<Result<Parsed, String>> = None;
     let mut read_error: Option<String> = None;
 
-    rayon::scope(|scope| {
-        let done = &done;
-        let in_flight = &in_flight;
-        loop {
-            // Top the buffer up to a piece and a bit.
-            let before = carry.len();
-            carry.resize(before + piece_bytes, 0);
-            let mut filled = before;
-            let mut eof = false;
-            while filled < carry.len() {
-                match src.read(&mut carry[filled..]) {
-                    Ok(0) => {
-                        eof = true;
-                        break;
-                    }
-                    Ok(n) => filled += n,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+    let joined: Result<Joined, String> = std::thread::scope(|threads| {
+        let failed = &failed;
+        let joiner = threads.spawn(move || {
+            let mut joined = Joined::default();
+            let mut waiting: Vec<(usize, Parsed)> = Vec::new();
+            let mut error: Option<String> = None;
+            for (id, piece) in ready {
+                match piece {
                     Err(e) => {
-                        read_error = Some(format!("cannot read the XES file: {e}"));
-                        eof = true;
-                        break;
+                        error.get_or_insert(e);
+                        failed.store(true, Ordering::Relaxed);
                     }
+                    Ok(p) if error.is_none() => waiting.push((id, p)),
+                    Ok(_) => {}
+                }
+                while let Some(k) = waiting.iter().position(|w| w.0 == joined.pieces) {
+                    let (_, p) = waiting.swap_remove(k);
+                    joined.add(p);
                 }
             }
-            carry.truncate(filled);
-            if read_error.is_some() {
-                break;
+            match error {
+                Some(e) => Err(e),
+                None => Ok(joined),
             }
-            let cut = if eof { None } else { last_trace_start(&carry) };
-            let opaque = cut.is_some_and(|c| ends_in_opaque_section(&carry[..c]));
-            if eof || opaque {
-                // The rest in one pass: what is buffered, then the source.
-                let head = std::mem::take(&mut carry);
-                let open: &[u8] = if seq == 0 { b"" } else { ROOT };
-                let rest = std::io::Read::chain(open, std::io::Read::chain(std::io::Cursor::new(head), &mut src));
-                tail = Some(parse(Reader::from_reader(std::io::BufReader::with_capacity(1 << 20, rest))));
-                break;
+        });
+        rayon::scope(|scope| {
+            let in_flight = &in_flight;
+            loop {
+                // Top the buffer up to a piece and a bit.
+                let before = carry.len();
+                carry.resize(before + piece_bytes, 0);
+                let mut filled = before;
+                let mut eof = false;
+                while filled < carry.len() {
+                    match src.read(&mut carry[filled..]) {
+                        Ok(0) => {
+                            eof = true;
+                            break;
+                        }
+                        Ok(n) => filled += n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(e) => {
+                            read_error = Some(format!("cannot read the XES file: {e}"));
+                            eof = true;
+                            break;
+                        }
+                    }
+                }
+                carry.truncate(filled);
+                if read_error.is_some() || failed.load(Ordering::Relaxed) {
+                    break;
+                }
+                let cut = if eof { None } else { last_trace_start(&carry) };
+                let opaque = cut.is_some_and(|c| ends_in_opaque_section(&carry[..c]));
+                if eof || opaque {
+                    // The rest in one pass: what is buffered, then the source.
+                    let head = std::mem::take(&mut carry);
+                    let open: &[u8] = if seq == 0 { b"" } else { ROOT };
+                    let rest = std::io::Read::chain(open, std::io::Read::chain(std::io::Cursor::new(head), &mut src));
+                    tail = Some(parse(Reader::from_reader(std::io::BufReader::with_capacity(1 << 20, rest))));
+                    break;
+                }
+                let Some(cut) = cut else {
+                    continue; // no trace start in sight yet: read on
+                };
+                let rest = carry.split_off(cut);
+                let piece = std::mem::replace(&mut carry, rest);
+                let id = seq;
+                seq += 1;
+                let work = move || {
+                    let open: &[u8] = if id == 0 { b"" } else { ROOT };
+                    (id, parse(Reader::from_reader(std::io::Read::chain(open, piece.as_slice()))))
+                };
+                if in_flight.load(Ordering::Relaxed) >= max_in_flight {
+                    // The cores are behind: parse this piece here instead
+                    // of reading further ahead.
+                    let _ = done.send(work());
+                } else {
+                    in_flight.fetch_add(1, Ordering::Relaxed);
+                    let done = done.clone();
+                    scope.spawn(move |_| {
+                        let _ = done.send(work());
+                        in_flight.fetch_sub(1, Ordering::Relaxed);
+                    });
+                }
             }
-            let Some(cut) = cut else {
-                continue; // no trace start in sight yet: read on
-            };
-            let rest = carry.split_off(cut);
-            let piece = std::mem::replace(&mut carry, rest);
-            let id = seq;
-            seq += 1;
-            let work = move || {
-                let open: &[u8] = if id == 0 { b"" } else { ROOT };
-                (id, parse(Reader::from_reader(std::io::Read::chain(open, piece.as_slice()))))
-            };
-            if in_flight.load(Ordering::Relaxed) >= max_in_flight {
-                // The cores are behind: parse this piece here instead of
-                // reading further ahead.
-                let r = work();
-                done.lock().unwrap().push(r);
-            } else {
-                in_flight.fetch_add(1, Ordering::Relaxed);
-                scope.spawn(move |_| {
-                    let r = work();
-                    done.lock().unwrap().push(r);
-                    in_flight.fetch_sub(1, Ordering::Relaxed);
-                });
-            }
-            drain(&mut joined, &mut next_join, &mut failed);
-            if failed.is_some() {
-                break;
-            }
-        }
+        });
+        // Every piece is parsed and sent; closing the channel ends the joiner.
+        drop(done);
+        joiner.join().unwrap_or_else(|_| Err("the XES reader failed while joining its pieces".to_string()))
     });
     if let Some(e) = read_error {
         return Err(e);
     }
-    drain(&mut joined, &mut next_join, &mut failed);
+    let mut joined = joined?;
     release_freed_memory();
-    if let Some(e) = failed {
-        return Err(e);
-    }
     if let Some(t) = tail {
         let t = t?;
-        if next_join == 0 {
+        if joined.pieces == 0 {
             return Ok(t); // the whole document in one pass
         }
         joined.add(t);
