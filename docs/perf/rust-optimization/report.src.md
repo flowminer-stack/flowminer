@@ -319,6 +319,24 @@ their `astype(str)`, `fillna` and missing-value masks.
 
 {{table before now only=ocel.write}}
 
+### 24. OCEL events and objects parsed on all cores (`71ac337`)
+
+After section 12 the JSON parse itself, serde on one core at 400 MB/s, was most of an OCEL
+read. A first attempt to spread it over the cores lost to its own scan for element ends
+(see below). This one needs no scan. The reader cuts the `events` and `objects` arrays
+where an element with a leading `"id"` seems to start (relationships and attributes are
+arrays of objects too, so `},{` alone is not enough), parses the pieces side by side and
+adds them in file order. A cut may still fall inside a nested value, so every piece is
+checked from both ends: its elements must fill it exactly, comma to comma. If one does not,
+the file is read on one core as before. If a piece runs into the end of the array, the
+reader goes back to that point and carries on from there. A file whose elements do not
+start with their id is read without cuts.
+
+Peak memory goes up a little (115 MB on the Boston log): parsed pieces wait their turn to
+be added.
+
+{{table before now only=ocel.read}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -374,12 +392,7 @@ event into the last case's row; they skip it now.
 What is left, biggest first, as of the last round. Most of it is in code this work does not
 change, or needs a decision.
 
-- Age of Empires OCEL (1.5 GB JSON): 5.4 s. About 3.8 s is serde parsing the JSON on one
-  core, at 400 MB/s. The parallel attempt above lost to its own scan for element ends. A
-  version without that scan looks workable: cut the events array at `},{` candidates,
-  let each core parse its piece, and accept the result only if the pieces tile exactly
-  (an element that runs past its piece means a cut fell inside a nested value, and the
-  file is then read on one core as now). Estimated 5.4 s to about 3.3 s. Not started.
+- Age of Empires OCEL (1.5 GB JSON): 3.4 s. Adding the parsed pieces to the columns, on one core, is now the limit, then building the Python columns.
 - Alignment: a full alignment of sepsis takes 5 s on 8 threads. The aligner uses at most 8
   by design. On a 16-core machine that is half the cores: raising the cap would halve the
   wall time and double the worst-case memory (512 MB per search). Left for a decision. In

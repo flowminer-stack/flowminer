@@ -92,11 +92,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.68 s | 8.4x | 5.64 s | 1.14 s | 1705 MB | 1655 MB | 1259 MB |
 | discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.20 s | 9.6x | 11.58 s | 2.23 s | 2590 MB | 2551 MB | 1920 MB |
 | discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 2.4x | 0.02 s | 0.02 s | 186 MB | 182 MB | 179 MB |
-| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 3.38 s | 5.1x | 16.74 s | 7.33 s | 4260 MB | 2128 MB | 104 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.47 s | 2.6x | 3.84 s | 2.32 s | 1142 MB | 685 MB | 104 MB |
+| ocel.read | container-logistics | 0.17 s | 0.10 s | 1.6x | 0.17 s | 0.11 s | 151 MB | 146 MB | 104 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.21 s | 2.5x | 0.52 s | 0.34 s | 275 MB | 222 MB | 104 MB |
 | ocel.write | aoe2 | 5.21 s | 3.39 s | 1.5x | 5.21 s | 4.71 s | 4260 MB | 2076 MB | 1165 MB |
 | ocel.write | boston-food-inspections | 1.44 s | 1.06 s | 1.4x | 1.44 s | 1.23 s | 1142 MB | 576 MB | 474 MB |
 | ocel.write | windows-events | 0.17 s | 0.14 s | 1.2x | 0.17 s | 0.14 s | 275 MB | 193 MB | 185 MB |
@@ -347,11 +347,11 @@ same refusal as before.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 3.38 s | 5.1x | 16.74 s | 7.33 s | 4260 MB | 2128 MB | 104 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.47 s | 2.6x | 3.84 s | 2.32 s | 1142 MB | 685 MB | 104 MB |
+| ocel.read | container-logistics | 0.17 s | 0.10 s | 1.6x | 0.17 s | 0.11 s | 151 MB | 146 MB | 104 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.21 s | 2.5x | 0.52 s | 0.34 s | 275 MB | 222 MB | 104 MB |
 
 ### 10. OCEL clean-up by row number (`0220cc1`)
 
@@ -407,11 +407,11 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 3.38 s | 5.1x | 16.74 s | 7.33 s | 4260 MB | 2128 MB | 104 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.47 s | 2.6x | 3.84 s | 2.32 s | 1142 MB | 685 MB | 104 MB |
+| ocel.read | container-logistics | 0.17 s | 0.10 s | 1.6x | 0.17 s | 0.11 s | 151 MB | 146 MB | 104 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.21 s | 2.5x | 0.52 s | 0.34 s | 275 MB | 222 MB | 104 MB |
 
 ### 13. Long columns coded on all cores, medians by selection (`056f369`)
 
@@ -466,11 +466,11 @@ parser cannot reproduce. Checked against pandas on 4,000 single strings and 300 
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 3.38 s | 5.1x | 16.74 s | 7.33 s | 4260 MB | 2128 MB | 104 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.47 s | 2.6x | 3.84 s | 2.32 s | 1142 MB | 685 MB | 104 MB |
+| ocel.read | container-logistics | 0.17 s | 0.10 s | 1.6x | 0.17 s | 0.11 s | 151 MB | 146 MB | 104 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.21 s | 2.5x | 0.52 s | 0.34 s | 275 MB | 222 MB | 104 MB |
 
 ### 17. First N cases from the case codes (`f6eb33d`)
 
@@ -602,6 +602,30 @@ their `astype(str)`, `fillna` and missing-value masks.
 | ocel.write | boston-food-inspections | 1.44 s | 1.06 s | 1.4x | 1.44 s | 1.23 s | 1142 MB | 576 MB | 474 MB |
 | ocel.write | windows-events | 0.17 s | 0.14 s | 1.2x | 0.17 s | 0.14 s | 275 MB | 193 MB | 185 MB |
 
+### 24. OCEL events and objects parsed on all cores (`71ac337`)
+
+After section 12 the JSON parse itself, serde on one core at 400 MB/s, was most of an OCEL
+read. A first attempt to spread it over the cores lost to its own scan for element ends
+(see below). This one needs no scan. The reader cuts the `events` and `objects` arrays
+where an element with a leading `"id"` seems to start (relationships and attributes are
+arrays of objects too, so `},{` alone is not enough), parses the pieces side by side and
+adds them in file order. A cut may still fall inside a nested value, so every piece is
+checked from both ends: its elements must fill it exactly, comma to comma. If one does not,
+the file is read on one core as before. If a piece runs into the end of the array, the
+reader goes back to that point and carries on from there. A file whose elements do not
+start with their id is read without cuts.
+
+Peak memory goes up a little (115 MB on the Boston log): parsed pieces wait their turn to
+be added.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| ocel.read | aoe2 | 17.13 s | 3.38 s | 5.1x | 16.74 s | 7.33 s | 4260 MB | 2128 MB | 104 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.47 s | 2.6x | 3.84 s | 2.32 s | 1142 MB | 685 MB | 104 MB |
+| ocel.read | container-logistics | 0.17 s | 0.10 s | 1.6x | 0.17 s | 0.11 s | 151 MB | 146 MB | 104 MB |
+| ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.21 s | 2.5x | 0.52 s | 0.34 s | 275 MB | 222 MB | 104 MB |
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -657,12 +681,7 @@ event into the last case's row; they skip it now.
 What is left, biggest first, as of the last round. Most of it is in code this work does not
 change, or needs a decision.
 
-- Age of Empires OCEL (1.5 GB JSON): 5.4 s. About 3.8 s is serde parsing the JSON on one
-  core, at 400 MB/s. The parallel attempt above lost to its own scan for element ends. A
-  version without that scan looks workable: cut the events array at `},{` candidates,
-  let each core parse its piece, and accept the result only if the pieces tile exactly
-  (an element that runs past its piece means a cut fell inside a nested value, and the
-  file is then read on one core as now). Estimated 5.4 s to about 3.3 s. Not started.
+- Age of Empires OCEL (1.5 GB JSON): 3.4 s. Adding the parsed pieces to the columns, on one core, is now the limit, then building the Python columns.
 - Alignment: a full alignment of sepsis takes 5 s on 8 threads. The aligner uses at most 8
   by design. On a 16-core machine that is half the cores: raising the cap would halve the
   wall time and double the worst-case memory (512 MB per search). Left for a decision. In
