@@ -65,6 +65,39 @@ def _xes(seed: int) -> bytes:
     return "\n".join(out).encode()
 
 
+def _xes_ids(seed: int) -> bytes:
+    """Traces of many events whose id column is distinct on nearly every
+    row: the reader joins such a column without looking its strings up.
+    Some ids come back in later traces, some cells are missing, and one
+    trace switches the column to numbers."""
+    r = random.Random(seed)
+    out = ['<?xml version="1.0"?>', '<log xes.version="1.0">']
+    k = 0
+    for t in range(r.randint(3, 6)):
+        out.append(f'<trace><string key="concept:name" value="case {t}"/><string key="tid" value="t{t % 2}"/>')
+        for _ in range(r.randint(60, 150)):
+            k += 1
+            ident = f"id-{k}" if r.random() < 0.97 else f"id-{r.randint(1, k)}"
+            cells = [f'<string key="concept:name" value="{r.choice("abc")}"/>']
+            if r.random() < 0.98:
+                cells.append(f'<string key="identity:id" value="{ident}"/>')
+            if seed % 4 == 3 and t == 2:
+                cells.append(f'<int key="identity:id" value="{k}"/>')
+            cells.append(f'<string key="uuid" value="u&amp;{k}"/>')
+            out.append("<event>" + "".join(cells) + "</event>")
+        out.append("</trace>")
+    out.append("</log>")
+    return "\n".join(out).encode()
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_xes_id_columns_in_pieces(seed):
+    doc = _xes_ids(seed)
+    whole = _plain(rs.xes_read(doc, 1 << 30))
+    for piece in (16, 9000, 30000):
+        assert _plain(rs.xes_read(doc, piece)) == whole, piece
+
+
 @pytest.mark.parametrize("seed", range(60))
 def test_xes_in_pieces_is_xes_in_one_pass(seed, tmp_path):
     doc = _xes(seed)

@@ -910,11 +910,23 @@ fn last_trace_start(buf: &[u8]) -> Option<usize> {
 /// inside the other kind of section also reads as open; the caller then
 /// stops cutting, which is always safe.)
 fn ends_in_opaque_section(buf: &[u8]) -> bool {
-    let open = |opener: &[u8], closer: &[u8]| match memchr::memmem::rfind(buf, opener) {
-        Some(at) => memchr::memmem::find(&buf[at + opener.len()..], closer).is_none(),
+    // Both openers start with "<!": one forward pass finds the last of
+    // each. (Two backward searches over every 4 MB piece took a third of
+    // the reading thread's time.)
+    let (mut comment, mut cdata) = (None, None);
+    for at in memchr::memmem::find_iter(buf, b"<!") {
+        let rest = &buf[at + 2..];
+        if rest.starts_with(b"--") {
+            comment = Some(at);
+        } else if rest.starts_with(b"[CDATA[") {
+            cdata = Some(at);
+        }
+    }
+    let open = |opener: Option<usize>, len: usize, closer: &[u8]| match opener {
+        Some(at) => memchr::memmem::find(&buf[at + len..], closer).is_none(),
         None => false,
     };
-    open(b"<!--", b"-->") || open(b"<![CDATA[", b"]]>")
+    open(comment, 4, b"-->") || open(cdata, 9, b"]]>")
 }
 
 impl Column {
@@ -935,8 +947,18 @@ impl Column {
             }
             (Data::Empty, theirs) => theirs,
             (Data::Sym(mut a), Data::Sym(b)) => {
-                let map: Vec<u32> = other.strs.iter().map(|s| self.intern(s)).collect();
-                a.extend(b.into_iter().map(|id| map[id as usize]));
+                if b.len() >= 64 && other.strs.len() * 10 >= b.len() * 9 {
+                    // Nearly every value of the piece is distinct: a column
+                    // of ids. Its strings are taken as they are, without a
+                    // lookup each (2.5M of them on BPIC 2018). A value that
+                    // does come back in a later piece gets a second copy.
+                    let base = self.strs.len() as u32;
+                    a.extend(b.into_iter().map(|id| id + base));
+                    self.strs.append(&mut other.strs);
+                } else {
+                    let map: Vec<u32> = other.strs.iter().map(|s| self.intern(s)).collect();
+                    a.extend(b.into_iter().map(|id| map[id as usize]));
+                }
                 Data::Sym(a)
             }
             (Data::Int(mut a), Data::Int(b)) => {
@@ -995,34 +1017,16 @@ struct Joined {
 
 impl Joined {
     fn add(&mut self, piece: Parsed) {
-        use rayon::prelude::*;
         let offset = self.n_rows;
-        // Where each column of the piece goes (new columns are made here,
-        // in the piece's order), then every column is appended on its own
-        // core: a column of ids renumbers thousands of strings per piece.
-        let mut pairs: Vec<(bool, usize, Column)> = Vec::new();
+        // On this thread, one column after another. (Spread over the pool
+        // each piece waited for a core that was busy parsing.)
         for c in piece.event_cols {
             let at = self.events.index_of(&c.name);
-            pairs.push((true, at, c));
+            self.events.cols[at].append(c, offset);
         }
         for c in piece.trace_cols {
             let at = self.traces.index_of(&c.name);
-            pairs.push((false, at, c));
-        }
-        // One slot per target column, so the appends can run side by side.
-        let mut slots: Vec<Option<Column>> = Vec::with_capacity(pairs.len());
-        let mut targets: Vec<Column> = Vec::with_capacity(pairs.len());
-        for (is_event, at, c) in pairs.iter_mut().map(|p| (p.0, p.1, &mut p.2)) {
-            let cols = if is_event { &mut self.events.cols } else { &mut self.traces.cols };
-            targets.push(std::mem::replace(&mut cols[at], Column::new(String::new())));
-            slots.push(Some(std::mem::replace(c, Column::new(String::new()))));
-        }
-        targets.par_iter_mut().zip(slots.par_iter_mut()).for_each(|(dst, src)| {
-            dst.append(src.take().expect("one piece column per target"), offset);
-        });
-        for ((is_event, at, _), dst) in pairs.into_iter().zip(targets) {
-            let cols = if is_event { &mut self.events.cols } else { &mut self.traces.cols };
-            cols[at] = dst;
+            self.traces.cols[at].append(c, offset);
         }
         self.n_rows += piece.n_rows;
         self.pieces += 1;
@@ -1077,26 +1081,16 @@ fn parse_pieces<R: std::io::Read + Send>(mut src: R, piece_bytes: usize) -> Resu
             let in_flight = &in_flight;
             loop {
                 // Top the buffer up to a piece and a bit.
-                let before = carry.len();
-                carry.resize(before + piece_bytes, 0);
-                let mut filled = before;
+                // read_to_end fills spare capacity without zeroing it first.
                 let mut eof = false;
-                while filled < carry.len() {
-                    match src.read(&mut carry[filled..]) {
-                        Ok(0) => {
-                            eof = true;
-                            break;
-                        }
-                        Ok(n) => filled += n,
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                        Err(e) => {
-                            read_error = Some(format!("cannot read the XES file: {e}"));
-                            eof = true;
-                            break;
-                        }
+                carry.reserve(piece_bytes);
+                match std::io::Read::read_to_end(&mut std::io::Read::take(&mut src, piece_bytes as u64), &mut carry) {
+                    Ok(n) => eof = n < piece_bytes,
+                    Err(e) => {
+                        read_error = Some(format!("cannot read the XES file: {e}"));
+                        eof = true;
                     }
                 }
-                carry.truncate(filled);
                 if read_error.is_some() || failed.load(Ordering::Relaxed) {
                     break;
                 }
@@ -1266,7 +1260,12 @@ fn column_to_py<'py>(py: Python<'py>, mut c: Column, n: usize) -> PyResult<Bound
             c.strs.iter().map(|s| pyo3::types::PyString::new(py, s).into_any().unbind()).collect();
         let mut items: Vec<PyObject> = Vec::with_capacity(n);
         let mut next = 0u32;
-        for (r, k) in c.rows() {
+        if let (true, Data::Sym(ids)) = (whole, &c.data) {
+            // A value on every row: the cells are the ids, in order.
+            items.extend(ids.iter().map(|&id| strings[id as usize].clone_ref(py)));
+            next = n as u32;
+        }
+        for (r, k) in c.rows().take(if next == 0 { usize::MAX } else { 0 }) {
             while next < r {
                 items.push(nan.clone_ref(py));
                 next += 1;
@@ -1284,6 +1283,8 @@ fn column_to_py<'py>(py: Python<'py>, mut c: Column, n: usize) -> PyResult<Bound
         }
         d.set_item("kind", "object")?;
         d.set_item("data", object_array(py, items))?;
+        // Freeing millions of strings need not hold the caller up.
+        rayon::spawn(move || drop(c));
     } else {
         let nan = f64::NAN.into_pyobject(py)?.into_any().unbind();
         let mut items: Vec<PyObject> = Vec::with_capacity(n);
