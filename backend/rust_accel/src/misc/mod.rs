@@ -4,6 +4,7 @@
 use pyo3::prelude::*;
 
 pub mod corr;
+pub mod declare;
 pub mod ilp;
 pub mod org;
 pub(crate) mod runs;
@@ -17,5 +18,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(org::discover_roles, m)?)?;
     m.add_function(wrap_pyfunction!(corr::discover_correlation_dfg, m)?)?;
     m.add_function(wrap_pyfunction!(ilp::discover_petri_net_ilp, m)?)?;
+    m.add_function(wrap_pyfunction!(declare::declare_counts, m)?)?;
     Ok(())
 }

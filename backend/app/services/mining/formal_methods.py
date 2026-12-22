@@ -45,6 +45,41 @@ def _positions(seq: list[str]) -> dict[str, list[int]]:
 
 _DCR_RULE_CAP = 100
 
+# Past this many activities the n x n count tables of the native counter
+# (ten of them) are not worth their memory; the loops below take over.
+_NATIVE_COUNT_MAX_ACTIVITIES = 400
+
+
+def _pair_counts(variant_items: list[tuple[list[str], int]]):
+    """Declare case counts of the variants from Rust: ``(activities,
+    counts)`` with the activities sorted and ``counts`` as documented at
+    ``flowminer_accel.declare_counts``, pair tables reshaped to (A, B).
+    None when there are too many activities for tables."""
+    import flowminer_accel as _rs
+
+    activities = sorted({a for seq, _ in variant_items for a in seq})
+    n = len(activities)
+    if not variant_items or n > _NATIVE_COUNT_MAX_ACTIVITIES:
+        return None
+    code = {a: i for i, a in enumerate(activities)}
+    lengths = np.fromiter((len(seq) for seq, _ in variant_items), dtype=np.int64, count=len(variant_items))
+    offsets = np.zeros(len(variant_items) + 1, dtype=np.int64)
+    np.cumsum(lengths, out=offsets[1:])
+    acts = np.fromiter((code[a] for seq, _ in variant_items for a in seq), dtype=np.int32, count=int(offsets[-1]))
+    freqs = np.fromiter((f for _, f in variant_items), dtype=np.int64, count=len(variant_items))
+    counts = dict(_rs.declare_counts(offsets, acts, freqs, n))
+    for key, table in counts.items():
+        if key not in ("cases", "exactly_one", "init", "end"):
+            counts[key] = table.reshape(n, n)
+    return activities, counts
+
+
+def _pair_dict(activities: list[str], table: np.ndarray) -> dict[tuple[str, str], int]:
+    """The non-zero cells of an (A, B) table as ``{(a, b): count}``, A then
+    B in sorted order."""
+    rows, cols = np.nonzero(table)
+    return {(activities[i], activities[j]): int(table[i, j]) for i, j in zip(rows.tolist(), cols.tolist())}
+
 
 def discover_dcr_rules(df: pd.DataFrame) -> dict:
     """Discover a minimal DCR graph (conditions + responses) from the log.
@@ -66,6 +101,15 @@ def discover_dcr_rules(df: pd.DataFrame) -> dict:
     condition_cases: dict[tuple[str, str], int] = {}  # (A, B): every B preceded by A
     response_cases: dict[tuple[str, str], int] = {}   # (A, B): every A followed by B
 
+    native = _pair_counts(variant_items)
+    if native is not None:
+        # "First A before first B" is Declare's Precedence and "last A
+        # before last B" its Response: the same counts, from Rust.
+        activities, counts = native
+        cases_with = {a: int(n) for a, n in zip(activities, counts["cases"].tolist())}
+        condition_cases = _pair_dict(activities, counts["Precedence"])
+        response_cases = _pair_dict(activities, counts["Response"])
+        variant_items = []
     for seq, freq in variant_items:
         pos = _positions(seq)
         for a, pa in pos.items():
@@ -605,6 +649,19 @@ def get_declare(df: pd.DataFrame, support_threshold: float = 0.7) -> dict:
         )
     }
 
+    native = _pair_counts(variant_items)
+    if native is not None:
+        # The same counts from Rust (see rust_accel/src/misc/declare.rs).
+        acts_sorted, counts = native
+        for a, n_a, n_one, n_init, n_end in zip(
+            acts_sorted, counts["cases"].tolist(), counts["exactly_one"].tolist(),
+            counts["init"].tolist(), counts["end"].tolist(),
+        ):
+            act_cases[a], act_exactly_one[a], act_init[a], act_end[a] = n_a, n_one, n_init, n_end
+        pair_both.update(_pair_dict(acts_sorted, counts["both"]))
+        for template in holds:
+            holds[template].update(_pair_dict(acts_sorted, counts[template]))
+        variant_items = []
     for seq, freq in variant_items:
         pos = _positions(seq)
         n = len(seq)
