@@ -22,8 +22,9 @@ The `load.sidecar` rows measure the load on its own.
 for the missing-activity panic. "now" is the tip of this branch at the last round. The
 tasks are the ones of `bench_switch.py` (the calls the app makes), on sepsis (15k events),
 BPIC 2019 (1.6M), BPIC 2018 (2.5M, long traces), BPIC 2019 x4 (6.4M) and x6 (9.6M), plus
-XES and OCEL file reads and writes, the load of a log's parquet file, and from round 7 on
-eight request paths of `app/services/mining` (section 33).
+XES and OCEL file reads and writes, the load of a log's parquet file, from round 7 on
+eight request paths of `app/services/mining` (section 33) and from round 8 on eight more
+engine methods (section 43).
 
 A run is killed after 180 s and shown as "gave up". `conformance.alignment` gives the
 aligner a 600 s budget, so on the big logs it runs into that limit by design, before and
@@ -624,6 +625,129 @@ list in Python gave) and builds dicts for the 500 kept. BPIC 2018: 1.0 s to 0.5 
 `tests/test_pm_temporal_keep.py` checks the kept ones against the head of the sorted full
 list on logs with many ties.
 
+### 41. Findings group by the shared codes (`b8ebdfb`, `f3527f7`, `b282df2`)
+
+Section 38 gave the dozen analyses behind Findings one encoding of the case and activity
+columns. pandas did not use it: every `groupby(case)`, `nunique`, `value_counts` and
+`sort_values` in bottlenecks, root cause, case overlap and the findings code hashed or
+sorted the strings again, 34 factorizations and 113 sorts on one request.
+
+`encoding.groupby(df, column)` hands pandas a Categorical built from the codes the request
+already has, and returns a function that puts the plain ids back as the index of the
+result. The result equals what grouping the strings gives, in the same order and with the
+same index, so the code after it does not change. On 6.4M events a group-by of the case
+column takes 0.04 to 0.09 s that way, against 0.57 s. `encoding.case_span` keeps the first
+and last time of every case for the length of the request; four analyses asked for it.
+
+Where the result was simple enough, the pandas step went away altogether:
+
+- Start and end activities: the first and last row of every case in the order of
+  `sort_values(time)`. That sort is not stable, so the same pandas call still makes the
+  permutation; what is gone is the sorted copy of three columns and the group-by on it.
+- The primary resource of a case (most events, alphabetically first on a tie) from one sort
+  of (case, resource) numbers.
+- Timestamp ties and events out of order: comparisons of neighbours in the case-and-time
+  order that section 35 already builds.
+- Distinct cases per activity and per hand-off in bottlenecks: one integer sort instead of
+  `nunique` over case ids.
+- Off-hours and weekend shares: hour and weekday from the nanoseconds.
+- The drift check (first half against second half of the cases) keeps row positions
+  instead of looking a million case ids up three times.
+- Findings show the biggest batch. `get_batches` formatted and sorted all of them, 300,000
+  on the 9.6M-event log, to have the first one picked. It takes `top=1` now.
+- The case-and-time order itself comes from Rust (`log_order`, the counting sort of
+  section 1) instead of `np.lexsort`: 0.4 s to 0.04 s on 6.4M events.
+- Routine repeats: a "moment" (a case and a time) was found by factorizing every
+  timestamp. In case-and-time order a moment is a run of rows.
+- The variant rank key called `str()` on 1.85M activity names through a generator;
+  `tuple(map(str, ...))` builds the same tuple in C.
+
+{{table before now only=mining.insights,mining.bottlenecks,mining.root_cause,mining.case_overlap,mining.rework}}
+
+`tests/test_insights_coded_paths.py` compares each coded helper with its pandas version
+on generated logs with ties, shuffled rows and missing times.
+
+### 42. Root cause: the case durations are ranked once (`b8ebdfb`)
+
+Root cause runs a Mann-Whitney U test per resource and per attribute value: the cases it
+touches against the rest. `scipy.stats.mannwhitneyu(x[mask], x[~mask])` ranks all of `x`
+on every call, a sort of every case duration, 50 times for the resources alone: 2 s on
+6.4M events. The ranks and the tie correction depend only on `x`, so `_Ranks` works them
+out once and a test is one sum of ranks. The steps are scipy's, in scipy's order, and a
+sum of ranks is exact in floating point (ranks are multiples of one half), so the p-value
+is the same number: 11,000 random comparisons against scipy, all bit-identical. A side
+of eight or fewer cases without ties is scipy's exact method and still goes to scipy.
+
+### 43. The engine methods nobody had timed (round 8)
+
+Rounds 1 to 7 measured what `bench_switch.py` and the mining pages call. A sweep over every
+`MiningEngine` method that takes a log, on BPIC 2019 and 2018, found more routes that take
+seconds: drift detection 28 s, decision rules 5.8 s, DBSCAN clustering 3.1 s, the two
+simulation-parameter miners 2.9 and 1.9 s (4.5 and 2.7 s on BPIC 2018). Sections 44 to 46
+are about those. Six of them joined the recorded results (114 more, from the unchanged
+build) and eight joined the bench.
+
+{{table before now only=mining.drift,mining.decision_rules,mining.dbscan,mining.des_parameters,mining.twin_parameters}}
+
+### 44. Drift detection from integer codes (`a7621bf`)
+
+`detect_drifts` split the log into windows (a frame each), and for every window built a
+frame per case, twice: once for the variants and once for the directly-follows counts.
+28 s for the 250,000 cases of BPIC 2019, and it grows with the number of cases.
+
+The log is now put in case and time order once, as codes. A new native function numbers
+the variant of every case (`log_trace_variants`), and each window is a few numpy calls on
+its slice: the distinct variants and their counts in order of first appearance, and the
+same for the steps from one event to the next. BPIC 2019 takes 0.1 s.
+
+The result has to match in more than its numbers. The lists of added and removed edges
+are cut to five, and which five survive a tie depends on the order Python iterates a set
+of edges, which depends on the order they went into the dicts. So the dicts are built in
+the order the old loops built them. `tests/test_drift_coded_windows.py` compares the two
+routes on generated logs for every window kind. A log whose activity names contain the
+arrow that variant labels are joined with keeps the old route, because two paths could
+then share a label.
+
+### 45. Exact mean and standard deviation without a loop (`99cc7e2`)
+
+The two simulation-parameter miners use `statistics.mean` and `statistics.stdev`. Those are
+exact: they add the values as fractions and round once at the end, which costs one
+`as_integer_ratio` call and a few big-integer operations per value, about a second per
+million. numpy's mean is fast and differs in the last bits.
+
+`pm/exactstats.py` gets the same fractions another way. A float is a whole number times a
+power of two. numpy splits every value into the two, and adds the whole numbers of each
+exponent in 64-bit integers, in halves small enough that nothing overflows (for the sum
+of squares each product is split once more). Python integers then combine the few dozen
+exponents, and the result is rounded once, like the standard library does. 2M values:
+0.15 s against 1.3 s, same floats (`tests/test_pm_exactstats.py`, including subnormals,
+values near the largest float and mixed signs).
+
+The same commit takes the per-event Python loops out of `mine_des_parameters` (durations
+per activity, edge counts, durations per edge, all in order of first appearance, from the
+codes), orders its frame with `log_order`, drops a deep copy of the whole log it made
+before doing anything, and makes `digital_twin_parameters` group two columns per activity
+instead of a frame of every column.
+
+Decision rules: scikit-learn's tree sorts every class name it is given
+(`np.unique` on an object array), per tree, 67 trees on BPIC 2019. The names are now
+hashed into numbers in sorted order first, which is the encoding the tree arrives at, and
+the names go back into the printed rules through `class_names`. 5.4 s to 2.1 s.
+
+### 46. DBSCAN: distinct profiles by hash (`5fa76d4`)
+
+DBSCAN clustering runs on the distinct activity profiles, each weighted by its number of
+cases. Finding them was `np.unique(X, axis=0)`: a sort of the profile of every case,
+2 s of the 3 s on BPIC 2019, which has 5,767 distinct profiles in 251,734 cases. The rows
+are now told apart by a 64-bit hash first, checked value by value afterwards, and only
+the distinct rows go through numpy's sort, so the three arrays are the same. The first
+hash, a weighted sum of the bit patterns, put 44 different profiles in one bucket: simple
+fractions differ only in their top bits and a product carries bits upwards only. The check
+caught it; the hash now folds the top half down before and after multiplying.
+
+What is left of this request is scikit-learn's DBSCAN itself (0.6 s on BPIC 2019, 1.2 s
+and 1.2 GB on BPIC 2018).
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -667,7 +791,7 @@ list on logs with many ties.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 7): 3606 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 8): 3772 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -682,10 +806,28 @@ list on logs with many ties.
   byte-identical; 4,000 generated documents parse the same.
 - Alignments: same costs, same alignments, same visited and queued state counts.
 - Parquet reader: same frame as `pd.read_parquet`, column by column.
-- Mining request paths: 25 calls (findings, rework, Declare, DCR, log skeleton, LTL,
+- Mining request paths: 31 calls (findings, rework, Declare, DCR, log skeleton, LTL,
   batches, temporal profile, case explorer, organisational checks, statistics, variants,
-  bottlenecks, simulation summary) on 19 logs, 475 results recorded from the unchanged
-  build, all equal.
+  bottlenecks, simulation summary, and from round 8 drift detection, decision rules,
+  DBSCAN, the two simulation-parameter miners and queue analysis) on 19 logs, 589 results
+  recorded from the unchanged build, all equal. These runs pin `PYTHONHASHSEED`, see below.
+
+## Seen on the way, not changed
+
+The check logs with missing values and odd column types turned up behaviour that is not a
+performance matter. None of it is touched here, because each fix changes what a user sees:
+
+- Stochastic conformance samples the model with an unseeded random playout, so the same
+  log gives a different fitness on every call (0.0769 and 0.0785 on two runs of sepsis). It
+  cannot be part of the recorded results for that reason. A fixed seed would make the
+  number repeatable.
+- Drift detection breaks ties among its "added" and "removed" edges in the order Python
+  iterates a set of string pairs, which changes with the hash seed of the process. Two
+  workers can list different edges for the same drift.
+- `cluster_log_dbscan` raises `TypeError` on a log with a missing activity (it sorts the
+  names with `None` among them).
+- `get_dotted_chart` raises `TypeError` on a log with missing case ids, and `get_timeline`
+  raises on a categorical case column holding `pd.NA`.
 
 ## Bug fixed on the way
 
@@ -696,25 +838,36 @@ event into the last case's row; they skip it now.
 
 ## Next
 
-What is left, biggest first, as of round 7. For the next round, in this order:
+What is left, biggest first, as of round 8. For the next round, in this order:
 
-- Findings (`generate_insights`) on big logs: 5 s on BPIC 2018, about 40 s on the
-  9.6M-event log, the slowest request there is, and 4 GB at the peak there (the results of
-  the sub-analyses and what pandas allocates for each group-by are never handed back). A profile on 6.4M events shows no single culprit any
-  more: pandas factorizes string columns 34 times (5.2 s), mostly `groupby(case)` and
-  `groupby(activity)` inside bottlenecks, root cause, case overlap and the findings code
-  itself, and sorts 113 times (3.9 s). The fix is the one of section 1 applied to pandas:
-  inside `shared(df)`, group by the integer codes (or a Categorical built from them, which
-  costs nothing) and put the case ids back on the result. One helper, about 30 call sites
-  in `bottleneck.py`, `root_cause.py`, `mining/insights.py`, `mining/performance.py`,
-  `transition_cache.py`. Each site needs its result compared; the recorded outputs of the
-  mining paths (`mine0/`) cover them.
-- Temporal profile on the 9.6M-event log: 2.7 s, now mostly the two passes over the
+- Decision rules and DES parameters are the slowest requests left on the 9.6M-event log,
+  12.4 s and 9.6 s, with twin parameters at 5.8 s. All three still sort or copy the whole
+  frame and hand pandas a frame per activity; the two items further down say where.
+- Findings on the 9.6M-event log: 40 s after round 7, 8.3 s now (84 s before this work),
+  and 2.7 GB at the peak against 4.2 GB. No single culprit is left. In order
+  of size on 6.4M events: root cause 1.5 s (0.4 s of it boolean picks on a pandas Series
+  per resource), bottlenecks 1.2 s (group-by median, quantile and mean over 4.8M gaps),
+  batches 1.1 s (the native detection on one core, 0.5 s, and a dict per batch built in
+  Rust although Findings need one), start and end counts 0.6 s (the unstable time sort
+  that has to be reproduced), rework 0.5 s, temporal profile 0.4 s. The peak is the
+  results of the sub-analyses plus the `int64` copies numpy makes of the codes; freeing
+  each sub-result once its finding is written would take it down.
+- Dotted chart (0.9 s on BPIC 2019, 1.3 s on 2018) sorts a copy of every column by time to
+  return at most 10,000 events; timeline (0.5 and 1.0 s) and the case list (0.4 s) are
+  similar. All three can work on the case-and-time order and the codes.
+- Queue analysis 0.8 and 1.4 s, simulation summary 0.7 and 1.1 s, variants 0.5 and 0.8 s
+  (the native call is 0.15 s, the rest is Python around it), LTL 0.4 and 0.6 s (two pandas
+  factorizes), Declare and DCR 0.7 s each on BPIC 2018.
+- Decision rules, 2.1 s on BPIC 2019: half is scikit-learn fitting 67 trees, the other
+  half a sorted copy of the whole frame and a frame per activity, twice.
+- DES parameters, 1.3 to 1.4 s: `groupby(resource)[case].nunique()`, a `mode()` per
+  activity through `agg(lambda)`, and the sorted copy of the frame.
+- Routes outside `MiningEngine` have not been swept yet: `app/api/process_analytics.py`,
+  `analytics.py`, `overview.py`, `dashboard_data.py`, `compliance.py`,
+  `log_comparison.py`, the predictive service and the OCEL improvement routes. The sweep
+  script is three lines around `inspect.getmembers`; do the same for those modules.
+- Temporal profile on the 9.6M-event log: 2.7 s, mostly the two passes over the
   eventually-follows pairs of every case, on one core.
-- Batches on the 9.6M-event log: 1.1 s, 0.7 s of it the native detection on one core.
-- Other mining paths not yet looked at, on BPIC 2018: dotted chart 1.3 s, timeline 1.0 s,
-  simulation summary 1.6 s, bottlenecks 1.1 s, rework 1.2 s (0.4 s of it the variant
-  ranking), LTL 0.6 s (two pandas factorizes).
 - Alignment: a full alignment of sepsis takes 4.9 s on 8 threads, 60% of the CPU time in
   the LP. Making the LP faster without changing which optimal solution it returns (and so
   which alignment the user sees) is not obvious. The thread count is a setting now
@@ -743,20 +896,23 @@ What is left, biggest first, as of round 7. For the next round, in this order:
   route calls it today; if one ever does, it needs a grouped pass first.
 
 To resume: branch `feat/rust-core-opt`, build with `maturin develop --release` in
-`backend/rust_accel`. Baseline tree and extension for "before" runs and for differential
-checks are `basetree/` and `base_ext/` in the scratch folder named in the brief
-(`.../scratchpad/opt`). The checks, all in that folder:
+`backend/rust_accel`. The check scripts are in the repo now, in
+`backend/scripts/opt_checks/`, with a README on how to run them and how to record the
+baselines again from commit `bfc8a6a`. In short:
 
-- `run_gold.sh <out>` then `gcmp.py gold0 <out>`: about 60 steps per flat log on 21 logs
-  (`golden.py`); ILP places compared as sets.
-- `run_gold_ocel.sh <out>` then `gcmp.py gold0 <out>`: 11 OCEL files.
-- `run_mine.sh <out> [prefix]` then `gcmp.py mine0 <out>`: the 25 mining paths on 19 logs
-  (`mine_t.py`; `mine_prof.py <log> <step>` profiles one).
-- `ocel_edge3.py` and `ocel_write_fuzz.py` (generated OCEL documents: frames against
-  `oe3_base.pkl`, written bytes against `owf_base.pkl`), `xes_fuzz.py` and `xes_bench.py`
-  (XES parse digests, frame hashes, file SHA-1).
+- `run_gold.sh <out>` then `gcmp.py <gold0> <out>`: about 60 steps per flat log on 21 logs.
+- `run_gold_ocel.sh <out>` then `gcmp.py <gold0> <out>`: 11 OCEL files.
+- `run_mine.sh <out> [prefixes]` then `gcmp.py <mine0> <out>`: the 31 mining paths on 19
+  logs. `mine_prof.py <log> <step>` profiles one by function, `mine_lines.py <log> <step>`
+  by line of app code (time in pandas or numpy counts for the app line that called it).
+- `ocel_edge3.py`, `ocel_write_fuzz.py`, `xes_fuzz.py`, `xes_bench.py` for the readers and
+  writers.
 
-`snap.sh <name>` copies the app and the built extension so a long check is not disturbed
-by the next build. Those files live on a RAM disk and are gone after a reboot. The
-scripts are short, the baseline is commit `bfc8a6a`, and `bench_opt.py --tree ... --ext
-...` rebuilds "before" numbers from it.
+The baselines themselves (`gold0/`, `mine0/`, the old tree and its extension) are not in
+the repo. During rounds 1 to 8 they lived in a RAM-disk scratch folder, which a reboot
+clears; the README has the commands that rebuild them in about half an hour. `bench_opt.py
+--tree ... --ext ...` rebuilds "before" numbers from the same old tree.
+
+When a path is added to `mine_t.py`, record it from the old build into a new folder and
+add it to the baseline with `merge_gold.py`. Run the recorded step twice first: two of the
+paths tried in round 8 turned out not to repeat (see "Seen on the way").

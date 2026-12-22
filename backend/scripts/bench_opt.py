@@ -52,6 +52,7 @@ OCEL_FILES = {
 # Request paths of app/services/mining that bench_switch.py does not have,
 # on the flat logs: (setup, task). ``df`` is the loaded log.
 _TOP2 = "a0, a1 = [str(a) for a in df['concept:name'].astype(str).value_counts().index[:2]]"
+_ENGINE = "from app.services.mining_engine import MiningEngine\nengine = MiningEngine()"
 MINING_TASKS = {
     "mining.insights": (
         "from app.services.mining_engine import MiningEngine\nfrom app.services.mining import insights\nengine = MiningEngine()",
@@ -67,6 +68,15 @@ MINING_TASKS = {
     "mining.rework": ("from app.services.mining import discovery_views", "discovery_views.get_rework(df)"),
     "mining.batches": ("from app.services.mining import performance", "performance.get_batches(df)"),
     "mining.temporal_profile": ("from app.services.mining import performance", "performance.get_temporal_profile(df)"),
+    # Round 8: more engine methods behind routes of app/api/mining.py.
+    "mining.bottlenecks": (_ENGINE, "engine.run_bottleneck_analysis(df)"),
+    "mining.root_cause": (_ENGINE, "engine.run_root_cause_analysis(df)"),
+    "mining.case_overlap": (_ENGINE, "engine.get_case_overlap(df)"),
+    "mining.drift": (_ENGINE, "engine.detect_drifts(df)"),
+    "mining.decision_rules": (_ENGINE, "engine.discover_decision_rules(df)"),
+    "mining.dbscan": (_ENGINE, "engine.cluster_log_dbscan(df)"),
+    "mining.des_parameters": (_ENGINE, "engine.mine_des_parameters(df)"),
+    "mining.twin_parameters": (_ENGINE, "engine.digital_twin_parameters(df)"),
 }
 
 # (setup, task): setup runs before the clock starts.
