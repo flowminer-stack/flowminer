@@ -116,3 +116,8 @@ simpy
 # 501. To enable it, install ocpa into an ISOLATED environment with its
 # own pinned pm4py 2.2.32 — it is incompatible with pm4py 2.7 in-process.
 # ocpa  # see note above — do not re-add without resolving the pm4py pin conflict
+# Drivers of the Snowflake and BigQuery connectors. db-dtypes lets BigQuery
+# hand its date and time columns to pandas.
+snowflake-connector-python>=4
+google-cloud-bigquery>=3.25
+db-dtypes
