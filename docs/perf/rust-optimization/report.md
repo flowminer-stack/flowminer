@@ -42,8 +42,8 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | advanced.features | bpic2019x4 | 1.09 s | 0.86 s | 1.3x | 1.09 s | 0.86 s | 1361 MB | 1365 MB | 1283 MB |
 | advanced.features | bpic2019x6 | 1.56 s | 1.37 s | 1.1x | 1.56 s | 1.37 s | 2073 MB | 2026 MB | 1909 MB |
 | advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 204 MB | 199 MB |
-| advanced.ilp | bpic2018 | 20.03 s | 4.14 s | 4.8x | 20.03 s | 49.43 s | 648 MB | 862 MB | 402 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.32 s | 6.0x | 7.92 s | 16.10 s | 516 MB | 631 MB | 477 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 3.59 s | 5.6x | 20.03 s | 34.64 s | 648 MB | 967 MB | 400 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.38 s | 5.7x | 7.92 s | 15.30 s | 516 MB | 651 MB | 488 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.69 s | 4.4x | 7.38 s | 14.33 s | 1364 MB | 1339 MB | 1189 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 2.41 s | 3.7x | 8.87 s | 17.18 s | 2088 MB | 2113 MB | 1942 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.1x | 0.60 s | 1.32 s | 204 MB | 251 MB | 199 MB |
@@ -121,8 +121,8 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | process_tree.pnml | sepsis | 0.03 s | 0.01 s | 1.9x | 0.03 s | 0.01 s | 186 MB | 183 MB | 180 MB |
 | xes.read | bpic2017 | 5.75 s | 1.15 s | 5.0x | 5.75 s | 3.27 s | 1426 MB | 508 MB | 103 MB |
 | xes.read | bpic2018 | 21.83 s | 4.78 s | 4.6x | 21.83 s | 11.60 s | 5156 MB | 1743 MB | 103 MB |
-| xes.write | bpic2017 | 5.40 s | 2.05 s | 2.6x | 4.99 s | 2.05 s | 2398 MB | 624 MB | 624 MB |
-| xes.write | bpic2018 | 13.96 s | 7.37 s | 1.9x | 13.95 s | 7.36 s | 9254 MB | 2227 MB | 2164 MB |
+| xes.write | bpic2017 | 5.40 s | 0.79 s | 6.9x | 4.99 s | 0.79 s | 2398 MB | 627 MB | 627 MB |
+| xes.write | bpic2018 | 13.96 s | 2.63 s | 5.3x | 13.95 s | 2.62 s | 9254 MB | 2274 MB | 2220 MB |
 
 ## The optimizations
 
@@ -263,8 +263,8 @@ into str, and `working_together` from walking every resource of the log for ever
 | org.working_together | bpic2019x4 | 1.92 s | 0.73 s | 2.6x | 1.92 s | 0.73 s | 1803 MB | 1623 MB | 1309 MB |
 | org.working_together | bpic2019x6 | 3.70 s | 1.26 s | 2.9x | 3.70 s | 1.26 s | 2696 MB | 2311 MB | 1913 MB |
 | org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 203 MB | 201 MB | 201 MB |
-| xes.write | bpic2017 | 5.40 s | 2.05 s | 2.6x | 4.99 s | 2.05 s | 2398 MB | 624 MB | 624 MB |
-| xes.write | bpic2018 | 13.96 s | 7.37 s | 1.9x | 13.95 s | 7.36 s | 9254 MB | 2227 MB | 2164 MB |
+| xes.write | bpic2017 | 5.40 s | 0.79 s | 6.9x | 4.99 s | 0.79 s | 2398 MB | 627 MB | 627 MB |
+| xes.write | bpic2018 | 13.96 s | 2.63 s | 5.3x | 13.95 s | 2.62 s | 9254 MB | 2274 MB | 2220 MB |
 
 ### 5. XES reading (`3d16f90`)
 
@@ -293,8 +293,8 @@ now a grouping by attribute code and one assignment per column.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.ilp | bpic2018 | 20.03 s | 4.14 s | 4.8x | 20.03 s | 49.43 s | 648 MB | 862 MB | 402 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.32 s | 6.0x | 7.92 s | 16.10 s | 516 MB | 631 MB | 477 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 3.59 s | 5.6x | 20.03 s | 34.64 s | 648 MB | 967 MB | 400 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.38 s | 5.7x | 7.92 s | 15.30 s | 516 MB | 651 MB | 488 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.69 s | 4.4x | 7.38 s | 14.33 s | 1364 MB | 1339 MB | 1189 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 2.41 s | 3.7x | 8.87 s | 17.18 s | 2088 MB | 2113 MB | 1942 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.1x | 0.60 s | 1.32 s | 204 MB | 251 MB | 199 MB |
@@ -387,8 +387,8 @@ BPIC 2018 read: same frame, hashed column by column. Written file: same SHA-1.
 |---|---|---|---|---|---|---|---|---|---|
 | xes.read | bpic2017 | 5.75 s | 1.15 s | 5.0x | 5.75 s | 3.27 s | 1426 MB | 508 MB | 103 MB |
 | xes.read | bpic2018 | 21.83 s | 4.78 s | 4.6x | 21.83 s | 11.60 s | 5156 MB | 1743 MB | 103 MB |
-| xes.write | bpic2017 | 5.40 s | 2.05 s | 2.6x | 4.99 s | 2.05 s | 2398 MB | 624 MB | 624 MB |
-| xes.write | bpic2018 | 13.96 s | 7.37 s | 1.9x | 13.95 s | 7.36 s | 9254 MB | 2227 MB | 2164 MB |
+| xes.write | bpic2017 | 5.40 s | 0.79 s | 6.9x | 4.99 s | 0.79 s | 2398 MB | 627 MB | 627 MB |
+| xes.write | bpic2018 | 13.96 s | 2.63 s | 5.3x | 13.95 s | 2.62 s | 9254 MB | 2274 MB | 2220 MB |
 
 ### 12. OCEL 2.0 JSON read a stretch at a time (`fac61a2`)
 
@@ -410,6 +410,46 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 118 MB | 103 MB |
 | ocel.read | windows-events | 0.52 s | 0.26 s | 2.0x | 0.52 s | 0.26 s | 275 MB | 192 MB | 103 MB |
 
+### 13. Long columns coded on all cores, medians by selection (`056f369`)
+
+On the 9.6M-event log the two string columns still took 0.8 s to code: half for the codes
+and half for ranking 1.5M distinct case ids, which went through the hash table a second
+time. A long column is now coded in stretches of 65,536 rows on all cores, and the
+stretches are renumbered in row order, which gives the numbering of one pass. The
+distinct values are ranked by a parallel sort with no table. 0.8 s became 0.4 s.
+
+Edge and activity durations took the median of each group with a full sort, one group
+after the other. They now select the median and handle all groups at once. The mean is
+still summed in arrival order, so it is the same to the last bit.
+
+### 14. XES writer inner loop (`d446b82`)
+
+Per cell the writer built an array view for the value and another for the mask, escaped
+text one character at a time, formatted dates through `format!` and assembled each line
+from five pieces. It now holds each column as slices, keeps everything of a line that
+comes before the value ready per column, copies text that needs no escaping in one go and
+prints dates digit by digit. pandas no longer computes a missing-value mask for a text
+column that has a value in every cell. BPIC 2018: 7.2 s to 2.4 s, same SHA-1.
+
+### 15. ILP miner constraint table (`554d332`)
+
+After every solve the miner checks all prefix constraints: 750,000 rows of 43 counts on
+BPIC 2018, by every core at once, so the pass is bound by memory traffic. The counts now
+sit in one flat table of bytes (u32 when a count exceeds 255) instead of a Vec per row,
+and the batch of most violated rows is selected instead of sorting every violated row.
+Two thirds of the remaining CPU time is the integer solver (microlp), which this work
+does not touch.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| advanced.ilp | bpic2018 | 20.03 s | 3.59 s | 5.6x | 20.03 s | 34.64 s | 648 MB | 967 MB | 400 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.38 s | 5.7x | 7.92 s | 15.30 s | 516 MB | 651 MB | 488 MB |
+| advanced.ilp | bpic2019x4 | 7.38 s | 1.69 s | 4.4x | 7.38 s | 14.33 s | 1364 MB | 1339 MB | 1189 MB |
+| advanced.ilp | bpic2019x6 | 8.87 s | 2.41 s | 3.7x | 8.87 s | 17.18 s | 2088 MB | 2113 MB | 1942 MB |
+| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.1x | 0.60 s | 1.32 s | 204 MB | 251 MB | 199 MB |
+| xes.write | bpic2017 | 5.40 s | 0.79 s | 6.9x | 4.99 s | 0.79 s | 2398 MB | 627 MB | 627 MB |
+| xes.write | bpic2018 | 13.96 s | 2.63 s | 5.3x | 13.95 s | 2.62 s | 9254 MB | 2274 MB | 2220 MB |
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -420,6 +460,13 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
   the parser thread, and twelve threads freeing them fight over that thread's allocator
   arena. Not kept. The real fix is to never allocate a String per row, which means
   interning while deserializing; that is on the list below.
+
+- Sorting the encoded columns once per request, so that each native function reads its
+  events front to back instead of through its own permutation: 0 to 10% on a log in time
+  order, nothing on a log in case order, and 100 MB more memory at 9.6M events. Not kept.
+- A column-wise layout of the ILP constraint table (read only the columns where the
+  candidate place has an arc): no better than rows, because early candidates have arcs
+  nearly everywhere. The byte-wide row table is what helped.
 
 ## Correctness checks
 

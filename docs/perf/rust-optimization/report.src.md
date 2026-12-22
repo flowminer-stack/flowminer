@@ -198,6 +198,38 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
 
 {{table before now only=ocel.read}}
 
+### 13. Long columns coded on all cores, medians by selection (`056f369`)
+
+On the 9.6M-event log the two string columns still took 0.8 s to code: half for the codes
+and half for ranking 1.5M distinct case ids, which went through the hash table a second
+time. A long column is now coded in stretches of 65,536 rows on all cores, and the
+stretches are renumbered in row order, which gives the numbering of one pass. The
+distinct values are ranked by a parallel sort with no table. 0.8 s became 0.4 s.
+
+Edge and activity durations took the median of each group with a full sort, one group
+after the other. They now select the median and handle all groups at once. The mean is
+still summed in arrival order, so it is the same to the last bit.
+
+### 14. XES writer inner loop (`d446b82`)
+
+Per cell the writer built an array view for the value and another for the mask, escaped
+text one character at a time, formatted dates through `format!` and assembled each line
+from five pieces. It now holds each column as slices, keeps everything of a line that
+comes before the value ready per column, copies text that needs no escaping in one go and
+prints dates digit by digit. pandas no longer computes a missing-value mask for a text
+column that has a value in every cell. BPIC 2018: 7.2 s to 2.4 s, same SHA-1.
+
+### 15. ILP miner constraint table (`554d332`)
+
+After every solve the miner checks all prefix constraints: 750,000 rows of 43 counts on
+BPIC 2018, by every core at once, so the pass is bound by memory traffic. The counts now
+sit in one flat table of bytes (u32 when a count exceeds 255) instead of a Vec per row,
+and the batch of most violated rows is selected instead of sorting every violated row.
+Two thirds of the remaining CPU time is the integer solver (microlp), which this work
+does not touch.
+
+{{table before now only=advanced.ilp,xes.write}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -208,6 +240,13 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
   the parser thread, and twelve threads freeing them fight over that thread's allocator
   arena. Not kept. The real fix is to never allocate a String per row, which means
   interning while deserializing; that is on the list below.
+
+- Sorting the encoded columns once per request, so that each native function reads its
+  events front to back instead of through its own permutation: 0 to 10% on a log in time
+  order, nothing on a log in case order, and 100 MB more memory at 9.6M events. Not kept.
+- A column-wise layout of the ILP constraint table (read only the columns where the
+  candidate place has an arc): no better than rows, because early candidates have arcs
+  nearly everywhere. The byte-wide row table is what helped.
 
 ## Correctness checks
 
