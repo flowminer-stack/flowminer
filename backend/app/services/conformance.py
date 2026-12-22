@@ -39,6 +39,12 @@ INLINE_METHODS = frozenset({"token_replay", "footprints", "jsd"})
 # aligner, and the old code silently returned token replay for it (A-110).
 ALIGNMENT_METHODS = frozenset({"alignment", "decomposed"})
 
+# The two stochastic methods sample the model's language with a random
+# playout. Unseeded, the same log and model scored differently on every call
+# (0.0769, then 0.0785 on the sepsis log). One fixed seed makes a score
+# something you can compare from one run to the next.
+_PLAYOUT_SEED = 20240229
+
 INLINE_ALIGNMENT_MAX_EVENTS = 20_000
 INLINE_ALIGNMENT_MAX_VARIANTS = 50
 INLINE_ALIGNMENT_TIME_S = 5
@@ -425,7 +431,7 @@ class ConformanceService:
         # enough coverage to be meaningful.
         sample_size = max(1000, min(10000, len(log_variants) * 50))
         try:
-            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200)
+            sampled = pmc.playout(net, im, fm, no_traces=sample_size, max_trace_length=200, seed=_PLAYOUT_SEED)
         except Exception as e:
             # Fall back to token replay so the caller still gets a number.
             # Not alignment: JSD runs inside API requests, alignment can take
@@ -449,7 +455,8 @@ class ConformanceService:
             }
 
         # Shared support — union of traces seen in either distribution.
-        support = set(log_variants.keys()) | set(model_variants.keys())
+        # In a fixed order, so the sums below add up the same in every process.
+        support = list(log_variants) + [t for t in model_variants if t not in log_variants]
         log_total = sum(log_variants.values()) or 1
         model_total = sum(model_variants.values()) or 1
 
@@ -783,7 +790,7 @@ class ConformanceService:
         model_variant_counts: Counter = Counter()
         model_traces_sampled = 0
         try:
-            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200)
+            sampled = pmc.playout(net, im, fm, no_traces=MODEL_SAMPLE_SIZE, max_trace_length=200, seed=_PLAYOUT_SEED)
             model_variant_counts.update(t for t in sampled if t)
             model_traces_sampled = sum(model_variant_counts.values())
         except Exception as e:
@@ -805,7 +812,7 @@ class ConformanceService:
         # ------------------------------------------------------------------
         from app.services.mining.stochastic_emd import variant_emd
 
-        all_variants = list(set(log_dist.keys()) | set(model_dist.keys()))
+        all_variants = list(log_dist) + [v for v in model_dist if v not in log_dist]
         try:
             emd_distance = variant_emd(log_dist, model_dist)
         except Exception as _emd_err:
@@ -844,7 +851,7 @@ class ConformanceService:
             })
 
         # Sort by absolute contribution desc, top 20.
-        deviating_variants.sort(key=lambda x: -x["contribution"])
+        deviating_variants.sort(key=lambda x: (-x["contribution"], [str(a) for a in x["variant"]]))
         top_deviating = deviating_variants[:20]
 
         return {
