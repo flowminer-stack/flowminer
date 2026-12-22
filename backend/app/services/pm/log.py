@@ -7,6 +7,7 @@ Owner: misc track. Rust side lives in ``rust_accel/src/misc/``.
 from __future__ import annotations
 
 import gzip
+import json
 import os
 
 import numpy as np
@@ -38,6 +39,30 @@ def _xes_bytes(source) -> bytes:
     return raw
 
 
+def _plain_columns(name: str, cells: pd.Series, nested: np.ndarray) -> dict[str, pd.Series]:
+    """Columns of plain values for a column where some cells are the dicts
+    Rust makes of nested attributes. Grouping and filtering can't work on a
+    dict."""
+    own = cells.to_numpy(dtype=object, copy=True)
+    inside: dict[str, dict[int, object]] = {}
+    for i in np.flatnonzero(nested):
+        cell = own[i]
+        value, children = cell.get("value"), cell.get("children")
+        if value is None or isinstance(value, (dict, list)):
+            own[i] = json.dumps(value if children is None else children, default=str, ensure_ascii=False)
+            continue
+        own[i] = value
+        for key, child in (children.items() if isinstance(children, dict) else ()):
+            inside.setdefault(f"{name}:{key}", {})[i] = (
+                json.dumps(child, default=str, ensure_ascii=False) if isinstance(child, (dict, list)) else child)
+    out = {name: pd.Series(own, dtype=object)}
+    for key, found in inside.items():
+        column = np.full(len(own), np.nan, dtype=object)
+        column[list(found)] = list(found.values())
+        out[key] = pd.Series(column, dtype=object)
+    return out
+
+
 def read_xes(source) -> pd.DataFrame:
     """Read an XES or gzipped XES file (path or bytes) into a frame.
 
@@ -48,8 +73,9 @@ def read_xes(source) -> pd.DataFrame:
     ``int`` is ``int64`` (``float64`` if some events lack it), ``float`` is
     ``float64``, ``boolean`` is ``bool`` (``object`` with NaN if some events
     lack it), ``string``/``id`` are ``object`` with NaN for missing values.
-    ``list``, ``container`` and nested attributes come back as dicts
-    ``{"value": ..., "children": ...}``.
+    An attribute with attributes inside keeps its own value, and those inside
+    become columns named ``<key>:<inner key>``. A ``list`` or ``container``
+    has no value of its own and is kept as JSON text.
 
     Unlike pm4py 2.7.22.4, a timestamp's UTC offset is applied
     (``10:00+01:00`` reads as 09:00 UTC; pm4py drops the offset) and
@@ -71,6 +97,10 @@ def read_xes(source) -> pd.DataFrame:
             s = pd.Series(np.asarray(values, dtype="int64").view("datetime64[ns]")).dt.tz_localize("UTC")
         elif kind == "object":
             s = pd.Series(values, dtype=object)
+            nested = np.fromiter((type(v) is dict for v in values), dtype=bool, count=len(values))
+            if nested.any():
+                data.update(_plain_columns(col["name"], s, nested))
+                continue
         else:
             s = pd.Series(values)
         data[col["name"]] = s
