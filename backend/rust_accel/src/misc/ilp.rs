@@ -39,9 +39,9 @@ use rayon::prelude::*;
 use crate::discovery::log::traces;
 use crate::net::{Net, Transition};
 
-/// One prefix constraint: parikh of s (the part before t) and t.
+/// One prefix constraint: t, the transition after the prefix s. The parikh
+/// vector of s is the row's line in the model's count table.
 struct Row {
-    before: Vec<u32>,
     last: usize,
 }
 
@@ -66,8 +66,13 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
     vs.sort_unstable();
 
     let mut df = vec![false; n * n];
-    let mut seen_rows: HashSet<(Vec<u32>, usize)> = HashSet::new();
-    let mut rows = Vec::new();
+    // Rows are kept once: their counts go into one flat table as they are
+    // found, and a row is recognised by looking up candidates with the
+    // same hash in that table. (A Vec per row, twice, was 300 MB on a log
+    // with 750,000 distinct prefixes.)
+    let mut table: Vec<u32> = Vec::new();
+    let mut by_hash: HashMap<u64, Vec<u32>> = HashMap::new();
+    let mut rows: Vec<Row> = Vec::new();
     let mut seen_final: HashSet<Vec<u32>> = HashSet::new();
     let mut finals = Vec::new();
     let mut obj = vec![0.0f64; n];
@@ -81,8 +86,18 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
         }
         let mut p = vec![0u32; n];
         for &t in &ext {
-            if seen_rows.insert((p.clone(), t)) {
-                rows.push(Row { before: p.clone(), last: t });
+            let h = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = rustc_hash::FxHasher::default();
+                p.hash(&mut hasher);
+                t.hash(&mut hasher);
+                hasher.finish()
+            };
+            let same = by_hash.entry(h).or_default();
+            if !same.iter().any(|&r| rows[r as usize].last == t && table[r as usize * n..(r as usize + 1) * n] == p[..]) {
+                same.push(rows.len() as u32);
+                rows.push(Row { last: t });
+                table.extend_from_slice(&p);
             }
             p[t] += 1;
             for (o, &c) in obj.iter_mut().zip(&p) {
@@ -101,11 +116,11 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
             }
         }
     }
-    let small = rows.iter().all(|r| r.before.iter().all(|&c| c <= u8::MAX as u32));
-    let counts = if small {
-        Counts::U8(rows.iter().flat_map(|r| r.before.iter().map(|&c| c as u8)).collect())
+    drop(by_hash);
+    let counts = if table.iter().all(|&c| c <= u8::MAX as u32) {
+        Counts::U8(table.iter().map(|&c| c as u8).collect())
     } else {
-        Counts::U32(rows.iter().flat_map(|r| r.before.iter().copied()).collect())
+        Counts::U32(table)
     };
     Model { n, rows, counts, finals, obj, causal }
 }
@@ -117,6 +132,17 @@ fn build(traces_: &[Vec<u32>], k: usize) -> Model {
 enum Counts {
     U8(Vec<u8>),
     U32(Vec<u32>),
+}
+
+impl Counts {
+    /// The count of transition `i` in the prefix of row `r` (n per row).
+    #[inline]
+    fn at(&self, n: usize, r: usize, i: usize) -> u32 {
+        match self {
+            Counts::U8(v) => v[r * n + i] as u32,
+            Counts::U32(v) => v[r * n + i],
+        }
+    }
 }
 
 /// x . before - y . before - y_last for every row, given d = x - y.
@@ -162,7 +188,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
         for &r in &active_rows {
             let row = &m.rows[r];
             let mut t: Vec<(Variable, f64)> = Vec::new();
-            for (i, &c) in row.before.iter().enumerate() {
+            for (i, c) in (0..n).map(|i| (i, m.counts.at(n, r, i))) {
                 if c != 0 {
                     t.push((xs[i], c as f64));
                     if i != row.last {
@@ -170,7 +196,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
                     }
                 }
             }
-            t.push((ys[row.last], -(row.before[row.last] as f64 + 1.0)));
+            t.push((ys[row.last], -(m.counts.at(n, r, row.last) as f64 + 1.0)));
             pb.add_constraint(t, ComparisonOp::Ge, 0.0);
         }
         for &f in &active_finals {
