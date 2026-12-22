@@ -259,6 +259,42 @@ one Vec of LP values per search state. They sit in one arena now. Same variants 
 order, same alignments and state counts. Small: a few percent on discovery of logs with
 millions of cases.
 
+### 19. XES: pieces joined on their own thread, trace attributes once per trace (`d64419b`, `1b8da9e`)
+
+After section 11 the thread that reads and gunzips the file also joined the parsed pieces,
+one column after another: 1.7 s of the 3.6 s BPIC 2018 took to parse, most of it
+renumbering the strings of id columns. A separate thread joins now, each column of a piece
+on its own core, while the reader keeps reading.
+
+BPIC 2018 has 62 trace attributes over 2.5M events, and the reader filled in every cell of
+those columns one by one. It now hands `read_xes` one value per trace and the number of
+rows it covers, and numpy repeats them.
+
+A different gzip backend (zlib-rs instead of miniz_oxide) made no difference and was not
+kept.
+
+{{table before now only=xes.read}}
+
+### 20. Inductive Miner builds a node's DFG once (`f2be487`)
+
+A node of the Inductive Miner that finds no cut tries its fall-throughs, and three of them
+built the directly-follows graph of the same sublog again, a pass over every event each:
+four builds where one is enough. They take the node's graph now. The concurrent-activity
+fall-through looks activities up in a table instead of by binary search per event. On
+BPIC 2018 the miner went from 0.21 s to 0.13 s. Mining the sublogs of a cut side by side
+and trying the fall-through candidates on all cores is in the same commit; on these logs
+the time is at the root, so that part changes little.
+
+### 21. Prefix tree for precision replayed on all cores (`1349e4a`)
+
+Precision replays every distinct prefix of the log once to find the marking it reaches:
+1.2M prefixes on BPIC 2018, on one core, which after section 2 was most of what precision
+took. The top of the prefix tree is walked until it has fanned out into a few hundred
+subtrees, and those are replayed side by side, each with its own table of markings.
+BPIC 2018 against its IM model: 0.53 s to 0.26 s, same number.
+
+{{table before now only=conformance.token_replay,discovery.inductive,process_tree.}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -284,10 +320,12 @@ millions of cases.
   table of recently seen strings in front of the symbol table changed nothing either:
   the time is in serde's parsing, about 400 MB/s, not in the lookups.
 
+- A flat table of input arcs for the silent-closure search of precision (one array instead of a Vec per transition): no measurable change. Not kept.
+
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite after round 3: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite after round 4: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.

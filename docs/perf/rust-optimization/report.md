@@ -27,102 +27,102 @@ so its wall time is the budget, and what changes is how many variants get aligne
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.cluster | bpic2018 | 6.74 s | 2.56 s | 2.6x | 25.41 s | 21.26 s | 795 MB | 864 MB | 415 MB |
-| advanced.cluster | bpic2019 | 5.38 s | 1.68 s | 3.2x | 19.64 s | 16.01 s | 807 MB | 813 MB | 487 MB |
-| advanced.cluster | bpic2019x4 | 5.67 s | 1.71 s | 3.3x | 20.24 s | 14.81 s | 1545 MB | 1663 MB | 1277 MB |
-| advanced.cluster | bpic2019x6 | 6.60 s | 1.90 s | 3.5x | 19.90 s | 16.59 s | 2251 MB | 2369 MB | 1943 MB |
-| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.67 s | 283 MB | 283 MB | 197 MB |
-| advanced.correlation | bpic2018 | 0.44 s | 0.24 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 530 MB | 406 MB |
-| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 545 MB | 481 MB |
-| advanced.correlation | bpic2019x4 | 0.76 s | 0.29 s | 2.6x | 0.76 s | 0.49 s | 1350 MB | 1468 MB | 1237 MB |
-| advanced.correlation | bpic2019x6 | 1.29 s | 0.34 s | 3.8x | 1.29 s | 0.63 s | 2094 MB | 2248 MB | 1981 MB |
-| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 203 MB | 203 MB |
-| advanced.features | bpic2018 | 0.70 s | 0.24 s | 2.9x | 0.70 s | 0.28 s | 519 MB | 534 MB | 401 MB |
-| advanced.features | bpic2019 | 0.54 s | 0.16 s | 3.4x | 0.54 s | 0.20 s | 537 MB | 550 MB | 465 MB |
-| advanced.features | bpic2019x4 | 1.09 s | 0.37 s | 2.9x | 1.09 s | 0.54 s | 1361 MB | 1485 MB | 1255 MB |
-| advanced.features | bpic2019x6 | 1.56 s | 0.44 s | 3.5x | 1.56 s | 0.75 s | 2073 MB | 2216 MB | 1957 MB |
-| advanced.features | sepsis | 0.04 s | 0.02 s | 1.6x | 0.04 s | 0.02 s | 198 MB | 199 MB | 195 MB |
-| advanced.ilp | bpic2018 | 20.03 s | 3.15 s | 6.4x | 20.03 s | 35.89 s | 648 MB | 959 MB | 390 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.20 s | 6.6x | 7.92 s | 15.17 s | 516 MB | 675 MB | 507 MB |
-| advanced.ilp | bpic2019x4 | 7.38 s | 1.16 s | 6.4x | 7.38 s | 13.46 s | 1364 MB | 1528 MB | 1297 MB |
-| advanced.ilp | bpic2019x6 | 8.87 s | 1.35 s | 6.5x | 8.87 s | 15.64 s | 2088 MB | 2213 MB | 1957 MB |
-| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.27 s | 204 MB | 247 MB | 195 MB |
+| advanced.cluster | bpic2018 | 6.74 s | 2.53 s | 2.7x | 25.41 s | 21.13 s | 795 MB | 856 MB | 407 MB |
+| advanced.cluster | bpic2019 | 5.38 s | 1.64 s | 3.3x | 19.64 s | 16.44 s | 807 MB | 831 MB | 505 MB |
+| advanced.cluster | bpic2019x4 | 5.67 s | 1.82 s | 3.1x | 20.24 s | 15.98 s | 1545 MB | 1672 MB | 1283 MB |
+| advanced.cluster | bpic2019x6 | 6.60 s | 1.80 s | 3.7x | 19.90 s | 15.64 s | 2251 MB | 2419 MB | 1993 MB |
+| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.80 s | 283 MB | 283 MB | 197 MB |
+| advanced.correlation | bpic2018 | 0.44 s | 0.23 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 521 MB | 397 MB |
+| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 535 MB | 471 MB |
+| advanced.correlation | bpic2019x4 | 0.76 s | 0.28 s | 2.7x | 0.76 s | 0.49 s | 1350 MB | 1489 MB | 1263 MB |
+| advanced.correlation | bpic2019x6 | 1.29 s | 0.36 s | 3.6x | 1.29 s | 0.65 s | 2094 MB | 2213 MB | 1957 MB |
+| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 194 MB | 193 MB |
+| advanced.features | bpic2018 | 0.70 s | 0.26 s | 2.7x | 0.70 s | 0.30 s | 519 MB | 537 MB | 403 MB |
+| advanced.features | bpic2019 | 0.54 s | 0.21 s | 2.6x | 0.54 s | 0.26 s | 537 MB | 577 MB | 487 MB |
+| advanced.features | bpic2019x4 | 1.09 s | 0.40 s | 2.7x | 1.09 s | 0.59 s | 1361 MB | 1519 MB | 1287 MB |
+| advanced.features | bpic2019x6 | 1.56 s | 0.42 s | 3.7x | 1.56 s | 0.72 s | 2073 MB | 2136 MB | 1879 MB |
+| advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 205 MB | 201 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
+| advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
+| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
 | conformance.alignment | bpic2018 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
 | conformance.alignment | bpic2019 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
 | conformance.alignment | bpic2019x4 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
 | conformance.alignment | bpic2019x6 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
-| conformance.alignment | sepsis | 14.43 s | 4.90 s | 2.9x | 115 s | 38.80 s | 254 MB | 251 MB | 177 MB |
-| conformance.alignment_inline | bpic2018 | 5.99 s | 5.28 s | 1.1x | 40.99 s | 40.37 s | 677 MB | 674 MB | 393 MB |
-| conformance.alignment_inline | bpic2019 | 5.70 s | 5.24 s | 1.1x | 40.46 s | 40.08 s | 726 MB | 766 MB | 469 MB |
-| conformance.alignment_inline | bpic2019x4 | 7.67 s | 5.70 s | 1.3x | 42.45 s | 40.89 s | 1605 MB | 1820 MB | 1261 MB |
-| conformance.alignment_inline | bpic2019x6 | 9.58 s | 6.21 s | 1.5x | 44.38 s | 41.81 s | 2544 MB | 2705 MB | 1941 MB |
-| conformance.alignment_inline | sepsis | 5.01 s | 4.77 s | 1.0x | 39.87 s | 37.78 s | 249 MB | 257 MB | 181 MB |
-| conformance.footprints | bpic2018 | 1.15 s | 0.34 s | 3.4x | 1.15 s | 0.44 s | 589 MB | 549 MB | 379 MB |
-| conformance.footprints | bpic2019 | 0.87 s | 0.21 s | 4.2x | 0.87 s | 0.29 s | 644 MB | 613 MB | 491 MB |
-| conformance.footprints | bpic2019x4 | 3.69 s | 0.52 s | 7.1x | 3.69 s | 0.89 s | 1675 MB | 1604 MB | 1255 MB |
-| conformance.footprints | bpic2019x6 | 5.83 s | 0.85 s | 6.9x | 5.83 s | 1.72 s | 2602 MB | 2469 MB | 1939 MB |
-| conformance.footprints | sepsis | 0.02 s | 0.01 s | 1.8x | 0.02 s | 0.01 s | 181 MB | 178 MB | 175 MB |
-| conformance.token_replay | bpic2018 | 6.52 s | 0.99 s | 6.6x | 6.52 s | 3.04 s | 1175 MB | 824 MB | 376 MB |
-| conformance.token_replay | bpic2019 | 4.55 s | 0.51 s | 9.0x | 4.55 s | 3.64 s | 670 MB | 715 MB | 481 MB |
-| conformance.token_replay | bpic2019x4 | 8.43 s | 0.89 s | 9.5x | 8.42 s | 4.22 s | 1974 MB | 1692 MB | 1265 MB |
-| conformance.token_replay | bpic2019x6 | 12.10 s | 1.26 s | 9.6x | 12.10 s | 5.13 s | 2864 MB | 2508 MB | 1917 MB |
-| conformance.token_replay | sepsis | 0.12 s | 0.02 s | 6.8x | 0.12 s | 0.13 s | 185 MB | 201 MB | 183 MB |
-| discovery.alpha | bpic2018 | 1.49 s | 0.14 s | 10.8x | 1.49 s | 0.26 s | 554 MB | 510 MB | 386 MB |
-| discovery.alpha | bpic2019 | 1.42 s | 0.14 s | 10.2x | 1.42 s | 0.24 s | 587 MB | 563 MB | 455 MB |
-| discovery.alpha | bpic2019x4 | 5.63 s | 0.67 s | 8.5x | 5.63 s | 1.09 s | 1653 MB | 1661 MB | 1281 MB |
-| discovery.alpha | bpic2019x6 | 11.70 s | 1.19 s | 9.9x | 11.70 s | 2.20 s | 2532 MB | 2484 MB | 1925 MB |
-| discovery.alpha | sepsis | 0.07 s | 0.01 s | 9.5x | 0.07 s | 0.02 s | 182 MB | 185 MB | 182 MB |
-| discovery.dfg | bpic2018 | 0.85 s | 0.09 s | 9.7x | 0.85 s | 0.21 s | 506 MB | 494 MB | 388 MB |
-| discovery.dfg | bpic2019 | 0.74 s | 0.10 s | 7.4x | 0.74 s | 0.21 s | 566 MB | 580 MB | 487 MB |
-| discovery.dfg | bpic2019x4 | 3.30 s | 0.49 s | 6.8x | 3.30 s | 0.90 s | 1465 MB | 1594 MB | 1263 MB |
-| discovery.dfg | bpic2019x6 | 8.17 s | 0.92 s | 8.9x | 8.17 s | 1.86 s | 2214 MB | 2435 MB | 1925 MB |
-| discovery.dfg | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 182 MB | 182 MB | 181 MB |
-| discovery.heuristic | bpic2018 | 1.48 s | 0.14 s | 10.3x | 1.48 s | 0.26 s | 558 MB | 513 MB | 387 MB |
-| discovery.heuristic | bpic2019 | 1.36 s | 0.14 s | 9.8x | 1.36 s | 0.24 s | 577 MB | 590 MB | 479 MB |
-| discovery.heuristic | bpic2019x4 | 5.43 s | 0.67 s | 8.1x | 5.43 s | 1.11 s | 1651 MB | 1627 MB | 1247 MB |
-| discovery.heuristic | bpic2019x6 | 11.63 s | 1.18 s | 9.9x | 11.63 s | 2.16 s | 2542 MB | 2572 MB | 1960 MB |
-| discovery.heuristic | sepsis | 0.08 s | 0.01 s | 10.6x | 0.08 s | 0.02 s | 185 MB | 185 MB | 183 MB |
-| discovery.inductive | bpic2018 | 1.63 s | 0.34 s | 4.8x | 1.63 s | 0.45 s | 558 MB | 548 MB | 399 MB |
-| discovery.inductive | bpic2019 | 1.39 s | 0.21 s | 6.6x | 1.39 s | 0.31 s | 585 MB | 602 MB | 485 MB |
-| discovery.inductive | bpic2019x4 | 5.49 s | 0.65 s | 8.4x | 5.49 s | 1.09 s | 1655 MB | 1702 MB | 1311 MB |
-| discovery.inductive | bpic2019x6 | 11.60 s | 1.21 s | 9.6x | 11.59 s | 2.18 s | 2562 MB | 2527 MB | 1913 MB |
-| discovery.inductive | sepsis | 0.03 s | 0.01 s | 2.5x | 0.03 s | 0.02 s | 180 MB | 184 MB | 181 MB |
-| discovery.inductive_imf | bpic2018 | 1.58 s | 0.24 s | 6.7x | 1.58 s | 0.36 s | 550 MB | 539 MB | 398 MB |
-| discovery.inductive_imf | bpic2019 | 1.32 s | 0.21 s | 6.3x | 1.32 s | 0.32 s | 567 MB | 567 MB | 451 MB |
-| discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.66 s | 8.5x | 5.64 s | 1.10 s | 1705 MB | 1635 MB | 1245 MB |
-| discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.17 s | 9.9x | 11.58 s | 2.18 s | 2590 MB | 2574 MB | 1961 MB |
-| discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 3.0x | 0.02 s | 0.01 s | 186 MB | 181 MB | 179 MB |
-| ocel.read | aoe2 | 17.13 s | 5.42 s | 3.2x | 16.74 s | 5.42 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.83 s | 2.1x | 3.84 s | 1.83 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.09 s | 2.0x | 0.17 s | 0.09 s | 151 MB | 130 MB | 103 MB |
+| conformance.alignment | sepsis | 14.43 s | 5.49 s | 2.6x | 115 s | 43.31 s | 254 MB | 254 MB | 179 MB |
+| conformance.alignment_inline | bpic2018 | 5.99 s | 5.20 s | 1.2x | 40.99 s | 40.33 s | 677 MB | 658 MB | 379 MB |
+| conformance.alignment_inline | bpic2019 | 5.70 s | 5.20 s | 1.1x | 40.46 s | 40.11 s | 726 MB | 793 MB | 495 MB |
+| conformance.alignment_inline | bpic2019x4 | 7.67 s | 5.73 s | 1.3x | 42.45 s | 40.97 s | 1605 MB | 1847 MB | 1287 MB |
+| conformance.alignment_inline | bpic2019x6 | 9.58 s | 6.20 s | 1.5x | 44.38 s | 41.92 s | 2544 MB | 2753 MB | 1975 MB |
+| conformance.alignment_inline | sepsis | 5.01 s | 5.02 s | 1.0x | 39.87 s | 39.75 s | 249 MB | 253 MB | 181 MB |
+| conformance.footprints | bpic2018 | 1.15 s | 0.26 s | 4.4x | 1.15 s | 0.38 s | 589 MB | 559 MB | 391 MB |
+| conformance.footprints | bpic2019 | 0.87 s | 0.18 s | 5.0x | 0.87 s | 0.27 s | 644 MB | 568 MB | 445 MB |
+| conformance.footprints | bpic2019x4 | 3.69 s | 0.50 s | 7.3x | 3.69 s | 0.92 s | 1675 MB | 1653 MB | 1321 MB |
+| conformance.footprints | bpic2019x6 | 5.83 s | 0.82 s | 7.1x | 5.83 s | 1.74 s | 2602 MB | 2431 MB | 1909 MB |
+| conformance.footprints | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.02 s | 181 MB | 186 MB | 183 MB |
+| conformance.token_replay | bpic2018 | 6.52 s | 0.62 s | 10.5x | 6.52 s | 3.27 s | 1175 MB | 838 MB | 391 MB |
+| conformance.token_replay | bpic2019 | 4.55 s | 0.47 s | 9.7x | 4.55 s | 3.72 s | 670 MB | 732 MB | 485 MB |
+| conformance.token_replay | bpic2019x4 | 8.43 s | 0.89 s | 9.5x | 8.42 s | 4.34 s | 1974 MB | 1617 MB | 1191 MB |
+| conformance.token_replay | bpic2019x6 | 12.10 s | 1.32 s | 9.2x | 12.10 s | 5.41 s | 2864 MB | 2531 MB | 1935 MB |
+| conformance.token_replay | sepsis | 0.12 s | 0.02 s | 5.1x | 0.12 s | 0.15 s | 185 MB | 200 MB | 179 MB |
+| discovery.alpha | bpic2018 | 1.49 s | 0.13 s | 11.5x | 1.49 s | 0.25 s | 554 MB | 512 MB | 389 MB |
+| discovery.alpha | bpic2019 | 1.42 s | 0.14 s | 10.5x | 1.42 s | 0.24 s | 587 MB | 576 MB | 467 MB |
+| discovery.alpha | bpic2019x4 | 5.63 s | 0.65 s | 8.7x | 5.63 s | 1.10 s | 1653 MB | 1638 MB | 1261 MB |
+| discovery.alpha | bpic2019x6 | 11.70 s | 1.21 s | 9.6x | 11.70 s | 2.19 s | 2532 MB | 2494 MB | 1910 MB |
+| discovery.alpha | sepsis | 0.07 s | 0.01 s | 11.6x | 0.07 s | 0.01 s | 182 MB | 179 MB | 177 MB |
+| discovery.dfg | bpic2018 | 0.85 s | 0.09 s | 9.2x | 0.85 s | 0.21 s | 506 MB | 516 MB | 410 MB |
+| discovery.dfg | bpic2019 | 0.74 s | 0.10 s | 7.4x | 0.74 s | 0.21 s | 566 MB | 577 MB | 485 MB |
+| discovery.dfg | bpic2019x4 | 3.30 s | 0.48 s | 6.8x | 3.30 s | 0.93 s | 1465 MB | 1623 MB | 1295 MB |
+| discovery.dfg | bpic2019x6 | 8.17 s | 0.93 s | 8.8x | 8.17 s | 1.94 s | 2214 MB | 2450 MB | 1939 MB |
+| discovery.dfg | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 182 MB | 185 MB | 183 MB |
+| discovery.heuristic | bpic2018 | 1.48 s | 0.14 s | 10.7x | 1.48 s | 0.26 s | 558 MB | 515 MB | 391 MB |
+| discovery.heuristic | bpic2019 | 1.36 s | 0.14 s | 9.5x | 1.36 s | 0.26 s | 577 MB | 558 MB | 447 MB |
+| discovery.heuristic | bpic2019x4 | 5.43 s | 0.67 s | 8.2x | 5.43 s | 1.10 s | 1651 MB | 1643 MB | 1261 MB |
+| discovery.heuristic | bpic2019x6 | 11.63 s | 1.20 s | 9.7x | 11.63 s | 2.20 s | 2542 MB | 2484 MB | 1873 MB |
+| discovery.heuristic | sepsis | 0.08 s | 0.01 s | 13.7x | 0.08 s | 0.01 s | 185 MB | 183 MB | 181 MB |
+| discovery.inductive | bpic2018 | 1.63 s | 0.26 s | 6.3x | 1.63 s | 0.40 s | 558 MB | 552 MB | 398 MB |
+| discovery.inductive | bpic2019 | 1.39 s | 0.20 s | 6.9x | 1.39 s | 0.33 s | 585 MB | 594 MB | 473 MB |
+| discovery.inductive | bpic2019x4 | 5.49 s | 0.65 s | 8.4x | 5.49 s | 1.12 s | 1655 MB | 1714 MB | 1327 MB |
+| discovery.inductive | bpic2019x6 | 11.60 s | 1.16 s | 10.0x | 11.59 s | 2.19 s | 2562 MB | 2546 MB | 1928 MB |
+| discovery.inductive | sepsis | 0.03 s | 0.01 s | 2.2x | 0.03 s | 0.02 s | 180 MB | 186 MB | 183 MB |
+| discovery.inductive_imf | bpic2018 | 1.58 s | 0.25 s | 6.2x | 1.58 s | 0.39 s | 550 MB | 537 MB | 391 MB |
+| discovery.inductive_imf | bpic2019 | 1.32 s | 0.24 s | 5.4x | 1.32 s | 0.36 s | 567 MB | 619 MB | 491 MB |
+| discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.68 s | 8.4x | 5.64 s | 1.14 s | 1705 MB | 1655 MB | 1259 MB |
+| discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.20 s | 9.6x | 11.58 s | 2.23 s | 2590 MB | 2551 MB | 1920 MB |
+| discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 2.4x | 0.02 s | 0.02 s | 186 MB | 182 MB | 179 MB |
+| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.1x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
-| org.handover | bpic2019 | 0.39 s | 0.10 s | 3.7x | 0.39 s | 0.24 s | 616 MB | 578 MB | 489 MB |
-| org.handover | bpic2019x4 | 1.43 s | 0.39 s | 3.7x | 1.43 s | 0.88 s | 1843 MB | 1572 MB | 1249 MB |
-| org.handover | bpic2019x6 | 3.15 s | 0.66 s | 4.8x | 3.14 s | 1.76 s | 2701 MB | 2375 MB | 1905 MB |
-| org.handover | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 201 MB | 198 MB | 198 MB |
-| org.roles | bpic2019 | 0.12 s | 0.02 s | 4.9x | 0.12 s | 0.10 s | 519 MB | 540 MB | 513 MB |
-| org.roles | bpic2019x4 | 0.38 s | 0.08 s | 5.0x | 0.38 s | 0.39 s | 1417 MB | 1327 MB | 1201 MB |
-| org.roles | bpic2019x6 | 0.57 s | 0.10 s | 5.8x | 0.57 s | 0.57 s | 2129 MB | 2089 MB | 1937 MB |
-| org.roles | sepsis | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 194 MB | 199 MB | 199 MB |
-| org.working_together | bpic2019 | 0.51 s | 0.11 s | 4.6x | 0.51 s | 0.25 s | 650 MB | 576 MB | 481 MB |
-| org.working_together | bpic2019x4 | 1.92 s | 0.43 s | 4.4x | 1.92 s | 0.94 s | 1803 MB | 1583 MB | 1259 MB |
-| org.working_together | bpic2019x6 | 3.70 s | 0.81 s | 4.6x | 3.70 s | 1.85 s | 2696 MB | 2432 MB | 1967 MB |
-| org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 203 MB | 198 MB | 197 MB |
-| process_tree.imf | bpic2018 | 0.87 s | 0.17 s | 5.1x | 0.87 s | 0.25 s | 622 MB | 489 MB | 386 MB |
-| process_tree.imf | bpic2019 | 0.62 s | 0.16 s | 3.9x | 0.62 s | 0.24 s | 650 MB | 559 MB | 465 MB |
-| process_tree.imf | bpic2019x4 | 2.34 s | 0.40 s | 5.8x | 2.34 s | 0.76 s | 1829 MB | 1532 MB | 1245 MB |
-| process_tree.imf | bpic2019x6 | 3.58 s | 0.54 s | 6.6x | 3.58 s | 1.06 s | 2737 MB | 2384 MB | 1960 MB |
-| process_tree.imf | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 179 MB | 178 MB | 177 MB |
-| process_tree.pnml | bpic2018 | 0.81 s | 0.17 s | 4.9x | 0.81 s | 0.34 s | 618 MB | 491 MB | 386 MB |
-| process_tree.pnml | bpic2019 | 0.57 s | 0.20 s | 2.9x | 0.57 s | 0.37 s | 633 MB | 588 MB | 487 MB |
-| process_tree.pnml | bpic2019x4 | 2.03 s | 0.60 s | 3.4x | 2.03 s | 1.29 s | 1844 MB | 1620 MB | 1283 MB |
-| process_tree.pnml | bpic2019x6 | 3.07 s | 0.83 s | 3.7x | 3.07 s | 1.88 s | 2778 MB | 2441 MB | 1934 MB |
-| process_tree.pnml | sepsis | 0.03 s | 0.01 s | 1.9x | 0.03 s | 0.02 s | 186 MB | 186 MB | 183 MB |
-| xes.read | bpic2017 | 5.75 s | 1.14 s | 5.1x | 5.75 s | 3.33 s | 1426 MB | 495 MB | 103 MB |
-| xes.read | bpic2018 | 21.83 s | 4.85 s | 4.5x | 21.83 s | 12.02 s | 5156 MB | 1672 MB | 103 MB |
-| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 623 MB | 623 MB |
-| xes.write | bpic2018 | 13.96 s | 2.62 s | 5.3x | 13.95 s | 2.61 s | 9254 MB | 2217 MB | 2161 MB |
+| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| org.handover | bpic2019 | 0.39 s | 0.10 s | 4.0x | 0.39 s | 0.24 s | 616 MB | 611 MB | 517 MB |
+| org.handover | bpic2019x4 | 1.43 s | 0.35 s | 4.1x | 1.43 s | 0.92 s | 1843 MB | 1643 MB | 1313 MB |
+| org.handover | bpic2019x6 | 3.15 s | 0.67 s | 4.7x | 3.14 s | 1.82 s | 2701 MB | 2425 MB | 1955 MB |
+| org.handover | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 201 MB | 199 MB | 199 MB |
+| org.roles | bpic2019 | 0.12 s | 0.02 s | 5.6x | 0.12 s | 0.11 s | 519 MB | 527 MB | 501 MB |
+| org.roles | bpic2019x4 | 0.38 s | 0.06 s | 5.9x | 0.38 s | 0.40 s | 1417 MB | 1432 MB | 1308 MB |
+| org.roles | bpic2019x6 | 0.57 s | 0.11 s | 5.2x | 0.57 s | 0.61 s | 2129 MB | 2117 MB | 1967 MB |
+| org.roles | sepsis | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 194 MB | 201 MB | 201 MB |
+| org.working_together | bpic2019 | 0.51 s | 0.11 s | 4.8x | 0.51 s | 0.26 s | 650 MB | 596 MB | 501 MB |
+| org.working_together | bpic2019x4 | 1.92 s | 0.44 s | 4.4x | 1.92 s | 1.00 s | 1803 MB | 1586 MB | 1257 MB |
+| org.working_together | bpic2019x6 | 3.70 s | 0.77 s | 4.8x | 3.70 s | 1.94 s | 2696 MB | 2410 MB | 1921 MB |
+| org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 203 MB | 197 MB | 197 MB |
+| process_tree.imf | bpic2018 | 0.87 s | 0.16 s | 5.4x | 0.87 s | 0.28 s | 622 MB | 488 MB | 388 MB |
+| process_tree.imf | bpic2019 | 0.62 s | 0.15 s | 4.0x | 0.62 s | 0.25 s | 650 MB | 588 MB | 487 MB |
+| process_tree.imf | bpic2019x4 | 2.34 s | 0.38 s | 6.1x | 2.34 s | 0.76 s | 1829 MB | 1560 MB | 1273 MB |
+| process_tree.imf | bpic2019x6 | 3.58 s | 0.51 s | 7.0x | 3.58 s | 1.09 s | 2737 MB | 2322 MB | 1898 MB |
+| process_tree.imf | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 179 MB | 184 MB | 182 MB |
+| process_tree.pnml | bpic2018 | 0.81 s | 0.17 s | 4.7x | 0.81 s | 0.36 s | 618 MB | 508 MB | 394 MB |
+| process_tree.pnml | bpic2019 | 0.57 s | 0.24 s | 2.4x | 0.57 s | 0.41 s | 633 MB | 588 MB | 473 MB |
+| process_tree.pnml | bpic2019x4 | 2.03 s | 0.63 s | 3.2x | 2.03 s | 1.36 s | 1844 MB | 1580 MB | 1239 MB |
+| process_tree.pnml | bpic2019x6 | 3.07 s | 0.80 s | 3.8x | 3.07 s | 1.88 s | 2778 MB | 2395 MB | 1888 MB |
+| process_tree.pnml | sepsis | 0.03 s | 0.02 s | 1.6x | 0.03 s | 0.02 s | 186 MB | 182 MB | 179 MB |
+| xes.read | bpic2017 | 5.75 s | 1.02 s | 5.6x | 5.75 s | 4.26 s | 1426 MB | 470 MB | 103 MB |
+| xes.read | bpic2018 | 21.83 s | 3.58 s | 6.1x | 21.83 s | 15.56 s | 5156 MB | 1464 MB | 103 MB |
+| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 684 MB | 684 MB |
+| xes.write | bpic2018 | 13.96 s | 2.66 s | 5.2x | 13.95 s | 2.66 s | 9254 MB | 2309 MB | 2308 MB |
 
 ## The optimizations
 
@@ -148,41 +148,41 @@ counting sort by case when they are not.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| discovery.alpha | bpic2018 | 1.49 s | 0.14 s | 10.8x | 1.49 s | 0.26 s | 554 MB | 510 MB | 386 MB |
-| discovery.alpha | bpic2019 | 1.42 s | 0.14 s | 10.2x | 1.42 s | 0.24 s | 587 MB | 563 MB | 455 MB |
-| discovery.alpha | bpic2019x4 | 5.63 s | 0.67 s | 8.5x | 5.63 s | 1.09 s | 1653 MB | 1661 MB | 1281 MB |
-| discovery.alpha | bpic2019x6 | 11.70 s | 1.19 s | 9.9x | 11.70 s | 2.20 s | 2532 MB | 2484 MB | 1925 MB |
-| discovery.alpha | sepsis | 0.07 s | 0.01 s | 9.5x | 0.07 s | 0.02 s | 182 MB | 185 MB | 182 MB |
-| discovery.dfg | bpic2018 | 0.85 s | 0.09 s | 9.7x | 0.85 s | 0.21 s | 506 MB | 494 MB | 388 MB |
-| discovery.dfg | bpic2019 | 0.74 s | 0.10 s | 7.4x | 0.74 s | 0.21 s | 566 MB | 580 MB | 487 MB |
-| discovery.dfg | bpic2019x4 | 3.30 s | 0.49 s | 6.8x | 3.30 s | 0.90 s | 1465 MB | 1594 MB | 1263 MB |
-| discovery.dfg | bpic2019x6 | 8.17 s | 0.92 s | 8.9x | 8.17 s | 1.86 s | 2214 MB | 2435 MB | 1925 MB |
-| discovery.dfg | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 182 MB | 182 MB | 181 MB |
-| discovery.heuristic | bpic2018 | 1.48 s | 0.14 s | 10.3x | 1.48 s | 0.26 s | 558 MB | 513 MB | 387 MB |
-| discovery.heuristic | bpic2019 | 1.36 s | 0.14 s | 9.8x | 1.36 s | 0.24 s | 577 MB | 590 MB | 479 MB |
-| discovery.heuristic | bpic2019x4 | 5.43 s | 0.67 s | 8.1x | 5.43 s | 1.11 s | 1651 MB | 1627 MB | 1247 MB |
-| discovery.heuristic | bpic2019x6 | 11.63 s | 1.18 s | 9.9x | 11.63 s | 2.16 s | 2542 MB | 2572 MB | 1960 MB |
-| discovery.heuristic | sepsis | 0.08 s | 0.01 s | 10.6x | 0.08 s | 0.02 s | 185 MB | 185 MB | 183 MB |
-| discovery.inductive | bpic2018 | 1.63 s | 0.34 s | 4.8x | 1.63 s | 0.45 s | 558 MB | 548 MB | 399 MB |
-| discovery.inductive | bpic2019 | 1.39 s | 0.21 s | 6.6x | 1.39 s | 0.31 s | 585 MB | 602 MB | 485 MB |
-| discovery.inductive | bpic2019x4 | 5.49 s | 0.65 s | 8.4x | 5.49 s | 1.09 s | 1655 MB | 1702 MB | 1311 MB |
-| discovery.inductive | bpic2019x6 | 11.60 s | 1.21 s | 9.6x | 11.59 s | 2.18 s | 2562 MB | 2527 MB | 1913 MB |
-| discovery.inductive | sepsis | 0.03 s | 0.01 s | 2.5x | 0.03 s | 0.02 s | 180 MB | 184 MB | 181 MB |
-| discovery.inductive_imf | bpic2018 | 1.58 s | 0.24 s | 6.7x | 1.58 s | 0.36 s | 550 MB | 539 MB | 398 MB |
-| discovery.inductive_imf | bpic2019 | 1.32 s | 0.21 s | 6.3x | 1.32 s | 0.32 s | 567 MB | 567 MB | 451 MB |
-| discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.66 s | 8.5x | 5.64 s | 1.10 s | 1705 MB | 1635 MB | 1245 MB |
-| discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.17 s | 9.9x | 11.58 s | 2.18 s | 2590 MB | 2574 MB | 1961 MB |
-| discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 3.0x | 0.02 s | 0.01 s | 186 MB | 181 MB | 179 MB |
-| process_tree.imf | bpic2018 | 0.87 s | 0.17 s | 5.1x | 0.87 s | 0.25 s | 622 MB | 489 MB | 386 MB |
-| process_tree.imf | bpic2019 | 0.62 s | 0.16 s | 3.9x | 0.62 s | 0.24 s | 650 MB | 559 MB | 465 MB |
-| process_tree.imf | bpic2019x4 | 2.34 s | 0.40 s | 5.8x | 2.34 s | 0.76 s | 1829 MB | 1532 MB | 1245 MB |
-| process_tree.imf | bpic2019x6 | 3.58 s | 0.54 s | 6.6x | 3.58 s | 1.06 s | 2737 MB | 2384 MB | 1960 MB |
-| process_tree.imf | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 179 MB | 178 MB | 177 MB |
-| process_tree.pnml | bpic2018 | 0.81 s | 0.17 s | 4.9x | 0.81 s | 0.34 s | 618 MB | 491 MB | 386 MB |
-| process_tree.pnml | bpic2019 | 0.57 s | 0.20 s | 2.9x | 0.57 s | 0.37 s | 633 MB | 588 MB | 487 MB |
-| process_tree.pnml | bpic2019x4 | 2.03 s | 0.60 s | 3.4x | 2.03 s | 1.29 s | 1844 MB | 1620 MB | 1283 MB |
-| process_tree.pnml | bpic2019x6 | 3.07 s | 0.83 s | 3.7x | 3.07 s | 1.88 s | 2778 MB | 2441 MB | 1934 MB |
-| process_tree.pnml | sepsis | 0.03 s | 0.01 s | 1.9x | 0.03 s | 0.02 s | 186 MB | 186 MB | 183 MB |
+| discovery.alpha | bpic2018 | 1.49 s | 0.13 s | 11.5x | 1.49 s | 0.25 s | 554 MB | 512 MB | 389 MB |
+| discovery.alpha | bpic2019 | 1.42 s | 0.14 s | 10.5x | 1.42 s | 0.24 s | 587 MB | 576 MB | 467 MB |
+| discovery.alpha | bpic2019x4 | 5.63 s | 0.65 s | 8.7x | 5.63 s | 1.10 s | 1653 MB | 1638 MB | 1261 MB |
+| discovery.alpha | bpic2019x6 | 11.70 s | 1.21 s | 9.6x | 11.70 s | 2.19 s | 2532 MB | 2494 MB | 1910 MB |
+| discovery.alpha | sepsis | 0.07 s | 0.01 s | 11.6x | 0.07 s | 0.01 s | 182 MB | 179 MB | 177 MB |
+| discovery.dfg | bpic2018 | 0.85 s | 0.09 s | 9.2x | 0.85 s | 0.21 s | 506 MB | 516 MB | 410 MB |
+| discovery.dfg | bpic2019 | 0.74 s | 0.10 s | 7.4x | 0.74 s | 0.21 s | 566 MB | 577 MB | 485 MB |
+| discovery.dfg | bpic2019x4 | 3.30 s | 0.48 s | 6.8x | 3.30 s | 0.93 s | 1465 MB | 1623 MB | 1295 MB |
+| discovery.dfg | bpic2019x6 | 8.17 s | 0.93 s | 8.8x | 8.17 s | 1.94 s | 2214 MB | 2450 MB | 1939 MB |
+| discovery.dfg | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 182 MB | 185 MB | 183 MB |
+| discovery.heuristic | bpic2018 | 1.48 s | 0.14 s | 10.7x | 1.48 s | 0.26 s | 558 MB | 515 MB | 391 MB |
+| discovery.heuristic | bpic2019 | 1.36 s | 0.14 s | 9.5x | 1.36 s | 0.26 s | 577 MB | 558 MB | 447 MB |
+| discovery.heuristic | bpic2019x4 | 5.43 s | 0.67 s | 8.2x | 5.43 s | 1.10 s | 1651 MB | 1643 MB | 1261 MB |
+| discovery.heuristic | bpic2019x6 | 11.63 s | 1.20 s | 9.7x | 11.63 s | 2.20 s | 2542 MB | 2484 MB | 1873 MB |
+| discovery.heuristic | sepsis | 0.08 s | 0.01 s | 13.7x | 0.08 s | 0.01 s | 185 MB | 183 MB | 181 MB |
+| discovery.inductive | bpic2018 | 1.63 s | 0.26 s | 6.3x | 1.63 s | 0.40 s | 558 MB | 552 MB | 398 MB |
+| discovery.inductive | bpic2019 | 1.39 s | 0.20 s | 6.9x | 1.39 s | 0.33 s | 585 MB | 594 MB | 473 MB |
+| discovery.inductive | bpic2019x4 | 5.49 s | 0.65 s | 8.4x | 5.49 s | 1.12 s | 1655 MB | 1714 MB | 1327 MB |
+| discovery.inductive | bpic2019x6 | 11.60 s | 1.16 s | 10.0x | 11.59 s | 2.19 s | 2562 MB | 2546 MB | 1928 MB |
+| discovery.inductive | sepsis | 0.03 s | 0.01 s | 2.2x | 0.03 s | 0.02 s | 180 MB | 186 MB | 183 MB |
+| discovery.inductive_imf | bpic2018 | 1.58 s | 0.25 s | 6.2x | 1.58 s | 0.39 s | 550 MB | 537 MB | 391 MB |
+| discovery.inductive_imf | bpic2019 | 1.32 s | 0.24 s | 5.4x | 1.32 s | 0.36 s | 567 MB | 619 MB | 491 MB |
+| discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.68 s | 8.4x | 5.64 s | 1.14 s | 1705 MB | 1655 MB | 1259 MB |
+| discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.20 s | 9.6x | 11.58 s | 2.23 s | 2590 MB | 2551 MB | 1920 MB |
+| discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 2.4x | 0.02 s | 0.02 s | 186 MB | 182 MB | 179 MB |
+| process_tree.imf | bpic2018 | 0.87 s | 0.16 s | 5.4x | 0.87 s | 0.28 s | 622 MB | 488 MB | 388 MB |
+| process_tree.imf | bpic2019 | 0.62 s | 0.15 s | 4.0x | 0.62 s | 0.25 s | 650 MB | 588 MB | 487 MB |
+| process_tree.imf | bpic2019x4 | 2.34 s | 0.38 s | 6.1x | 2.34 s | 0.76 s | 1829 MB | 1560 MB | 1273 MB |
+| process_tree.imf | bpic2019x6 | 3.58 s | 0.51 s | 7.0x | 3.58 s | 1.09 s | 2737 MB | 2322 MB | 1898 MB |
+| process_tree.imf | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 179 MB | 184 MB | 182 MB |
+| process_tree.pnml | bpic2018 | 0.81 s | 0.17 s | 4.7x | 0.81 s | 0.36 s | 618 MB | 508 MB | 394 MB |
+| process_tree.pnml | bpic2019 | 0.57 s | 0.24 s | 2.4x | 0.57 s | 0.41 s | 633 MB | 588 MB | 473 MB |
+| process_tree.pnml | bpic2019x4 | 2.03 s | 0.63 s | 3.2x | 2.03 s | 1.36 s | 1844 MB | 1580 MB | 1239 MB |
+| process_tree.pnml | bpic2019x6 | 3.07 s | 0.80 s | 3.8x | 3.07 s | 1.88 s | 2778 MB | 2395 MB | 1888 MB |
+| process_tree.pnml | sepsis | 0.03 s | 0.02 s | 1.6x | 0.03 s | 0.02 s | 186 MB | 182 MB | 179 MB |
 
 ### 2. Token-replay precision, replay on all cores, no per-case dicts (`108b090`)
 
@@ -205,16 +205,16 @@ reads one result per distinct variant, for token replay and for footprints.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| conformance.footprints | bpic2018 | 1.15 s | 0.34 s | 3.4x | 1.15 s | 0.44 s | 589 MB | 549 MB | 379 MB |
-| conformance.footprints | bpic2019 | 0.87 s | 0.21 s | 4.2x | 0.87 s | 0.29 s | 644 MB | 613 MB | 491 MB |
-| conformance.footprints | bpic2019x4 | 3.69 s | 0.52 s | 7.1x | 3.69 s | 0.89 s | 1675 MB | 1604 MB | 1255 MB |
-| conformance.footprints | bpic2019x6 | 5.83 s | 0.85 s | 6.9x | 5.83 s | 1.72 s | 2602 MB | 2469 MB | 1939 MB |
-| conformance.footprints | sepsis | 0.02 s | 0.01 s | 1.8x | 0.02 s | 0.01 s | 181 MB | 178 MB | 175 MB |
-| conformance.token_replay | bpic2018 | 6.52 s | 0.99 s | 6.6x | 6.52 s | 3.04 s | 1175 MB | 824 MB | 376 MB |
-| conformance.token_replay | bpic2019 | 4.55 s | 0.51 s | 9.0x | 4.55 s | 3.64 s | 670 MB | 715 MB | 481 MB |
-| conformance.token_replay | bpic2019x4 | 8.43 s | 0.89 s | 9.5x | 8.42 s | 4.22 s | 1974 MB | 1692 MB | 1265 MB |
-| conformance.token_replay | bpic2019x6 | 12.10 s | 1.26 s | 9.6x | 12.10 s | 5.13 s | 2864 MB | 2508 MB | 1917 MB |
-| conformance.token_replay | sepsis | 0.12 s | 0.02 s | 6.8x | 0.12 s | 0.13 s | 185 MB | 201 MB | 183 MB |
+| conformance.footprints | bpic2018 | 1.15 s | 0.26 s | 4.4x | 1.15 s | 0.38 s | 589 MB | 559 MB | 391 MB |
+| conformance.footprints | bpic2019 | 0.87 s | 0.18 s | 5.0x | 0.87 s | 0.27 s | 644 MB | 568 MB | 445 MB |
+| conformance.footprints | bpic2019x4 | 3.69 s | 0.50 s | 7.3x | 3.69 s | 0.92 s | 1675 MB | 1653 MB | 1321 MB |
+| conformance.footprints | bpic2019x6 | 5.83 s | 0.82 s | 7.1x | 5.83 s | 1.74 s | 2602 MB | 2431 MB | 1909 MB |
+| conformance.footprints | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.02 s | 181 MB | 186 MB | 183 MB |
+| conformance.token_replay | bpic2018 | 6.52 s | 0.62 s | 10.5x | 6.52 s | 3.27 s | 1175 MB | 838 MB | 391 MB |
+| conformance.token_replay | bpic2019 | 4.55 s | 0.47 s | 9.7x | 4.55 s | 3.72 s | 670 MB | 732 MB | 485 MB |
+| conformance.token_replay | bpic2019x4 | 8.43 s | 0.89 s | 9.5x | 8.42 s | 4.34 s | 1974 MB | 1617 MB | 1191 MB |
+| conformance.token_replay | bpic2019x6 | 12.10 s | 1.32 s | 9.2x | 12.10 s | 5.41 s | 2864 MB | 2531 MB | 1935 MB |
+| conformance.token_replay | sepsis | 0.12 s | 0.02 s | 5.1x | 0.12 s | 0.15 s | 185 MB | 200 MB | 179 MB |
 
 ### 3. Alignment LP (`e40d7bd`)
 
@@ -232,12 +232,12 @@ to the end: 17.1 s to 5.4 s wall, 136 s to 42 s CPU.
 | conformance.alignment | bpic2019 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
 | conformance.alignment | bpic2019x4 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
 | conformance.alignment | bpic2019x6 | gave up >180s | gave up >180s |  | gave up >180s | gave up >180s | gave up >180s | gave up >180s |  |
-| conformance.alignment | sepsis | 14.43 s | 4.90 s | 2.9x | 115 s | 38.80 s | 254 MB | 251 MB | 177 MB |
-| conformance.alignment_inline | bpic2018 | 5.99 s | 5.28 s | 1.1x | 40.99 s | 40.37 s | 677 MB | 674 MB | 393 MB |
-| conformance.alignment_inline | bpic2019 | 5.70 s | 5.24 s | 1.1x | 40.46 s | 40.08 s | 726 MB | 766 MB | 469 MB |
-| conformance.alignment_inline | bpic2019x4 | 7.67 s | 5.70 s | 1.3x | 42.45 s | 40.89 s | 1605 MB | 1820 MB | 1261 MB |
-| conformance.alignment_inline | bpic2019x6 | 9.58 s | 6.21 s | 1.5x | 44.38 s | 41.81 s | 2544 MB | 2705 MB | 1941 MB |
-| conformance.alignment_inline | sepsis | 5.01 s | 4.77 s | 1.0x | 39.87 s | 37.78 s | 249 MB | 257 MB | 181 MB |
+| conformance.alignment | sepsis | 14.43 s | 5.49 s | 2.6x | 115 s | 43.31 s | 254 MB | 254 MB | 179 MB |
+| conformance.alignment_inline | bpic2018 | 5.99 s | 5.20 s | 1.2x | 40.99 s | 40.33 s | 677 MB | 658 MB | 379 MB |
+| conformance.alignment_inline | bpic2019 | 5.70 s | 5.20 s | 1.1x | 40.46 s | 40.11 s | 726 MB | 793 MB | 495 MB |
+| conformance.alignment_inline | bpic2019x4 | 7.67 s | 5.73 s | 1.3x | 42.45 s | 40.97 s | 1605 MB | 1847 MB | 1287 MB |
+| conformance.alignment_inline | bpic2019x6 | 9.58 s | 6.20 s | 1.5x | 44.38 s | 41.92 s | 2544 MB | 2753 MB | 1975 MB |
+| conformance.alignment_inline | sepsis | 5.01 s | 5.02 s | 1.0x | 39.87 s | 39.75 s | 249 MB | 253 MB | 181 MB |
 
 ### 4. XES writing streams to disk (`4003bbf`)
 
@@ -251,20 +251,20 @@ into str, and `working_together` from walking every resource of the log for ever
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| org.handover | bpic2019 | 0.39 s | 0.10 s | 3.7x | 0.39 s | 0.24 s | 616 MB | 578 MB | 489 MB |
-| org.handover | bpic2019x4 | 1.43 s | 0.39 s | 3.7x | 1.43 s | 0.88 s | 1843 MB | 1572 MB | 1249 MB |
-| org.handover | bpic2019x6 | 3.15 s | 0.66 s | 4.8x | 3.14 s | 1.76 s | 2701 MB | 2375 MB | 1905 MB |
-| org.handover | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 201 MB | 198 MB | 198 MB |
-| org.roles | bpic2019 | 0.12 s | 0.02 s | 4.9x | 0.12 s | 0.10 s | 519 MB | 540 MB | 513 MB |
-| org.roles | bpic2019x4 | 0.38 s | 0.08 s | 5.0x | 0.38 s | 0.39 s | 1417 MB | 1327 MB | 1201 MB |
-| org.roles | bpic2019x6 | 0.57 s | 0.10 s | 5.8x | 0.57 s | 0.57 s | 2129 MB | 2089 MB | 1937 MB |
-| org.roles | sepsis | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 194 MB | 199 MB | 199 MB |
-| org.working_together | bpic2019 | 0.51 s | 0.11 s | 4.6x | 0.51 s | 0.25 s | 650 MB | 576 MB | 481 MB |
-| org.working_together | bpic2019x4 | 1.92 s | 0.43 s | 4.4x | 1.92 s | 0.94 s | 1803 MB | 1583 MB | 1259 MB |
-| org.working_together | bpic2019x6 | 3.70 s | 0.81 s | 4.6x | 3.70 s | 1.85 s | 2696 MB | 2432 MB | 1967 MB |
-| org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 203 MB | 198 MB | 197 MB |
-| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 623 MB | 623 MB |
-| xes.write | bpic2018 | 13.96 s | 2.62 s | 5.3x | 13.95 s | 2.61 s | 9254 MB | 2217 MB | 2161 MB |
+| org.handover | bpic2019 | 0.39 s | 0.10 s | 4.0x | 0.39 s | 0.24 s | 616 MB | 611 MB | 517 MB |
+| org.handover | bpic2019x4 | 1.43 s | 0.35 s | 4.1x | 1.43 s | 0.92 s | 1843 MB | 1643 MB | 1313 MB |
+| org.handover | bpic2019x6 | 3.15 s | 0.67 s | 4.7x | 3.14 s | 1.82 s | 2701 MB | 2425 MB | 1955 MB |
+| org.handover | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 201 MB | 199 MB | 199 MB |
+| org.roles | bpic2019 | 0.12 s | 0.02 s | 5.6x | 0.12 s | 0.11 s | 519 MB | 527 MB | 501 MB |
+| org.roles | bpic2019x4 | 0.38 s | 0.06 s | 5.9x | 0.38 s | 0.40 s | 1417 MB | 1432 MB | 1308 MB |
+| org.roles | bpic2019x6 | 0.57 s | 0.11 s | 5.2x | 0.57 s | 0.61 s | 2129 MB | 2117 MB | 1967 MB |
+| org.roles | sepsis | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 194 MB | 201 MB | 201 MB |
+| org.working_together | bpic2019 | 0.51 s | 0.11 s | 4.8x | 0.51 s | 0.26 s | 650 MB | 596 MB | 501 MB |
+| org.working_together | bpic2019x4 | 1.92 s | 0.44 s | 4.4x | 1.92 s | 1.00 s | 1803 MB | 1586 MB | 1257 MB |
+| org.working_together | bpic2019x6 | 3.70 s | 0.77 s | 4.8x | 3.70 s | 1.94 s | 2696 MB | 2410 MB | 1921 MB |
+| org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 203 MB | 197 MB | 197 MB |
+| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 684 MB | 684 MB |
+| xes.write | bpic2018 | 13.96 s | 2.66 s | 5.2x | 13.95 s | 2.66 s | 9254 MB | 2309 MB | 2308 MB |
 
 ### 5. XES reading (`3d16f90`)
 
@@ -279,8 +279,8 @@ before and after.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| xes.read | bpic2017 | 5.75 s | 1.14 s | 5.1x | 5.75 s | 3.33 s | 1426 MB | 495 MB | 103 MB |
-| xes.read | bpic2018 | 21.83 s | 4.85 s | 4.5x | 21.83 s | 12.02 s | 5156 MB | 1672 MB | 103 MB |
+| xes.read | bpic2017 | 5.75 s | 1.02 s | 5.6x | 5.75 s | 4.26 s | 1426 MB | 470 MB | 103 MB |
+| xes.read | bpic2018 | 21.83 s | 3.58 s | 6.1x | 21.83 s | 15.56 s | 5156 MB | 1464 MB | 103 MB |
 
 ### 6. ILP miner on all cores, OCEL attribute tables (`c413f06`)
 
@@ -293,11 +293,11 @@ now a grouping by attribute code and one assignment per column.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.ilp | bpic2018 | 20.03 s | 3.15 s | 6.4x | 20.03 s | 35.89 s | 648 MB | 959 MB | 390 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.20 s | 6.6x | 7.92 s | 15.17 s | 516 MB | 675 MB | 507 MB |
-| advanced.ilp | bpic2019x4 | 7.38 s | 1.16 s | 6.4x | 7.38 s | 13.46 s | 1364 MB | 1528 MB | 1297 MB |
-| advanced.ilp | bpic2019x6 | 8.87 s | 1.35 s | 6.5x | 8.87 s | 15.64 s | 2088 MB | 2213 MB | 1957 MB |
-| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.27 s | 204 MB | 247 MB | 195 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
+| advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
+| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
 
 ### 7. Cluster and feature summaries (`6095fc8`)
 
@@ -307,21 +307,21 @@ columns now. What is left of clustering is mostly scikit-learn's KMeans.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.cluster | bpic2018 | 6.74 s | 2.56 s | 2.6x | 25.41 s | 21.26 s | 795 MB | 864 MB | 415 MB |
-| advanced.cluster | bpic2019 | 5.38 s | 1.68 s | 3.2x | 19.64 s | 16.01 s | 807 MB | 813 MB | 487 MB |
-| advanced.cluster | bpic2019x4 | 5.67 s | 1.71 s | 3.3x | 20.24 s | 14.81 s | 1545 MB | 1663 MB | 1277 MB |
-| advanced.cluster | bpic2019x6 | 6.60 s | 1.90 s | 3.5x | 19.90 s | 16.59 s | 2251 MB | 2369 MB | 1943 MB |
-| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.67 s | 283 MB | 283 MB | 197 MB |
-| advanced.correlation | bpic2018 | 0.44 s | 0.24 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 530 MB | 406 MB |
-| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 545 MB | 481 MB |
-| advanced.correlation | bpic2019x4 | 0.76 s | 0.29 s | 2.6x | 0.76 s | 0.49 s | 1350 MB | 1468 MB | 1237 MB |
-| advanced.correlation | bpic2019x6 | 1.29 s | 0.34 s | 3.8x | 1.29 s | 0.63 s | 2094 MB | 2248 MB | 1981 MB |
-| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 203 MB | 203 MB |
-| advanced.features | bpic2018 | 0.70 s | 0.24 s | 2.9x | 0.70 s | 0.28 s | 519 MB | 534 MB | 401 MB |
-| advanced.features | bpic2019 | 0.54 s | 0.16 s | 3.4x | 0.54 s | 0.20 s | 537 MB | 550 MB | 465 MB |
-| advanced.features | bpic2019x4 | 1.09 s | 0.37 s | 2.9x | 1.09 s | 0.54 s | 1361 MB | 1485 MB | 1255 MB |
-| advanced.features | bpic2019x6 | 1.56 s | 0.44 s | 3.5x | 1.56 s | 0.75 s | 2073 MB | 2216 MB | 1957 MB |
-| advanced.features | sepsis | 0.04 s | 0.02 s | 1.6x | 0.04 s | 0.02 s | 198 MB | 199 MB | 195 MB |
+| advanced.cluster | bpic2018 | 6.74 s | 2.53 s | 2.7x | 25.41 s | 21.13 s | 795 MB | 856 MB | 407 MB |
+| advanced.cluster | bpic2019 | 5.38 s | 1.64 s | 3.3x | 19.64 s | 16.44 s | 807 MB | 831 MB | 505 MB |
+| advanced.cluster | bpic2019x4 | 5.67 s | 1.82 s | 3.1x | 20.24 s | 15.98 s | 1545 MB | 1672 MB | 1283 MB |
+| advanced.cluster | bpic2019x6 | 6.60 s | 1.80 s | 3.7x | 19.90 s | 15.64 s | 2251 MB | 2419 MB | 1993 MB |
+| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.80 s | 283 MB | 283 MB | 197 MB |
+| advanced.correlation | bpic2018 | 0.44 s | 0.23 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 521 MB | 397 MB |
+| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 535 MB | 471 MB |
+| advanced.correlation | bpic2019x4 | 0.76 s | 0.28 s | 2.7x | 0.76 s | 0.49 s | 1350 MB | 1489 MB | 1263 MB |
+| advanced.correlation | bpic2019x6 | 1.29 s | 0.36 s | 3.6x | 1.29 s | 0.65 s | 2094 MB | 2213 MB | 1957 MB |
+| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 194 MB | 193 MB |
+| advanced.features | bpic2018 | 0.70 s | 0.26 s | 2.7x | 0.70 s | 0.30 s | 519 MB | 537 MB | 403 MB |
+| advanced.features | bpic2019 | 0.54 s | 0.21 s | 2.6x | 0.54 s | 0.26 s | 537 MB | 577 MB | 487 MB |
+| advanced.features | bpic2019x4 | 1.09 s | 0.40 s | 2.7x | 1.09 s | 0.59 s | 1361 MB | 1519 MB | 1287 MB |
+| advanced.features | bpic2019x6 | 1.56 s | 0.42 s | 3.7x | 1.56 s | 0.72 s | 2073 MB | 2136 MB | 1879 MB |
+| advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 205 MB | 201 MB |
 
 ### 8. Concurrency check of Alpha and Heuristics maps in Rust (`29e76da`)
 
@@ -344,11 +344,11 @@ same refusal as before.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.42 s | 3.2x | 16.74 s | 5.42 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.83 s | 2.1x | 3.84 s | 1.83 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.09 s | 2.0x | 0.17 s | 0.09 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.1x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
 
 ### 10. OCEL clean-up by row number (`0220cc1`)
 
@@ -385,10 +385,10 @@ BPIC 2018 read: same frame, hashed column by column. Written file: same SHA-1.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| xes.read | bpic2017 | 5.75 s | 1.14 s | 5.1x | 5.75 s | 3.33 s | 1426 MB | 495 MB | 103 MB |
-| xes.read | bpic2018 | 21.83 s | 4.85 s | 4.5x | 21.83 s | 12.02 s | 5156 MB | 1672 MB | 103 MB |
-| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 623 MB | 623 MB |
-| xes.write | bpic2018 | 13.96 s | 2.62 s | 5.3x | 13.95 s | 2.61 s | 9254 MB | 2217 MB | 2161 MB |
+| xes.read | bpic2017 | 5.75 s | 1.02 s | 5.6x | 5.75 s | 4.26 s | 1426 MB | 470 MB | 103 MB |
+| xes.read | bpic2018 | 21.83 s | 3.58 s | 6.1x | 21.83 s | 15.56 s | 5156 MB | 1464 MB | 103 MB |
+| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 684 MB | 684 MB |
+| xes.write | bpic2018 | 13.96 s | 2.66 s | 5.2x | 13.95 s | 2.66 s | 9254 MB | 2309 MB | 2308 MB |
 
 ### 12. OCEL 2.0 JSON read a stretch at a time (`fac61a2`)
 
@@ -404,11 +404,11 @@ block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.42 s | 3.2x | 16.74 s | 5.42 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.83 s | 2.1x | 3.84 s | 1.83 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.09 s | 2.0x | 0.17 s | 0.09 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.1x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
 
 ### 13. Long columns coded on all cores, medians by selection (`056f369`)
 
@@ -442,13 +442,13 @@ does not touch.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.ilp | bpic2018 | 20.03 s | 3.15 s | 6.4x | 20.03 s | 35.89 s | 648 MB | 959 MB | 390 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.20 s | 6.6x | 7.92 s | 15.17 s | 516 MB | 675 MB | 507 MB |
-| advanced.ilp | bpic2019x4 | 7.38 s | 1.16 s | 6.4x | 7.38 s | 13.46 s | 1364 MB | 1528 MB | 1297 MB |
-| advanced.ilp | bpic2019x6 | 8.87 s | 1.35 s | 6.5x | 8.87 s | 15.64 s | 2088 MB | 2213 MB | 1957 MB |
-| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.27 s | 204 MB | 247 MB | 195 MB |
-| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 623 MB | 623 MB |
-| xes.write | bpic2018 | 13.96 s | 2.62 s | 5.3x | 13.95 s | 2.61 s | 9254 MB | 2217 MB | 2161 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
+| advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
+| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
+| xes.write | bpic2017 | 5.40 s | 0.80 s | 6.7x | 4.99 s | 0.80 s | 2398 MB | 684 MB | 684 MB |
+| xes.write | bpic2018 | 13.96 s | 2.66 s | 5.2x | 13.95 s | 2.66 s | 9254 MB | 2309 MB | 2308 MB |
 
 ### 16. OCEL parser picks the relations and reads the event times (`089cfb0`)
 
@@ -463,11 +463,11 @@ parser cannot reproduce. Checked against pandas on 4,000 single strings and 300 
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 5.42 s | 3.2x | 16.74 s | 5.42 s | 4260 MB | 2075 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 1.83 s | 2.1x | 3.84 s | 1.83 s | 1142 MB | 570 MB | 103 MB |
-| ocel.read | container-logistics | 0.17 s | 0.09 s | 2.0x | 0.17 s | 0.09 s | 151 MB | 130 MB | 103 MB |
+| ocel.read | aoe2 | 17.13 s | 5.73 s | 3.0x | 16.74 s | 5.73 s | 4260 MB | 2075 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 1.88 s | 2.0x | 3.84 s | 1.88 s | 1142 MB | 570 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.24 s | 2.1x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
 
 ### 17. First N cases from the case codes (`f6eb33d`)
 
@@ -477,26 +477,26 @@ column coded in order of first appearance they are the codes below 20,000.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.cluster | bpic2018 | 6.74 s | 2.56 s | 2.6x | 25.41 s | 21.26 s | 795 MB | 864 MB | 415 MB |
-| advanced.cluster | bpic2019 | 5.38 s | 1.68 s | 3.2x | 19.64 s | 16.01 s | 807 MB | 813 MB | 487 MB |
-| advanced.cluster | bpic2019x4 | 5.67 s | 1.71 s | 3.3x | 20.24 s | 14.81 s | 1545 MB | 1663 MB | 1277 MB |
-| advanced.cluster | bpic2019x6 | 6.60 s | 1.90 s | 3.5x | 19.90 s | 16.59 s | 2251 MB | 2369 MB | 1943 MB |
-| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.67 s | 283 MB | 283 MB | 197 MB |
-| advanced.correlation | bpic2018 | 0.44 s | 0.24 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 530 MB | 406 MB |
-| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 545 MB | 481 MB |
-| advanced.correlation | bpic2019x4 | 0.76 s | 0.29 s | 2.6x | 0.76 s | 0.49 s | 1350 MB | 1468 MB | 1237 MB |
-| advanced.correlation | bpic2019x6 | 1.29 s | 0.34 s | 3.8x | 1.29 s | 0.63 s | 2094 MB | 2248 MB | 1981 MB |
-| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 203 MB | 203 MB |
-| advanced.features | bpic2018 | 0.70 s | 0.24 s | 2.9x | 0.70 s | 0.28 s | 519 MB | 534 MB | 401 MB |
-| advanced.features | bpic2019 | 0.54 s | 0.16 s | 3.4x | 0.54 s | 0.20 s | 537 MB | 550 MB | 465 MB |
-| advanced.features | bpic2019x4 | 1.09 s | 0.37 s | 2.9x | 1.09 s | 0.54 s | 1361 MB | 1485 MB | 1255 MB |
-| advanced.features | bpic2019x6 | 1.56 s | 0.44 s | 3.5x | 1.56 s | 0.75 s | 2073 MB | 2216 MB | 1957 MB |
-| advanced.features | sepsis | 0.04 s | 0.02 s | 1.6x | 0.04 s | 0.02 s | 198 MB | 199 MB | 195 MB |
-| advanced.ilp | bpic2018 | 20.03 s | 3.15 s | 6.4x | 20.03 s | 35.89 s | 648 MB | 959 MB | 390 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.20 s | 6.6x | 7.92 s | 15.17 s | 516 MB | 675 MB | 507 MB |
-| advanced.ilp | bpic2019x4 | 7.38 s | 1.16 s | 6.4x | 7.38 s | 13.46 s | 1364 MB | 1528 MB | 1297 MB |
-| advanced.ilp | bpic2019x6 | 8.87 s | 1.35 s | 6.5x | 8.87 s | 15.64 s | 2088 MB | 2213 MB | 1957 MB |
-| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.27 s | 204 MB | 247 MB | 195 MB |
+| advanced.cluster | bpic2018 | 6.74 s | 2.53 s | 2.7x | 25.41 s | 21.13 s | 795 MB | 856 MB | 407 MB |
+| advanced.cluster | bpic2019 | 5.38 s | 1.64 s | 3.3x | 19.64 s | 16.44 s | 807 MB | 831 MB | 505 MB |
+| advanced.cluster | bpic2019x4 | 5.67 s | 1.82 s | 3.1x | 20.24 s | 15.98 s | 1545 MB | 1672 MB | 1283 MB |
+| advanced.cluster | bpic2019x6 | 6.60 s | 1.80 s | 3.7x | 19.90 s | 15.64 s | 2251 MB | 2419 MB | 1993 MB |
+| advanced.cluster | sepsis | 0.70 s | 0.48 s | 1.5x | 2.00 s | 1.80 s | 283 MB | 283 MB | 197 MB |
+| advanced.correlation | bpic2018 | 0.44 s | 0.23 s | 1.9x | 0.44 s | 0.27 s | 519 MB | 521 MB | 397 MB |
+| advanced.correlation | bpic2019 | 0.21 s | 0.08 s | 2.5x | 0.21 s | 0.13 s | 503 MB | 535 MB | 471 MB |
+| advanced.correlation | bpic2019x4 | 0.76 s | 0.28 s | 2.7x | 0.76 s | 0.49 s | 1350 MB | 1489 MB | 1263 MB |
+| advanced.correlation | bpic2019x6 | 1.29 s | 0.36 s | 3.6x | 1.29 s | 0.65 s | 2094 MB | 2213 MB | 1957 MB |
+| advanced.correlation | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 197 MB | 194 MB | 193 MB |
+| advanced.features | bpic2018 | 0.70 s | 0.26 s | 2.7x | 0.70 s | 0.30 s | 519 MB | 537 MB | 403 MB |
+| advanced.features | bpic2019 | 0.54 s | 0.21 s | 2.6x | 0.54 s | 0.26 s | 537 MB | 577 MB | 487 MB |
+| advanced.features | bpic2019x4 | 1.09 s | 0.40 s | 2.7x | 1.09 s | 0.59 s | 1361 MB | 1519 MB | 1287 MB |
+| advanced.features | bpic2019x6 | 1.56 s | 0.42 s | 3.7x | 1.56 s | 0.72 s | 2073 MB | 2136 MB | 1879 MB |
+| advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 205 MB | 201 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
+| advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
+| advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
 
 ### 18. Fewer allocations in variant counting and alignment search (`ada6c5e`)
 
@@ -505,6 +505,71 @@ variants. It reuses one buffer and copies only a variant it has not seen. The al
 one Vec of LP values per search state. They sit in one arena now. Same variants in the same
 order, same alignments and state counts. Small: a few percent on discovery of logs with
 millions of cases.
+
+### 19. XES: pieces joined on their own thread, trace attributes once per trace (`d64419b`, `1b8da9e`)
+
+After section 11 the thread that reads and gunzips the file also joined the parsed pieces,
+one column after another: 1.7 s of the 3.6 s BPIC 2018 took to parse, most of it
+renumbering the strings of id columns. A separate thread joins now, each column of a piece
+on its own core, while the reader keeps reading.
+
+BPIC 2018 has 62 trace attributes over 2.5M events, and the reader filled in every cell of
+those columns one by one. It now hands `read_xes` one value per trace and the number of
+rows it covers, and numpy repeats them.
+
+A different gzip backend (zlib-rs instead of miniz_oxide) made no difference and was not
+kept.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| xes.read | bpic2017 | 5.75 s | 1.02 s | 5.6x | 5.75 s | 4.26 s | 1426 MB | 470 MB | 103 MB |
+| xes.read | bpic2018 | 21.83 s | 3.58 s | 6.1x | 21.83 s | 15.56 s | 5156 MB | 1464 MB | 103 MB |
+
+### 20. Inductive Miner builds a node's DFG once (`f2be487`)
+
+A node of the Inductive Miner that finds no cut tries its fall-throughs, and three of them
+built the directly-follows graph of the same sublog again, a pass over every event each:
+four builds where one is enough. They take the node's graph now. The concurrent-activity
+fall-through looks activities up in a table instead of by binary search per event. On
+BPIC 2018 the miner went from 0.21 s to 0.13 s. Mining the sublogs of a cut side by side
+and trying the fall-through candidates on all cores is in the same commit; on these logs
+the time is at the root, so that part changes little.
+
+### 21. Prefix tree for precision replayed on all cores (`1349e4a`)
+
+Precision replays every distinct prefix of the log once to find the marking it reaches:
+1.2M prefixes on BPIC 2018, on one core, which after section 2 was most of what precision
+took. The top of the prefix tree is walked until it has fanned out into a few hundred
+subtrees, and those are replayed side by side, each with its own table of markings.
+BPIC 2018 against its IM model: 0.53 s to 0.26 s, same number.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| conformance.token_replay | bpic2018 | 6.52 s | 0.62 s | 10.5x | 6.52 s | 3.27 s | 1175 MB | 838 MB | 391 MB |
+| conformance.token_replay | bpic2019 | 4.55 s | 0.47 s | 9.7x | 4.55 s | 3.72 s | 670 MB | 732 MB | 485 MB |
+| conformance.token_replay | bpic2019x4 | 8.43 s | 0.89 s | 9.5x | 8.42 s | 4.34 s | 1974 MB | 1617 MB | 1191 MB |
+| conformance.token_replay | bpic2019x6 | 12.10 s | 1.32 s | 9.2x | 12.10 s | 5.41 s | 2864 MB | 2531 MB | 1935 MB |
+| conformance.token_replay | sepsis | 0.12 s | 0.02 s | 5.1x | 0.12 s | 0.15 s | 185 MB | 200 MB | 179 MB |
+| discovery.inductive | bpic2018 | 1.63 s | 0.26 s | 6.3x | 1.63 s | 0.40 s | 558 MB | 552 MB | 398 MB |
+| discovery.inductive | bpic2019 | 1.39 s | 0.20 s | 6.9x | 1.39 s | 0.33 s | 585 MB | 594 MB | 473 MB |
+| discovery.inductive | bpic2019x4 | 5.49 s | 0.65 s | 8.4x | 5.49 s | 1.12 s | 1655 MB | 1714 MB | 1327 MB |
+| discovery.inductive | bpic2019x6 | 11.60 s | 1.16 s | 10.0x | 11.59 s | 2.19 s | 2562 MB | 2546 MB | 1928 MB |
+| discovery.inductive | sepsis | 0.03 s | 0.01 s | 2.2x | 0.03 s | 0.02 s | 180 MB | 186 MB | 183 MB |
+| discovery.inductive_imf | bpic2018 | 1.58 s | 0.25 s | 6.2x | 1.58 s | 0.39 s | 550 MB | 537 MB | 391 MB |
+| discovery.inductive_imf | bpic2019 | 1.32 s | 0.24 s | 5.4x | 1.32 s | 0.36 s | 567 MB | 619 MB | 491 MB |
+| discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.68 s | 8.4x | 5.64 s | 1.14 s | 1705 MB | 1655 MB | 1259 MB |
+| discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.20 s | 9.6x | 11.58 s | 2.23 s | 2590 MB | 2551 MB | 1920 MB |
+| discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 2.4x | 0.02 s | 0.02 s | 186 MB | 182 MB | 179 MB |
+| process_tree.imf | bpic2018 | 0.87 s | 0.16 s | 5.4x | 0.87 s | 0.28 s | 622 MB | 488 MB | 388 MB |
+| process_tree.imf | bpic2019 | 0.62 s | 0.15 s | 4.0x | 0.62 s | 0.25 s | 650 MB | 588 MB | 487 MB |
+| process_tree.imf | bpic2019x4 | 2.34 s | 0.38 s | 6.1x | 2.34 s | 0.76 s | 1829 MB | 1560 MB | 1273 MB |
+| process_tree.imf | bpic2019x6 | 3.58 s | 0.51 s | 7.0x | 3.58 s | 1.09 s | 2737 MB | 2322 MB | 1898 MB |
+| process_tree.imf | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.01 s | 179 MB | 184 MB | 182 MB |
+| process_tree.pnml | bpic2018 | 0.81 s | 0.17 s | 4.7x | 0.81 s | 0.36 s | 618 MB | 508 MB | 394 MB |
+| process_tree.pnml | bpic2019 | 0.57 s | 0.24 s | 2.4x | 0.57 s | 0.41 s | 633 MB | 588 MB | 473 MB |
+| process_tree.pnml | bpic2019x4 | 2.03 s | 0.63 s | 3.2x | 2.03 s | 1.36 s | 1844 MB | 1580 MB | 1239 MB |
+| process_tree.pnml | bpic2019x6 | 3.07 s | 0.80 s | 3.8x | 3.07 s | 1.88 s | 2778 MB | 2395 MB | 1888 MB |
+| process_tree.pnml | sepsis | 0.03 s | 0.02 s | 1.6x | 0.03 s | 0.02 s | 186 MB | 182 MB | 179 MB |
 
 ## Tried and dropped
 
@@ -531,10 +596,12 @@ millions of cases.
   table of recently seen strings in front of the symbol table changed nothing either:
   the time is in serde's parsing, about 400 MB/s, not in the lookups.
 
+- A flat table of input arcs for the silent-closure search of precision (one array instead of a Vec per transition): no measurable change. Not kept.
+
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite after round 3: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite after round 4: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
