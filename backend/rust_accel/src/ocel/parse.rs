@@ -798,6 +798,8 @@ struct Window {
     buf: Vec<u8>,
     eof: bool,
     stretch: usize,
+    /// Where `buf[0]` is in the file.
+    base: u64,
 }
 
 const STRETCH: usize = 16 << 20;
@@ -890,7 +892,184 @@ impl Window {
             return at;
         }
         self.buf.drain(..at);
+        self.base += at as u64;
         0
+    }
+
+    /// Start again at byte `at` of the file.
+    fn seek(&mut self, at: u64) -> bool {
+        use std::io::Seek;
+        self.buf.clear();
+        self.eof = false;
+        self.base = at;
+        self.file.seek(std::io::SeekFrom::Start(at)).is_ok()
+    }
+
+    /// The last place after `from` in what is loaded where one element of
+    /// an array of objects may end and the next begin: a `{` that follows
+    /// `}` and a comma. It may also be inside a nested value; whoever cuts
+    /// here has to check that the pieces fit. Only what is before `upto` is
+    /// looked at, so pieces stay small.
+    fn last_cut(&self, from: usize, upto: usize) -> Option<usize> {
+        let b = &self.buf;
+        let mut end = b.len().min(upto);
+        for _ in 0..4096 {
+            let at = from + 1 + memchr::memrchr(b'{', b.get(from + 1..end)?)?;
+            let mut k = at;
+            let mut back = |k: &mut usize| {
+                while *k > from && matches!(b[*k - 1], b' ' | b'\n' | b'\t' | b'\r') {
+                    *k -= 1;
+                }
+                (*k > from).then(|| b[*k - 1])
+            };
+            // Relationships and attributes are arrays of objects too, so
+            // `},{` alone is mostly not an element boundary. Events and
+            // objects are written with their id first; theirs are the
+            // cuts taken. (A file that orders its keys otherwise is read
+            // without cuts, on one core.)
+            let mut key = at + 1;
+            while matches!(b.get(key), Some(b' ' | b'\n' | b'\t' | b'\r')) {
+                key += 1;
+            }
+            if b.get(key..key + 4) == Some(b"\"id\"".as_slice()) && back(&mut k) == Some(b',') {
+                k -= 1;
+                if back(&mut k) == Some(b'}') {
+                    return Some(at);
+                }
+            }
+            end = at;
+        }
+        None
+    }
+}
+
+enum Elements {
+    Events(Vec<Ev2>),
+    Objects(Vec<Ob2>),
+}
+
+/// What a core made of a piece of an array.
+enum Piece {
+    /// Elements, and the strings of the piece's own symbol table. `stop`
+    /// is where, in the piece, something other than a comma followed an
+    /// element (the array ends there, or the cut was not between two
+    /// elements); None when the elements fill the piece exactly.
+    Parsed { elements: Elements, strs: Vec<Box<str>>, stop: Option<usize> },
+    /// Not a run of elements at all.
+    Bad,
+}
+
+/// Parse the elements in `bytes`, with a symbol table of its own.
+fn parse_piece(bytes: &[u8], events: bool) -> Piece {
+    fn ws(b: &[u8], mut i: usize) -> usize {
+        while matches!(b.get(i), Some(b' ' | b'\n' | b'\t' | b'\r')) {
+            i += 1;
+        }
+        i
+    }
+    // The thread may be using its table for something else: set it aside.
+    let saved = SYMBOLS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    let mut evs: Vec<Ev2> = Vec::new();
+    let mut obs: Vec<Ob2> = Vec::new();
+    let mut pos = ws(bytes, 0);
+    let mut stop = None;
+    let mut bad = false;
+    while pos < bytes.len() {
+        if bytes[pos] != b'{' {
+            bad = true;
+            break;
+        }
+        let end = if events {
+            let mut it = serde_json::Deserializer::from_slice(&bytes[pos..]).into_iter::<Ev2>();
+            match it.next() {
+                Some(Ok(v)) => {
+                    evs.push(v);
+                    pos + it.byte_offset()
+                }
+                _ => {
+                    bad = true;
+                    break;
+                }
+            }
+        } else {
+            let mut it = serde_json::Deserializer::from_slice(&bytes[pos..]).into_iter::<Ob2>();
+            match it.next() {
+                Some(Ok(v)) => {
+                    obs.push(v);
+                    pos + it.byte_offset()
+                }
+                _ => {
+                    bad = true;
+                    break;
+                }
+            }
+        };
+        pos = ws(bytes, end);
+        match bytes.get(pos) {
+            Some(b',') => pos = ws(bytes, pos + 1),
+            Some(_) => {
+                stop = Some(pos);
+                break;
+            }
+            None => {
+                // A piece ends after a comma; ending on an element means
+                // the cut was wrong.
+                bad = true;
+            }
+        }
+    }
+    let strs = SYMBOLS.with(|t| std::mem::replace(&mut *t.borrow_mut(), saved).take());
+    if bad {
+        return Piece::Bad;
+    }
+    Piece::Parsed { elements: if events { Elements::Events(evs) } else { Elements::Objects(obs) }, strs, stop }
+}
+
+fn remap_rels(rels: &mut Option<Vec<Rel2>>, map: &[u32]) {
+    for r in rels.iter_mut().flatten() {
+        r.object_id.0 = map[r.object_id.0 as usize];
+        r.qualifier.0 = map[r.qualifier.0 as usize];
+    }
+}
+
+/// Add the elements of a piece to the columns, their symbols renumbered
+/// into the table of the calling thread.
+fn add_elements(raw: &mut Raw, elements: Elements, strs: Vec<Box<str>>) {
+    let map: Vec<u32> = strs.iter().map(|s| sym(s)).collect();
+    let cell = |c: &mut CellDe| {
+        if let Cell::Text(id) = &mut c.0 {
+            *id = map[*id as usize];
+        }
+    };
+    match elements {
+        Elements::Events(evs) => {
+            for mut ev in evs {
+                ev.id.0 = map[ev.id.0 as usize];
+                ev.typ.0 = map[ev.typ.0 as usize];
+                ev.time.0 = map[ev.time.0 as usize];
+                for a in ev.attributes.iter_mut().flatten() {
+                    a.name.0 = map[a.name.0 as usize];
+                    cell(&mut a.value);
+                }
+                remap_rels(&mut ev.relationships, &map);
+                push_event(raw, ev);
+            }
+        }
+        Elements::Objects(obs) => {
+            for mut ob in obs {
+                ob.id.0 = map[ob.id.0 as usize];
+                ob.typ.0 = map[ob.typ.0 as usize];
+                for a in ob.attributes.iter_mut().flatten() {
+                    a.name.0 = map[a.name.0 as usize];
+                    cell(&mut a.value);
+                    if let Some(StrictSym(Some(t))) = &mut a.time {
+                        t.0 = map[t.0 as usize];
+                    }
+                }
+                remap_rels(&mut ob.relationships, &map);
+                push_object(raw, ob);
+            }
+        }
     }
 }
 
@@ -908,12 +1087,36 @@ impl Window {
 /// caller parses the file the plain way, which gives the right result or
 /// the right error for those.
 fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
-    let mut w = Window { file: std::fs::File::open(path).ok()?, buf: Vec::new(), eof: false, stretch: stretch.clamp(1, 64 << 20) };
+    let file = std::fs::File::open(path).ok()?;
+    let stretch = stretch.clamp(1, 64 << 20);
+    // The elements of `events` and `objects` are parsed in pieces on all
+    // cores. A piece is cut where one element seems to end and the next to
+    // begin; whether it was is known once the piece is parsed (see Piece).
+    let piece_bytes = (stretch / 8).clamp(1, 2 << 20);
+    rayon::scope(|scope| {
+        // This thread's table is the log's; whatever it held is set aside.
+        let saved = SYMBOLS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+        let result = stream_document(scope, file, stretch, piece_bytes);
+        let strs = SYMBOLS.with(|t| std::mem::replace(&mut *t.borrow_mut(), saved).take());
+        result.map(|mut raw| {
+            raw.strs = strs;
+            raw
+        })
+    })
+}
+
+fn stream_document<'s>(scope: &rayon::Scope<'s>, file: std::fs::File, stretch: usize, piece_bytes: usize) -> Option<Raw> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
+
+    let mut w = Window { file, buf: Vec::new(), eof: false, stretch, base: 0 };
     let mut raw = Raw::default();
     let mut object_types: Option<Vec<TypeDecl>> = None;
     let mut event_types: Option<Vec<TypeDecl>> = None;
     let (mut saw_events, mut saw_objects) = (false, false);
     let mut seen: Vec<String> = Vec::new();
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let max_in_flight = 2 * rayon::current_num_threads().max(1);
     let mut i = w.skip_ws(0);
     if w.byte(i) != Some(b'{') {
         return None;
@@ -938,14 +1141,106 @@ fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
                     return None;
                 }
                 i = w.skip_ws(i + 1);
+                let events = key == "events";
+                // True right after an element: a comma or the closing
+                // bracket comes next.
+                let mut after_element = false;
                 if w.byte(i) == Some(b']') {
                     i += 1;
                 } else {
+                    // Pieces, on the other cores, for as long as cuts are found.
+                    let (done, ready) = mpsc::channel::<(usize, Piece)>();
+                    let mut starts: Vec<u64> = Vec::new(); // where each piece is in the file
+                    let mut waiting: Vec<(usize, Piece)> = Vec::new();
+                    let mut added = 0usize;
+                    let mut stop_at: Option<u64> = None;
+                    let mut cutting = true;
+                    // Pieces cut but not yet added to the columns are held
+                    // to about one per core: parsing is faster than adding,
+                    // and parsed pieces would pile up in memory otherwise.
+                    let cap = rayon::current_num_threads().max(2);
+                    while cutting || added < starts.len() {
+                        if cutting && starts.len() - added < cap {
+                            while w.buf.len() < i + piece_bytes && w.more() {}
+                            match w.last_cut(i, i + 2 * piece_bytes) {
+                                Some(cut) if stop_at.is_none() => {
+                                    let piece = w.buf[i..cut].to_vec();
+                                    let id = starts.len();
+                                    starts.push(w.base + i as u64);
+                                    if in_flight.load(Ordering::Relaxed) >= max_in_flight {
+                                        let _ = done.send((id, parse_piece(&piece, events)));
+                                    } else {
+                                        in_flight.fetch_add(1, Ordering::Relaxed);
+                                        let (done, in_flight) = (done.clone(), in_flight.clone());
+                                        scope.spawn(move |_| {
+                                            let _ = done.send((id, parse_piece(&piece, events)));
+                                            in_flight.fetch_sub(1, Ordering::Relaxed);
+                                        });
+                                    }
+                                    i = w.trim(cut);
+                                }
+                                _ => cutting = false,
+                            }
+                        }
+                        // Take what is ready, in order; once cutting is
+                        // over, wait for the rest.
+                        loop {
+                            match ready.try_recv() {
+                                Ok(p) => waiting.push(p),
+                                Err(_) if (cutting && starts.len() - added < cap) || added == starts.len() => break,
+                                Err(_) => {
+                                    if !waiting.iter().any(|p| p.0 == added) {
+                                        if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
+                                            std::thread::yield_now();
+                                        }
+                                        continue;
+                                    }
+                                }
+                            }
+                            while let Some(k) = waiting.iter().position(|p| p.0 == added) {
+                                let (id, piece) = waiting.swap_remove(k);
+                                added += 1;
+                                if stop_at.is_some() {
+                                    continue; // cut after the array had ended: not part of it
+                                }
+                                match piece {
+                                    Piece::Bad => return None,
+                                    Piece::Parsed { elements, strs, stop } => {
+                                        add_elements(&mut raw, elements, strs);
+                                        if let Some(at) = stop {
+                                            stop_at = Some(starts[id] + at as u64);
+                                            cutting = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(at) = stop_at {
+                        // The array ended inside a piece: go back to where.
+                        if !w.seek(at) {
+                            return None;
+                        }
+                        i = 0;
+                        after_element = true;
+                    }
+                    // The rest of the array, one element at a time.
                     loop {
+                        if after_element {
+                            i = w.skip_ws(i);
+                            match w.byte(i)? {
+                                b',' => i = w.skip_ws(i + 1),
+                                b']' => {
+                                    i += 1;
+                                    break;
+                                }
+                                _ => return None,
+                            }
+                        }
                         if w.byte(i) != Some(b'{') {
                             return None;
                         }
-                        if key == "events" {
+                        if events {
                             let (ev, end) = w.value::<Ev2>(i)?;
                             push_event(&mut raw, ev);
                             i = end;
@@ -955,18 +1250,10 @@ fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
                             i = end;
                         }
                         i = w.trim(i);
-                        i = w.skip_ws(i);
-                        match w.byte(i)? {
-                            b',' => i = w.skip_ws(i + 1),
-                            b']' => {
-                                i += 1;
-                                break;
-                            }
-                            _ => return None,
-                        }
+                        after_element = true;
                     }
                 }
-                if key == "events" {
+                if events {
                     saw_events = true;
                 } else {
                     saw_objects = true;
@@ -1401,6 +1688,9 @@ fn parse_file(path: &str, json: bool, stretch: usize) -> Result<Raw, String> {
     SYMBOLS.with(|t| t.borrow_mut().take());
     // OCEL 2.0 JSON in its usual shape is read a stretch at a time.
     let streamed = if json { parse_json_stream(path, stretch) } else { None };
+    // The cores that parsed pieces keep what they freed; hand it back
+    // before the Python columns are built.
+    crate::misc::xes::release_freed_memory();
     let parsed = match streamed {
         Some(raw) => Ok(raw),
         None => {
@@ -1411,7 +1701,9 @@ fn parse_file(path: &str, json: bool, stretch: usize) -> Result<Raw, String> {
     };
     let strs = SYMBOLS.with(|t| t.borrow_mut().take());
     parsed.map(|mut raw| {
-        raw.strs = strs;
+        if !strs.is_empty() || raw.strs.is_empty() {
+            raw.strs = strs; // the plain route fills this thread's table
+        }
         raw
     })
 }

@@ -971,7 +971,7 @@ impl Column {
 /// The worker threads allocate each piece in their own malloc arena, and
 /// glibc keeps what they free. Hand it back, or the process holds several
 /// hundred MB it no longer uses while the Python columns are built.
-fn release_freed_memory() {
+pub(crate) fn release_freed_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         extern "C" {

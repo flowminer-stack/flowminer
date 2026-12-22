@@ -202,3 +202,28 @@ def test_ocel_event_times_in_other_forms_are_left_to_pandas(time, tmp_path):
     path = tmp_path / "log.json"
     path.write_text(json.dumps(doc))
     assert rs.ocel_parse_json(str(path))["ev_time_ns"] is None
+
+
+@pytest.mark.parametrize("stretch", [1, 40, 1 << 20])
+def test_ocel_json_with_event_like_objects_inside_values_reads_right(stretch, tmp_path):
+    # The reader cuts the events array where an element with a leading "id"
+    # seems to start. Here such objects sit inside attribute values, so a
+    # cut can fall in the middle of an event: the pieces then do not fit
+    # and the file must be read the plain way, with the same result.
+    nested = [{"id": "x1", "type": "t", "time": "2021-01-01T00:00:00Z"}, {"id": "x2", "type": "t", "time": "2021-01-01T00:00:00Z"}]
+    events = [
+        {"id": f"e{i}", "type": "create", "time": f"2021-01-01T00:00:{i % 60:02d}Z",
+         "attributes": [{"name": "payload", "value": nested}, {"name": "n", "value": i}],
+         "relationships": [{"objectId": f"o{i % 5}", "qualifier": "q"}, {"objectId": f"o{(i + 1) % 5}", "qualifier": ""}]}
+        for i in range(40)
+    ]
+    objects = [{"type": "order", "id": f"o{i}"} for i in range(5)]  # the id is not the first key here
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps({"events": events, "objects": objects}))
+    raw = rs.ocel_parse_json(str(path), stretch)
+    assert raw["ev_id"].tolist() == [e["id"] for e in events]
+    assert raw["ob_id"].tolist() == [o["id"] for o in objects]
+    assert raw["rel_ev"].tolist() == [i for i in range(40) for _ in range(2)]
+    payloads = [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "payload"]
+    assert payloads == [json.dumps(nested, sort_keys=True, separators=(",", ":"))] * 40
+    assert [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "n"] == list(range(40))
