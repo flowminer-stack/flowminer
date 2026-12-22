@@ -86,6 +86,10 @@ MINING_TASKS = {
         "        {'type': 'absence', 'activity_a': a0, 'bound_value': 30, 'bound_unit': 'minutes'}]",
         "engine.check_timed_declare(df, cons)",
     ),
+    # The predictive service trains its models on the first request for a log.
+    "predict.outcome": ("from app.services.predictive import PredictiveService\nP = PredictiveService()", "P.predict_outcome(df)"),
+    "predict.next_activity": ("from app.services.predictive import PredictiveService\nP = PredictiveService()", "P.predict_next_activity(df)"),
+    "predict.open_cases": ("from app.services.predictive import PredictiveService\nP = PredictiveService()", "P.score_open_cases(df, 86400.0 * 30)"),
 }
 
 # (setup, task): setup runs before the clock starts.

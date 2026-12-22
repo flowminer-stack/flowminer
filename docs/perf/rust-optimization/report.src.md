@@ -844,6 +844,35 @@ on 19 logs, recorded from the old build, all equal).
 
 {{table before now only=mining.timed_declare}}
 
+### 50. Predictive service: forests trained on several threads (round 9)
+
+The first predictive request for a log trains its models: a random forest of 200 trees for
+the outcome and one for the next activity, each once on all rows and once per case fold.
+The forests were built with `n_jobs=1`, one tree after the other. Scoring the open cases
+of BPIC 2019 took 52 s, nearly all of it in scikit-learn's tree builder.
+
+The trees of a forest get their seeds before the first one is built and do not see each
+other, so the forest is the same on any number of threads. `_fit` trains on
+`FLOWMINER_TRAIN_THREADS` threads (default: one per core, at most 8, like the aligner)
+and sets the forest back to one thread afterwards. That last part matters: when a forest
+predicts on several threads, scikit-learn adds the votes of the trees in the order the
+threads finish, and the last bits of a probability change from call to call. `_proba`
+lets the trees vote on threads and adds the votes in tree order, which is the sum one
+thread makes.
+
+`predict_next_activity` scored every case, built three dicts per case with a Python sort,
+and returned the first 200. It scores those 200. A case's score does not depend on the
+other rows, so they are the same numbers.
+
+The five predictive calls give identical results on sepsis and BPIC 2019 with 1, 8 and 16
+threads and against the unchanged code (`tests/test_predictive_train_threads.py` checks
+1 against 4 threads and the vote sums bit for bit). On BPIC 2019: open cases 52 s to
+15 s, next activity 32 s to 7.0 s, outcome 28 s to 7.3 s, suffix 12 s to 6.5 s. More
+threads mean more memory in use at once while training; the setting is there for small
+machines.
+
+{{table before now only=predict.}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
