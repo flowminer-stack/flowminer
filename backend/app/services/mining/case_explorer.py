@@ -17,6 +17,13 @@ from app.services.ingestion import (
 logger = logging.getLogger(__name__)
 
 
+def _placeable(df: pd.DataFrame) -> pd.DataFrame:
+    """The events a chart over time can show: those with a case id, an
+    activity and a timestamp. The frame itself when none is missing."""
+    missing = df[CASE_COL].isna() | df[ACTIVITY_COL].isna() | df[TIMESTAMP_COL].isna()
+    return df[~missing] if missing.any() else df
+
+
 def get_cases(df: pd.DataFrame, limit: int = 1000) -> dict:
     """
     Return summary information for each case in the event log.
@@ -123,7 +130,10 @@ def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
     Returns:
         dict with keys: events (list), start_time (str), end_time (str),
         total_events (int)
+
+    Events without a case id, an activity or a timestamp are left out.
     """
+    df = _placeable(df)
     # Stable sort: secondary key (CASE_COL) breaks timestamp ties deterministically.
     sorted_df = df.sort_values([TIMESTAMP_COL, CASE_COL]).reset_index(drop=True)
     total_events = len(sorted_df)
@@ -143,14 +153,16 @@ def get_timeline(df: pd.DataFrame, limit: int = 5000) -> dict:
                   for s in _ts_raw]
     case_ids = head[CASE_COL].astype(str).tolist()
     activities = head[ACTIVITY_COL].astype(str).tolist()
-    sources = head["source"].tolist()  # NaN becomes float nan — convert below
+    # isna, not ``src != src``: a string or categorical column shifts in
+    # pd.NA, whose comparison has no truth value.
+    sources = [None if gone else str(src) for src, gone in zip(head["source"].tolist(), head["source"].isna().tolist())]
 
     events = [
         {
             "timestamp": ts,
             "case_id": cid,
             "activity": act,
-            "source": None if (src != src) else str(src),  # NaN check via nan != nan
+            "source": src,
         }
         for ts, cid, act, src in zip(timestamps, case_ids, activities, sources)
     ]
@@ -177,7 +189,11 @@ def get_dotted_chart(df: pd.DataFrame, limit: int = 10000) -> dict:
 
     Returns:
         dict with keys: events, activities, resources, case_count, time_range
+
+    Events without a case id, an activity or a timestamp are left out: they
+    have no place on the chart, and a missing timestamp used to raise.
     """
+    df = _placeable(df)
     if df.empty:
         return {
             "events": [],
@@ -233,13 +249,13 @@ def get_dotted_chart(df: pd.DataFrame, limit: int = 10000) -> dict:
     case_idxs = head["_case_index"].tolist()
 
     if has_resource:
-        raw_resources = head[RESOURCE_COL].tolist()
+        raw_resources = [None if gone else r for r, gone in zip(head[RESOURCE_COL].tolist(), head[RESOURCE_COL].isna().tolist())]
         events = [
             {
                 "timestamp": ts,
                 "case_id": cid,
                 "activity": act,
-                "resource": None if (r != r or r is None) else str(r),  # NaN via nan!=nan
+                "resource": None if r is None else str(r),
                 "case_index": int(ci),
             }
             for ts, cid, act, r, ci in zip(timestamps, case_ids, act_vals, raw_resources, case_idxs)
