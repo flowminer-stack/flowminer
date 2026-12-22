@@ -428,18 +428,22 @@ def _routine_repeats_coded(coded) -> RoutineRepeats:
         starts = np.flatnonzero(first)
         occ = np.empty(len(pair), dtype=np.int64)
         occ[by_pair] = np.arange(len(pair)) - np.repeat(starts, np.diff(np.r_[starts, len(pair)]))
-        # A moment is a (case, time) pair.
-        when, times = pd.factorize(ts)
-        moment = case * max(len(times), 1) + when
+        # A moment is a (case, time) pair. The rows are in case and time
+        # order, so a moment is a run of rows and numbering the runs gives
+        # each one an id.
+        new_moment = np.ones(len(case), dtype=bool)
+        new_moment[1:] = (case[1:] != case[:-1]) | (ts[1:] != ts[:-1])
+        moment = np.cumsum(new_moment) - 1
         is_routine = np.isin(act, [code_of[a] for a in routine])
-        moments = np.unique(moment[is_routine])
+        has_routine = np.zeros(int(moment[-1]) + 1 if len(moment) else 0, dtype=bool)
+        has_routine[moment[is_routine]] = True
         for a, st in stats.items():
             if a in routine or st["case_share"] < ROUTINE_MIN_CASE_SHARE:
                 continue
             rows = np.flatnonzero((act == code_of[a]) & (occ >= 1))
             if rows.size == 0:
                 continue
-            together = int(np.isin(moment[rows], moments).sum()) / rows.size
+            together = int(has_routine[moment[rows]].sum()) / rows.size
             st["with_routine_share"] = together
             if together >= ROUTINE_MIN_SPREAD:
                 routine.add(a)
