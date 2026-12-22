@@ -184,6 +184,20 @@ BPIC 2018 read: same frame, hashed column by column. Written file: same SHA-1.
 
 {{table before now only=xes.}}
 
+### 12. OCEL 2.0 JSON read a stretch at a time (`fac61a2`)
+
+The reader loaded the whole file and turned it into structs before filling its columns, so
+the file and a second form of it were in memory at once. It now walks the top-level object
+itself, hands each event and each object to serde on its own, and keeps 16 MB of the file
+loaded. Anything but the usual shape (OCEL 1.0 keys, a repeated key, a wrong type, text
+after the document) is parsed the old way, so results and errors for those are unchanged.
+The window was tested down to one byte, where every value straddles a reload.
+
+The relations frame is now built from its arrays without pandas copying them into one
+block per dtype. That copy was a 1.3 GB spike on the Age of Empires log.
+
+{{table before now only=ocel.read}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -221,7 +235,7 @@ event into the last case's row; they skip it now.
 
 Open costs, biggest first, as of the last round:
 
-- OCEL reading of the 1.5 GB Age of Empires log: 7.8 s and 3.3 GB, most of the memory being the file held while it is parsed.
+- OCEL reading of the 1.5 GB Age of Empires log: 7.2 s, about 4.5 s of it JSON parsing on one core.
 - XES writing of BPIC 2018: 7.5 s, single core (it reads Python strs, so it holds the GIL).
 - Alignment: the search outside the LP (state storage, solution vectors per node).
 - ILP miner on BPIC 2018: 4.2 s.
