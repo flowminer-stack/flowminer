@@ -793,6 +793,57 @@ repeat every case, which flatters this step, so read their rows with that in min
 
 {{table before now only=mining.decision_rules}}
 
+### 48. The routes outside `MiningEngine`, swept (round 9)
+
+Round 8 left the routes of `process_analytics.py`, `analytics.py`, `overview.py`,
+`dashboard_data.py`, `compliance.py`, `log_comparison.py`, the predictive service and a
+few more services untimed. A sweep of 47 calls on BPIC 2019 (1.6M events) found most of
+them under a second and a handful far above anything the earlier rounds dealt with:
+
+| call | wall on BPIC 2019 |
+|---|---|
+| predictive: score open cases | 53 s |
+| predictive: next activity | 33 s |
+| predictive: outcome | 29 s |
+| timed Declare, four constraints | 35 s |
+| counterfactual for one case | 17 s |
+| predictive: suffix | 12 s |
+| predictive: remaining time | 5.2 s |
+| log comparison (the log against its first half) | 2.8 s |
+| causal graph | 2.4 s |
+| compliance matrix, agents, inter-app graph | 1.0 to 1.2 s |
+
+Sections 49 onwards take these in order of size.
+
+### 49. Timed Declare on arrays (round 9)
+
+`check_timed_declare` built a Python list of activities and a pandas Series of timestamps
+for every case, then for every constraint walked every case in Python, turning the Series
+into a list of `Timestamp` objects each time. Four constraints on BPIC 2019: 35 s, and it
+grows with cases times constraints.
+
+The new route puts the log in case and time order once, as arrays. A response constraint
+is then "the first B at or after each row" (a running minimum from the back), a
+precedence constraint "the last A before each row" (a running maximum), existence and
+absence the first A of each case. The gaps of a whole constraint are computed in one
+numpy expression and reduced per case.
+
+The seconds have to be the same floats as before, and two details decide that.
+`Timedelta.total_seconds()` drops everything below a microsecond, so the array version
+divides the whole microseconds by 1e6 and not the nanoseconds by 1e9. And the
+business-day formula is float arithmetic (floor divisions and a modulo by 7) that is
+written out again operation by operation for arrays. `tests/test_timed_declare_coded.py`
+compares 5,000 random pairs of timestamps with the scalar function, and the full result
+with the old route on 40 generated logs with 30 constraints each (all four kinds, with and
+without business days, A equal to B, activities that do not exist, unknown kinds). The old
+route stays for logs with missing values, non-string ids or timestamps that are not in
+nanoseconds.
+
+No test covered this function before. It is in the recorded results now (five constraints
+on 19 logs, recorded from the old build, all equal).
+
+{{table before now only=mining.timed_declare}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,

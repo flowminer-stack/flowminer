@@ -77,6 +77,15 @@ MINING_TASKS = {
     "mining.dbscan": (_ENGINE, "engine.cluster_log_dbscan(df)"),
     "mining.des_parameters": (_ENGINE, "engine.mine_des_parameters(df)"),
     "mining.twin_parameters": (_ENGINE, "engine.digital_twin_parameters(df)"),
+    # Round 9: routes outside MiningEngine's own pages.
+    "mining.timed_declare": (
+        _ENGINE + "\n" + _TOP2 + "\n"
+        "cons = [{'type': 'response', 'activity_a': a0, 'activity_b': a1, 'bound_value': 2, 'bound_unit': 'days'},\n"
+        "        {'type': 'precedence', 'activity_a': a0, 'activity_b': a1, 'bound_value': 12, 'bound_unit': 'hours', 'business_days': True},\n"
+        "        {'type': 'existence', 'activity_a': a1, 'bound_value': 5, 'bound_unit': 'days', 'business_days': True},\n"
+        "        {'type': 'absence', 'activity_a': a0, 'bound_value': 30, 'bound_unit': 'minutes'}]",
+        "engine.check_timed_declare(df, cons)",
+    ),
 }
 
 # (setup, task): setup runs before the clock starts.

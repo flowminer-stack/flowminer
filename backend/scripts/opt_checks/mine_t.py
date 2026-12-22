@@ -63,6 +63,12 @@ steps = {
     "conf.stochastic": lambda: E_.compute_stochastic_conformance(df),
     "conf.jsd": lambda: E_.conformance_service.check_conformance(df, method="jsd"),
 }
+_TD = [{"type": "response", "activity_a": a0, "activity_b": a1, "bound_value": 2, "bound_unit": "days"},
+       {"type": "precedence", "activity_a": a0, "activity_b": a1, "bound_value": 12, "bound_unit": "hours", "business_days": True},
+       {"type": "existence", "activity_a": a1, "bound_value": 5, "bound_unit": "days", "business_days": True},
+       {"type": "absence", "activity_a": a0, "bound_value": 30, "bound_unit": "minutes"},
+       {"type": "response", "activity_a": a1, "activity_b": a1, "bound_value": 1, "bound_unit": "hours", "business_days": True}]
+steps["comp.timed_declare"] = lambda: E_.check_timed_declare(df, _TD)
 out = {}
 for k, fn in steps.items():
     if only and not k.startswith(tuple(only.split(","))): continue

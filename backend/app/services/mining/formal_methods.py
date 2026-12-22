@@ -917,7 +917,15 @@ def check_timed_declare(df: pd.DataFrame, constraints: list[dict]) -> dict:
     """
     if df.empty:
         return {"total_cases": 0, "results": []}
+    coded = _timed_declare_coded(df, constraints)
+    if coded is not None:
+        return coded
+    return _timed_declare_frames(df, constraints)
 
+
+def _timed_declare_frames(df: pd.DataFrame, constraints: list[dict]) -> dict:
+    """``check_timed_declare`` with a Python list per case. The route for
+    logs ``_timed_declare_coded`` declines, and what its tests compare with."""
     # Sort once; group preserves order within each case.
     sdf = df.sort_values([CASE_COL, TIMESTAMP_COL])
     total_cases = int(sdf[CASE_COL].nunique())
@@ -1086,6 +1094,153 @@ def check_timed_declare(df: pd.DataFrame, constraints: list[dict]) -> dict:
         })
 
     return {"total_cases": total_cases, "results": results}
+
+
+def _elapsed_many(start_ns: np.ndarray, end_ns: np.ndarray, business_days: bool) -> np.ndarray:
+    """``_pair_elapsed`` for arrays of nanosecond timestamps, with the same
+    float operations in the same order, so the seconds are the same floats."""
+    # Timedelta.total_seconds() drops what is below a microsecond.
+    raw = ((end_ns - start_ns) // 1000) / 1e6
+    if not business_days:
+        return np.where(raw <= 0, 0.0, raw)
+    day = 86400.0
+
+    def weekend_seconds_before(t):
+        d = t // day
+        dow = (d + 3.0) % 7.0
+        dm = d - 4.0
+        full_weeks = dm // 7.0
+        rem_days = dm - full_weeks * 7.0
+        leading_weekend = np.maximum(0.0, np.minimum(2.0, rem_days - 5.0))
+        whole = (full_weeks * 2.0 + leading_weekend) * day
+        intraday = t - d * day
+        return whole + np.where(dow >= 5.0, 1.0, 0.0) * intraday
+
+    s = start_ns / 1e9
+    e = end_ns / 1e9
+    business = (e - s) - (weekend_seconds_before(e) - weekend_seconds_before(s))
+    return np.where(raw <= 0, 0.0, np.maximum(0.0, business))
+
+
+def _timed_declare_coded(df: pd.DataFrame, constraints: list[dict]) -> dict | None:
+    """``check_timed_declare`` on arrays: no list per case, no loop over the
+    cases. None when the log is not plain enough (case ids and activities
+    must be ``str`` without gaps, timestamps nanosecond datetimes without
+    gaps); the caller then takes the route with a list per case."""
+    import flowminer_accel as _rs
+
+    from app.services.pm import encoding as _enc
+
+    ts = df[TIMESTAMP_COL]
+    if not pd.api.types.is_datetime64_any_dtype(ts) or ts.dt.unit != "ns" or ts.isna().any():
+        return None
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None:
+        return None
+
+    # Rows by case (in sorted order of the ids), then time, then file order:
+    # the order sort_values([case, time]) gives.
+    t = np.ascontiguousarray(ts.to_numpy(dtype="datetime64[ns]").view("int64"))
+    order = _rs.log_order(cc.sorted_codes.astype(np.int32, copy=False), t)
+    t = t[order]
+    case = cc.sorted_codes[order]
+    act = ac.codes[order]
+    n = len(t)
+    lead = np.ones(n, dtype=bool)
+    lead[1:] = case[1:] != case[:-1]
+    starts = np.flatnonzero(lead)
+    n_cases = len(starts)
+    case_of = np.cumsum(lead) - 1
+    first_row = starts[case_of]
+    last_of_case = np.append(starts[1:], n) - 1
+    last_row = last_of_case[case_of]
+    case_ids = cc.sorted_uniques
+    code_of = {name: code for code, name in enumerate(ac.uniques.tolist())}
+    rows_all = np.arange(n)
+
+    def per_case(cases: np.ndarray, violates: np.ndarray, gap: np.ndarray):
+        """Obligations in row order, each in case ``cases``: how many cases
+        have one, which of them have a violated one, and their largest
+        violated gap."""
+        if not len(cases):
+            return 0, np.empty(0, dtype=np.int64), np.empty(0)
+        new = np.ones(len(cases), dtype=bool)
+        new[1:] = cases[1:] != cases[:-1]
+        evaluated = int(new.sum())
+        cases, gap = cases[violates], gap[violates]
+        if not len(cases):
+            return evaluated, np.empty(0, dtype=np.int64), np.empty(0)
+        new = np.ones(len(cases), dtype=bool)
+        new[1:] = cases[1:] != cases[:-1]
+        at = np.flatnonzero(new)
+        return evaluated, cases[at], np.maximum.reduceat(gap, at)
+
+    results: list[dict] = []
+    for c in constraints:
+        ctype = str(c.get("type", "")).lower()
+        a = str(c.get("activity_a", ""))
+        b = c.get("activity_b")
+        b = str(b) if b is not None else None
+        bound_value = float(c.get("bound_value", 0) or 0)
+        unit = str(c.get("bound_unit", "hours")).lower()
+        if unit not in _UNIT_SECONDS:
+            unit = "hours"
+        business_days = bool(c.get("business_days", False))
+        bound_seconds = bound_value * _UNIT_SECONDS[unit]
+        ca = code_of.get(a, -1)
+        cb = code_of.get(b, -1) if b is not None else -1
+
+        evaluated = 0
+        bad_cases = np.empty(0, dtype=np.int64)
+        worst = np.empty(0)
+        if ctype == "response" and b is not None:
+            rows = np.flatnonzero(act == ca)
+            # The first B after each row, or n when none is left in the log.
+            later = np.minimum.accumulate(np.where(act == cb, rows_all, n)[::-1])[::-1]
+            nxt = np.append(later[1:], n)[rows]
+            found = nxt <= last_row[rows]
+            gap = _elapsed_many(t[rows], t[np.where(found, nxt, last_row[rows])], business_days)
+            evaluated, bad_cases, worst = per_case(case_of[rows], ~found | (gap > bound_seconds), gap)
+        elif ctype == "precedence" and b is not None:
+            rows = np.flatnonzero(act == cb)
+            # The last A before each row, or -1.
+            earlier = np.maximum.accumulate(np.where(act == ca, rows_all, -1))
+            prv = np.insert(earlier[:-1], 0, -1)[rows]
+            found = prv >= first_row[rows]
+            gap = _elapsed_many(t[np.where(found, prv, first_row[rows])], t[rows], business_days)
+            evaluated, bad_cases, worst = per_case(case_of[rows], ~found | (gap > bound_seconds), gap)
+        elif ctype in ("existence", "absence"):
+            evaluated = n_cases
+            # The first A of each case, or -1.
+            rows = np.flatnonzero(act == ca)
+            first_a = np.full(n_cases, -1, dtype=np.int64)
+            first_a[case_of[rows[::-1]]] = rows[::-1]
+            has = first_a >= 0
+            gap = _elapsed_many(t[starts], t[np.where(has, first_a, last_of_case)], business_days)
+            violates = (~has | (gap > bound_seconds)) if ctype == "existence" else (has & (gap <= bound_seconds))
+            bad_cases = np.flatnonzero(violates)
+            worst = gap[violates]
+
+        violating = int(len(bad_cases))
+        results.append({
+            "type": ctype,
+            "activity_a": a,
+            "activity_b": b,
+            "bound_value": bound_value,
+            "bound_unit": unit,
+            "business_days": business_days,
+            "label": c.get("label"),
+            "narrative": _timed_narrative(c, bound_value, unit),
+            "evaluated_cases": evaluated,
+            "satisfied_cases": evaluated - violating,
+            "violating_cases": violating,
+            "violation_rate": round(violating / evaluated, 4) if evaluated else 0.0,
+            "violating_case_ids": [str(x) for x in case_ids[bad_cases[:_VIOLATION_SAMPLE]].tolist()],
+            "time_to_violation": _tt_stats((worst / _UNIT_SECONDS[unit]).tolist(), unit),
+        })
+
+    return {"total_cases": n_cases, "results": results}
 
 
 def _pair_elapsed(start, end, business_days: bool) -> float:
