@@ -548,16 +548,22 @@ class DriftDetector:
         common_keys = keys_before & keys_after
 
         # Top 5 added edges by post-drift frequency
-        added = sorted(added_keys, key=lambda k: -dist_after.get(k, 0))[:5]
+        # Ties go by the edge's names. Without that the order of a Python set
+        # decided which five survive, and it changes with the hash seed, so
+        # two workers listed different edges for the same drift.
+        def by_name(k):
+            return (str(k[0]), str(k[1]))
+
+        added = sorted(added_keys, key=lambda k: (-dist_after.get(k, 0), by_name(k)))[:5]
         added = [list(k) for k in added]
 
         # Top 5 removed edges by pre-drift frequency
-        removed = sorted(removed_keys, key=lambda k: -dist_before.get(k, 0))[:5]
+        removed = sorted(removed_keys, key=lambda k: (-dist_before.get(k, 0), by_name(k)))[:5]
         removed = [list(k) for k in removed]
 
         # Top 5 magnitude changes among shared edges
         magnitude_changes = []
-        for k in common_keys:
+        for k in sorted(common_keys, key=by_name):
             before = dist_before[k]
             after = dist_after[k]
             delta = after - before
