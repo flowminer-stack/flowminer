@@ -171,6 +171,24 @@ async def test_timeline_is_time_ordered_with_previous_activity(audit):
         seen[e["case_id"]] = i + 1
 
 
+async def test_whole_timeline_covers_a_large_log(audit):
+    # 6,000 cases of 5 events, over both the default and the whole-log limit.
+    n = 6000
+    df = pd.DataFrame({
+        "case": [f"c{c:05d}" for c in range(n) for _ in range(5)],
+        "activity": [f"step {i}" for _ in range(n) for i in range(5)],
+        "timestamp": pd.to_datetime([c * 3600 + i * 60 for c in range(n) for i in range(5)], unit="s", utc=True),
+    })
+    lid = await audit.add_log(df, name="large.csv")
+    first = await audit.get(f"/mining/timeline/{lid}")
+    whole = await audit.get(f"/mining/timeline/{lid}?whole=true")
+    # Two cache entries: asking for one never returns the other.
+    assert first["truncated"] and len(first["events"]) == 5000
+    assert not whole["truncated"] and 10_000 <= len(whole["events"]) <= 25_000
+    assert whole["total_cases"] == n and whole["sampled_cases"] * 5 == len(whole["events"])
+    assert whole["events"][-1]["case_id"] > "c05900"
+
+
 # ─── bottlenecks and queue mining ────────────────────────────────────────────
 
 
