@@ -295,6 +295,14 @@ BPIC 2018 against its IM model: 0.53 s to 0.26 s, same number.
 
 {{table before now only=conformance.token_replay,discovery.inductive,process_tree.}}
 
+### 22. ILP miner keeps its prefix rows in one table (`34d11be`)
+
+The miner held every distinct prefix twice as a Vec of counts, once in its row list and
+once in the set that finds repeats: 300 MB for the 750,000 prefixes of BPIC 2018. Rows go
+straight into the flat count table now, and a repeat is found by its hash and a look at
+the table. Peak RSS on BPIC 2018 went from 977 MB to 828 MB. Same rows in the same order,
+same net.
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,

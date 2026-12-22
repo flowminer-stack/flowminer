@@ -42,8 +42,8 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | advanced.features | bpic2019x4 | 1.09 s | 0.40 s | 2.7x | 1.09 s | 0.59 s | 1361 MB | 1519 MB | 1287 MB |
 | advanced.features | bpic2019x6 | 1.56 s | 0.42 s | 3.7x | 1.56 s | 0.72 s | 2073 MB | 2136 MB | 1879 MB |
 | advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 205 MB | 201 MB |
-| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.74 s | 7.3x | 20.03 s | 35.34 s | 648 MB | 828 MB | 407 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.17 s | 6.8x | 7.92 s | 15.34 s | 516 MB | 640 MB | 484 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
@@ -293,8 +293,8 @@ now a grouping by attribute code and one assignment per column.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.74 s | 7.3x | 20.03 s | 35.34 s | 648 MB | 828 MB | 407 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.17 s | 6.8x | 7.92 s | 15.34 s | 516 MB | 640 MB | 484 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
@@ -442,8 +442,8 @@ does not touch.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.74 s | 7.3x | 20.03 s | 35.34 s | 648 MB | 828 MB | 407 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.17 s | 6.8x | 7.92 s | 15.34 s | 516 MB | 640 MB | 484 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
@@ -492,8 +492,8 @@ column coded in order of first appearance they are the codes below 20,000.
 | advanced.features | bpic2019x4 | 1.09 s | 0.40 s | 2.7x | 1.09 s | 0.59 s | 1361 MB | 1519 MB | 1287 MB |
 | advanced.features | bpic2019x6 | 1.56 s | 0.42 s | 3.7x | 1.56 s | 0.72 s | 2073 MB | 2136 MB | 1879 MB |
 | advanced.features | sepsis | 0.04 s | 0.03 s | 1.6x | 0.04 s | 0.03 s | 198 MB | 205 MB | 201 MB |
-| advanced.ilp | bpic2018 | 20.03 s | 2.97 s | 6.8x | 20.03 s | 36.20 s | 648 MB | 989 MB | 417 MB |
-| advanced.ilp | bpic2019 | 7.92 s | 1.13 s | 7.0x | 7.92 s | 15.11 s | 516 MB | 668 MB | 505 MB |
+| advanced.ilp | bpic2018 | 20.03 s | 2.74 s | 7.3x | 20.03 s | 35.34 s | 648 MB | 828 MB | 407 MB |
+| advanced.ilp | bpic2019 | 7.92 s | 1.17 s | 6.8x | 7.92 s | 15.34 s | 516 MB | 640 MB | 484 MB |
 | advanced.ilp | bpic2019x4 | 7.38 s | 1.30 s | 5.7x | 7.38 s | 13.47 s | 1364 MB | 1510 MB | 1279 MB |
 | advanced.ilp | bpic2019x6 | 8.87 s | 1.51 s | 5.9x | 8.87 s | 15.54 s | 2088 MB | 2212 MB | 1945 MB |
 | advanced.ilp | sepsis | 0.60 s | 0.10 s | 6.3x | 0.60 s | 1.26 s | 204 MB | 254 MB | 201 MB |
@@ -570,6 +570,14 @@ BPIC 2018 against its IM model: 0.53 s to 0.26 s, same number.
 | process_tree.pnml | bpic2019x4 | 2.03 s | 0.63 s | 3.2x | 2.03 s | 1.36 s | 1844 MB | 1580 MB | 1239 MB |
 | process_tree.pnml | bpic2019x6 | 3.07 s | 0.80 s | 3.8x | 3.07 s | 1.88 s | 2778 MB | 2395 MB | 1888 MB |
 | process_tree.pnml | sepsis | 0.03 s | 0.02 s | 1.6x | 0.03 s | 0.02 s | 186 MB | 182 MB | 179 MB |
+
+### 22. ILP miner keeps its prefix rows in one table (`34d11be`)
+
+The miner held every distinct prefix twice as a Vec of counts, once in its row list and
+once in the set that finds repeats: 300 MB for the 750,000 prefixes of BPIC 2018. Rows go
+straight into the flat count table now, and a repeat is found by its hash and a look at
+the table. Peak RSS on BPIC 2018 went from 977 MB to 828 MB. Same rows in the same order,
+same net.
 
 ## Tried and dropped
 
