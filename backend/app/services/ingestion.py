@@ -125,7 +125,7 @@ class IngestionService:
 
         ``preserve_str_cols`` names id-like columns (case id, activity) that
         must be read verbatim as strings: pandas' default NA parsing otherwise
-        eats legitimate ids like "NA" or "null" (the sepsis demo log has a
+        eats legitimate ids like "NA" or "null" (a public hospital log has a
         patient case literally named "NA"), corrupting case counts.
         """
         ext = self._detect_file_type(file_path)

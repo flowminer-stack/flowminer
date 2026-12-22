@@ -24,9 +24,9 @@ export function demoWelcomeDismissed(): boolean {
 
 const SAMPLES: { match: RegExp; text: string }[] = [
   { match: /running example/i, text: 'insurance claims, six cases, small enough to read every step' },
-  { match: /sepsis/i, text: '1,050 hospital patients with sepsis, from the ER to discharge' },
+  { match: /farm payments/i, text: '1,500 EU farm payments in Germany, from the application to the payout' },
   { match: /order-to-cash|tpc-h/i, text: 'orders from placement to delivery, built by joining two tables' },
-  { match: /p2p|procure|bpi/i, text: 'a real SAP purchasing process, 250,000 purchase orders' },
+  { match: /p2p|procure/i, text: 'a real SAP purchasing process, 250,000 purchase orders' },
   { match: /container|ocel/i, text: 'container shipping, where trucks, containers and documents share events' },
 ];
 
@@ -52,32 +52,32 @@ function useFirstLog(project: Project | undefined): string | null {
 export default function DemoWelcome({ projects, onDismiss }: { projects: Project[]; onDismiss: () => void }) {
   const navigate = useNavigate();
   const askAI = useUIStore((s) => s.askAI);
-  const sepsis = projects.find((p) => /sepsis/i.test(p.name));
-  const sepsisLog = useFirstLog(sepsis);
+  const farm = projects.find((p) => /farm payments/i.test(p.name));
+  const farmLog = useFirstLog(farm);
 
   const present = SAMPLES.filter((s) => projects.some((p) => s.match.test(p.name)));
-  const fallback = sepsis ? `/projects/${sepsis.id}` : '/projects';
+  const fallback = farm ? `/projects/${farm.id}` : '/projects';
 
   const starts = [
     {
       icon: MapIcon,
       title: 'See a real process',
-      body: 'The sepsis map, with the waits and loops FlowMiner found in it.',
-      go: () => navigate(sepsisLog ? `/process/${sepsisLog}` : fallback),
+      body: 'The farm payments map, with the waits and loops FlowMiner found in it.',
+      go: () => navigate(farmLog ? `/process/${farmLog}` : fallback),
     },
     {
       icon: Target,
       title: 'What to fix first',
       body: 'Blueprint ranks the fixes by hours saved, with the maths shown.',
-      go: () => navigate(sepsisLog ? `/process/${sepsisLog}?tab=analysis&analysis=blueprint` : fallback),
+      go: () => navigate(farmLog ? `/process/${farmLog}?tab=analysis&analysis=blueprint` : fallback),
     },
     {
       icon: Sparkles,
       title: 'Ask a question',
       body: 'Ask AI answers in plain words, with charts and links to the evidence.',
       go: () => {
-        navigate(sepsisLog ? `/process/${sepsisLog}` : fallback);
-        askAI('Which paths do sepsis patients take most often, and where do they wait longest?');
+        navigate(farmLog ? `/process/${farmLog}` : fallback);
+        askAI('Which paths do the applications take most often, and where do they wait longest?');
       },
     },
   ];

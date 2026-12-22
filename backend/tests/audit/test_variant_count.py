@@ -40,11 +40,10 @@ def _full(df):
     return {"total_cases": r["total_cases"], "total_variants": r["total_variants"]}
 
 
-def test_count_matches_the_full_analysis_on_sepsis(tmp_path):
-    # Sepsis has many events that share a timestamp within a case, so the
-    # tie order matters here.
-    path = tmp_path / "sepsis.csv"
-    shutil.copy(EXAMPLES / "sepsis.csv", path)
+def test_count_matches_the_full_analysis_on_farm_payments(tmp_path):
+    # Some events share a timestamp within a case, so the tie order matters.
+    path = tmp_path / "farm_payments.csv"
+    shutil.copy(EXAMPLES / "farm_payments.csv", path)
     df = mining_engine.load_event_log(
         file_path=str(path), case_id_col="case_id", activity_col="activity",
         timestamp_col="timestamp", resource_col="resource",

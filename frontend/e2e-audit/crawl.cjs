@@ -30,7 +30,7 @@ function routes(env, ids) {
     { path: '/login', auth: false },
     { path: '/register', auth: false },
     { path: '/activate', auth: false },
-    { path: `/dashboards/shared/${env.share_token_sepsis_dashboard}`, auth: false, name: '/dashboards/shared/:shareToken' },
+    { path: `/dashboards/shared/${env.share_token_farm_dashboard}`, auth: false, name: '/dashboards/shared/:shareToken' },
     { path: '/overview' },
     { path: '/inbox' },
     { path: '/projects' },
@@ -86,7 +86,7 @@ function routes(env, ids) {
   ];
 }
 
-// audit-env.json lists the sepsis log but not its project, so look it up.
+// audit-env.json lists the farm log but not its project, so look it up.
 async function projectOfLog(env, logId) {
   const tok = await L.getToken(env, 'admin');
   const r = await L.api(env, tok, 'GET', `/event-logs/${logId}`);
@@ -95,16 +95,16 @@ async function projectOfLog(env, logId) {
 
 function defaultIds(env) {
   return {
-    log: env.logs.sepsis,
-    project: env.projects.sepsis,
-    dashboard: env.dashboards.process_overview_sepsis_shared,
+    log: env.logs.farm,
+    project: env.projects.farm,
+    dashboard: env.dashboards.process_overview_farm_shared,
     compareLog: env.logs.hr1,
     ocelLog: env.logs.ocel_orders,
     // /conformance and /health call GET /mining/conformance with method=auto,
     // which runs a full alignment in the API process for logs under 50k
-    // events. On sepsis that takes minutes per request and requests stack up
+    // events. On farm that takes minutes per request and requests stack up
     // (finding U-001). The sweep uses the 6-case log for these two routes so
-    // it does not freeze the stack. Set ALIGN_LOG=sepsis to override.
+    // it does not freeze the stack. Set ALIGN_LOG=farm to override.
     alignLog: process.env.ALIGN_LOG ? env.logs[process.env.ALIGN_LOG] : env.logs.running_example,
   };
 }
@@ -227,8 +227,8 @@ async function main() {
   const conc = Number(process.env.CONCURRENCY || 3);
   const only = process.env.ONLY;
   const ids = defaultIds(env);
-  if (!ids.project) ids.project = await projectOfLog(env, env.logs.sepsis);
-  if (!ids.project) throw new Error('Could not find the sepsis project');
+  if (!ids.project) ids.project = await projectOfLog(env, env.logs.farm);
+  if (!ids.project) throw new Error('Could not find the farm project');
   const all = routes(env, ids).filter((r) => !only || (r.name || r.path).includes(only));
   const jobs = [];
 
@@ -283,7 +283,7 @@ async function main() {
         ...ids,
         log: logId,
         compareLog: compare || logId,
-        alignLog: logId === env.logs.sepsis ? ids.alignLog : logId,
+        alignLog: logId === env.logs.farm ? ids.alignLog : logId,
       }).filter((r) => r.kind === 'log');
     // Small log: running_example (6 cases).
     for (const route of logRoutes(env.logs.running_example)) {
@@ -291,18 +291,18 @@ async function main() {
     }
     // Filtered to zero: the filter URL param hydrates on the process view.
     // Other pages read the same filter store, so navigate inside the SPA.
-    const zeroQ = zeroFilterQuery(env.logs.sepsis);
-    jobs.push({ suite, route: { path: `/process/${env.logs.sepsis}`, query: zeroQ, name: '/process/:eventLogId' }, role: 'admin', theme: 'light', vp: '1440', tag: '__zero' });
+    const zeroQ = zeroFilterQuery(env.logs.farm);
+    jobs.push({ suite, route: { path: `/process/${env.logs.farm}`, query: zeroQ, name: '/process/:eventLogId' }, role: 'admin', theme: 'light', vp: '1440', tag: '__zero' });
     for (const target of ['variants', 'bottlenecks', 'rework', 'dotted-chart', 'conformance', 'social-network', 'root-cause', 'cases-at-risk', 'health', 'drift']) {
       jobs.push({
         suite,
-        route: { path: `/process/${env.logs.sepsis}`, query: zeroQ, name: `/${target}/:eventLogId` },
+        route: { path: `/process/${env.logs.farm}`, query: zeroQ, name: `/${target}/:eventLogId` },
         role: 'admin', theme: 'light', vp: '1440', tag: '__zero',
         after: async (page) => {
           await page.evaluate((p) => {
             window.history.pushState({}, '', p);
             window.dispatchEvent(new PopStateEvent('popstate'));
-          }, `/${target}/${env.logs.sepsis}`);
+          }, `/${target}/${env.logs.farm}`);
           await L.waitSettled(page, 20000);
         },
       });
@@ -314,7 +314,7 @@ async function main() {
     }
     jobs.push({ suite, route: { path: '/dashboards/shared/not-a-real-token', auth: false, name: '/dashboards/shared/:shareToken' }, role: 'admin', theme: 'light', vp: '1440', tag: '__bogus' });
     // Error: the API answers 500 for every analysis call on a real log.
-    for (const route of logRoutes(env.logs.sepsis).slice(0, 30)) {
+    for (const route of logRoutes(env.logs.farm).slice(0, 30)) {
       jobs.push({
         suite, route, role: 'admin', theme: 'light', vp: '1440', tag: '__500',
         setup: async (page) => {

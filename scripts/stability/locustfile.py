@@ -8,8 +8,8 @@ calls a person makes when they open a process map, the analysis pages and a
         --host http://localhost:3100 --headless -u 25 -r 5 -t 3m \\
         --csv /tmp/run25
 
-env.json is the file seed_stack.py writes (token, logs.sepsis, logs.bpic).
-Set STAB_LOGS=sepsis or STAB_LOGS=bpic to pin every user to one log.
+env.json is the file seed_stack.py writes (token, logs.farm, logs.bpic).
+Set STAB_LOGS=farm or STAB_LOGS=bpic to pin every user to one log.
 Requests are named by template ("GET /mining/bottlenecks/[log]") so the
 stats group them per endpoint.
 """
@@ -25,7 +25,7 @@ from locust import HttpUser, between, task
 
 ENV = json.load(open(os.environ["STAB_ENV"]))
 TOKEN = os.environ.get("STAB_TOKEN") or ENV["token"]
-LOGS = [n.strip() for n in os.environ.get("STAB_LOGS", "sepsis,bpic").split(",") if n.strip()]
+LOGS = [n.strip() for n in os.environ.get("STAB_LOGS", "farm,bpic").split(",") if n.strip()]
 _next_user = itertools.count()
 
 WIDGETS = [
@@ -88,7 +88,7 @@ class Analyst(HttpUser):
     def filtered_dashboard(self) -> None:
         # A filter change makes every widget miss the cache. A random start
         # day inside the log's range gives a few hundred distinct filters.
-        year = 2014 if self.log_name == "sepsis" else 2018
+        year = 2016 if self.log_name == "farm" else 2018
         start = f"{year}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
         filters = {"time_start": start}
         for kind, params in WIDGETS[:4]:

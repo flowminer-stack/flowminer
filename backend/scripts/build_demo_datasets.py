@@ -1,9 +1,10 @@
-"""Build the bundled demo event-log CSVs for TPC-H and BPIC 2019.
+"""Build the bundled demo event-log CSVs for TPC-H, BPIC 2019 and BPIC 2018.
 
 Run once to (re)materialise the CSVs the demo seeder loads from docs/examples:
 
     python backend/scripts/build_demo_datasets.py --tpch
     python backend/scripts/build_demo_datasets.py --bpic /path/to/BPI_Challenge_2019.xes
+    python backend/scripts/build_demo_datasets.py --farm /path/to/BPI_Challenge_2018.xes.gz
 
   * TPC-H — generated locally via DuckDB (no download). A header→lines join
     (orders ↔ aggregated lineitem on orderkey) run through build_event_log, so
@@ -11,6 +12,10 @@ Run once to (re)materialise the CSVs the demo seeder loads from docs/examples:
   * BPIC 2019 — a real sample, stream-parsed from the XES (the full log is
     1.6M events / 728 MB; we ship the first N traces, ~a couple MB). CC BY 4.0,
     Akzo Nobel — attribution is carried in the demo project description.
+  * Farm payments: 1,500 applications from BPIC 2018 (EU payments to German
+    farmers), the milestones of the payment application only. CC0. Source: van
+    Dongen, B.F. and Borchert, F. (2018), BPI Challenge 2018, 4TU.ResearchData,
+    https://data.4tu.nl/datasets/443451fd-d38a-4464-88b4-0fc641552632
 """
 
 from __future__ import annotations
@@ -135,10 +140,61 @@ def build_bpic_demo(xes_path: Path, out_csv: Path, max_cases: int | None = None)
           f"({out_csv.stat().st_size // (1024*1024)} MB)")
 
 
+# Editing noise and rare clerical steps, left out so the log shows the path of
+# an application: received, edited, decided, paid, and reopened if it was.
+_FARM_SKIP = {
+    "begin editing", "calculate", "insert document", "remove document",
+    "withdraw", "revoke withdrawal", "save",
+}
+
+
+def build_farm_demo(xes_path: Path, out_csv: Path, n_cases: int = 1500) -> None:
+    """The payment application of ``n_cases`` BPIC 2018 cases, as a CSV.
+
+    The sample is the cases with the smallest SHA-1 of their id: random with
+    respect to the process, and the same on every run. Steps of a reopened
+    application carry their subprocess ("Change: decide"). ``initialize`` is
+    kept only there, where it marks the reopening.
+    """
+    import hashlib
+
+    sys.path.insert(0, str(_BACKEND))
+    from app.services.pm.log import read_xes
+
+    case, act, ts = "case:concept:name", "concept:name", "time:timestamp"
+    df = read_xes(str(xes_path))
+    ids = sorted(df[case].unique(), key=lambda c: hashlib.sha1(str(c).encode()).hexdigest())[:n_cases]
+    df = df[df[case].isin(set(ids)) & (df["doctype"] == "Payment application")]
+    df = df[df["subprocess"].isin(["Application", "Change", "Objection"]) & ~df[act].isin(_FARM_SKIP)]
+    df = df[(df[act] != "initialize") | (df["subprocess"] != "Application")]
+    df = df.sort_values([case, ts], kind="mergesort")
+
+    plain = df["subprocess"] == "Application"
+    name = df[act].astype(str)
+    out = df.assign(
+        activity=(name.str[:1].str.upper() + name.str[1:]).where(plain, df["subprocess"].astype(str) + ": " + name),
+        timestamp=df[ts].dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # The log writes "0;n/a" where no user is recorded.
+        resource=df["org:resource"].where(df["org:resource"] != "0;n/a", ""),
+    )
+    cols = {
+        case: "case_id", "activity": "activity", "timestamp": "timestamp", "resource": "resource",
+        "case:year": "year", "case:department": "department", "case:area": "area_ha",
+        "case:number_parcels": "parcels", "case:amount_applied0": "amount_applied",
+        "case:payment_actual0": "amount_paid", "case:penalty_amount0": "penalty",
+        "case:young farmer": "young_farmer", "case:small farmer": "small_farmer",
+        "case:selected_random": "random_inspection", "case:selected_risk": "risk_inspection",
+    }
+    out = out[list(cols)].rename(columns=cols)
+    out.to_csv(out_csv, index=False)
+    print(f"✓ Farm payments demo: {out['case_id'].nunique()} cases / {len(out)} events -> {out_csv}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tpch", action="store_true", help="build the TPC-H demo CSV")
     ap.add_argument("--bpic", metavar="XES", help="build the BPIC demo CSV from this XES file")
+    ap.add_argument("--farm", metavar="XES", help="build the farm payments demo CSV from the BPIC 2018 XES(.gz)")
     ap.add_argument("--max-cases", type=int, default=None,
                     help="cap the number of cases (default: full log)")
     args = ap.parse_args()
@@ -147,8 +203,10 @@ def main() -> int:
         build_tpch_demo(_EXAMPLES / "tpch_order_to_cash.csv")
     if args.bpic:
         build_bpic_demo(Path(args.bpic), _EXAMPLES / "bpic2019_p2p.csv", max_cases=args.max_cases)
-    if not args.tpch and not args.bpic:
-        ap.error("pass --tpch and/or --bpic")
+    if args.farm:
+        build_farm_demo(Path(args.farm), _EXAMPLES / "farm_payments.csv")
+    if not args.tpch and not args.bpic and not args.farm:
+        ap.error("pass --tpch, --bpic and/or --farm")
     return 0
 
 

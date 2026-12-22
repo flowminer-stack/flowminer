@@ -50,7 +50,7 @@ TESTLOGS = Path(os.environ.get("FLOWMINER_TESTLOGS", REPO.parent / "flowminer-te
 
 # bpic2018 (about 2.5M events, 43k cases, long traces) comes from the
 # downloaded set; it is skipped when that folder is missing.
-LOGS = ["running-example", "sepsis", "bpic2019", "bpic2019x4", "bpic2018"]
+LOGS = ["running-example", "farm", "bpic2019", "bpic2019x4", "bpic2018"]
 
 PREPARE_LOG = r"""
 import gzip, sys
@@ -59,7 +59,7 @@ from pathlib import Path
 EX = Path(sys.argv[1]); name = sys.argv[2]; out = Path(sys.argv[3]); TL = Path(sys.argv[4])
 SRC = {
     "running-example": ("running-example.csv", "case:concept:name", "concept:name", "time:timestamp"),
-    "sepsis": ("sepsis.csv", "case_id", "activity", "timestamp"),
+    "farm": ("farm_payments.csv", "case_id", "activity", "timestamp"),
     "bpic2019": ("bpic2019_p2p.csv.gz", "case_id", "activity", "timestamp"),
 }
 if name == "bpic2018":

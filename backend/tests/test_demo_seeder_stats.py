@@ -16,7 +16,7 @@ def _spec() -> DemoLogSpec:
 
 
 def test_case_named_na_is_counted(tmp_path):
-    # Sepsis has a patient case literally named "NA". Pandas reads that as a
+    # A real log can have a case literally named "NA". Pandas reads that as a
     # missing value unless the id column is read verbatim.
     path = tmp_path / "log.csv"
     path.write_text(

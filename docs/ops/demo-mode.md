@@ -50,7 +50,9 @@ initiative, uploads, connectors.
 ## Seeded content
 
 On every boot, and every hour from Celery beat, `demo_seeder.seed_demo_data`
-adds whatever is missing and never changes or deletes existing rows. It
+adds whatever is missing and never changes or deletes existing rows, with
+one exception: a demo project listed in `demo_seeder.RETIRED_PROJECTS` (the
+old Sepsis project) is removed with everything attached to it. It
 loads the five example logs, then `demo_showcase.seed_showcase` adds:
 
 - Automations: 6 rules, one paused. Four ran once against their log at
@@ -63,7 +65,7 @@ loads the five example logs, then `demo_showcase.seed_showcase` adds:
 - Initiatives: 4 with a trend in `scope.history`.
 - Dashboards: 2, governance entries: 4 with history, capabilities: 10,
   log versions: 2, scheduled report: 1, paused so it never emails.
-- Templates: 2 saved templates from the Sepsis and P2P logs.
+- Templates: 2 saved templates from the farm payments and P2P logs.
 - OCPM: the container OCEL flattened once per object type (7 hidden logs).
   The flatten POST stays blocked; `GET /ocel/{id}/flattened` lists these so
   the page opens them read-only.

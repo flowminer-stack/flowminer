@@ -233,8 +233,8 @@ export default function ProcessViewPage() {
       !tabParam &&
       tab !== 'city' &&
       discovery.edges.length >= LARGE_EDGE_THRESHOLD &&
-      // Genuine scale only: a small but dense log (sepsis has 16 activities
-      // and 100+ edges) reads better on the 2D map than as a 3D skyline.
+      // Genuine scale only: a small but dense log (say 16 activities and
+      // 100+ edges) reads better on the 2D map than as a 3D skyline.
       discovery.nodes.length >= 30
     ) {
       setTab('city');

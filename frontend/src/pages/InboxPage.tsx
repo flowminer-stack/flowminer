@@ -303,7 +303,7 @@ export default function InboxPage() {
           title="Nothing in the inbox"
           description={
             <>
-              Tasks land here when an automation fires on a case, for example "a sepsis case waits more than 4 hours
+              Tasks land here when an automation fires on a case, for example "an invoice waits more than 30 days
               for antibiotics, so open a task for the ward lead". You can also raise one by hand from any finding.
             </>
           }

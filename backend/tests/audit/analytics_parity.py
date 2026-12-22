@@ -4,10 +4,10 @@ The backend requires ``flowminer_accel`` (the Rust crate in
 ``backend/rust_accel``), but many callers keep a pure-pandas path, which is
 the oracle here. Both must return the same answer. This module
 holds the logs, the functions and the comparison that ``test_rust_parity.py``
-uses, and it runs on its own as a script for a wider report (it adds sepsis,
+uses, and it runs on its own as a script for a wider report (it adds farm payments,
 which is too slow on the Python path for every CI run):
 
-    cd backend && python -m tests.audit.analytics_parity [--sepsis] [--strict] [--json out.json]
+    cd backend && python -m tests.audit.analytics_parity [--farm] [--strict] [--json out.json]
 
 Every wrapper in ``app.services.rust_accel`` checks ``RUST_AVAILABLE`` on each
 call, and ``app.services.transition_cache`` checks ``_RUST_OK``. ``python_path``
@@ -84,9 +84,9 @@ def running_example(_tmp: Path) -> pd.DataFrame:
     )
 
 
-def sepsis(_tmp: Path) -> pd.DataFrame:
+def farm_payments(_tmp: Path) -> pd.DataFrame:
     return _load(
-        EXAMPLES / "sepsis.csv", case_id_col="case_id", activity_col="activity",
+        EXAMPLES / "farm_payments.csv", case_id_col="case_id", activity_col="activity",
         timestamp_col="timestamp", resource_col="resource",
     )
 
@@ -237,7 +237,7 @@ def main() -> int:  # pragma: no cover - manual report
     import time
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--sepsis", action="store_true", help="add the 1,050-case sepsis log (slow)")
+    ap.add_argument("--farm", action="store_true", help="add the 1,500-case farm payments log (slow)")
     ap.add_argument("--json", help="write every result to this file")
     ap.add_argument("--only", action="append", default=[], help="function name to run (repeatable)")
     ap.add_argument("--strict", action="store_true", help="compare list order too")
@@ -246,8 +246,8 @@ def main() -> int:  # pragma: no cover - manual report
         print("flowminer_accel is not installed; nothing to compare", file=sys.stderr)
         return 2
     logs = dict(LOGS)
-    if args.sepsis:
-        logs["sepsis"] = sepsis
+    if args.farm:
+        logs["farm_payments"] = farm_payments
     funcs = {k: v for k, v in FUNCS.items() if not args.only or k in args.only}
     results, failures = [], 0
     with tempfile.TemporaryDirectory() as tmp:

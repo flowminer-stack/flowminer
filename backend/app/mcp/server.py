@@ -152,7 +152,7 @@ TOOLS: list[types.Tool] = [
         "than one. log_type 'ocel' logs are object-centric (objects, not cases): only get_ocel_summary works on them.",
         {
             "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
-            "name_contains": {"type": "string", "description": "Optional words to look for in the log or project name, e.g. 'sepsis' or 'order to cash'. Every word must appear; case, spaces, dashes and underscores are ignored. When nothing matches, all logs are returned with a note."},
+            "name_contains": {"type": "string", "description": "Optional words to look for in the log or project name, e.g. 'farm payments' or 'order to cash'. Every word must appear; case, spaces, dashes and underscores are ignored. When nothing matches, all logs are returned with a note."},
         },
         output=_out(event_logs=_ARR, count={"type": "integer"}, total={"type": "integer"}, truncated={"type": "boolean"}),
     ),

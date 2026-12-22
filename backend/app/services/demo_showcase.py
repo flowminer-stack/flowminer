@@ -3,7 +3,7 @@
 ``demo_seeder`` loads the example logs. This module fills the pages around
 them: automations, alerts, the Inbox, initiatives, KPIs, dashboards,
 governance, saved log versions and a scheduled report, all about the seeded
-logs (Sepsis, the running example, BPIC 2019 P2P, TPC-H order to cash and
+logs (farm payments, the running example, BPIC 2019 P2P, TPC-H order to cash and
 the container logistics OCEL).
 
 Every number comes from the logs. KPI and alert values are computed the way
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 # Project names from demo_seeder.DEMO_PROJECTS.
 RUNNING = "Demo · Running example"
-SEPSIS = "Demo · Sepsis Cases"
+FARM = "Demo · Farm payments (BPI Challenge 2018)"
 TPCH = "Demo · TPC-H Order-to-Cash (multi-table join)"
 BPIC = "Demo · SAP P2P (BPI Challenge 2019)"
 OCEL = "Demo · Container logistics (OCEL)"
@@ -125,6 +125,9 @@ def _as_of_history(df: pd.DataFrame, fn: Callable[[pd.DataFrame], float], points
     # Spread the dates over the middle 96% of events: a few stray early or
     # late timestamps (BPIC has both) would leave most points flat.
     first, last, end = ts.quantile(0.02), ts.quantile(0.98), ts.max()
+    # Not before the first few percent of cases have finished: until then the
+    # metric is measured on nothing. In a yearly process that is months.
+    first = max(first, df.groupby(CASE_COL)[TIMESTAMP_COL].max().quantile(0.05))
     out = []
     for i in range(points):
         at = end if i == points - 1 else first + (last - first) * (i / (points - 2))
@@ -149,11 +152,14 @@ def _monthly(values: pd.Series, when: pd.Series, min_cases: int, freq: str = "M"
     ]
 
 
-def _triage_to_antibiotics_hours(df: pd.DataFrame) -> pd.Series:
-    triage = _first_times(df, "ER Triage")
-    abx = _first_times(df, "IV Antibiotics")
-    hours = ((abx - triage).dt.total_seconds() / 3600).dropna()
-    return hours[hours >= 0]
+def _aborted_payment_pct(df: pd.DataFrame) -> float:
+    aborted = df.loc[df[ACTIVITY_COL] == "Abort payment", CASE_COL].nunique()
+    return 100.0 * aborted / max(1, df[CASE_COL].nunique())
+
+
+def _decision_to_payment_days(df: pd.DataFrame) -> float:
+    gap = _first_times(df, "Finish payment") - _first_times(df, "Decide")
+    return float((gap.dt.total_seconds() / DAY).dropna().mean())
 
 
 def _invoice_before_gr(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
@@ -191,37 +197,37 @@ def _now() -> datetime:
 def _rule_specs() -> list[dict]:
     return [
         {
-            "project": SEPSIS,
-            "name": "Patient back in the ER",
-            "description": "Opens an Inbox task when a released patient returns to the emergency room.",
-            "condition": {"metric": "current_activity", "operator": "eq", "value": "Return ER"},
+            "project": FARM,
+            "name": "Application reopened after payment",
+            "description": "Opens an Inbox task when a paid application is reopened with a change.",
+            "condition": {"metric": "current_activity", "operator": "eq", "value": "Change: initialize"},
             "action": {
                 "type": "create_task",
                 "params": {
-                    "title": "Patient back in the ER",
-                    "description": "Check the discharge notes and the follow-up plan for this patient.",
+                    "title": "Application reopened after payment",
+                    "description": "Check what changed and whether the payment has to be corrected.",
                     "priority": "high",
-                    "assignee": "ER charge nurse",
+                    "assignee": "Payments desk",
                 },
             },
             "run": 2,
         },
         {
-            "project": SEPSIS,
-            "name": "Lab tests repeated eight times or more",
-            "description": "Tags cases with eight or more repeated steps, mostly CRP and Leucocytes draws, for the lab review.",
+            "project": FARM,
+            "name": "Eight or more repeated steps",
+            "description": "Tags applications with eight or more repeated steps, mostly edits and new decisions, for review.",
             "condition": {"metric": "rework_count", "operator": "gte", "value": 8},
-            "action": {"type": "tag_case", "params": {"tag": "lab-rework", "color": "#d97706"}},
+            "action": {"type": "tag_case", "params": {"tag": "heavy-rework", "color": "#d97706"}},
             "run": 8,
         },
         {
-            "project": SEPSIS,
-            "name": "Admitted to intensive care",
-            "description": "Posts to the bed board webhook when a patient moves to the IC unit.",
-            "condition": {"metric": "current_activity", "operator": "eq", "value": "Admission IC"},
+            "project": FARM,
+            "name": "Objection filed",
+            "description": "Posts to the legal team's webhook when a farmer objects to the decision.",
+            "condition": {"metric": "current_activity", "operator": "eq", "value": "Objection: initialize"},
             "action": {
                 "type": "notify_webhook",
-                "params": {"url": "https://hooks.example.com/icu-bed-board"},
+                "params": {"url": "https://hooks.example.com/objections"},
             },
             "run": 0,
         },
@@ -326,10 +332,10 @@ async def _seed_rules(db: AsyncSession, user: User, logs: _Logs) -> dict[str, Ac
 
 def _alert_specs() -> list[dict]:
     return [
-        {"project": SEPSIS, "name": "Average stay above three weeks", "metric": "avg_cycle_time",
-         "condition": AlertCondition.gt, "threshold": 21 * 24, "channel": NotificationChannel.in_app},
-        {"project": SEPSIS, "name": "Rework in more than 60% of cases", "metric": "rework_rate",
-         "condition": AlertCondition.gt, "threshold": 60, "channel": NotificationChannel.email},
+        {"project": FARM, "name": "Application to payment over nine months", "metric": "avg_cycle_time",
+         "condition": AlertCondition.gt, "threshold": 270 * 24, "channel": NotificationChannel.in_app},
+        {"project": FARM, "name": "Rework in more than 80% of applications", "metric": "rework_rate",
+         "condition": AlertCondition.gt, "threshold": 80, "channel": NotificationChannel.email},
         {"project": BPIC, "name": "Purchase order cycle over 60 days", "metric": "avg_cycle_time",
          "condition": AlertCondition.gt, "threshold": 60 * 24, "channel": NotificationChannel.in_app},
         {"project": TPCH, "name": "Order volume below 1,000", "metric": "case_count",
@@ -376,17 +382,17 @@ async def _seed_alerts(db: AsyncSession, user: User, logs: _Logs) -> None:
 def _kpi_specs() -> list[dict]:
     days = lambda df: _avg_days(df)  # noqa: E731
     return [
-        {"project": SEPSIS, "name": "Average length of stay", "metric": "custom_expression",
+        {"project": FARM, "name": "Application to last step", "metric": "custom_expression",
          "expression": "avg_case_duration / 86400", "unit": "days", "fn": days,
-         "target": 21, "warn": 25, "crit": 35,
-         "description": "Registration to last recorded step, averaged over all patients."},
-        {"project": SEPSIS, "name": "Cases with a repeated step", "metric": "rework_rate",
-         "unit": "%", "fn": _rework_pct, "target": 55, "warn": 65, "crit": 75,
-         "description": "Share of patients with any step done more than once. Mostly repeat CRP and Leucocytes draws."},
-        {"project": SEPSIS, "name": "Patients back in the ER", "metric": "custom_expression",
-         "expression": 'activity = "Return ER"', "unit": "patients",
-         "fn": lambda df: _filter_count(df, 'activity = "Return ER"'),
-         "description": "Patients who came back to the emergency room after release."},
+         "target": 250, "warn": 275, "crit": 330,
+         "description": "Application received to last recorded step, averaged over all applications. Reopened ones run for years."},
+        {"project": FARM, "name": "Applications with a repeated step", "metric": "rework_rate",
+         "unit": "%", "fn": _rework_pct, "target": 70, "warn": 80, "crit": 95,
+         "description": "Share of applications with any step done more than once. Mostly repeat edits and second decisions."},
+        {"project": FARM, "name": "Applications with an objection", "metric": "custom_expression",
+         "expression": 'activity = "Objection: initialize"', "unit": "applications",
+         "fn": lambda df: _filter_count(df, 'activity = "Objection: initialize"'),
+         "description": "Applications where the farmer objected to the decision."},
         {"project": BPIC, "name": "Purchase order cycle time", "metric": "custom_expression",
          "expression": "avg_case_duration / 86400", "unit": "days", "fn": days,
          "target": 60, "warn": 65, "crit": 90,
@@ -455,32 +461,31 @@ def _initiative_specs(logs: _Logs) -> list[dict]:
             "metric": "invoice_before_goods_receipt_pct", "unit": "%",
             "history": p2p, "target": 3.0, "vpu": 52500.0, "status": "active",
         })
-    if logs.has(SEPSIS):
-        def abx():
-            df = logs.df(SEPSIS)
-            hours = _triage_to_antibiotics_hours(df)
-            return _monthly(hours, _first_times(df, "ER Triage"), min_cases=20)[-12:]
+    if logs.has(FARM):
+        def aborted():
+            return _as_of_history(logs.df(FARM), _aborted_payment_pct, points=8)
         specs.append({
-            "project": SEPSIS, "name": "Antibiotics within an hour of triage",
+            "project": FARM, "name": "Fewer aborted payments",
             "description": (
-                "Mean hours from ER triage to the first IV antibiotics, per month of triage. "
-                "The guideline asks for one hour. No change yet, so the team is reviewing "
-                "who orders antibiotics in the ER."
+                "Share of applications with a payment that was started and then aborted, over "
+                "the applications finished by each date. Nearly every 2015 application had "
+                "one, about one in eight in 2017."
             ),
-            "metric": "triage_to_antibiotics_hours", "unit": "hours",
-            "history": abx, "target": 1.0, "vpu": None, "status": "active",
+            "metric": "aborted_payment_pct", "unit": "%",
+            "history": aborted, "target": 10.0, "vpu": None, "status": "active",
         })
 
-        def labs():
-            return _as_of_history(logs.df(SEPSIS), _rework_pct, points=8)
+        def decision_to_payment():
+            return _as_of_history(logs.df(FARM), _decision_to_payment_days, points=8)
         specs.append({
-            "project": SEPSIS, "name": "Fewer repeat lab draws",
+            "project": FARM, "name": "Pay within 30 days of the decision",
             "description": (
-                "Share of patients with a repeated step, measured on the log as it stood at "
-                "each date. Most repeats are CRP and Leucocytes draws."
+                "Mean days from the first decision to the finished payment, over the "
+                "applications finished by each date. It took about 74 days for 2015 "
+                "applications and 25 for 2017."
             ),
-            "metric": "rework_rate", "unit": "%",
-            "history": labs, "target": 55.0, "vpu": None, "status": "active",
+            "metric": "decision_to_payment_days", "unit": "days",
+            "history": decision_to_payment, "target": 30.0, "vpu": None, "status": "active",
         })
     if logs.has(TPCH):
         def late():
@@ -542,45 +547,48 @@ def _task_specs(logs: _Logs, demo_user: User) -> list[dict]:
     specs: list[dict] = []
     now = _now()
 
-    if logs.has(SEPSIS):
-        s = logs.logs[SEPSIS]
-        df = logs.df(SEPSIS)
+    if logs.has(FARM):
+        f = logs.logs[FARM]
+        df = logs.df(FARM)
         cases = df[CASE_COL].nunique()
-        returned = _first_times(df, "Return ER")
-        released = _naive(df[df[ACTIVITY_COL].astype(str).str.startswith("Release")].groupby(CASE_COL)[TIMESTAMP_COL].min())
-        gap = ((returned - released.reindex(returned.index)).dt.total_seconds() / DAY).dropna()
         per_case = df.groupby([CASE_COL, ACTIVITY_COL]).size().unstack(fill_value=0)
-        crp = per_case.get("CRP", pd.Series(dtype=int))
-        hours = _triage_to_antibiotics_hours(df)
+        aborted = per_case["Abort payment"] > 0
+        by_year = aborted.groupby(df.groupby(CASE_COL)["year"].first()).mean()
+        edits = per_case["Finish editing"]
+        reopened = pd.concat([
+            _first_times(df, "Change: initialize"), _first_times(df, "Objection: initialize"),
+        ]).groupby(level=0).min()
+        paid = _first_times(df, "Finish payment").reindex(reopened.index)
+        gap = ((reopened - paid).dt.total_seconds() / DAY).dropna()
         specs += [
-            {"key": "sepsis-return-er", "log": SEPSIS, "status": "open", "priority": "high",
+            {"key": "farm-aborted-payments", "log": FARM, "status": "open", "priority": "high",
              "assignee": demo_user.id, "age_days": 2,
-             "title": "Find out why patients come back to the ER",
+             "title": "Find out why payments are aborted",
              "description": (
-                 f"{len(returned):,} of {cases:,} patients ({len(returned) / cases:.0%}) returned to the ER. "
-                 f"The median return came {gap.median():.0f} days after release. Compare their discharge "
-                 "path with the patients who did not come back."
+                 f"{int(aborted.sum()):,} of {cases:,} applications ({aborted.mean():.0%}) had a payment aborted. "
+                 f"It fell from {by_year.iloc[0]:.0%} of the {by_year.index[0]} applications to "
+                 f"{by_year.iloc[-1]:.0%} in {by_year.index[-1]}. Check what changed and what is left."
              ),
-             "context": {"analysis": "rework", "finding": "Patients return to the ER",
-                         "link": f"/rework/{s.id}?activity=Return%20ER"}},
-            {"key": "sepsis-lab-rework", "log": SEPSIS, "status": "in_progress", "priority": "medium",
-             "assignee_name": "Lab coordinator", "age_days": 9,
-             "title": "Cut repeat CRP and Leucocytes draws",
+             "context": {"analysis": "rework", "finding": "Payments are started and aborted",
+                         "link": f"/rework/{f.id}?activity=Abort%20payment"}},
+            {"key": "farm-repeat-edits", "log": FARM, "status": "in_progress", "priority": "medium",
+             "assignee_name": "Application desk lead", "age_days": 9,
+             "title": "Cut repeat edits before the decision",
              "description": (
-                 f"CRP was drawn more than once for {int((crp > 1).sum()):,} of {int((crp > 0).sum()):,} patients, "
-                 f"{crp[crp > 0].mean():.1f} times on average. Agree when a repeat draw is needed."
+                 f"{int((edits > 1).sum()):,} of {cases:,} applications were edited more than once, "
+                 f"{edits.mean():.1f} times on average. Agree what has to be complete before the first edit."
              ),
-             "context": {"analysis": "rework", "finding": "CRP and Leucocytes are drawn again and again",
-                         "link": f"/rework/{s.id}?activity=CRP"}},
-            {"key": "sepsis-antibiotics", "log": SEPSIS, "status": "snoozed", "priority": "medium",
-             "assignee_name": "ER physician lead", "age_days": 14, "snooze_days": 5,
-             "title": "Antibiotics later than an hour after triage",
+             "context": {"analysis": "rework", "finding": "Applications are edited again and again",
+                         "link": f"/rework/{f.id}?activity=Finish%20editing"}},
+            {"key": "farm-reopened", "log": FARM, "status": "snoozed", "priority": "medium",
+             "assignee_name": "Payments desk", "age_days": 14, "snooze_days": 5,
+             "title": "Applications reopened long after payment",
              "description": (
-                 f"{(hours > 1).mean():.0%} of patients waited more than an hour from triage to IV antibiotics "
-                 f"(median {hours.median():.1f} hours). Snoozed until the guideline review."
+                 f"{len(reopened):,} of {cases:,} applications ({len(reopened) / cases:.0%}) were reopened by a change or "
+                 f"an objection, {gap.median():.0f} days after payment at the median. Snoozed until the yearly review."
              ),
-             "context": {"analysis": "bottlenecks", "finding": "Slow start of antibiotics",
-                         "link": f"/bottlenecks/{s.id}?activity=IV%20Antibiotics"}},
+             "context": {"analysis": "bottlenecks", "finding": "Applications come back after payment",
+                         "link": f"/bottlenecks/{f.id}?activity=Change%3A%20initialize"}},
         ]
 
     if logs.has(BPIC):
@@ -751,8 +759,8 @@ async def _seed_dashboards(db: AsyncSession, user: User, logs: _Logs) -> None:
     from app.services.dashboard_templates import get_template, instantiate_widgets
 
     specs = [
-        (SEPSIS, "process-overview", "Sepsis ER pathway",
-         "Patient volume, length of stay, rework and the ER process map for the sepsis log."),
+        (FARM, "process-overview", "Farm payments",
+         "Application volume, time to payment, rework and the process map for the farm payments log."),
         (TPCH, "order-to-cash", "Order to cash: TPC-H",
          "Order volume, order-to-cash time, late orders and where orders wait."),
     ]
@@ -774,9 +782,9 @@ async def _seed_dashboards(db: AsyncSession, user: User, logs: _Logs) -> None:
 def _governance_specs() -> list[dict]:
     G = GovernanceStatus
     return [
-        {"project": SEPSIS, "name": "Sepsis ER pathway", "version": "2.0", "path": [G.draft, G.review, G.approved, G.published],
-         "notes": "Reference pathway from registration to release. Version 2 adds the lactic acid check before IV liquid.",
-         "comments": ["First draft from the discovered map", "Sent to the ER board", "Approved by the ER board", "Published to the ward handbook"]},
+        {"project": FARM, "name": "Farm payment application", "version": "2.0", "path": [G.draft, G.review, G.approved, G.published],
+         "notes": "Reference path from application to payment. Version 2 decides once, after all edits are done.",
+         "comments": ["First draft from the discovered map", "Sent to the payments board", "Approved by the payments board", "Published to the case workers' handbook"]},
         {"project": BPIC, "name": "Three-way match purchasing", "version": "1.1", "path": [G.draft, G.review],
          "notes": "Order, goods receipt, invoice, then clear. Under review because invoices booked before the receipt still pass.",
          "comments": ["Drafted from the 2018 variants", "Waiting on accounts payable"]},
@@ -817,13 +825,13 @@ async def _seed_governance(db: AsyncSession, user: User, logs: _Logs) -> None:
             previous = to_status
 
     caps = [
-        ("Care delivery", None, None), ("Emergency care", "Care delivery", SEPSIS),
+        ("Public services", None, None), ("Farm subsidies", "Public services", FARM),
         ("Procurement", None, None), ("Purchase to pay", "Procurement", BPIC),
         ("Sales", None, None), ("Order to cash", "Sales", TPCH),
         ("Logistics", None, None), ("Container handling", "Logistics", OCEL),
         ("Customer service", None, None), ("Compensation requests", "Customer service", RUNNING),
     ]
-    home = logs.projects.get(SEPSIS) or next(iter(logs.projects.values()), None)
+    home = logs.projects.get(FARM) or next(iter(logs.projects.values()), None)
     if home is None:
         return
     existing = (await db.execute(
@@ -848,13 +856,13 @@ async def _seed_governance(db: AsyncSession, user: User, logs: _Logs) -> None:
 
 
 async def _seed_log_versions(db: AsyncSession, user: User, logs: _Logs) -> None:
-    if not logs.has(SEPSIS):
+    if not logs.has(FARM):
         return
-    log = logs.logs[SEPSIS]
+    log = logs.logs[FARM]
     have = {r[0] for r in (await db.execute(
         select(LogVersion.name).where(LogVersion.event_log_id == log.id)
     )).all()}
-    df = logs.df(SEPSIS)
+    df = logs.df(FARM)
     has = lambda a: set(df.loc[df[ACTIVITY_COL] == a, CASE_COL].astype(str))  # noqa: E731
 
     def chip(i, activity):
@@ -863,9 +871,9 @@ async def _seed_log_versions(db: AsyncSession, user: User, logs: _Logs) -> None:
 
     parent = None
     for name, activities, description in [
-        ("Returned to the ER", ["Return ER"], "Patients who came back to the ER after release."),
-        ("Returned and admitted to IC", ["Return ER", "Admission IC"],
-         "Patients who came back to the ER and were also admitted to intensive care."),
+        ("Payment aborted", ["Abort payment"], "Applications with a payment that was started and aborted."),
+        ("Payment aborted and decision revoked", ["Abort payment", "Revoke decision"],
+         "Applications with an aborted payment whose decision was also revoked."),
     ]:
         if name in have:
             parent = (await db.execute(
@@ -886,14 +894,14 @@ async def _seed_log_versions(db: AsyncSession, user: User, logs: _Logs) -> None:
 
 
 async def _seed_reports(db: AsyncSession, user: User, logs: _Logs) -> None:
-    if SEPSIS not in logs.projects:
+    if FARM not in logs.projects:
         return
-    project = logs.projects[SEPSIS]
-    name = "Weekly sepsis pathway summary"
+    project = logs.projects[FARM]
+    name = "Weekly farm payments summary"
     if name in await _existing_names(db, ScheduledReport, project.id):
         return
     db.add(ScheduledReport(
-        project_id=project.id, event_log_id=logs.logs[SEPSIS].id if SEPSIS in logs.logs else None,
+        project_id=project.id, event_log_id=logs.logs[FARM].id if FARM in logs.logs else None,
         name=name, frequency=ReportFrequency.weekly, report_format=ReportFormat.html,
         email_recipients=[settings.DEMO_USER_EMAIL],
         include_sections=["summary", "bottlenecks", "variants", "insights"],
@@ -909,21 +917,20 @@ async def _seed_templates(db: AsyncSession, user: User, logs: _Logs) -> None:
 
     specs = [
         {
-            "name": "Sepsis ER pathway", "category": "healthcare",
-            "description": "Emergency care for suspected sepsis, from registration to release, as in the Sepsis demo log.",
+            "name": "Subsidy application to payment", "category": "public sector",
+            "description": "A yearly farm payment from application to payout, as in the farm payments demo log.",
             "expected_activities": [
-                "ER Registration", "ER Triage", "ER Sepsis Triage", "Leucocytes", "CRP", "LacticAcid",
-                "IV Liquid", "IV Antibiotics", "Admission NC", "Release A",
+                "Mail income", "Mail valid", "Finish editing", "Decide", "Begin payment", "Finish payment",
             ],
             "kpis": [
-                {"name": "Triage to antibiotics", "metric": "avg_waiting_time", "target": 1, "unit": "hours"},
-                {"name": "Length of stay", "metric": "avg_cycle_time", "target": 504, "unit": "hours"},
+                {"name": "Decision to payment", "metric": "avg_waiting_time", "target": 720, "unit": "hours"},
+                {"name": "Application to payment", "metric": "avg_cycle_time", "target": 6000, "unit": "hours"},
             ],
             "anti_patterns": [
-                {"name": "Return to the ER", "pattern": "repeated_activity", "activity": "Return ER",
-                 "description": "Patient comes back to the ER after release"},
-                {"name": "Repeat lab draws", "pattern": "repeated_activity", "activity": "CRP",
-                 "description": "CRP drawn again without a change in treatment"},
+                {"name": "Aborted payment", "pattern": "repeated_activity", "activity": "Abort payment",
+                 "description": "A payment is started and then aborted"},
+                {"name": "Second decision", "pattern": "repeated_activity", "activity": "Decide",
+                 "description": "The application is decided again after the decision was revoked"},
             ],
         },
         {

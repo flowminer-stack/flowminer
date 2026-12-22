@@ -273,18 +273,18 @@ def test_running_example_reinitiate_is_still_rework():
     assert res["cases_with_rework"] == 2  # the two reinitiated requests
 
 
-@pytest.mark.skipif(not (EXAMPLES / "sepsis.csv").exists(), reason="example logs not present")
-def test_sepsis_lab_tests_are_routine_and_the_rate_drops():
+@pytest.mark.skipif(not (EXAMPLES / "farm_payments.csv").exists(), reason="example logs not present")
+def test_farm_payment_starts_are_routine_and_the_rate_drops():
     from app.services.mining_engine import mining_engine
 
     df = mining_engine.load_event_log(
-        file_path=str(EXAMPLES / "sepsis.csv"), case_id_col="case_id",
+        file_path=str(EXAMPLES / "farm_payments.csv"), case_id_col="case_id",
         activity_col="activity", timestamp_col="timestamp",
     )
     res = mining_engine.get_rework(df)
-    assert {"CRP", "Leucocytes", "LacticAcid"} <= {r["activity"] for r in res["routine_repeats"]}
-    assert res["overall_rework_rate_with_routine"] > 65
-    assert res["overall_rework_rate"] < 40
+    assert [r["activity"] for r in res["routine_repeats"]] == ["Begin payment"]
+    assert res["overall_rework_rate_with_routine"] == 97.33
+    assert res["overall_rework_rate"] == 88.13
 
 
 # ─── 4. The default SLA target leaves out time between visits ──────────────

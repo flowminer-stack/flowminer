@@ -15,7 +15,7 @@ add it here rather than inline.
 - Numbers in tables, metadata lines and filter bars are Geist Mono
   (`font-mono`). Big headline numbers in a StatCard stay in Geist, with
   `tabular-nums`.
-- File names and ids are mono too: `sepsis.csv`, case ids.
+- File names and ids are mono too: `orders.csv`, case ids.
 - Sentence case for every heading, button and label. "New project", not "New
   Project".
 - Copy is plain. Say what the thing does. No em dashes, no colons joining two
@@ -152,7 +152,7 @@ Ask), `badges` and `hideTabs`.
 
 Single-analysis pages with their own route (Drift, Case timelines) use a
 different header. That is a `PageHeader level="sub"` with the breadcrumb
-`sepsis.csv / All analyses` and width `narrow`.
+`orders.csv / All analyses` and width `narrow`.
 
 ### Analysis header and its actions slot
 
@@ -204,7 +204,7 @@ Import from `@/components/ui`.
 `<PageHeader title="Projects" subtitle="5 projects" actions={<Button variant="primary" size="lg">New project</Button>} />`
 
 **Breadcrumb** is a muted trail with `/` separators. Mark file names `mono`.
-`<Breadcrumb items={[{ label: 'sepsis.csv', to: `/process/${id}`, mono: true }, { label: 'All analyses', to: '...' }]} />`
+`<Breadcrumb items={[{ label: 'orders.csv', to: `/process/${id}`, mono: true }, { label: 'All analyses', to: '...' }]} />`
 
 **Button** comes in `primary` (ink), `secondary` (white, bordered) and `ghost`.
 Sizes are `sm` 32px, `md` 36px and `lg` 38px. Add `iconOnly` plus an

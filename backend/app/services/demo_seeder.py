@@ -102,17 +102,21 @@ DEMO_PROJECTS: tuple[DemoProjectSpec, ...] = (
         ),
     ),
     DemoProjectSpec(
-        name="Demo · Sepsis Cases",
+        name="Demo · Farm payments (BPI Challenge 2018)",
         description=(
-            "Real-life hospital log tracking 1,050 sepsis patient pathways. "
-            "846 unique variants, loops (Return ER), parallel lab tests "
-            "(CRP, Leucocytes, LacticAcid), and five discharge outcomes. "
-            "Great for discovery, variant analysis, and conformance."
+            "Real yearly EU payments to German farmers, 2015 to 2017: 1,500 "
+            "applications sampled from BPI Challenge 2018 and followed from "
+            "the application to the payment. 167 variants, aborted payments, "
+            "revoked decisions, and applications reopened by a change or an "
+            "objection. Good for discovery, rework, drift and conformance. "
+            "Source: van Dongen, B.F. and Borchert, F. (2018), BPI Challenge "
+            "2018, 4TU.ResearchData, CC0."
         ),
         logs=(
             DemoLogSpec(
-                source_filename="sepsis.csv",
-                display_name="sepsis.csv",
+                # Regenerate with build_demo_datasets.py --farm.
+                source_filename="farm_payments.csv",
+                display_name="farm_payments.csv",
                 log_type=LogType.standard,
                 case_id_column="case_id",
                 activity_column="activity",
@@ -183,6 +187,13 @@ DEMO_PROJECTS: tuple[DemoProjectSpec, ...] = (
 )
 
 
+# Demo projects that older versions seeded and this one no longer ships, with
+# the saved template each left behind. The sepsis log went because its terms
+# (4TU General Terms of Use) forbid commercial use.
+RETIRED_PROJECTS: tuple[str, ...] = ("Demo · Sepsis Cases",)
+RETIRED_TEMPLATES: tuple[str, ...] = ("Sepsis ER pathway",)
+
+
 # ─── helpers ─────────────────────────────────────────────────────────────
 
 
@@ -241,8 +252,8 @@ def _ingest_standard_csv_stats(file_path: str, spec: DemoLogSpec) -> dict:
     ts_col = spec.timestamp_column or "timestamp"
 
     # Read the id columns verbatim, as apply_column_mapping does. Pandas'
-    # default NA parsing turns the sepsis case named "NA" into NaN, and
-    # nunique() then stored 1,049 cases where every analysis counts 1,050.
+    # default NA parsing turns a case named "NA" into NaN, and nunique()
+    # then stores one case fewer than every analysis counts.
     ingestion = IngestionService()
     df = ingestion._load_raw_dataframe(file_path, preserve_str_cols=[case_col, act_col])
 
@@ -408,6 +419,40 @@ async def _warm_existing_demo_project(db: AsyncSession, project: Project, spec: 
         await db.commit()
 
 
+async def _retire_demo_projects(db: AsyncSession, user: User) -> None:
+    """Remove the demo user's projects listed in ``RETIRED_PROJECTS``, with
+    everything that hangs off them and their uploaded files.
+
+    Most foreign keys onto projects and logs have no ON DELETE CASCADE, so
+    the rows go table by table, children first. Demo mode only, and only
+    projects the demo user owns: a self-hosted install keeps its data.
+    """
+    from app.database import Base
+    from app.models.process_template import ProcessTemplate
+
+    projects = (await db.execute(
+        select(Project.id).where(Project.created_by == user.id, Project.name.in_(RETIRED_PROJECTS))
+    )).scalars().all()
+    if not projects:
+        return
+    logs = (await db.execute(select(EventLog.id).where(EventLog.project_id.in_(projects)))).scalars().all()
+    targets = {"projects.id": projects, "event_logs.id": logs}
+    for table in reversed(Base.metadata.sorted_tables):
+        for column in table.columns:
+            for fk in column.foreign_keys:
+                ids = targets.get(fk.target_fullname)
+                if ids:
+                    await db.execute(delete(table).where(column.in_(ids)))
+    await db.execute(delete(Project).where(Project.id.in_(projects)))
+    await db.execute(delete(ProcessTemplate).where(
+        ProcessTemplate.name.in_(RETIRED_TEMPLATES), ProcessTemplate.is_builtin.is_not(True)
+    ))
+    await db.commit()
+    for project_id in projects:
+        shutil.rmtree(os.path.join(settings.UPLOAD_DIR, str(project_id)), ignore_errors=True)
+    logger.info("demo seeder: removed %d retired demo project(s)", len(projects))
+
+
 # ─── public entry points ─────────────────────────────────────────────────
 
 
@@ -417,6 +462,14 @@ async def seed_demo_data(db: AsyncSession) -> None:
     the seeder never duplicates anything. Called on every boot when
     ``settings.DEMO_MODE`` is True."""
     user = await ensure_demo_user(db)
+
+    if settings.DEMO_MODE:
+        try:
+            await _retire_demo_projects(db, user)
+        except Exception:
+            logger.exception("demo seeder: could not remove a retired project, continuing")
+            await db.rollback()
+            await db.refresh(user)
 
     # Pull in existing demo projects once so we can short-circuit for
     # each spec without an extra round-trip per log.

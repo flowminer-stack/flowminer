@@ -49,7 +49,7 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
     return {m.__name__: (await db.execute(select(func.count()).select_from(m))).scalar_one() for m in MODELS}
 
 
-@pytest.mark.skipif(not (EXAMPLES / "sepsis.csv").exists(), reason="example logs not present")
+@pytest.mark.skipif(not (EXAMPLES / "farm_payments.csv").exists(), reason="example logs not present")
 async def test_seeding_twice_adds_nothing(session):
     await demo_seeder.seed_demo_data(session)
     first = await _counts(session)
@@ -81,7 +81,7 @@ async def test_seeding_twice_adds_nothing(session):
     assert await _counts(session) == first
 
 
-@pytest.mark.skipif(not (EXAMPLES / "sepsis.csv").exists(), reason="example logs not present")
+@pytest.mark.skipif(not (EXAMPLES / "farm_payments.csv").exists(), reason="example logs not present")
 async def test_seeded_content_is_consistent(session):
     await demo_seeder.seed_demo_data(session)
 
@@ -107,6 +107,51 @@ async def test_seeded_content_is_consistent(session):
     # The scheduled report never sends from the demo.
     report = (await session.execute(select(ScheduledReport))).scalar_one()
     assert report.is_active is False
+
+
+async def test_retired_project_goes_with_everything_attached(session, tmp_path):
+    """A demo database from before the sepsis log was dropped loses that
+    project, its rows and its files; other people's projects stay."""
+    from sqlalchemy import text
+
+    from app.models import User
+    from app.models.task import Task
+
+    await session.execute(text("PRAGMA foreign_keys=ON"))
+    demo = await demo_seeder.ensure_demo_user(session)
+    other = User(email="someone@example.com", password_hash="x", full_name="Someone")
+    session.add(other)
+    await session.flush()
+    old = Project(name=demo_seeder.RETIRED_PROJECTS[0], created_by=demo.id)
+    theirs = Project(name=demo_seeder.RETIRED_PROJECTS[0], created_by=other.id)
+    session.add_all([old, theirs])
+    await session.flush()
+    log = EventLog(project_id=old.id, name="old.csv", file_path="x", source_type="upload", log_type="standard", status="ready")
+    session.add(log)
+    await session.flush()
+    rule = ActionRule(project_id=old.id, event_log_id=log.id, name="r", condition={}, action={}, created_by=demo.id)
+    session.add_all([
+        rule, CaseTag(event_log_id=log.id, case_id="1", tag="t", created_by=demo.id),
+        LogVersion(event_log_id=log.id, name="v", filter_payload={}, created_by=demo.id),
+        GovernanceEntry(project_id=old.id, event_log_id=log.id, name="g", created_by=demo.id),
+        ProcessTemplate(name=demo_seeder.RETIRED_TEMPLATES[0], category="healthcare"),
+    ])
+    await session.flush()
+    session.add_all([
+        ActionRuleExecution(rule_id=rule.id, case_id="1"),
+        Task(project_id=old.id, event_log_id=log.id, source_rule_id=rule.id, title="t"),
+    ])
+    await session.commit()
+    files = tmp_path / str(old.id)
+    files.mkdir()
+
+    await demo_seeder._retire_demo_projects(session, demo)
+
+    counts = await _counts(session)
+    assert counts.pop("Project") == 1
+    assert not any(counts.values()), counts
+    assert not files.exists()
+    assert (await session.execute(select(Project.created_by))).scalar_one() == other.id
 
 
 async def test_showcase_is_off_outside_demo_mode(session, monkeypatch):

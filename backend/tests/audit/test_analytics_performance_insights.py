@@ -49,9 +49,9 @@ async def test_drift_month_and_auto_windows(audit, window):
     assert body["summary"]["total_drifts"] >= 1
 
 
-async def test_drift_auto_on_sepsis_has_windows(audit):
+async def test_drift_auto_on_farm_payments_has_windows(audit):
     lid = await audit.add_log(
-        None, name="sepsis.csv", csv_path=EXAMPLES / "sepsis.csv",
+        None, name="farm_payments.csv", csv_path=EXAMPLES / "farm_payments.csv",
         case="case_id", activity="activity", timestamp="timestamp", resource="resource",
     )
     body = await audit.get(f"/mining/drift/{lid}")

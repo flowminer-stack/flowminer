@@ -2,7 +2,7 @@
 
 U-001 / S-012 / A-023: GET /mining/conformance/{id} defaulted to method
 "auto", which ran unbounded pm4py alignment inside the API process for logs
-under 50k events. On sepsis one run took minutes and froze every other
+under 50k events. On a hospital log one run took minutes and froze every other
 request. Now a request aligns only a small log, with a few-second budget.
 """
 
@@ -23,8 +23,8 @@ from tests.dashboard_helpers import make_log, make_project
 
 @pytest.fixture
 def larger_log(monkeypatch):
-    """Treat every log as too large to align inside a request (like sepsis,
-    846 variants), and fail the test if a request aligns anyway."""
+    """Treat every log as too large to align inside a request (like a log
+    with 846 variants), and fail the test if a request aligns anyway."""
     from app.services import conformance
     from app.services.conformance import ConformanceService
 

@@ -120,7 +120,7 @@ class Settings(BaseSettings):
 
     # Seed sample data without the lock-down. When DEMO_MODE is off but
     # this flag is on, the lifespan runs the same idempotent demo seeder
-    # (creating the running-example, sepsis, and container-logistics
+    # (creating the running-example, farm payments, and container-logistics
     # projects) but DOES NOT arm the write-guard middleware, expose
     # /auth/demo, or schedule the hourly purge. Useful for trial
     # deployments where customers want sample logs to click through

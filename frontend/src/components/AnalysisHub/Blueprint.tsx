@@ -159,7 +159,7 @@ function evidenceHref(item: { evidence: BlueprintItem['evidence'] }): string {
   return q ? `${item.evidence.route}?${q}` : item.evidence.route;
 }
 
-/** The log name without its file extension ("sepsis.csv.gz" gives "sepsis"),
+/** The log name without its file extension ("orders.csv.gz" gives "orders"),
  * made safe for a file name. */
 function fileStem(logName: string): string {
   const stem = logName.replace(/(\.(csv|tsv|txt|xes|xlsx?|json|jsonocel|xmlocel|sqlite|parquet))+(\.(gz|zip))?$/i, '');

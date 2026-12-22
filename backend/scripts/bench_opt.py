@@ -35,7 +35,7 @@ import bench_switch as bs  # noqa: E402
 OUT = bs.REPO / "docs" / "perf" / "rust-optimization" / "runs.jsonl"
 TL = bs.TESTLOGS
 
-FLAT_LOGS = ["sepsis", "bpic2019", "bpic2018", "bpic2019x4", "bpic2019x6"]
+FLAT_LOGS = ["farm", "bpic2019", "bpic2018", "bpic2019x4", "bpic2019x6"]
 
 XES_FILES = {
     "bpic2017": TL / "bpic2017" / "BPI_Challenge_2017.xes.gz",

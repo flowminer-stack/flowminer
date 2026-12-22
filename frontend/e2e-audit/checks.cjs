@@ -7,8 +7,8 @@
 // pytest.mark.xfail(strict=True). The run exits non-zero when a plain check
 // fails or an xfail check passes. Whoever fixes a finding removes its xfail flag.
 //
-// The checks need audit-env.json with logs.sepsis, logs.running_example,
-// dashboards.process_overview_sepsis_shared and share_token_sepsis_dashboard.
+// The checks need audit-env.json with logs.farm, logs.running_example,
+// dashboards.process_overview_farm_shared and share_token_farm_dashboard.
 // They create nothing that persists, except a connector if U-002 is fixed
 // (deleted again at the end of that check).
 
@@ -68,7 +68,7 @@ const CHECKS = [
     xfail: true,
     name: 'Add widget dialog opens scrolled to the top',
     async run({ page, env }) {
-      await page.goto(`${env.base_url}/dashboards/${env.dashboards.process_overview_sepsis_shared}`);
+      await page.goto(`${env.base_url}/dashboards/${env.dashboards.process_overview_farm_shared}`);
       await L.waitSettled(page, 30000);
       await page.click('main button:has-text("Add widget")');
       await page.waitForTimeout(800);
@@ -97,7 +97,7 @@ const CHECKS = [
     xfail: true,
     name: 'Process view header cards reflect an active filter',
     async run({ page, env }) {
-      await page.goto(`${env.base_url}/process/${env.logs.sepsis}${filterQuery(env.logs.sepsis, 'Release B')}`);
+      await page.goto(`${env.base_url}/process/${env.logs.farm}${filterQuery(env.logs.farm, 'Abort payment')}`);
       await L.waitSettled(page, 45000);
       // The header card whose rendered label is exactly "CASES".
       const cases = await page.evaluate(() => {
@@ -107,7 +107,7 @@ const CHECKS = [
         return label ? label.parentElement.innerText : null;
       });
       if (!cases) throw new Error('could not find the CASES header card');
-      if (/1,050/.test(cases)) throw new Error(`header still shows the unfiltered count: ${cases.replace(/\s+/g, ' ')}`);
+      if (/1,500/.test(cases)) throw new Error(`header still shows the unfiltered count: ${cases.replace(/\s+/g, ' ')}`);
     },
   },
   {
@@ -115,13 +115,13 @@ const CHECKS = [
     xfail: true,
     name: 'Cases tab lists only cases that match the active filter',
     async run({ page, env }) {
-      await page.goto(`${env.base_url}/process/${env.logs.sepsis}${filterQuery(env.logs.sepsis, 'Release B')}`);
+      await page.goto(`${env.base_url}/process/${env.logs.farm}${filterQuery(env.logs.farm, 'Abort payment')}`);
       await L.waitSettled(page, 45000);
       await page.click('button:has-text("Cases")');
       await L.waitSettled(page, 30000);
       const rows = await page.locator('table tbody tr').allInnerTexts();
-      const bad = rows.filter((t) => t.trim() && !t.includes('Release B'));
-      if (bad.length) throw new Error(`${bad.length} of ${rows.length} listed cases never reach Release B`);
+      const bad = rows.filter((t) => t.trim() && !t.includes('Abort payment'));
+      if (bad.length) throw new Error(`${bad.length} of ${rows.length} listed cases never reach Abort payment`);
     },
   },
   {
@@ -186,7 +186,7 @@ const CHECKS = [
     name: 'Schedule email says when the server cannot send mail',
     async run({ page, env }) {
       const health = await page.request.get(`${env.base_url}/api/v1/system/health`).catch(() => null);
-      await page.goto(`${env.base_url}/dashboards/${env.dashboards.process_overview_sepsis_shared}`);
+      await page.goto(`${env.base_url}/dashboards/${env.dashboards.process_overview_farm_shared}`);
       await L.waitSettled(page, 30000);
       await page.click('main button:has-text("Schedule email")');
       await page.waitForTimeout(800);
@@ -198,9 +198,9 @@ const CHECKS = [
   },
   {
     id: 'U-014',
-    name: 'Drift with the default window finds windows on sepsis (1,050 cases, 19 months)',
+    name: 'Drift with the default window finds windows on farm (1,500 cases, 33 months)',
     async run({ env, token }) {
-      const r = await L.api(env, token, 'GET', `/mining/drift/${env.logs.sepsis}`);
+      const r = await L.api(env, token, 'GET', `/mining/drift/${env.logs.farm}`);
       const n = r.json && r.json.summary && r.json.summary.total_windows;
       if (!n) throw new Error(`total_windows is ${n}`);
     },
@@ -238,10 +238,10 @@ const CHECKS = [
     name: 'A public share link renders the dashboard without signing in',
     anonymous: true,
     async run({ page, env }) {
-      await page.goto(`${env.base_url}/dashboards/shared/${env.share_token_sepsis_dashboard}`);
+      await page.goto(`${env.base_url}/dashboards/shared/${env.share_token_farm_dashboard}`);
       await L.waitSettled(page, 30000);
       const t = await page.innerText('body');
-      if (!/1,050/.test(t)) throw new Error('shared dashboard did not render the sepsis case count');
+      if (!/1,500/.test(t)) throw new Error('shared dashboard did not render the farm case count');
     },
   },
 ];

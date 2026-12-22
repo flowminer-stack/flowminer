@@ -6,7 +6,7 @@ run every engine function on both paths over every planted log and compare.
 
 A known difference would be a strict xfail with the finding id, listed in
 ``KNOWN``. There are none: wave 2 settled every difference on the planted
-logs, and on sepsis (run ``python -m tests.audit.analytics_parity --sepsis``).
+logs, and on farm payments (run ``python -m tests.audit.analytics_parity --farm``).
 """
 
 from __future__ import annotations

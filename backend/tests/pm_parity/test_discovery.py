@@ -18,7 +18,7 @@ from tests.pm_parity.oracle import KEYS, net_from_pm4py, net_signature, pm4py, t
 from app.services.pm import discovery as D
 from app.services.pm.objects import to_string
 
-LOGS = logs.SMALL + ["sepsis"]
+LOGS = logs.SMALL + ["farm"]
 THRESHOLDS = [0.0, 0.1, 0.2, 0.5]
 
 

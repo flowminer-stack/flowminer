@@ -50,24 +50,24 @@ def load(name):
         for i in range(6):
             p = base.copy(); p["case:concept:name"] = p["case:concept:name"] + f"#{i}"; parts.append(p)
         return pd.concat(parts, ignore_index=True)
-    if name == "sepsis-shuffled":
-        df = pd.read_parquet(f"{CACHE}/sepsis.parquet")
+    if name == "farm-shuffled":
+        df = pd.read_parquet(f"{CACHE}/farm.parquet")
         return df.sample(frac=1.0, random_state=7).reset_index(drop=True)
     if name == "bpic2019-bytime":
         df = pd.read_parquet(f"{CACHE}/bpic2019.parquet").iloc[:300000]
         return df.sort_values("time:timestamp", kind="mergesort").reset_index(drop=True)
-    if name == "sepsis-dirty":
-        df = pd.read_parquet(f"{CACHE}/sepsis.parquet").sample(frac=1.0, random_state=3).reset_index(drop=True)
+    if name == "farm-dirty":
+        df = pd.read_parquet(f"{CACHE}/farm.parquet").sample(frac=1.0, random_state=3).reset_index(drop=True)
         df.loc[df.index[::97], "concept:name"] = None
         df.loc[df.index[5::131], "time:timestamp"] = pd.NaT
         df.loc[df.index[11::211], "case:concept:name"] = None
         return df
-    if name == "sepsis-intcase":
-        df = pd.read_parquet(f"{CACHE}/sepsis.parquet")
+    if name == "farm-intcase":
+        df = pd.read_parquet(f"{CACHE}/farm.parquet")
         df["case:concept:name"] = pd.factorize(df["case:concept:name"])[0] * 7 % 1000
         return df.sort_values("time:timestamp", kind="mergesort").reset_index(drop=True)
-    if name == "sepsis-cat":
-        df = pd.read_parquet(f"{CACHE}/sepsis.parquet")
+    if name == "farm-cat":
+        df = pd.read_parquet(f"{CACHE}/farm.parquet")
         df["case:concept:name"] = df["case:concept:name"].astype("category")
         df["concept:name"] = df["concept:name"].astype("string")
         return df
@@ -155,7 +155,7 @@ def steps_for(name, df):
                 "full": res}
     if not big:
         S["pm.align.sample"] = lambda: align(300 if len(df) > 100_000 else 0, 1500 if len(df) > 100_000 else 4000)
-    if name in ("running-example", "sepsis"):
+    if name in ("running-example", "farm"):
         S["svc.conf.alignment"] = lambda: ConformanceService().check_conformance(df, method="alignment", align_time_s=3600)
     for fn in ["discover_dfg", "discover_performance_dfg", "analyze_variants", "compute_edge_durations", "compute_efg",
                "compute_activity_durations", "compute_temporal_profile", "compute_rework", "compute_case_overlap",

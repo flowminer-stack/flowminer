@@ -186,9 +186,9 @@ database settings the backend uses (`DATABASE_URL`, `SYNC_DATABASE_URL`,
 ## Example prompts
 
 > *"List the event logs FlowMiner knows about."*
-> *"How healthy is the sepsis log? Use a 3-day SLA."*
+> *"How healthy is the farm payments log? Use a 270-day SLA."*
 > *"Where do cases wait longest in the order-to-cash log?"*
-> *"For sepsis cases that include Admission IC, what is the median duration?"*
+> *"For farm payment applications that include Abort payment, what is the median duration?"*
 > *"Compare the two HR onboarding logs."*
 > *"Show me every event of case 3."*
 > *"Draw the process map of the TPC-H log as a diagram."*

@@ -39,8 +39,8 @@ export const algorithmOptions: { value: Algorithm; label: string; short: string;
 /**
  * The map's detail slider. Each level keeps the busiest share of paths, up
  * to a cap so a large log stays readable, and drops activities that run far
- * less often than the busiest one. Medium on the Sepsis log shows about 12 of
- * 16 activities and 18 of 115 paths, like the design.
+ * less often than the busiest one. On a log with 16 activities and 115
+ * paths, Medium shows about 12 activities and 18 paths, like the design.
  *
  * `value` is the old 0-100 complexity, kept for callers that still pass it.
  */

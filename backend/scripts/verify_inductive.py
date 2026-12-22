@@ -30,7 +30,7 @@ LOGS = [
     ("HR_Onboarding.1.csv", "Employee_ID", "Activity", "Timestamp", False),
     ("HR_Onboarding.2.csv", "Employee_ID", "Activity", "Timestamp", False),
     ("tpch_order_to_cash.csv", "case_id", "activity", "timestamp", False),
-    ("sepsis.csv", "case_id", "activity", "timestamp", False),
+    ("farm_payments.csv", "case_id", "activity", "timestamp", False),
     ("bpic2019_p2p.csv.gz", "case_id", "activity", "timestamp", True),
 ]
 

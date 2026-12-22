@@ -18,7 +18,7 @@ from tests.pm_parity.oracle import net_from_pm4py, net_signature, pm4py, tree_fr
 from app.services.pm import bpmn as B
 from app.services.pm import discovery as D
 
-LOGS = logs.SMALL + ["sepsis"]
+LOGS = logs.SMALL + ["farm"]
 
 
 def _pm_kind(node) -> str:

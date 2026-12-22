@@ -17,7 +17,7 @@ from app.services.pm.objects import Operator, ProcessTree
 
 from . import logs
 
-CASES = [(n, t) for n in logs.SMALL + ["sepsis"] for t in (0.0, 0.2)]
+CASES = [(n, t) for n in logs.SMALL + ["farm"] for t in (0.0, 0.2)]
 
 
 def _same(tree):
@@ -45,7 +45,7 @@ def test_tree_footprints_match_net(name, noise):
     assert per_tree == per_net
 
 
-@pytest.mark.parametrize("name", logs.SMALL + ["sepsis"])
+@pytest.mark.parametrize("name", logs.SMALL + ["farm"])
 def test_tree_footprints_match_net_on_sublogs(name):
     df = logs.load(name)
     cases = df["case:concept:name"].unique()

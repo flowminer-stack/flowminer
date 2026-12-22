@@ -16,7 +16,7 @@ FLAT_LOGS = {
     "hr1": ("HR_Onboarding.1.csv", "Employee_ID", "Activity", "Timestamp"),
     "hr2": ("HR_Onboarding.2.csv", "Employee_ID", "Activity", "Timestamp"),
     "tpch": ("tpch_order_to_cash.csv", "case_id", "activity", "timestamp"),
-    "sepsis": ("sepsis.csv", "case_id", "activity", "timestamp"),
+    "farm": ("farm_payments.csv", "case_id", "activity", "timestamp"),
     "bpic2019": ("bpic2019_p2p.csv.gz", "case_id", "activity", "timestamp"),
 }
 

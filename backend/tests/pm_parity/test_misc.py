@@ -15,9 +15,9 @@ Exact where pm4py is deterministic. Deliberate differences:
   order depends on Python's string hashing (it changes with
   PYTHONHASHSEED), so columns are compared by name.
 - Correlation miner: ours is the exact optimum of the miner's
-  transportation problem. pm4py's LP solver (cvxopt) stops at a slightly
-  worse assignment on sepsis (objective 1465410 against 1459388), so
-  sepsis is checked for feasibility and a cost no higher than pm4py's.
+  transportation problem. pm4py's LP solver (cvxopt) can stop at a slightly
+  worse assignment, so the farm log is checked for feasibility and a cost
+  no higher than pm4py's (the two are equal there).
 - ILP miner: pm4py's net does not replay its own log when a trace repeats
   an activity and another variant exists: on ``["bb", "c"]`` it returns
   the places ▶ -> c and c -> ■, which leave a token behind in ``bb`` and
@@ -42,7 +42,7 @@ from app.services.pm import advanced as A
 from app.services.pm import log as L
 
 CASE, ACT, TS, RES = "case:concept:name", "concept:name", "time:timestamp", "org:resource"
-SMALL_AND_SEPSIS = SMALL + ["sepsis"]
+SMALL_AND_FARM = SMALL + ["farm"]
 
 
 def _with_resource(name: str) -> pd.DataFrame:
@@ -63,7 +63,7 @@ def _log(traces: list[str]) -> pd.DataFrame:
 # ── XES and formatting ───────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", ["running-example", "hr1", "sepsis"])
+@pytest.mark.parametrize("name", ["running-example", "hr1", "farm"])
 def test_read_xes_matches_pm4py(name, tmp_path):
     path = os.fspath(tmp_path / f"{name}.xes")
     pm4py.write_xes(load(name), path, case_id_key=CASE)
@@ -74,7 +74,7 @@ def test_read_xes_matches_pm4py(name, tmp_path):
     assert [str(t) for t in ours.dtypes] == [str(t) for t in ref.dtypes]
 
 
-@pytest.mark.parametrize("name", ["running-example", "hr1", "sepsis"])
+@pytest.mark.parametrize("name", ["running-example", "hr1", "farm"])
 def test_written_xes_reads_back_the_same_in_pm4py(name, tmp_path):
     path = os.fspath(tmp_path / f"{name}.xes")
     L.write_xes(L.format_dataframe(load(name)), path)
@@ -87,7 +87,7 @@ def test_gzipped_xes_is_read(tmp_path):
     pd.testing.assert_frame_equal(L.read_xes(path), pm4py.read_xes(path), check_dtype=False)
 
 
-@pytest.mark.parametrize("name", SMALL_AND_SEPSIS)
+@pytest.mark.parametrize("name", SMALL_AND_FARM)
 def test_format_dataframe_matches_pm4py(name):
     df = load(name)
     ref = pm4py.format_dataframe(df.copy(), case_id=CASE, activity_key=ACT, timestamp_key=TS)
@@ -98,7 +98,7 @@ def test_format_dataframe_matches_pm4py(name):
 # ── organisational mining ────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", ["running-example", "tpch", "sepsis"])
+@pytest.mark.parametrize("name", ["running-example", "tpch", "farm"])
 def test_roles_match_pm4py(name):
     df = _with_resource(name)
     ref = pm4py.discover_organizational_roles(df.copy(), resource_key=RES, **KEYS)
@@ -124,9 +124,9 @@ def _matrix(result: dict) -> dict:
     return {(idx[i], idx[j]): v for i, row in enumerate(result["matrix"]) for j, v in enumerate(row) if v}
 
 
-@pytest.mark.parametrize("name", ["running-example", "tpch", "sepsis"])
+@pytest.mark.parametrize("name", ["running-example", "tpch", "farm"])
 def test_handover_matches_pm4py(name):
-    df = _with_resource(name)
+    df = _with_resource(name).dropna(subset=[RES])  # pm4py can't sort missing names
     ref = pm4py.discover_handover_of_work_network(df.copy(), resource_key=RES, case_id_key=CASE, timestamp_key=TS)
     got = _matrix(L.discover_sna(df, "handover"))
     assert set(got) == set(ref.connections)
@@ -134,9 +134,9 @@ def test_handover_matches_pm4py(name):
         assert got[k] == pytest.approx(v)
 
 
-@pytest.mark.parametrize("name", ["running-example", "sepsis"])
+@pytest.mark.parametrize("name", ["running-example", "farm"])
 def test_working_together_is_pm4py_per_case(name):
-    df = _with_resource(name)
+    df = _with_resource(name).dropna(subset=[RES])  # pm4py can't sort missing names
     ref = pm4py.discover_working_together_network(df.copy(), resource_key=RES, case_id_key=CASE, timestamp_key=TS)
     got = _matrix(L.discover_sna(df, "working_together"))
     per_case = len(df) / df[CASE].nunique()
@@ -145,7 +145,7 @@ def test_working_together_is_pm4py_per_case(name):
         assert got[k] == pytest.approx(v * per_case)
 
 
-@pytest.mark.parametrize("name", SMALL_AND_SEPSIS)
+@pytest.mark.parametrize("name", SMALL_AND_FARM)
 def test_case_overlap_matches_pm4py(name):
     df = load(name)
     assert L.get_case_overlap(df) == [int(x) for x in pm4py.get_case_overlap(df.copy(), **KEYS)]
@@ -154,7 +154,7 @@ def test_case_overlap_matches_pm4py(name):
 # ── features and clustering ──────────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", SMALL_AND_SEPSIS)
+@pytest.mark.parametrize("name", SMALL_AND_FARM)
 def test_features_match_pm4py(name):
     df = load(name)
     ref = pm4py.extract_features_dataframe(df.copy(), include_case_id=True, **KEYS)
@@ -185,7 +185,7 @@ def test_features_select_attributes_like_pm4py():
             np.testing.assert_array_equal(ours[col].to_numpy(), ref[col].to_numpy(), err_msg=col)
 
 
-@pytest.mark.parametrize("name", SMALL_AND_SEPSIS)
+@pytest.mark.parametrize("name", SMALL_AND_FARM)
 def test_clusters_match_pm4py(name):
     from sklearn.cluster import KMeans
 
@@ -256,8 +256,8 @@ def _correlation_costs(df):
     return cost, {a: len(g) for a, g in groups.items()}
 
 
-def test_correlation_miner_is_optimal_where_pm4py_is_not():
-    df = load("sepsis")
+def test_correlation_miner_costs_no_more_than_pm4py():
+    df = load("farm")
     ref_dfg, _ = _pm4py_correlation(df)
     dfg, _ = A.discover_correlation_dfg(df)
     cost, counts = _correlation_costs(df)

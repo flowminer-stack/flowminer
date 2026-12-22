@@ -140,7 +140,7 @@ _LOG_EXTENSIONS = re.compile(
 
 
 def _file_stem(name: str) -> str:
-    """The log name without its file extension: "sepsis.csv" gives "sepsis"."""
+    """The log name without its file extension: "orders.csv" gives "orders"."""
     return _LOG_EXTENSIONS.sub("", name) or name
 
 

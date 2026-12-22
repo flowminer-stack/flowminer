@@ -10,17 +10,17 @@ the app shows instead:
 - Token replay picks among equally short silent paths. We break ties by
   name; pm4py by the iteration order of its sets, which follows memory
   addresses and Python's string hash. On heuristics nets pm4py's own
-  fitness changes with PYTHONHASHSEED (sepsis: 0.8828, 0.8861, 0.8852
-  over three seeds), and on IM nets the random uuid names of visible
+  fitness can change with PYTHONHASHSEED (running-example: 0.9569 or
+  0.9535), and on IM nets the random uuid names of visible
   transitions move a handful of ties. Those models are compared case by
   case with a small allowance and on log fitness.
 - Precision. pm4py's search for visible transitions enabled after silent
-  steps misses some on nets with wide silent concurrency (sepsis), which
-  overstates precision; we search all markings reachable through silent
-  transitions. Exact on the small logs, never higher on sepsis.
+  steps misses some on nets with wide silent concurrency (the farm IM
+  net: 0.4520 against our 0.4341), which overstates precision; we search all markings reachable through silent
+  transitions. Exact on the small logs, never higher on farm.
 - Footprints of a net. pm4py's reachability-graph footprints miss
   directly-follows pairs that need long silent paths through concurrent
-  branches (sepsis IMf); ours are the exact relation. Exact elsewhere.
+  branches (seen on a hospital log's IMf net); ours are the exact relation. Exact elsewhere.
   pm4py's footprints log fitness is not reproduced; the per-case
   conformance is.
 - Alignments: the optimal cost (and so fitness and bwc) must match; the
@@ -162,7 +162,7 @@ def _case(name: str, kind: str):
 EXACT = [(n, k) for n in logs.SMALL for k in ("im", "im_sub")] + [(h, h) for h in HAND]
 EXACT_NO_RE_HEU = [(n, "heu") for n in logs.SMALL if n != "running-example"]
 # Ties decided differently (see the module docstring).
-CLOSE = [("running-example", "heu"), ("sepsis", "imf"), ("sepsis", "im_sub"), ("sepsis", "heu")]
+CLOSE = [("running-example", "heu"), ("farm", "imf"), ("farm", "im_sub"), ("farm", "heu")]
 
 
 # ── token-based replay ───────────────────────────────────────────────
@@ -193,16 +193,15 @@ def test_token_replay_matches(name, kind):
 @pytest.mark.parametrize("name,kind", CLOSE)
 def test_token_replay_close_where_pm4py_breaks_ties_by_memory_order(name, kind):
     # pm4py breaks ties between equally short silent paths by memory address,
-    # which is fixed within a process but changes between processes. Across
-    # processes pm4py agrees with our (deterministic) result on 86.3% to about
-    # 92% of sepsis heuristics cases, so the floor sits below that range; a
-    # 90% floor failed about one run in three. Average fitness is the number
-    # the app shows and stays within 0.01.
+    # which is fixed within a process but changes between processes. Over six
+    # hash seeds at least 99.9% of the farm cases agreed. running-example has
+    # six cases, so one tie is already 17%. Average fitness is the number the
+    # app shows and stays within 0.01.
     df, ours, pm_net = _case(name, kind)
     expected = _pm_tbr(df, pm_net)
     got = C.token_based_replay(df, *ours)
     same = sum(tuple(a[k] for k in TBR_KEYS) == tuple(b[k] for k in TBR_KEYS) for a, b in zip(expected, got))
-    assert same >= 0.8 * len(expected)
+    assert same >= (0.99 if name == "farm" else 0.8) * len(expected)
     avg = lambda rs: sum(r["trace_fitness"] for r in rs) / len(rs)  # noqa: E731
     assert avg(got) == pytest.approx(avg(expected), abs=0.01)
 
@@ -222,10 +221,10 @@ def test_precision_matches(name, kind):
 
 
 @pytest.mark.parametrize("kind", ["im", "imf"])
-def test_precision_sepsis_not_above_pm4py(kind):
+def test_precision_farm_not_above_pm4py(kind):
     # pm4py misses visible transitions behind wide silent concurrency, so
     # it finds fewer escaping edges; ours can only be lower.
-    df, ours, pm_net = _case("sepsis", kind)
+    df, ours, pm_net = _case("farm", kind)
     mine = C.precision_token_based_replay(df, *ours)
     theirs = pm4py.precision_token_based_replay(df.copy(), *pm_net, **KEYS)
     assert 0.0 <= mine <= theirs + 1e-12
@@ -260,7 +259,7 @@ def _check_alignment(a, trace, net, im, fm):
     assert cost == a["cost"]
 
 
-ALIGN = [(n, k) for n in logs.SMALL for k in ("im", "im_sub", "heu")] + [(h, h) for h in HAND] + [("sepsis", "imf")]
+ALIGN = [(n, k) for n in logs.SMALL for k in ("im", "im_sub", "heu")] + [(h, h) for h in HAND] + [("farm", "imf")]
 
 
 @pytest.mark.parametrize("name,kind", ALIGN)
@@ -291,7 +290,7 @@ def test_alignment_costs_match(name, kind):
 
 
 def test_alignment_time_limit_gives_none():
-    df, ours, _ = _case("sepsis", "im_sub")
+    df, ours, _ = _case("farm", "im_sub")
     got = C.conformance_diagnostics_alignments(df, *ours, max_align_time_trace=0.0, max_align_time=0.0)
     assert len(got) == df["case:concept:name"].nunique()
     assert all(a is None for a in got)
@@ -310,7 +309,7 @@ from pm4py.algo.discovery.footprints import algorithm as fp_disc  # noqa: E402
 FP_KEYS = ("footprints", "start_activities", "end_activities", "min_length_fit", "is_footprints_fit")
 
 
-@pytest.mark.parametrize("name", logs.SMALL + ["sepsis"])
+@pytest.mark.parametrize("name", logs.SMALL + ["farm"])
 def test_log_footprints_match(name):
     df = logs.load(name)
     log = pm4py.convert_to_event_log(df.copy(), case_id_key=KEYS["case_id_key"])
@@ -340,8 +339,8 @@ def test_net_footprints_and_conformance_match(name, kind):
     assert 0.0 <= fitness["log_fitness"] <= 1.0
 
 
-def test_net_footprints_sepsis_imf_superset_of_pm4py():
-    _, ours, pm_net = _case("sepsis", "imf")
+def test_net_footprints_farm_imf_superset_of_pm4py():
+    _, ours, pm_net = _case("farm", "imf")
     expected = fp_disc.apply(*pm_net, variant=fp_disc.Variants.PETRI_REACH_GRAPH)
     got = C.footprints_from_net(*ours)
     assert expected["sequence"] | expected["parallel"] <= got["sequence"] | got["parallel"]

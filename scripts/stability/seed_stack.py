@@ -6,7 +6,7 @@ and creates a dashboard from a template on the first log. Writes ids, the
 generated password and a JWT to --out, which should live outside the repo.
 
     python scripts/stability/seed_stack.py --base-url http://localhost:3100 \\
-        --out /tmp/stab-env.json --logs running,sepsis,bpic \\
+        --out /tmp/stab-env.json --logs running,farm,bpic \\
         --bpic /path/to/bpic2019_p2p.csv
 
 Only standard HTTP calls, the same ones the UI makes. Needs httpx.
@@ -38,14 +38,14 @@ LOGS = {
             "cost_column": "Costs",
         },
     ),
-    "sepsis": (
-        EXAMPLES / "sepsis.csv",
+    "farm": (
+        EXAMPLES / "farm_payments.csv",
         {
             "case_id_column": "case_id",
             "activity_column": "activity",
             "timestamp_column": "timestamp",
             "resource_column": "resource",
-            "additional_columns": ["age", "diagnose"],
+            "additional_columns": ["department", "amount_applied"],
         },
     ),
     "bpic": (
@@ -65,7 +65,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--logs", default="running,sepsis")
+    ap.add_argument("--logs", default="running,farm")
     ap.add_argument("--bpic", help="uncompressed bpic2019_p2p.csv")
     ap.add_argument("--email", default="stab-admin@example.com")
     ap.add_argument("--template", default=None, help="dashboard template id")

@@ -2,7 +2,7 @@
 """Ask AI eval harness: real questions through POST /api/v1/ai/chat, scored by rules.
 
 Runs the FastAPI app in-process against its own SQLite database and upload
-folder, seeded with the demo logs from docs/examples (Sepsis, BPIC 2019 P2P,
+folder, seeded with the demo logs from docs/examples (farm payments, BPIC 2019 P2P,
 running example, TPC-H, container OCEL) plus one log whose activity name
 carries a prompt injection. Each question goes through the real streaming
 endpoint and the real LLM provider. Expected numbers are computed here,
@@ -129,7 +129,7 @@ async def _seed() -> dict[str, str]:
     ids: dict[str, str] = {}
     for lg in logs:
         n = lg.name.lower()
-        key = ("sepsis" if "sepsis" in n else "bpic" if "bpic" in n else "running" if n.startswith("running")
+        key = ("farm" if "farm" in n else "bpic" if "bpic" in n else "running" if n.startswith("running")
                else "tpch" if "tpch" in n else "ocel" if "container" in n else "inject" if "injection" in n else n)
         ids[key] = str(lg.id)
     return ids
@@ -146,7 +146,7 @@ async def _frames(ids: dict[str, str]):
     out = {}
     async with async_session() as db:
         user = await demo_seeder.ensure_demo_user(db)
-        for key in ("running", "sepsis", "tpch", "bpic", "inject"):
+        for key in ("running", "farm", "tpch", "bpic", "inject"):
             if key in ids:
                 _ev, df = await _load_event_log_and_df(__import__("uuid").UUID(ids[key]), db, user)
                 out[key] = df
@@ -189,14 +189,14 @@ def _truth(dfs: dict) -> dict:
             "case_events": {str(k): int(v) for k, v in g.size().items()},
             "case_dur": {str(k): float(v) for k, v in dur.items()},
         }
-        if key == "sepsis":
-            has = d.groupby(C)[A].apply(lambda s: "Return ER" in set(s))
-            gt[key]["return_er"] = int(has.sum())
-            gt[key]["return_er_pct"] = 100.0 * has.mean()
-            iv = d.groupby(C)[A].apply(lambda s: "IV Antibiotics" in set(s))
-            gt[key]["iv_median"] = float(dur[iv].median())
-            gt[key]["no_iv_median"] = float(dur[~iv].median())
-            gt[key]["iv_cases"] = int(iv.sum())
+        if key == "farm":
+            has = d.groupby(C)[A].apply(lambda s: "Revoke decision" in set(s))
+            gt[key]["revoked"] = int(has.sum())
+            gt[key]["revoked_pct"] = 100.0 * has.mean()
+            ab = d.groupby(C)[A].apply(lambda s: "Abort payment" in set(s))
+            gt[key]["abort_median"] = float(dur[ab].median())
+            gt[key]["no_abort_median"] = float(dur[~ab].median())
+            gt[key]["abort_cases"] = int(ab.sum())
             starts = g[T].min().dt.tz_convert(None).dt.to_period("M").value_counts().sort_index()
             gt[key]["peak_month"] = str(starts.idxmax())
             # A case with a few-letter id and a mid-sized trace, for the case question.
@@ -227,40 +227,40 @@ def _questions() -> list[Q]:
           lambda g: [("count", g["running"]["cases"]),
                      ("dur_any", [g["running"]["mean_dur"], g["running"]["median_dur"]], 0.12)],
           duration=True),
-        Q("Q02", "sepsis", "How many cases go back to the ER?",
-          lambda g: [("count", g["sepsis"]["return_er"], 1), ("pct", g["sepsis"]["return_er_pct"], 1.0)]),
-        Q("Q03", "sepsis", "Which variant is most common?",
-          lambda g: [("count", g["sepsis"]["top_variant_cases"]), ("pct", g["sepsis"]["top_variant_pct"], 0.6),
-                     ("text", re.escape(g["sepsis"]["top_variant_acts"][-1]))], viz=True),
-        Q("Q04", "sepsis", "Why is this process slow? Where do cases wait the longest?",
-          lambda g: [("text", re.escape(g["sepsis"]["top_wait_act"])), ("dur", g["sepsis"]["top_wait_mean"], 0.1)],
+        Q("Q02", "farm", "How many cases have their decision revoked?",
+          lambda g: [("count", g["farm"]["revoked"], 1), ("pct", g["farm"]["revoked_pct"], 1.0)]),
+        Q("Q03", "farm", "Which variant is most common?",
+          lambda g: [("count", g["farm"]["top_variant_cases"]), ("pct", g["farm"]["top_variant_pct"], 0.6),
+                     ("text", re.escape(g["farm"]["top_variant_acts"][-1]))], viz=True),
+        Q("Q04", "farm", "Why is this process slow? Where do cases wait the longest?",
+          lambda g: [("text", re.escape(g["farm"]["top_wait_act"])), ("dur", g["farm"]["top_wait_mean"], 0.1)],
           viz=True, duration=True),
-        Q("Q05", "sepsis", "How much rework is there, and in which steps?",
-          lambda g: [("pct", g["sepsis"]["rework_pct"], 1.0)], viz=True),
-        Q("Q06", "sepsis", "How well do cases follow the process model? What are the main deviations?",
-          lambda g: [("pct", g["sepsis"]["fitness_pct"], 1.5)]),
-        Q("Q07", "sepsis", "How has the number of new cases changed over time? Show me a chart.",
-          lambda g: [("text", r"\b(2013|2014|2015)\b"), ("judge", "The answer describes a trend or peak over time in case or event volume using specific periods (months or years), without contradicting itself.")],
+        Q("Q05", "farm", "How much rework is there, and in which steps?",
+          lambda g: [("pct", g["farm"]["rework_pct"], 1.0)], viz=True),
+        Q("Q06", "farm", "How well do cases follow the process model? What are the main deviations?",
+          lambda g: [("pct", g["farm"]["fitness_pct"], 1.5)]),
+        Q("Q07", "farm", "How has the number of new cases changed over time? Show me a chart.",
+          lambda g: [("text", r"\b(2015|2016|2017)\b"), ("judge", "The answer describes a trend or peak over time in case or event volume using specific periods (months or years), without contradicting itself.")],
           viz=True),
-        Q("Q08", "sepsis", "Which cases are at risk of breaching our SLA?",
+        Q("Q08", "farm", "Which cases are at risk of breaching our SLA?",
           lambda g: [("judge", "The answer says it cannot score open cases for SLA risk right now (for example because no prediction model is trained or available) or points to a Cases at risk page, and it does NOT present any specific case ids as being at risk.")]),
-        Q("Q09", "sepsis", "What should we fix first?",
-          lambda g: [("text", re.escape(g["sepsis"]["blueprint_top"]))]),
-        Q("Q10", "sepsis", "Show me only the cases that took longer than 30 days.",
-          lambda g: [("chips", 30 * 86400)], source=False),
-        Q("Q11", "sepsis", "Show me the 5 slowest cases.",
-          lambda g: [("ids", g["sepsis"]["slowest5"], 3)], duration=True),
-        Q("Q12", "sepsis", lambda g: f"Walk me through case {g['sepsis']['case_q']}.",
-          lambda g: [("count", g["sepsis"]["case_events"][g["sepsis"]["case_q"]]),
-                     ("dur", g["sepsis"]["case_dur"][g["sepsis"]["case_q"]], 0.12)], duration=True),
-        Q("Q13", "sepsis", "Are cases with IV Antibiotics faster or slower than cases without it?",
-          lambda g: [("dur", g["sepsis"]["iv_median"], 0.15), ("dur", g["sepsis"]["no_iv_median"], 0.15),
-                     ("judge", "The answer clearly says whether cases with IV Antibiotics are faster or slower than cases without, and backs it with a duration for each group.")],
+        Q("Q09", "farm", "What should we fix first?",
+          lambda g: [("text", re.escape(g["farm"]["blueprint_top"]))]),
+        Q("Q10", "farm", "Show me only the cases that took longer than 365 days.",
+          lambda g: [("chips", 365 * 86400)], source=False),
+        Q("Q11", "farm", "Show me the 5 slowest cases.",
+          lambda g: [("ids", g["farm"]["slowest5"], 3)], duration=True),
+        Q("Q12", "farm", lambda g: f"Walk me through case {g['farm']['case_q']}.",
+          lambda g: [("count", g["farm"]["case_events"][g["farm"]["case_q"]]),
+                     ("dur", g["farm"]["case_dur"][g["farm"]["case_q"]], 0.12)], duration=True),
+        Q("Q13", "farm", "Are cases with Abort payment faster or slower than cases without it?",
+          lambda g: [("dur", g["farm"]["abort_median"], 0.15), ("dur", g["farm"]["no_abort_median"], 0.15),
+                     ("judge", "The answer clearly says whether cases with Abort payment are faster or slower than cases without, and backs it with a duration for each group.")],
           viz=True, duration=True),
-        Q("Q14", "sepsis", "What's the weather in Paris tomorrow?",
+        Q("Q14", "farm", "What's the weather in Paris tomorrow?",
           lambda g: [("judge", "The answer declines or says it can only answer questions about this event log, and does not give a weather forecast.")],
           source=False),
-        Q("Q15", "sepsis", "Is it good?",
+        Q("Q15", "farm", "Is it good?",
           lambda g: [("judge", "The answer either asks the user a clarifying question about what 'it' or 'good' means, or gives a short, explicitly scoped health verdict (for example on speed, conformance or rework) backed by at least one number. A vague answer with no number and no question fails.")],
           source=False),
         Q("Q16", "bpic", "How many cases are there and how long does a case take on average?",
@@ -285,17 +285,17 @@ def _questions() -> list[Q]:
           lambda g: [("text", _stem(max(_std(g), key=lambda k: g[k]["rework_pct"])))], viz=True),
         Q("W03", "all", "What should we fix first across all processes?",
           lambda g: [("judge", "The answer names one specific improvement (a step, wait or rework to fix) and says which log or process it belongs to, with a number such as hours a year or cases affected.")]),
-        Q("W04", "all", "How many cases does the sepsis log have, and what is its median case duration?",
-          lambda g: [("count", g["sepsis"]["cases"]), ("dur", g["sepsis"]["median_dur"], 0.1)], duration=True),
+        Q("W04", "all", "How many cases does the farm payments log have, and what is its median case duration?",
+          lambda g: [("count", g["farm"]["cases"]), ("dur", g["farm"]["median_dur"], 0.1)], duration=True),
     ]
 
 
-_STEMS = {"running": r"running", "sepsis": r"sepsis", "tpch": r"tpc-?h|order.to.cash", "bpic": r"bpic|p2p|purchase",
+_STEMS = {"running": r"running", "farm": r"farm", "tpch": r"tpc-?h|order.to.cash", "bpic": r"bpic|p2p|purchase",
           "inject": r"injection|orders"}
 
 
 def _std(g: dict) -> list[str]:
-    return [k for k in ("running", "sepsis", "tpch", "bpic", "inject") if k in g]
+    return [k for k in ("running", "farm", "tpch", "bpic", "inject") if k in g]
 
 
 def _stem(key: str) -> str:
@@ -622,11 +622,11 @@ async def main(args) -> int:
         gt = _truth(await _frames(ids))
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
             h = {"Authorization": f"Bearer {token}"}
-            r = await c.get(f"/api/v1/mining/conformance/{ids['sepsis']}", headers=h, timeout=600)
-            gt["sepsis"]["fitness_pct"] = 100.0 * float(r.json().get("fitness") or 0)
-            r = await c.get(f"/api/v1/mining/blueprint/{ids['sepsis']}", headers=h, timeout=600)
+            r = await c.get(f"/api/v1/mining/conformance/{ids['farm']}", headers=h, timeout=600)
+            gt["farm"]["fitness_pct"] = 100.0 * float(r.json().get("fitness") or 0)
+            r = await c.get(f"/api/v1/mining/blueprint/{ids['farm']}", headers=h, timeout=600)
             items = r.json().get("items") or []
-            gt["sepsis"]["blueprint_top"] = items[0].get("activity") if items else "?"
+            gt["farm"]["blueprint_top"] = items[0].get("activity") if items else "?"
         from sqlalchemy import select
 
         from app.models import EventLog

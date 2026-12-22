@@ -7,7 +7,7 @@ role, and the stability fixes. Prints one line per check and exits
 non-zero if any check fails.
 
     python scripts/stability/seed_stack.py --base-url http://localhost:3300 \\
-        --out /tmp/stack.json --logs running,sepsis
+        --out /tmp/stack.json --logs running,farm
     python scripts/stability/client_check.py /tmp/stack.json
 
 The env file comes from seed_stack.py (base_url, email, password, token,
@@ -38,8 +38,8 @@ def check(ok: bool, name: str, detail: str = "") -> None:
 c = httpx.Client(timeout=180)
 login = c.post(API + "/auth/login/json", json={"email": env["email"], "password": env["password"]})
 H = {"Authorization": f"Bearer {login.json().get('access_token') or env['token']}"}
-SEPSIS, RUNNING = env["logs"]["sepsis"], env["logs"]["running"]
-PROJ_SEPSIS = env["projects"]["sepsis"]
+FARM, RUNNING = env["logs"]["farm"], env["logs"]["running"]
+PROJ_FARM = env["projects"]["farm"]
 
 
 def timed(method: str, path: str, **kw):
@@ -71,7 +71,7 @@ body = c.get(BASE + "/health/ready").json()
 check(all(isinstance(body.get(k), bool) for k in ("database", "redis") if k in body), "/health/ready returns booleans only", str(body)[:80])
 
 # ── C. analyses ──────────────────────────────────────────────────────────────
-for name, log in (("sepsis", SEPSIS), ("running", RUNNING)):
+for name, log in (("farm", FARM), ("running", RUNNING)):
     r, dt = timed("POST", "/mining/discover", json={"event_log_id": log})
     check(r.status_code == 200, f"{name}: discover", f"{r.status_code} {dt:.1f}s")
     for path in ("variants", "bottlenecks", "statistics", "summary", "rework", "insights",
@@ -81,34 +81,34 @@ for name, log in (("sepsis", SEPSIS), ("running", RUNNING)):
     r, dt = timed("GET", f"/mining/export/{log}/csv?analysis=variants")
     check(r.status_code == 200 and len(r.content) > 100, f"{name}: export csv", f"{r.status_code} {dt:.1f}s")
 
-r, dt = timed("GET", f"/mining/conformance/{SEPSIS}")
-check(r.status_code == 200 and dt < 15 and r.json().get("method"), "sepsis conformance is fast and names its method",
+r, dt = timed("GET", f"/mining/conformance/{FARM}")
+check(r.status_code == 200 and dt < 15 and r.json().get("method"), "farm conformance is fast and names its method",
       f"{r.status_code} {dt:.1f}s")
 r, _ = timed("POST", f"/mining/conformance/{RUNNING}/alignment", json={})
 check(r.status_code in (200, 201, 202), "alignment runs as a background job", f"{r.status_code}")
 r, _ = timed("GET", f"/mining/conformance/{RUNNING}/alignment")
 check(r.status_code == 200 and r.json().get("status"), "alignment job reports a status", f"{r.status_code}")
-r, _ = timed("GET", f"/mining/drift/{SEPSIS}", params={"window": "month"})
+r, _ = timed("GET", f"/mining/drift/{FARM}", params={"window": "month"})
 n_win = len((r.json() if r.status_code == 200 else {}).get("windows") or [])
-check(r.status_code == 200 and n_win > 0, "drift month window returns windows on sepsis", f"windows={n_win}")
+check(r.status_code == 200 and n_win > 0, "drift month window returns windows on farm", f"windows={n_win}")
 
-cases = c.get(f"{API}/mining/cases/{SEPSIS}", headers=H, params={"limit": 10}).json()
+cases = c.get(f"{API}/mining/cases/{FARM}", headers=H, params={"limit": 10}).json()
 ids = [x.get("case_id") or x.get("id") for x in (cases.get("cases") or cases.get("items") or [])][:10]
-r = c.get(f"{API}/mining/statistics/{SEPSIS}", headers=H, params={"filters": json.dumps({"case_ids": ids})})
+r = c.get(f"{API}/mining/statistics/{FARM}", headers=H, params={"filters": json.dumps({"case_ids": ids})})
 check(r.status_code == 200 and r.json().get("total_cases") == len(ids) == 10, "a filter narrows a GET analysis",
       f"{r.status_code} {r.json().get('total_cases') if r.status_code == 200 else ''}")
-r = c.get(f"{API}/mining/statistics/{SEPSIS}", headers=H, params={"filters": json.dumps({"case_ids": ["no-such-case"]})})
+r = c.get(f"{API}/mining/statistics/{FARM}", headers=H, params={"filters": json.dumps({"case_ids": ["no-such-case"]})})
 check(r.status_code == 422 and "No cases match" in r.text, "a filter that matches nothing says so", f"{r.status_code}")
 
-r = c.post(f"{API}/ai/chat", headers=H, json={"event_log_id": SEPSIS, "question": "What is the slowest step?", "stream": False})
+r = c.post(f"{API}/ai/chat", headers=H, json={"event_log_id": FARM, "question": "What is the slowest step?", "stream": False})
 check(r.status_code in (200, 503) and "You are" not in r.text, "AI chat never returns its raw prompt", f"{r.status_code} {r.text[:80]}")
 
 # ── D. dashboard widget data, every kind ─────────────────────────────────────
 PARAMS = {"kpi": {"metric": "median_case_duration"}, "trend": {"metric": "cases_started"}}
 for kind in ("kpi", "trend", "activity_frequency", "resource_workload", "case_duration_histogram",
              "rework", "bottlenecks", "variants", "cases", "process_map"):
-    r, dt = timed("POST", "/dashboard-data/widget", json={"event_log_id": SEPSIS, "kind": kind, "params": PARAMS.get(kind)})
-    check(r.status_code == 200, f"widget {kind} (sepsis)", f"{r.status_code} {dt:.1f}s")
+    r, dt = timed("POST", "/dashboard-data/widget", json={"event_log_id": FARM, "kind": kind, "params": PARAMS.get(kind)})
+    check(r.status_code == 200, f"widget {kind} (farm)", f"{r.status_code} {dt:.1f}s")
 r, _ = timed("POST", "/dashboard-data/widget", json={"event_log_id": RUNNING, "kind": "conformance"})
 check(r.status_code == 200, "widget conformance (running)", f"{r.status_code}")
 
@@ -133,7 +133,7 @@ if DASH:
 # ── F. security fixes, live ──────────────────────────────────────────────────
 def create_connector(ctype: str, config: dict, name: str = "probe"):
     return c.post(API + "/connectors", headers=H, json={
-        "project_id": PROJ_SEPSIS, "name": name, "connector_type": ctype, "config": config})
+        "project_id": PROJ_FARM, "name": name, "connector_type": ctype, "config": config})
 
 
 for path in ("/proc/self/environ", "../../../../etc/passwd"):
@@ -142,7 +142,7 @@ for path in ("/proc/self/environ", "../../../../etc/passwd"):
 for url in ("http://169.254.169.254/latest/meta-data/", "http://backend:8000/", "http://127.0.0.1:8000/"):
     r = create_connector("sap", {"mode": "odata", "base_url": url, "entity_set": "X"})
     check(r.status_code in (400, 403, 422), f"X-028/029 SAP connector refuses {url}", str(r.status_code))
-r = c.post(API + "/etl", headers=H, json={"project_id": PROJ_SEPSIS, "name": "probe", "source_event_log_id": SEPSIS,
+r = c.post(API + "/etl", headers=H, json={"project_id": PROJ_FARM, "name": "probe", "source_event_log_id": FARM,
                                           "steps": [{"type": "join_table", "right_source": "/etc/passwd",
                                                      "left_on": "a", "right_on": "b"}]})
 if r.status_code in (200, 201):
@@ -178,13 +178,13 @@ t2 = c.post(API + "/auth/login/json", json={"email": u2, "password": pw}).json()
 H2 = {"Authorization": f"Bearer {t2}"}
 projects = c.get(API + "/projects", headers=H2).json()
 pids = {p["id"] for p in (projects if isinstance(projects, list) else projects.get("items", []))}
-check(PROJ_SEPSIS not in pids, "tenant 2 can't list tenant 1's project")
-for path in (f"/mining/variants/{SEPSIS}", f"/event-logs/{SEPSIS}"):
+check(PROJ_FARM not in pids, "tenant 2 can't list tenant 1's project")
+for path in (f"/mining/variants/{FARM}", f"/event-logs/{FARM}"):
     r = c.get(API + path, headers=H2)
     check(r.status_code in (403, 404), f"tenant 2 can't read {path.split('/')[1]}", str(r.status_code))
-r = c.post(API + "/dashboard-data/widget", headers=H2, json={"event_log_id": SEPSIS, "kind": "kpi", "params": {"metric": "total_cases"}})
+r = c.post(API + "/dashboard-data/widget", headers=H2, json={"event_log_id": FARM, "kind": "kpi", "params": {"metric": "total_cases"}})
 check(r.status_code in (403, 404), "tenant 2 can't read widget data", str(r.status_code))
-r = c.post(f"{API}/ocel/convert/{SEPSIS}", headers=H2, json={"object_type_columns": ["org:group"]})
+r = c.post(f"{API}/ocel/convert/{FARM}", headers=H2, json={"object_type_columns": ["org:group"]})
 check(r.status_code in (403, 404), "X-001 tenant 2 can't convert tenant 1's log", str(r.status_code))
 
 uid2 = c.get(API + "/auth/me", headers=H2).json()["id"]
@@ -194,7 +194,7 @@ t2 = c.post(API + "/auth/login/json", json={"email": u2, "password": pw}).json()
 H2 = {"Authorization": f"Bearer {t2}"}
 r = c.post(API + "/projects", headers=H2, json={"name": "viewer project"})
 check(r.status_code == 403, "X-004 viewer can't create a project", str(r.status_code))
-r = c.post(API + "/dashboards", headers=H2, json={"project_id": PROJ_SEPSIS, "name": "x"})
+r = c.post(API + "/dashboards", headers=H2, json={"project_id": PROJ_FARM, "name": "x"})
 check(r.status_code in (403, 404), "X-004 viewer can't create a dashboard", str(r.status_code))
 check(c.get(API + "/auth/me", headers=H2).status_code == 200, "viewer can still read")
 

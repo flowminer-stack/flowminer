@@ -15,7 +15,7 @@ under "pre_upgrade" in the env file.
 
 `verify` checks they survived and behave on the new version. It refreshes
 env["token"] so client_check.py can run afterwards. v0.1.1 can't move a
-project into a team through the API, so put the sepsis project in the team
+project into a team through the API, so put the farm project in the team
 (SQL or the new UI) before `verify` if you want the teammate checks to pass.
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ mode, path = sys.argv[1], sys.argv[2]
 env = json.load(open(path))
 API = env["base_url"] + "/api/v1"
 c = httpx.Client(timeout=120)
-SEPSIS, PROJ = env["logs"]["sepsis"], env["projects"]["sepsis"]
+FARM, PROJ = env["logs"]["farm"], env["projects"]["farm"]
 
 
 def login(email: str, pw: str) -> str | None:
@@ -50,13 +50,13 @@ def seed() -> None:
     out: dict = {}
     d = ok(c.post(API + "/dashboards", headers=H, json={"project_id": PROJ, "name": "Legacy ops board"}), "dashboard")
     widgets = [
-        {"id": "w1", "type": "kpi", "title": "Total cases", "config": {"eventLogId": SEPSIS, "metric": "total_cases"},
+        {"id": "w1", "type": "kpi", "title": "Total cases", "config": {"eventLogId": FARM, "metric": "total_cases"},
          "position": {"x": 0, "y": 0, "w": 3, "h": 2}},
-        {"id": "w2", "type": "variant_list", "title": "Top variants", "config": {"eventLogId": SEPSIS},
+        {"id": "w2", "type": "variant_list", "title": "Top variants", "config": {"eventLogId": FARM},
          "position": {"x": 3, "y": 0, "w": 6, "h": 4}},
-        {"id": "w3", "type": "bottleneck_table", "title": "Slowest", "config": {"eventLogId": SEPSIS},
+        {"id": "w3", "type": "bottleneck_table", "title": "Slowest", "config": {"eventLogId": FARM},
          "position": {"x": 0, "y": 4, "w": 6, "h": 4}},
-        {"id": "w4", "type": "bar_chart", "title": "Activities", "config": {"eventLogId": SEPSIS},
+        {"id": "w4", "type": "bar_chart", "title": "Activities", "config": {"eventLogId": FARM},
          "position": {"x": 6, "y": 4, "w": 6, "h": 4}},
     ]
     ok(c.put(f"{API}/dashboards/{d['id']}", headers=H, json={"widgets": widgets, "is_shared": True}), "widgets + share")
@@ -67,12 +67,12 @@ def seed() -> None:
         "config": {"url": "https://example.atlassian.net", "email": "ops@example.com",
                    "api_token": "legacy-plaintext-token-123", "project_key": "OPS"}}), "jira connector")
     out["connector"] = conn["id"]
-    ok(c.post(API + "/governance/entries", headers=H, json={"name": "Sepsis model v1", "event_log_id": SEPSIS}), "entry with log")
+    ok(c.post(API + "/governance/entries", headers=H, json={"name": "Farm model v1", "event_log_id": FARM}), "entry with log")
     ok(c.post(API + "/governance/entries", headers=H, json={"name": "Loose entry, no log"}), "entry without log")
-    ok(c.post(API + "/governance/capabilities", headers=H, json={"name": "Triage", "linked_event_log_ids": [SEPSIS]}), "capability")
-    ok(c.post(API + "/governance/log-versions", headers=H, json={"event_log_id": SEPSIS, "name": "baseline"}), "log version")
+    ok(c.post(API + "/governance/capabilities", headers=H, json={"name": "Payments", "linked_event_log_ids": [FARM]}), "capability")
+    ok(c.post(API + "/governance/log-versions", headers=H, json={"event_log_id": FARM, "name": "baseline"}), "log version")
     al = ok(c.post(API + "/alerts", headers=H, json={
-        "project_id": PROJ, "event_log_id": SEPSIS, "name": "Slow cases", "metric": "avg_case_duration",
+        "project_id": PROJ, "event_log_id": FARM, "name": "Slow cases", "metric": "avg_case_duration",
         "condition": "gt", "threshold": 1e9, "notification_channel": "email"}), "alert")
     out["alert"] = al["id"]
     pw = secrets.token_urlsafe(16) + "A1!"
@@ -125,16 +125,16 @@ def verify() -> None:
                if c.post(f"{API}/dashboard-data/shared/{tokn}/widgets/{w['id']}", json={}).status_code != 200]
         check(not bad, "legacy shared widgets load", str(bad))
     names = {e["name"] for e in c.get(API + "/governance/entries", headers=H).json()}
-    check({"Sepsis model v1", "Loose entry, no log"} <= names, "admin sees both governance entries")
-    check(any(x["name"] == "Triage" for x in c.get(API + "/governance/capabilities", headers=H).json()), "capability survived")
-    r = c.get(API + "/governance/log-versions", headers=H, params={"event_log_id": SEPSIS})
+    check({"Farm model v1", "Loose entry, no log"} <= names, "admin sees both governance entries")
+    check(any(x["name"] == "Payments" for x in c.get(API + "/governance/capabilities", headers=H).json()), "capability survived")
+    r = c.get(API + "/governance/log-versions", headers=H, params={"event_log_id": FARM})
     check(r.status_code == 200 and any(x["name"] == "baseline" for x in r.json()), "log version survived")
     mt = login(pre["mate_email"], pre["mate_password"])
     check(bool(mt), "teammate can log in")
     HM = {"Authorization": f"Bearer {mt}"}
-    check(c.get(f"{API}/mining/variants/{SEPSIS}", headers=HM).status_code == 200, "teammate reads the team log")
+    check(c.get(f"{API}/mining/variants/{FARM}", headers=HM).status_code == 200, "teammate reads the team log")
     names = {e["name"] for e in c.get(API + "/governance/entries", headers=HM).json()}
-    check("Sepsis model v1" in names and "Loose entry, no log" not in names, "teammate sees the team's entry only", str(sorted(names)))
+    check("Farm model v1" in names and "Loose entry, no log" not in names, "teammate sees the team's entry only", str(sorted(names)))
     r = c.post(API + "/dashboards", headers=HM, json={"project_id": PROJ, "name": "mate board"})
     check(r.status_code == 201, "teammate (analyst) can create a dashboard", str(r.status_code))
     r = c.get(API + "/alerts", headers=H, params={"project_id": PROJ})
