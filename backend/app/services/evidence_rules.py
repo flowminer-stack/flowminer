@@ -78,6 +78,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
+
 CASE_COL = "case:concept:name"
 ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
@@ -209,10 +211,85 @@ def classify_edges(
     return out
 
 
+def _by_case_and_time(df: pd.DataFrame):
+    """The log as integer codes, rows ordered as
+    ``df.sort_values([case, time], kind="stable")`` orders them:
+    ``(case codes, activity codes, time in ns, activity labels, number of
+    cases)``, activities numbered in sorted order. None unless case and
+    activity are plain str columns and time is a datetime column; the
+    detectors then do the same work with pandas on the strings, which is
+    what took them seconds on a log of millions of events.
+    """
+    if not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
+        return None
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None:
+        return None
+
+    def build():
+        ts = df[TIMESTAMP_COL].to_numpy(dtype="datetime64[ns]").view("int64")
+        # A missing time sorts last, as in sort_values.
+        key = np.where(ts == _NAT, np.iinfo(np.int64).max, ts)
+        order = np.lexsort((key, cc.sorted_codes))
+        return cc.sorted_codes[order].astype(np.int64), ac.sorted_codes[order].astype(np.int64), ts[order]
+
+    case, act, ts = _enc.memo(df, "evidence.by_case_and_time", build)
+    return case, act, ts, ac.sorted_uniques.tolist(), len(cc)
+
+
+_NAT = np.iinfo(np.int64).min
+
+
+def _return_visits_coded(coded) -> ReturnVisits:
+    """``detect_return_visits`` on codes."""
+    case, act, ts, labels, _ = coded
+    n_act = len(labels)
+    same_next = np.zeros(len(case), dtype=bool)
+    same_next[:-1] = case[:-1] == case[1:]
+    occ = np.bincount(act, minlength=n_act)
+    last = np.bincount(act[~same_next], minlength=n_act)
+    end_share = {labels[a]: float(last[a]) / float(occ[a]) for a in range(n_act) if occ[a]}
+
+    # Seconds to the next event, as (ts.shift(-1) - ts).dt.total_seconds().
+    gap = np.full(len(case), np.nan)
+    known = (ts[:-1] != _NAT) & (ts[1:] != _NAT)
+    gap[:-1][known] = (ts[1:][known] - ts[:-1][known]) / 1_000_000_000
+    m = same_next & np.isfinite(gap)
+    if not m.any():
+        return ReturnVisits()
+    src, tgt, g = act[m], np.roll(act, -1)[m], gap[m]
+    global_median = float(np.median(g))
+    # Edges in order of first appearance, as groupby(sort=False) gives them.
+    edge, pairs = pd.factorize(src * n_act + tgt)
+    grouped = pd.Series(g).groupby(edge, sort=False)
+    keys = [(labels[p // n_act], labels[p % n_act]) for p in pairs.tolist()]
+    edge_median = {k: float(v) for k, v in zip(keys, grouped.median().to_numpy().tolist())}
+    edge_n = dict(zip(keys, grouped.size().to_numpy().tolist()))
+
+    reasons = classify_edges(edge_median, end_share, global_median)
+    flagged = set(reasons)
+    activities: set[str] = set()
+    if flagged:
+        incoming: dict[str, int] = {}
+        through: dict[str, int] = {}
+        for (s, t), n in edge_n.items():
+            incoming[t] = incoming.get(t, 0) + int(n)
+            if (s, t) in flagged:
+                through[t] = through.get(t, 0) + int(n)
+        for t, n in through.items():
+            if n * 2 > incoming.get(t, 0):
+                activities.add(t)
+    return ReturnVisits(edges=flagged, activities=activities, reasons=reasons)
+
+
 def detect_return_visits(df: pd.DataFrame) -> ReturnVisits:
     """Find the return-visit hand-offs in a log (rule 2 above)."""
     if df is None or df.empty or len(df) < 2:
         return ReturnVisits()
+    coded = _by_case_and_time(df)
+    if coded is not None:
+        return _return_visits_coded(coded)
     f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     case = f[CASE_COL].to_numpy()
     act = f[ACTIVITY_COL].astype(str).to_numpy()
@@ -308,10 +385,70 @@ def classify_routine(stats: dict[str, dict]) -> set[str]:
     }
 
 
+def _routine_repeats_coded(coded) -> RoutineRepeats:
+    """``detect_routine_repeats`` on codes."""
+    case, act, ts, labels, n_cases = coded
+    n_act = len(labels)
+    # Events per (activity, case), activities ascending.
+    pair = act * n_cases + case
+    pairs, counts = np.unique(pair, return_counts=True)
+    pair_act = pairs // n_cases
+    cases_with = np.bincount(pair_act, minlength=n_act)
+    ends = np.cumsum(cases_with)
+    repeats = np.bincount(pair_act, weights=counts - 1, minlength=n_act).astype(np.int64)
+    # Back-to-back repeats: the next event in the same case is the same step.
+    same = (case[:-1] == case[1:]) & (act[:-1] == act[1:])
+    adjacent = np.bincount(act[:-1][same], minlength=n_act)
+
+    stats: dict[str, dict] = {}
+    code_of: dict[str, int] = {}
+    for a in range(n_act):  # in sorted order, as the grouped sums came
+        n_rep = int(repeats[a])
+        if n_rep <= 0:
+            continue
+        spread = 1.0 - float(adjacent[a]) / float(n_rep)
+        stats[labels[a]] = {
+            "case_share": float(cases_with[a] / n_cases),
+            "median_count": float(np.median(counts[ends[a] - cases_with[a]:ends[a]])),
+            "spread_share": max(0.0, spread),
+            "repeats": n_rep,
+        }
+        code_of[labels[a]] = a
+    routine = classify_routine(stats)
+
+    # Steps taken at the same moment as a routine repeat (a lab panel).
+    if routine:
+        # Which occurrence of its activity in its case each event is.
+        by_pair = np.argsort(pair, kind="stable")
+        first = np.r_[True, pair[by_pair][1:] != pair[by_pair][:-1]]
+        starts = np.flatnonzero(first)
+        occ = np.empty(len(pair), dtype=np.int64)
+        occ[by_pair] = np.arange(len(pair)) - np.repeat(starts, np.diff(np.r_[starts, len(pair)]))
+        # A moment is a (case, time) pair.
+        when, times = pd.factorize(ts)
+        moment = case * max(len(times), 1) + when
+        is_routine = np.isin(act, [code_of[a] for a in routine])
+        moments = np.unique(moment[is_routine])
+        for a, st in stats.items():
+            if a in routine or st["case_share"] < ROUTINE_MIN_CASE_SHARE:
+                continue
+            rows = np.flatnonzero((act == code_of[a]) & (occ >= 1))
+            if rows.size == 0:
+                continue
+            together = int(np.isin(moment[rows], moments).sum()) / rows.size
+            st["with_routine_share"] = together
+            if together >= ROUTINE_MIN_SPREAD:
+                routine.add(a)
+    return RoutineRepeats(activities=routine, stats=stats)
+
+
 def detect_routine_repeats(df: pd.DataFrame) -> RoutineRepeats:
     """Find the activities that repeat by design (rule 3 above)."""
     if df is None or df.empty:
         return RoutineRepeats()
+    coded = _by_case_and_time(df)
+    if coded is not None:
+        return _routine_repeats_coded(coded)
     f = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     case = f[CASE_COL].to_numpy()
     act = f[ACTIVITY_COL].astype(str).to_numpy()
