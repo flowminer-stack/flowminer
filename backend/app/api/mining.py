@@ -972,7 +972,7 @@ async def get_cases(
     return CaseListResponse(**result)
 
 
-@router.get("/cases/{event_log_id}/{case_id}", response_model=CaseDetailResponse)
+@router.get("/cases/{event_log_id}/{case_id:path}", response_model=CaseDetailResponse)
 async def get_case_detail(
     event_log_id: UUID,
     case_id: str,
@@ -2619,7 +2619,7 @@ async def predict_cases_at_risk(
     return result
 
 
-@router.get("/predict/explain/{event_log_id}/{case_id}", response_model=ExplainResponse)
+@router.get("/predict/explain/{event_log_id}/{case_id:path}", response_model=ExplainResponse)
 async def predict_explain(
     event_log_id: UUID,
     case_id: str,

@@ -33,7 +33,8 @@ const ACCEPT = {
   'application/xml': ['.xes', '.xmlocel'],
   'application/json': ['.json', '.jsonocel'],
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-  'application/octet-stream': ['.parquet', '.sqlite'],
+  'application/gzip': ['.csv.gz', '.xes.gz', '.json.gz', '.jsonocel.gz', '.xmlocel.gz'],
+  'application/octet-stream': ['.parquet', '.sqlite', '.db'],
 };
 
 export default function UploadPage() {

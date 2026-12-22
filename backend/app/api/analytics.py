@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.infra.tabular import csv_separator, parse_times
 from app.api.deps import _user_can_access_project, get_current_active_user
 from app.api._mining_deps import (
     _assert_event_log_access,
@@ -349,9 +350,9 @@ async def _load_staging_dataframe(
 def _read_staging_file(path: str, ext: str) -> pd.DataFrame:
     if ext == ".csv":
         try:
-            return pd.read_csv(path, encoding="utf-8")
+            return pd.read_csv(path, encoding="utf-8", sep=csv_separator(path))
         except UnicodeDecodeError:
-            return pd.read_csv(path, encoding="latin-1")
+            return pd.read_csv(path, encoding="latin-1", sep=csv_separator(path))
     if ext == ".parquet":
         return pd.read_parquet(path)
     return pd.read_excel(path)
@@ -567,7 +568,7 @@ def _offset_minutes(raw: pd.Series) -> np.ndarray:
 
 def _local_from_strings(raw: pd.Series) -> tuple[pd.Series, set[int]]:
     """Wall-clock times as written, and the set of offsets seen (minutes)."""
-    utc = pd.to_datetime(raw, utc=True)  # the call ingestion uses
+    utc = parse_times(raw)  # what ingestion uses
     offsets = _offset_minutes(raw)
     local = utc.dt.tz_localize(None) + pd.to_timedelta(offsets, unit="m")
     return local, set(np.unique(offsets[utc.notna().to_numpy()]).tolist())
@@ -588,7 +589,7 @@ def _source_local_times(event_log: EventLog, n_events: int) -> tuple[pd.Series, 
             raw = None
             for encoding in ("utf-8", "latin-1", "cp1252"):
                 try:
-                    raw = pd.read_csv(path, usecols=[case_col, ts_col], encoding=encoding,
+                    raw = pd.read_csv(path, usecols=[case_col, ts_col], encoding=encoding, sep=csv_separator(path),
                                       converters={case_col: str, ts_col: str})
                     break
                 except UnicodeDecodeError:

@@ -56,7 +56,7 @@ export default function OcelDropZone({
         type="file"
         className="hidden"
         disabled={off}
-        accept=".json,.jsonocel,.xml,.xmlocel,.sqlite"
+        accept=".json,.jsonocel,.xml,.xmlocel,.sqlite,.db,.gz"
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) onFile(file);

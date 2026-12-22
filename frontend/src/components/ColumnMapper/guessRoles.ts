@@ -4,12 +4,13 @@
 
 import type { RoleGuess, RoleKey } from '@/types';
 
+// The standard XES names come first: an XES file always means those.
 const HINTS: Record<RoleKey, string[]> = {
-  case: ['case', 'case_id', 'caseid', 'id', 'order', 'ticket', 'incident', 'request', 'trace'],
-  activity: ['activity', 'event', 'action', 'status', 'step', 'task', 'stage'],
-  timestamp: ['timestamp', 'time', 'date', 'datetime', 'created', 'start', 'end'],
-  resource: ['resource', 'user', 'agent', 'employee', 'assigned', 'assignee', 'worker', 'operator', 'performer', 'changed_by'],
-  cost: ['cost', 'price', 'amount', 'value', 'fee', 'total'],
+  case: ['case:concept:name', 'case', 'case_id', 'caseid', 'id', 'order', 'ticket', 'incident', 'request', 'trace'],
+  activity: ['concept:name', 'activity', 'activity_name', 'event', 'action', 'status', 'step', 'task', 'stage'],
+  timestamp: ['time:timestamp', 'timestamp', 'time', 'date', 'datetime', 'created', 'start', 'end'],
+  resource: ['org:resource', 'resource', 'user', 'agent', 'employee', 'assigned', 'assignee', 'worker', 'operator', 'performer', 'changed_by'],
+  cost: ['cost:total', 'cost', 'price', 'amount', 'value', 'fee', 'total'],
 };
 
 const ISO_TIMESTAMP_RE =
@@ -22,7 +23,7 @@ type Scored = { col: string; score: number; why: string };
 
 function nameGuess(columns: string[], hints: string[], used: Set<string>): Scored | null {
   const avail = columns.filter((c) => !used.has(c));
-  const lower = avail.map((c) => c.toLowerCase());
+  const lower = avail.map((c) => c.trim().toLowerCase().replace(/[\s_-]+/g, '_'));
   for (const h of hints) {
     const i = lower.indexOf(h);
     if (i !== -1) return { col: avail[i], score: 0.9, why: 'The column name says so.' };

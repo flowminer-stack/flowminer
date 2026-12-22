@@ -428,7 +428,7 @@ function UnbuiltUpload({ log, onResume, onDelete }: { log: EventLog; onResume?: 
 
 /* ── Add another log ────────────────────────────────────────────────────── */
 
-const ACCEPT_EXT = '.csv,.xes,.xmlocel,.json,.jsonocel';
+const ACCEPT_EXT = '.csv,.xes,.xmlocel,.json,.jsonocel,.xlsx,.parquet,.sqlite,.db,.gz';
 
 /** Dashed drop target under the log cards. A dropped or picked file goes to
  * the upload page, which uploads it and opens the column mapping. */

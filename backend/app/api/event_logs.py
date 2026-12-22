@@ -41,6 +41,7 @@ router = APIRouter()
 
 
 def _looks_like_declared_extension(peek: bytes, ext: str) -> bool:
+    peek = peek.removeprefix(b"\xef\xbb\xbf")  # a UTF-8 byte order mark
     if not peek:
         return True  # empty file — trust the extension; ingestion will fail loudly later
     head = peek[:8]
@@ -95,7 +96,7 @@ def _looks_like_declared_extension(peek: bytes, ext: str) -> bool:
         stripped = peek.lstrip()
         return stripped.startswith(b"<?xml") or stripped.startswith(b"<")
 
-    if ext == ".sqlite":
+    if ext in (".sqlite", ".db"):
         return head.startswith(b"SQLite format 3")
 
     # Unknown extension — be permissive; the extension check already
@@ -128,9 +129,10 @@ async def upload_event_log(
         )
 
     standard_extensions = {".csv", ".xes", ".parquet", ".xlsx", ".xls"}
-    ocel_extensions = {".jsonocel", ".xmlocel", ".json", ".xml", ".sqlite"}
+    ocel_extensions = {".jsonocel", ".xmlocel", ".json", ".xml", ".sqlite", ".db"}
     allowed_extensions = standard_extensions | ocel_extensions
-    ext = os.path.splitext(file.filename)[1].lower()
+    gzipped = file.filename.lower().endswith(".gz")
+    ext = os.path.splitext(file.filename[:-3] if gzipped else file.filename)[1].lower()
     if ext not in allowed_extensions:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -142,7 +144,8 @@ async def upload_event_log(
     # (or any payload that doesn't match its declared extension) is rejected
     # at the boundary. We read, validate, then re-stream to disk.
     peek = await file.read(4096)
-    if not _looks_like_declared_extension(peek, ext):
+    # A gzipped file is checked again once it is unpacked.
+    if not (peek.startswith(b"\x1f\x8b") if gzipped else _looks_like_declared_extension(peek, ext)):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file bytes do not match the declared file type.",
@@ -216,6 +219,30 @@ async def upload_event_log(
             )
         raise
 
+    if gzipped:
+        from app.services.infra.uploads import gunzip_upload
+
+        try:
+            file_path = await run_in_threadpool(gunzip_upload, file_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        except OSError as exc:
+            if not is_disk_full(exc):
+                raise
+            raise HTTPException(
+                status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+                detail="The server is out of disk space, so the file was not saved. "
+                       "Ask an administrator to free space on the upload volume.",
+            )
+        safe_filename = safe_filename[: -len(".gz")]
+        with open(file_path, "rb") as plain:
+            if not _looks_like_declared_extension(plain.read(4096), ext):
+                remove_partial_upload(file_path)
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded file bytes do not match the declared file type.",
+                )
+
     # Create database record. Store the sanitized basename so the name
     # can't carry path separators or control chars into any frontend
     # renderer that doesn't escape on display.
@@ -237,7 +264,8 @@ async def upload_event_log(
             from app.services.pm import ocel as pm_ocel
             from app.services.ocel_store import _read_ocel, _ocel_store
 
-            ocel_obj = _read_ocel(file_path)
+            # In a thread: a large file takes minutes and would block every other request.
+            ocel_obj = await run_in_threadpool(_read_ocel, file_path)
             # Cache in OCEL store so discover/flatten endpoints work
             _ocel_store[str(event_log.id)] = ocel_obj
 
@@ -617,8 +645,8 @@ def _build_xes_file(
     """
     import tempfile
 
-    import pandas as pd
-
+    from app.services.infra.tabular import parse_times
+    from app.services.ingestion import ACTIVITY_COL, CASE_COL, RESOURCE_COL, TIMESTAMP_COL, standard_columns
     from app.services.pm.log import format_dataframe, write_xes
 
     df = _load_raw_frame(file_path, [case_col, activity_col], redact_columns)
@@ -626,22 +654,14 @@ def _build_xes_file(
     if missing:
         raise ValueError(f"Mapped columns not present in the file: {missing}")
 
-    # XES requires a real timestamp type for time:timestamp.
-    if not pd.api.types.is_datetime64_any_dtype(df[timestamp_col]):
-        df = df.copy()
-        df[timestamp_col] = pd.to_datetime(df[timestamp_col], errors="coerce")
-
-    # Carry the resource through under the XES standard key so org:resource
-    # survives the round-trip into other tools.
-    if resource_col and resource_col in df.columns and resource_col != "org:resource":
-        df = df.rename(columns={resource_col: "org:resource"})
-
-    formatted = format_dataframe(
-        df,
-        case_id=case_col,
-        activity_key=activity_col,
-        timestamp_key=timestamp_col,
-    )
+    # The mapped columns under the XES standard keys, so they survive the
+    # round-trip into other tools.
+    df = standard_columns(df, {
+        CASE_COL: case_col, ACTIVITY_COL: activity_col,
+        TIMESTAMP_COL: timestamp_col, RESOURCE_COL: resource_col,
+    })
+    df[TIMESTAMP_COL] = parse_times(df[TIMESTAMP_COL])
+    formatted = format_dataframe(df)
 
     fd, tmp_path = tempfile.mkstemp(suffix=".xes")
     os.close(fd)

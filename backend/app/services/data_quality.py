@@ -42,6 +42,7 @@ from collections import OrderedDict
 import pandas as pd
 
 from app.schemas.discovery import DataQualityIssue
+from app.services.infra.tabular import csv_separator, parse_times
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
 
 logger = logging.getLogger(__name__)
@@ -58,23 +59,24 @@ def load_report(df: pd.DataFrame, case_col: str = CASE_COL, ts_col: str = TIMEST
     """What the loader cleans away, from the raw rows in file order.
 
     Returns ``rows_read``, ``blank_case_rows`` (rows without a case id, which
-    the loader drops) and ``out_of_file_order``: events that come after a
+    the loader drops), ``bad_time_rows`` (rows without a readable time, dropped
+    too) and ``out_of_file_order``: events that come after a
     later event of the same case in the file.
     """
     case = df[case_col]
     blank = case.isna() | (case.astype(str).str.strip() == "")
     kept = df.loc[~blank, [case_col, ts_col]]
-    out_of_order = 0
+    out_of_order = bad_times = 0
     if not kept.empty:
-        ts = kept[ts_col]
-        if not pd.api.types.is_datetime64_any_dtype(ts):
-            ts = pd.to_datetime(ts, utc=True, errors="coerce")
+        ts = parse_times(kept[ts_col])
+        bad_times = int(ts.isna().sum())
         by_case = kept[case_col].astype(str)
         latest_before = ts.groupby(by_case, sort=False).cummax().groupby(by_case, sort=False).shift(1)
         out_of_order = int((ts < latest_before).sum())
     return {
         "rows_read": int(len(df)),
         "blank_case_rows": int(blank.sum()),
+        "bad_time_rows": bad_times,
         "out_of_file_order": out_of_order,
     }
 
@@ -89,7 +91,8 @@ def _read_key_columns(file_path: str, case_col: str, ts_col: str) -> pd.DataFram
         for encoding in ("utf-8", "latin-1", "cp1252"):
             try:
                 return pd.read_csv(
-                    file_path, encoding=encoding, usecols=[case_col, ts_col], converters={case_col: str}
+                    file_path, encoding=encoding, usecols=[case_col, ts_col], converters={case_col: str},
+                    sep=csv_separator(file_path),
                 )
             except UnicodeDecodeError:
                 continue
@@ -152,6 +155,22 @@ def compute_data_quality(df: pd.DataFrame, file_report: dict | None = None) -> d
                 affected_percentage=round(100.0 * dropped / rows_read, 2) if rows_read else 0.0,
                 pattern="elusive case",
                 fix="Fill in the case id for these rows in the source file and import the log again.",
+            )
+        )
+
+    bad_times = int(report.get("bad_time_rows") or 0)
+    if bad_times:
+        issues.append(
+            DataQualityIssue(
+                severity="warning",
+                category="missing_values",
+                message=(
+                    f"{bad_times} of {rows_read} rows have no readable timestamp "
+                    "and were left out of every analysis"
+                ),
+                affected_count=bad_times,
+                affected_percentage=round(100.0 * bad_times / rows_read, 2) if rows_read else 0.0,
+                fix="Fill in or correct the timestamp for these rows in the source file and import the log again.",
             )
         )
 

@@ -10,6 +10,7 @@ keeps shared state in the services layer rather than inside a router module.
 
 import logging
 import os
+import re
 import threading as _threading
 from uuid import UUID
 
@@ -93,7 +94,7 @@ def _get_ocel_load_lock(ocel_id: str) -> _threading.Lock:
         return lock
 
 # Allowed OCEL file extensions
-_OCEL_EXTENSIONS = {".jsonocel", ".xmlocel", ".sqlite", ".json", ".xml"}
+_OCEL_EXTENSIONS = {".jsonocel", ".xmlocel", ".sqlite", ".db", ".json", ".xml"}
 
 # Bounds for a SQLite OCEL, checked before the reader opens it (X-024).
 SQLITE_OCEL_TIME_LIMIT_SECONDS = 30.0
@@ -185,6 +186,11 @@ def _check_sqlite_ocel(file_path: str) -> None:
         con.close()
 
 
+def _shown_name(file_path: str) -> str:
+    """The name the user gave the file, without the id the upload put in front."""
+    return re.sub(r"^[0-9a-f]{32}_", "", os.path.basename(file_path))
+
+
 def _read_ocel(file_path: str):
     """
     Read an OCEL file from disk with the reader for its extension
@@ -205,21 +211,21 @@ def _read_ocel(file_path: str):
         )
 
     try:
-        if ext == ".sqlite":
+        if ext in (".sqlite", ".db"):
             _check_sqlite_ocel(file_path)
             return _read_sqlite_ocel(file_path)
         if ext in (".xml", ".xmlocel"):
             return pm_ocel.read_ocel_xml(file_path)
         return pm_ocel.read_ocel_json(file_path)
     except ValueError as e:
-        if ext == ".sqlite":
+        if ext in (".sqlite", ".db"):
             # The SQLite check and reader word their errors for the user.
             raise
-        raise ValueError(f"Could not read OCEL file '{os.path.basename(file_path)}': {e}") from e
+        raise ValueError(f"Could not read OCEL file '{_shown_name(file_path)}': {e}") from e
     except Exception as e:
         logger.debug("OCEL read failed for %s: %s", os.path.basename(file_path), e)
         raise ValueError(
-            f"Could not read OCEL file '{os.path.basename(file_path)}': "
+            f"Could not read OCEL file '{_shown_name(file_path)}': "
             f"the file may be corrupted or in an unsupported format ({e})."
         ) from e
 

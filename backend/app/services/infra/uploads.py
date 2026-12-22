@@ -87,6 +87,37 @@ async def save_upload(file: UploadFile, path: str, *, already_read: bytes = b"")
     return written
 
 
+def gunzip_upload(path: str) -> str:
+    """Replace an uploaded ``name.ext.gz`` with the plain ``name.ext``.
+
+    Event logs are mostly published gzipped, and the readers want the plain
+    file. Raises ``ValueError`` for a broken archive or one that expands past
+    ``max_decompressed_size()``; neither file is left behind then.
+    """
+    import gzip
+    import zlib
+
+    plain = path[: -len(".gz")]
+    limit = max_decompressed_size()
+    written = 0
+    try:
+        with gzip.open(path, "rb") as src, open(plain, "wb") as out:
+            while chunk := src.read(_CHUNK):
+                written += len(chunk)
+                if written > limit:
+                    raise ValueError(f"The file expands past the limit of {limit} bytes.")
+                out.write(chunk)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as e:
+        _remove(plain)
+        raise ValueError("The .gz file is damaged and can't be unpacked.") from e
+    except BaseException:
+        _remove(plain)
+        raise
+    finally:
+        _remove(path)
+    return plain
+
+
 def check_decompressed_size(path: str) -> None:
     """Raise ``ValueError`` when an xlsx or parquet file would expand past
     ``max_decompressed_size()``. Other file types pass unchecked."""

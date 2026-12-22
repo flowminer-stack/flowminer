@@ -72,8 +72,10 @@ _DF_LOAD_LOCKS: dict[tuple, threading.Lock] = {}
 # frame that doesn't match the current mapping.
 # Bump when load_event_log's normalization semantics change, so stale parquet
 # sidecars regenerate. v2: rows with a null case id are dropped instead of
-# becoming a ghost "nan" case.
-_NORM_VERSION = 2
+# becoming a ghost "nan" case. v3: the mapped columns always win over columns
+# that already carry a standard name, times are always UTC, and rows without a
+# readable time are dropped.
+_NORM_VERSION = 3
 
 
 def _normalized_sidecar_path(file_path: str, mapping_key: tuple) -> str:

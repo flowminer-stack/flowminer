@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.services.infra.tabular import csv_separator, parse_times
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,9 +25,9 @@ def _load_dataframe(file_path: str) -> pd.DataFrame:
     ext = Path(file_path).suffix.lower()
     if ext == ".csv":
         try:
-            return pd.read_csv(file_path, encoding="utf-8")
+            return pd.read_csv(file_path, encoding="utf-8", sep=csv_separator(file_path))
         except UnicodeDecodeError:
-            return pd.read_csv(file_path, encoding="latin-1")
+            return pd.read_csv(file_path, encoding="latin-1", sep=csv_separator(file_path))
     if ext == ".parquet":
         return pd.read_parquet(file_path)
     if ext in (".xlsx", ".xls"):
@@ -206,7 +208,7 @@ def build_event_log(
 
         sub = df[[case_id_column, ts_col] + passthrough].copy()
         # Parse timestamps
-        sub[ts_col] = pd.to_datetime(sub[ts_col], errors="coerce")
+        sub[ts_col] = parse_times(sub[ts_col])
         sub = sub.dropna(subset=[ts_col])
         sub = sub.rename(columns={case_id_column: "case_id", ts_col: "timestamp"})
         sub["activity"] = activity
@@ -303,7 +305,7 @@ def build_ocel(
             raise ValueError(f"Timestamp column '{ts_col}' not found")
 
         sub = df[object_type_columns + [ts_col]].copy()
-        sub[ts_col] = pd.to_datetime(sub[ts_col], errors="coerce")
+        sub[ts_col] = parse_times(sub[ts_col])
         sub = sub.dropna(subset=[ts_col])
         # Drop rows where every object id is null — they relate no objects.
         sub = sub.dropna(subset=object_type_columns, how="all")

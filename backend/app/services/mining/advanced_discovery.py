@@ -136,6 +136,8 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
 
     df, sampling = _sample_cases_if_large(df, "cluster_log")
 
+    # KMeans needs at least one case per cluster.
+    n_clusters = max(1, min(n_clusters, int(df[CASE_COL].nunique())))
     clusterer = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
     clustered_logs = _cluster_log(df, clusterer)
 

@@ -111,7 +111,7 @@ def _sanitize_id(name: str) -> str:
 
 @router.post("/upload", response_model=OCELUploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_ocel(
-    file: UploadFile = File(..., description="OCEL file (.jsonocel, .xmlocel, .sqlite, .json, .xml)"),
+    file: UploadFile = File(..., description="OCEL file (.jsonocel, .xmlocel, .sqlite, .db, .json, .xml), optionally gzipped"),
     project_id: UUID | None = Form(
         None,
         description=(
@@ -145,7 +145,8 @@ async def upload_ocel(
             detail="Filename is required",
         )
 
-    ext = os.path.splitext(file.filename)[1].lower()
+    gzipped = file.filename.lower().endswith(".gz")
+    ext = os.path.splitext(file.filename[:-3] if gzipped else file.filename)[1].lower()
     if ext not in _OCEL_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -167,10 +168,15 @@ async def upload_ocel(
     file_path = os.path.join(ocel_dir, unique_filename)
 
     # Same MAX_UPLOAD_SIZE cap as /event-logs/upload (X-026).
-    from app.services.infra.uploads import save_upload
+    from app.services.infra.uploads import gunzip_upload, save_upload
 
     try:
         await save_upload(file, file_path)
+        if gzipped:
+            file_path = await _run_in_thread(gunzip_upload, file_path)
+            safe_filename = safe_filename[: -len(".gz")]
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except BaseException as exc:
         # A write that stops half way leaves a file nothing points to (S-022).
         remove_partial_upload(file_path)
@@ -1376,7 +1382,7 @@ async def get_objects_graph(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{ocel_id}/features/{object_type}", response_model=OCELFeaturesResponse)
+@router.get("/{ocel_id}/features/{object_type:path}", response_model=OCELFeaturesResponse)
 async def get_ocel_features(
     ocel_id: str,
     object_type: str,
@@ -1787,7 +1793,7 @@ async def list_flattened_logs(
     ]
 
 
-@router.post("/{ocel_id}/flatten/{object_type}", response_model=FlattenResponse)
+@router.post("/{ocel_id}/flatten/{object_type:path}", response_model=FlattenResponse)
 async def flatten_ocel(
     ocel_id: str,
     object_type: str,

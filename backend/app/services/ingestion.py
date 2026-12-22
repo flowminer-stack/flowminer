@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.services.infra.tabular import csv_separator, parse_times
 from app.services.infra.uploads import check_decompressed_size
-from app.services.pm.log import read_xes
+from app.services.pm.log import read_xes, write_xes
 from app.services.pm.parquet import read_parquet
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,61 @@ ACTIVITY_COL = "concept:name"
 TIMESTAMP_COL = "time:timestamp"
 RESOURCE_COL = "org:resource"
 COST_COL = "cost:total"
+
+
+# Shown for events whose activity cell is empty.
+NO_ACTIVITY = "(no activity)"
+
+
+def _has_text(values: pd.Series) -> pd.Series:
+    return values.notna() & (values.astype(str).str.strip() != "")
+
+
+def _activity_labels(values: pd.Series) -> pd.Series:
+    """Activity names as text, with a readable label for empty ones."""
+    labels = values.astype(str)
+    filled = _has_text(values)
+    return labels if filled.all() else labels.where(filled, NO_ACTIVITY)
+
+
+def _readable_times(values: pd.Series, column: str) -> pd.Series:
+    """``parse_times``, refusing a column that is mostly not dates."""
+    times = parse_times(values)
+    filled = _has_text(values)
+    if filled.any() and times[filled].notna().mean() >= 0.5:
+        return times
+    examples = values[filled].astype(str).drop_duplicates().head(3).tolist()
+    raise ValueError(
+        f"The timestamp column '{column}' doesn't hold dates FlowMiner can read"
+        + (f" (for example {', '.join(map(repr, examples))})." if examples else ": it is empty.")
+        + " Map a column with a date and time."
+    )
+
+
+def standard_columns(df: pd.DataFrame, roles: dict[str, str | None]) -> pd.DataFrame:
+    """Rename the mapped columns to their standard names.
+
+    ``roles`` maps a standard name to the file's column. A column of the file
+    that already has a standard name but was not chosen for it gives way, so
+    the user's mapping always wins (files exported from other tools often
+    carry both ``Activity`` and ``concept:name``). One column can fill two
+    roles.
+    """
+    chosen = {role: col for role, col in roles.items() if col and col in df.columns}
+    sources = set(chosen.values())
+    keep = [c for c in df.columns.unique() if c not in chosen or c in sources]
+    df = df.loc[:, ~df.columns.duplicated()][keep]
+    renames: dict[str, str] = {}
+    copies: dict[str, str] = {}
+    for role, col in chosen.items():
+        if col in renames:
+            copies[role] = renames[col]
+        else:
+            renames[col] = role
+    df = df.rename(columns=renames)
+    for role, first in copies.items():
+        df[role] = df[first]
+    return df
 
 
 class IngestionService:
@@ -109,7 +165,8 @@ class IngestionService:
         """
         chunks = []
         for chunk in pd.read_csv(
-            file_path, encoding=encoding, chunksize=100_000, converters=converters
+            file_path, encoding=encoding, chunksize=100_000, converters=converters,
+            sep=csv_separator(file_path),
         ):
             chunks.append(chunk)
         return pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame()
@@ -150,7 +207,10 @@ class IngestionService:
                             logger.info("Streaming CSV (%d bytes) with %s", size, encoding)
                             df = self._read_csv_chunked(file_path, encoding, converters)
                         else:
-                            df = pd.read_csv(file_path, encoding=encoding, converters=converters)
+                            df = pd.read_csv(
+                                file_path, encoding=encoding, converters=converters,
+                                sep=csv_separator(file_path),
+                            )
                         break
                     except UnicodeDecodeError:
                         continue
@@ -250,15 +310,14 @@ class IngestionService:
         case_col = mapping["case_id_column"]
         activity_col = mapping["activity_column"]
 
-        # Events with a genuinely missing case id can't belong to any case —
-        # exclude them from ALL stats, matching load_event_log's normalization.
-        # (Ids like "NA" are protected by preserve_str_cols above; this only
-        # drops truly empty values.)
-        df = df[df[case_col].notna() & (df[case_col].astype(str).str.strip() != "")]
+        # The rows and labels load_event_log keeps, so the stored counts match
+        # what every analysis counts.
+        times = _readable_times(df[mapping["timestamp_column"]], mapping["timestamp_column"])
+        df = df[_has_text(df[case_col]) & times.notna()]
 
-        total_cases = df[case_col].nunique()
+        total_cases = df[case_col].astype(str).nunique()
         total_events = len(df)
-        activities = df[activity_col].dropna().unique().tolist()
+        activities = _activity_labels(df[activity_col]).unique().tolist()
         total_activities = len(activities)
 
         return {
@@ -297,43 +356,27 @@ class IngestionService:
             file_path, preserve_str_cols=[case_id_col, activity_col]
         )
 
-        # Build rename mapping
-        rename_map = {
-            case_id_col: CASE_COL,
-            activity_col: ACTIVITY_COL,
-            timestamp_col: TIMESTAMP_COL,
-        }
-        if resource_col and resource_col in df.columns:
-            rename_map[resource_col] = RESOURCE_COL
-        if cost_col and cost_col in df.columns:
-            rename_map[cost_col] = COST_COL
-
-        df = df.rename(columns=rename_map)
-
-        # Remove duplicate columns: keep only the first occurrence of each name
-        df = df.loc[:, ~df.columns.duplicated()]
-
-        # Convert timestamp column to datetime
-        if not pd.api.types.is_datetime64_any_dtype(df[TIMESTAMP_COL]):
-            df[TIMESTAMP_COL] = pd.to_datetime(
-                df[TIMESTAMP_COL], utc=True
-            )
-
-        # Timezone-aware timestamps are converted to UTC.
-        if df[TIMESTAMP_COL].dt.tz is not None:
-            df[TIMESTAMP_COL] = df[TIMESTAMP_COL].dt.tz_convert("UTC")
+        df = standard_columns(df, {
+            CASE_COL: case_id_col,
+            ACTIVITY_COL: activity_col,
+            TIMESTAMP_COL: timestamp_col,
+            RESOURCE_COL: resource_col,
+            COST_COL: cost_col,
+        })
+        df[TIMESTAMP_COL] = _readable_times(df[TIMESTAMP_COL], timestamp_col)
 
         # Events with a genuinely missing case id can't belong to any case —
         # drop them instead of letting astype(str) materialise a ghost "nan"
-        # case. Real ids like "NA" survive via preserve_str_cols above. This is
-        # what made live statistics disagree with the stored ingest totals.
-        df = df[df[CASE_COL].notna() & (df[CASE_COL].astype(str).str.strip() != "")]
+        # case. Real ids like "NA" survive via preserve_str_cols above. Events
+        # without a readable time have no place in their case either. The
+        # data-quality report counts both.
+        df = df[_has_text(df[CASE_COL]) & df[TIMESTAMP_COL].notna()].copy()
 
         # Ensure case ID is string
         df[CASE_COL] = df[CASE_COL].astype(str)
 
         # Ensure activity is string
-        df[ACTIVITY_COL] = df[ACTIVITY_COL].astype(str)
+        df[ACTIVITY_COL] = _activity_labels(df[ACTIVITY_COL])
 
         # Sort by case and timestamp
         df = df.sort_values([CASE_COL, TIMESTAMP_COL]).reset_index(drop=True)
@@ -384,7 +427,7 @@ class IngestionService:
             )
 
         # Parse timestamps; coerce errors to NaT
-        ts = pd.to_datetime(df[timestamp_col], errors="coerce", utc=True)
+        ts = parse_times(df[timestamp_col])
         df = df.copy()
         df["__ts__"] = ts
 
@@ -456,8 +499,11 @@ class IngestionService:
                 df.to_parquet(file_path, index=False)
             elif ext in (".xlsx", ".xls"):
                 df.to_excel(file_path, index=False)
+            elif ext == ".xes":
+                # CSV text in an .xes file can't be read back.
+                df[timestamp_col] = pd.to_datetime(df[timestamp_col], utc=True)
+                write_xes(df, file_path)
             else:
-                # Default: write as CSV (XES re-export not supported)
                 df.to_csv(file_path, index=False)
             logger.info(
                 "Timestamp repair: fixed %d ties, %d inversions in %s",

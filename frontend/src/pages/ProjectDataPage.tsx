@@ -92,7 +92,7 @@ function GetDataIn({ project, total }: { project: Project; total: number }) {
               className="sr-only"
               tabIndex={-1}
               aria-hidden
-              accept=".csv,.xes,.xmlocel,.json,.jsonocel,.xlsx,.parquet,.sqlite"
+              accept=".csv,.xes,.xmlocel,.json,.jsonocel,.xlsx,.parquet,.sqlite,.db,.gz"
               onChange={(e) => sendFile(e.target.files?.[0])}
             />
             <button
