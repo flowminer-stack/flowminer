@@ -53,6 +53,8 @@ NON_DB_WRITES = {
     # The sweep has no AI model and no finished run, so the analyst call stops
     # early. Both write, so a viewer must be refused.
     "POST /api/v1/discovery/runs": "starts the discovery agent",
+    "POST /api/v1/discovery/runs/{run_id}/refine": "starts the discovery agent again",
+    "POST /api/v1/discovery/runs/{run_id}/again": "starts another run",
     "POST /api/v1/discovery/runs/{run_id}/build": "builds an event log",
     "POST /api/v1/event-logs/{event_log_id}/repair-timestamps": "overwrites the log file",
     "POST /api/v1/streaming/ingest/{event_log_id}": "appends events to the live stream",

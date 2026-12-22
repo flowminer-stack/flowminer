@@ -18,7 +18,17 @@ from tests.audit.security_harness import ACTIVITIES, CANARY
 
 # ─── Requests the owner's control call accepts ────────────────────────────────
 
+# run_id names a connector sync run elsewhere.
+_DISCOVERY_RUN = {"path_key": {"run_id": "discovery_run_id"}}
+
 OVERRIDES: dict[str, dict] = {
+    "GET /api/v1/discovery/runs/{run_id}": _DISCOVERY_RUN,
+    "POST /api/v1/discovery/runs/{run_id}/cancel": _DISCOVERY_RUN,
+    "POST /api/v1/discovery/runs/{run_id}/refine": _DISCOVERY_RUN,
+    "POST /api/v1/discovery/runs/{run_id}/again": _DISCOVERY_RUN,
+    "POST /api/v1/discovery/runs/{run_id}/build": {**_DISCOVERY_RUN, "json": {"plan": {
+        "name": "sweep", "tables": [{"table": "t", "case_id_column": "id",
+                                     "events": [{"name": "Step", "time_column": "at"}]}]}}},
     "POST /api/v1/mining/compare": {"json": {
         "split_attribute": "region", "split_value_a": "north", "split_value_b": "south"}},
     "GET /api/v1/mining/export/{event_log_id}/csv": {"params": {"analysis": "variants"}},

@@ -429,6 +429,17 @@ async def _seed_via_api(c: AsyncClient, world: World) -> None:
             await s.commit()
         await engine.dispose()
         ids["run_id"] = str(run_id)
+    # A finished run of the discovery agent, which needs an AI model to start.
+    from app.models.discovery_run import DiscoveryRun
+
+    engine = create_async_engine(world.async_url, poolclass=NullPool)
+    discovery_id = uuid.uuid4()
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        s.add(DiscoveryRun(id=discovery_id, project_id=uuid.UUID(P), created_by=uuid.UUID(world.actors["owner"].id),
+                           status="ready", files=[], goal=f"{CANARY} goal", steps=[]))
+        await s.commit()
+    await engine.dispose()
+    ids["discovery_run_id"] = str(discovery_id)
     await make("annotation_id", "POST", "/api/v1/annotations", store=ids, json={
         "project_id": P, "event_log_id": L, "activity_name": ACTIVITIES[0], "content": f"{CANARY} note"})
     await make("report_id", "POST", "/api/v1/scheduled-reports", store=ids, json={
