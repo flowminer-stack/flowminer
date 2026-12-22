@@ -503,6 +503,37 @@ def _attr_columns(df: pd.DataFrame, fixed: set) -> list[str]:
     return [c for c in df.columns if c not in fixed]
 
 
+def _is_text(col: pd.Series) -> bool:
+    """True for an object column with a str in every cell."""
+    return col.dtype == object and pd.api.types.infer_dtype(col, skipna=False) == "string"
+
+
+def _text_list(col: pd.Series, fill: bool = False) -> list:
+    """``col.astype(str).tolist()`` (after ``fillna("")`` with ``fill``),
+    without the conversions when every cell is a str already."""
+    if _is_text(col):
+        return col.tolist()
+    return (col.fillna("") if fill else col).astype(str).tolist()
+
+
+def _rows_of(index: pd.Index, keys: pd.Series) -> np.ndarray:
+    """``index.get_indexer(keys.astype(str))``: the row of each key in a
+    column of distinct ids, -1 for a key that is not there. Both sides as
+    plain str go through one pass of the Rust coder instead of a hash index
+    over millions of Python strings."""
+    ids = index.to_numpy()
+    if _is_text(keys) and ids.dtype == object and len(ids):
+        res = _rs.log_factorize_str(np.concatenate([ids, keys.to_numpy()]), False)
+        if res is not None:
+            codes, first = res
+            n = len(ids)
+            if int(codes[:n].max()) == n - 1:  # the ids are distinct: codes 0..n-1 in order
+                # A code that first shows up among the ids is an id's row.
+                row_of_code = np.where(first < n, first, -1)
+                return row_of_code[codes[n:]].astype(np.intp)
+    return index.get_indexer(keys.astype(str))
+
+
 def write_ocel2_json(ocel: OCEL, path: str) -> str:
     """Write ``ocel`` as OCEL 2.0 JSON. Object attribute values from
     ``objects`` get the time 1970-01-01T00:00:00Z (their initial value),
@@ -577,12 +608,12 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
     e_name = e_name[order]
     e_val = np.asarray(e_val + [None], dtype=object)[:-1][order].tolist()
 
-    r_ev = ev_index.get_indexer(rel[EID].astype(str))
-    r_ok = (r_ev >= 0) & rel[OID].notna().to_numpy()
+    r_ev = _rows_of(ev_index, rel[EID])
+    r_ok = (r_ev >= 0) if _is_text(rel[OID]) else (r_ev >= 0) & rel[OID].notna().to_numpy()
     qual = rel[QUAL] if QUAL in rel.columns else pd.Series("", index=rel.index)
 
     o2o = ocel.o2o if ocel.o2o is not None else pd.DataFrame(columns=[OID, OID_2, QUAL])
-    o_src = ob_index.get_indexer(o2o[OID].astype(str)) if len(o2o) else np.zeros(0, dtype=np.int64)
+    o_src = _rows_of(ob_index, o2o[OID]) if len(o2o) else np.zeros(0, dtype=np.int64)
     o_ok = o_src >= 0
 
     object_types = sorted(set(objects[OTYPE].astype(str)))
@@ -591,26 +622,26 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
         path,
         [(t, sorted(decl_ob.get(t, {}).items())) for t in object_types],
         [(t, sorted(decl_ev.get(t, {}).items())) for t in event_types],
-        objects[OID].astype(str).tolist(),
-        objects[OTYPE].astype(str).tolist(),
+        _text_list(objects[OID]),
+        _text_list(objects[OTYPE]),
         a_obj.astype(np.int64),
         [str(c) for c in ob_names],
         a_name,
         a_time.astype(np.int64),
         a_val,
         o_src[o_ok].astype(np.int64),
-        o2o[OID_2][o_ok].astype(str).tolist(),
-        o2o[QUAL][o_ok].fillna("").astype(str).tolist(),
-        events[EID].astype(str).tolist(),
-        events[ACT].astype(str).tolist(),
+        _text_list(o2o[OID_2][o_ok]),
+        _text_list(o2o[QUAL][o_ok], fill=True),
+        _text_list(events[EID]),
+        _text_list(events[ACT]),
         _ns(events[TS]),
         e_ev.astype(np.int64),
         [str(c) for c in ev_names],
         e_name,
         e_val,
         r_ev[r_ok].astype(np.int64),
-        rel[OID][r_ok].astype(str).tolist(),
-        qual[r_ok].fillna("").astype(str).tolist(),
+        _text_list(rel[OID][r_ok]),
+        _text_list(qual[r_ok], fill=True),
     )
     return path
 
