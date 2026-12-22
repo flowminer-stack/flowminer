@@ -37,3 +37,22 @@ def test_empty_log():
     df = _log(0).iloc[:0]
     assert fm.get_declare(df)["rules"] == []
     assert fm.discover_dcr_rules(df)["total_cases"] == 0
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_native_log_skeleton_is_the_python_one(seed, monkeypatch):
+    df = _log(seed)
+    if seed % 3 == 0:
+        df = df.sample(frac=1.0, random_state=seed).reset_index(drop=True)  # traces are read in frame order
+    native = fm.get_log_skeleton(df)
+    monkeypatch.setattr(fm, "_NATIVE_COUNT_MAX_ACTIVITIES", -1)
+    assert fm.get_log_skeleton(df) == native
+    # Same key order too: activ_freq lists activities as they first appear.
+    assert list(fm.get_log_skeleton(df)["constraints"]["activ_freq"]) == list(native["constraints"]["activ_freq"])
+
+
+def test_log_skeleton_of_an_empty_log(monkeypatch):
+    df = _log(0).iloc[:0]
+    native = fm.get_log_skeleton(df)
+    monkeypatch.setattr(fm, "_NATIVE_COUNT_MAX_ACTIVITIES", -1)
+    assert fm.get_log_skeleton(df) == native

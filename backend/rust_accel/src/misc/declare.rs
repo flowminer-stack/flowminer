@@ -269,3 +269,133 @@ pub fn declare_counts<'py>(
     }
     Ok(out)
 }
+
+// ── log skeleton ─────────────────────────────────────────────────────
+
+struct Skeleton {
+    n: usize,
+    /// Events per activity.
+    events: Vec<i64>,
+    /// Cases per activity.
+    cases: Vec<i64>,
+    /// Four n x n tables: equivalence sums, "A somewhere before B" cases,
+    /// directly-follows pairs, cases with both.
+    pairs: Vec<i64>,
+    /// The numbers of times each activity occurs in a case that has it.
+    per_case: Vec<rustc_hash::FxHashSet<u32>>,
+}
+
+impl Skeleton {
+    fn new(n: usize) -> Self {
+        Skeleton { n, events: vec![0; n], cases: vec![0; n], pairs: vec![0; 4 * n * n], per_case: vec![Default::default(); n] }
+    }
+
+    fn add(mut self, other: Skeleton) -> Skeleton {
+        for (a, b) in [(&mut self.events, &other.events), (&mut self.cases, &other.cases), (&mut self.pairs, &other.pairs)] {
+            for (x, y) in a.iter_mut().zip(b) {
+                *x += y;
+            }
+        }
+        for (mine, theirs) in self.per_case.iter_mut().zip(other.per_case) {
+            mine.extend(theirs);
+        }
+        self
+    }
+}
+
+/// Counts behind the log skeleton (`get_log_skeleton`), one case at a
+/// time: case c is `acts[offsets[c]..offsets[c + 1]]`.
+///
+/// Returns per activity `events` and `cases`, the flattened n x n tables
+/// `equivalence` (sum over the cases where A and B occur equally often of
+/// that number), `after` (cases where some A comes before some B; on the
+/// diagonal, cases with A at least twice), `follows` (times B comes right
+/// after A) and `both` (cases with A and B), and `per_case`: for each
+/// activity the sorted numbers of times it occurs in the cases that have
+/// it.
+#[pyfunction]
+pub fn skeleton_counts<'py>(
+    py: Python<'py>,
+    offsets: PyReadonlyArray1<'py, i64>,
+    acts: PyReadonlyArray1<'py, i32>,
+    n_act: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (offsets, acts) = (offsets.as_slice()?, acts.as_slice()?);
+    if offsets.first() != Some(&0) || offsets.last() != Some(&(acts.len() as i64)) || offsets.windows(2).any(|w| w[1] < w[0]) {
+        return Err(PyValueError::new_err("offsets do not match the traces"));
+    }
+    if acts.iter().any(|&a| a < 0 || a as usize >= n_act) {
+        return Err(PyValueError::new_err("activity code out of range"));
+    }
+    let n = n_act;
+    let nn = n * n;
+    let total = py.allow_threads(|| {
+        (0..offsets.len() - 1)
+            .into_par_iter()
+            .with_min_len(256)
+            .fold(
+                || (Skeleton::new(n), vec![0u32; n], vec![0u32; n], vec![0u32; n], Vec::<u32>::new()),
+                |(mut sk, mut count, mut first, mut last, mut present), c| {
+                    let seq = &acts[offsets[c] as usize..offsets[c + 1] as usize];
+                    present.clear();
+                    for (i, &a) in seq.iter().enumerate() {
+                        let a = a as usize;
+                        if count[a] == 0 {
+                            present.push(a as u32);
+                            first[a] = i as u32;
+                        }
+                        count[a] += 1;
+                        last[a] = i as u32;
+                    }
+                    for w in seq.windows(2) {
+                        sk.pairs[2 * nn + w[0] as usize * n + w[1] as usize] += 1;
+                    }
+                    for &a in &present {
+                        let a = a as usize;
+                        sk.events[a] += count[a] as i64;
+                        sk.cases[a] += 1;
+                        sk.per_case[a].insert(count[a]);
+                        if count[a] >= 2 {
+                            sk.pairs[nn + a * n + a] += 1;
+                        }
+                        for &b in &present {
+                            let b = b as usize;
+                            if a == b {
+                                continue;
+                            }
+                            if count[a] == count[b] {
+                                sk.pairs[a * n + b] += count[a] as i64;
+                            }
+                            if first[a] < last[b] {
+                                sk.pairs[nn + a * n + b] += 1;
+                            }
+                            sk.pairs[3 * nn + a * n + b] += 1;
+                        }
+                    }
+                    for &a in &present {
+                        count[a as usize] = 0;
+                    }
+                    (sk, count, first, last, present)
+                },
+            )
+            .map(|t| t.0)
+            .reduce(|| Skeleton::new(n), Skeleton::add)
+    });
+    let out = PyDict::new(py);
+    out.set_item("events", PyArray1::from_vec(py, total.events))?;
+    out.set_item("cases", PyArray1::from_vec(py, total.cases))?;
+    for (t, name) in ["equivalence", "after", "follows", "both"].iter().enumerate() {
+        out.set_item(name, PyArray1::from_slice(py, &total.pairs[t * nn..(t + 1) * nn]))?;
+    }
+    let per_case: Vec<Vec<u32>> = total
+        .per_case
+        .into_iter()
+        .map(|s| {
+            let mut v: Vec<u32> = s.into_iter().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    out.set_item("per_case", per_case)?;
+    Ok(out)
+}

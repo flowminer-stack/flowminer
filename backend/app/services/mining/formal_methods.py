@@ -381,6 +381,56 @@ def _compile_ltl(formula: str):
     return predicate, names
 
 
+def _skeleton_native(df: pd.DataFrame) -> dict | None:
+    """``get_log_skeleton`` with its counts from Rust, when case and
+    activity are plain str columns and the activities few enough for
+    tables. The rules applied to the counts are the ones spelled out in
+    ``get_log_skeleton``, which is what runs otherwise."""
+    import flowminer_accel as _rs
+
+    from app.services.pm import encoding as _enc
+
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is None or len(ac) > _NATIVE_COUNT_MAX_ACTIVITIES:
+        return None
+    # Cases in sorted order (groupby's), events in frame order within one.
+    case = cc.sorted_codes
+    order = np.argsort(case, kind="stable")
+    acts = np.ascontiguousarray(ac.codes[order], dtype=np.int32)
+    offsets = np.zeros(len(cc) + 1, dtype=np.int64)
+    np.cumsum(np.bincount(case, minlength=len(cc)), out=offsets[1:])
+    n = len(ac)
+    names = [str(a) for a in ac.uniques.tolist()]
+    c = _rs.skeleton_counts(offsets, acts, n)
+    events = c["events"]
+    equivalence, after, follows, both = (c[k].reshape(n, n) for k in ("equivalence", "after", "follows", "both"))
+    need = events[:, None]  # the events of A, for row A
+    off_diagonal = ~np.eye(n, dtype=bool)
+
+    def pairs(mask: np.ndarray) -> list[list[str]]:
+        rows, cols = np.nonzero(mask)
+        return sorted([names[i], names[j]] for i, j in zip(rows.tolist(), cols.tolist()))
+
+    constraints = {
+        "equivalence": pairs((equivalence >= need) & (equivalence > 0)),
+        "always_after": pairs((after >= need) & (after > 0)),
+        # (A, B) is "always before" when B comes before A often enough.
+        "always_before": pairs((after.T >= need) & (after.T > 0)),
+        "never_together": pairs((both == 0) & off_diagonal),
+        "directly_follows": pairs((follows >= need) & (follows > 0)),
+    }
+    n_cases = len(cc)
+    seen_in_order = pd.unique(acts).tolist()  # activities in order of first appearance
+    per_case = c["per_case"]
+    cases = c["cases"].tolist()
+    constraints["activ_freq"] = {
+        names[a]: ([0] if cases[a] < n_cases else []) + [int(k) for k in per_case[a]]
+        for a in seen_in_order
+    }
+    return {"constraints": constraints}
+
+
 def get_log_skeleton(df: pd.DataFrame) -> dict:
     """
     Discover the log skeleton — six families of declarative constraints
@@ -412,6 +462,10 @@ def get_log_skeleton(df: pd.DataFrame) -> dict:
       - activ_freq:      per-activity, set of per-trace occurrence counts
     """
     from collections import Counter
+
+    native = _skeleton_native(df)
+    if native is not None:
+        return native
 
     # Trace variants: matches pm4py.util.pandas_utils.get_traces.
     # NB: default groupby sorts by case_id, which matches pm4py.
