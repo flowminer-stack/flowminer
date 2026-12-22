@@ -656,7 +656,7 @@ be added.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 5): 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 5): 3505 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
