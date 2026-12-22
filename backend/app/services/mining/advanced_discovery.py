@@ -13,6 +13,7 @@ from app.services.ingestion import (
     RESOURCE_COL,
     COST_COL,
 )
+from app.services.pm import encoding as _encoding
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +42,25 @@ def _sample_cases_if_large(df: pd.DataFrame, fn_name: str) -> tuple[pd.DataFrame
     # if a caller adds helper columns.
     if CASE_COL not in df.columns:
         return df.copy(deep=False), {"sampled": False, "cases_used": None, "cases_in_log": None}
-    n_cases = int(df[CASE_COL].nunique())
+    codes = _encoding.column_codes(df, CASE_COL)
+    n_cases = len(codes) if codes is not None else int(df[CASE_COL].nunique())
     if n_cases <= _MAX_CASES_FOR_ML:
         return df.copy(deep=False), {"sampled": False, "cases_used": n_cases, "cases_in_log": n_cases}
     # Stable order of first appearance — deterministic, no shuffling.
-    kept = pd.unique(df[CASE_COL])[:_MAX_CASES_FOR_ML]
+    if codes is not None:
+        # Case ids are plain str and already coded in order of first
+        # appearance: the first N cases are the codes below N.
+        kept = codes.uniques[:_MAX_CASES_FOR_ML]
+        sample = df[codes.codes < _MAX_CASES_FOR_ML]
+    else:
+        kept = pd.unique(df[CASE_COL])[:_MAX_CASES_FOR_ML]
+        sample = None
     logger.warning(
         "%s: log has %d cases (> %d); running on a deterministic sample of "
         "%d cases. Full-log result is approximate.",
         fn_name, n_cases, _MAX_CASES_FOR_ML, _MAX_CASES_FOR_ML,
     )
-    return df[df[CASE_COL].isin(kept)], {
+    return (sample if sample is not None else df[df[CASE_COL].isin(kept)]), {
         "sampled": True,
         "cases_used": len(kept),
         "cases_in_log": n_cases,
