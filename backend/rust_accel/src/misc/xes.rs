@@ -1476,9 +1476,18 @@ enum Cells<'a> {
 
 /// The cells of an object column: the array's own, or gathered from a
 /// strided view.
-enum Objs<'a> {
+pub(crate) enum Objs<'a> {
     Borrowed(&'a [PyObject]),
     Owned(Vec<PyObject>),
+}
+
+impl<'a> Objs<'a> {
+    pub(crate) fn of(py: Python<'_>, v: &'a PyReadonlyArray1<'_, PyObject>) -> Objs<'a> {
+        match v.as_slice() {
+            Ok(s) => Objs::Borrowed(s),
+            Err(_) => Objs::Owned(v.as_array().iter().map(|o| o.clone_ref(py)).collect()),
+        }
+    }
 }
 
 impl std::ops::Deref for Objs<'_> {
@@ -1502,13 +1511,7 @@ impl WCol<'_> {
     fn cells<'a>(&'a self, py: Python<'_>) -> Cells<'a> {
         match self {
             WCol::Str(v) => Cells::Str(v),
-            WCol::Obj(v, m) => Cells::Obj(
-                match v.as_slice() {
-                    Ok(s) => Objs::Borrowed(s),
-                    Err(_) => Objs::Owned(v.as_array().iter().map(|o| o.clone_ref(py)).collect()),
-                },
-                m.as_ref().map(cow),
-            ),
+            WCol::Obj(v, m) => Cells::Obj(Objs::of(py, v), m.as_ref().map(cow)),
             WCol::Int(v, m) => Cells::Int(cow(v), cow(m)),
             WCol::Float(v) => Cells::Float(cow(v)),
             WCol::Bool(v, m) => Cells::Bool(cow(v), cow(m)),
@@ -1648,15 +1651,14 @@ impl Sink {
         Ok(())
     }
 
-    /// Append the buffers, in order.
-    fn put_all(&mut self, bufs: &[Vec<u8>]) -> std::io::Result<()> {
-        for b in bufs {
-            match self {
-                Sink::File(f) => f.write_all(b)?,
-                Sink::Memory(m) => m.extend_from_slice(b),
+    fn put(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            Sink::File(f) => f.write_all(bytes),
+            Sink::Memory(m) => {
+                m.extend_from_slice(bytes);
+                Ok(())
             }
         }
-        Ok(())
     }
 }
 
@@ -1760,10 +1762,9 @@ pub fn xes_write<'py>(
     bounds.push(n_rows);
     sink.take(&mut out, true)?;
     // Runs of traces of a few thousand rows each are turned into XML side
-    // by side and written in order. This thread keeps the GIL throughout,
-    // so the Python strs the others read in place cannot change under
-    // them. A run with a cell that needs Python (a number or a bool in an
-    // object column) is done here instead.
+    // by side and written in order (see `misc::runs`). A run with a cell
+    // that needs Python (a number in an object column) is done by this
+    // thread.
     const RUN_ROWS: usize = 4096;
     let mut runs: Vec<(usize, usize)> = Vec::new(); // bounds[a..=b]
     let mut start = 0usize;
@@ -1773,64 +1774,20 @@ pub fn xes_write<'py>(
             start = k;
         }
     }
-    // A group of runs is turned into XML while the group before it is
-    // written by another thread: copying 2 GB into the page cache takes
-    // longer than producing it. Two sets of buffers go back and forth.
-    let n_bufs = rayon::current_num_threads().max(1);
-    let (to_writer, from_main) = std::sync::mpsc::sync_channel::<(Vec<Vec<u8>>, usize)>(0);
-    let (to_main, from_writer) = std::sync::mpsc::channel::<Vec<Vec<u8>>>();
-    let (mut sink, written) = std::thread::scope(|threads| {
-        let writer = threads.spawn(move || {
-            let mut result = Ok(());
-            for (bufs, used) in from_main {
-                if result.is_ok() {
-                    result = sink.put_all(&bufs[..used]);
-                }
-                let _ = to_main.send(bufs);
-            }
-            (sink, result)
-        });
-        let mut spare: Vec<Vec<Vec<u8>>> = vec![(0..n_bufs).map(|_| Vec::new()).collect(); 2];
-        let mut rendered: PyResult<()> = Ok(());
-        for group in runs.chunks(n_bufs) {
-            use rayon::prelude::*;
-            let mut bufs = match spare.pop() {
-                Some(b) => b,
-                None => match from_writer.recv() {
-                    Ok(b) => b,
-                    Err(_) => break,
-                },
-            };
-            let done: Vec<PyResult<bool>> = group
-                .par_iter()
-                .zip(bufs.par_iter_mut())
-                .map(|(&(a, b), buf)| {
-                    buf.clear();
-                    write_traces(None, &bounds[a..=b], order, &trace_cols, &event_cols, buf)
-                })
-                .collect();
-            for ((&(a, b), ok), buf) in group.iter().zip(done).zip(bufs.iter_mut()) {
-                let ok = match ok {
-                    Ok(true) => Ok(()),
-                    Ok(false) => {
-                        buf.clear();
-                        write_traces(Some(py), &bounds[a..=b], order, &trace_cols, &event_cols, buf).map(|_| ())
-                    }
-                    Err(e) => Err(e),
-                };
-                if rendered.is_ok() {
-                    rendered = ok;
-                }
-            }
-            if rendered.is_err() || to_writer.send((bufs, group.len())).is_err() {
-                break;
-            }
-        }
-        drop(to_writer);
-        let (sink, written) = writer.join().expect("the XES writing thread does not panic");
-        (sink, rendered.and(written.map_err(PyErr::from)))
-    });
-    written?;
+    let written = crate::misc::runs::write_runs(
+        py,
+        runs.len(),
+        |bytes| sink.put(bytes),
+        |k, buf, py| {
+            let (a, b) = runs[k];
+            write_traces(py, &bounds[a..=b], order, &trace_cols, &event_cols, buf)
+        },
+    );
+    match written {
+        Ok(()) => {}
+        Err(crate::misc::runs::RunsError::Render(e)) => return Err(e),
+        Err(crate::misc::runs::RunsError::Write(e)) => return Err(e.into()),
+    }
     out.extend_from_slice(b"</log>\n");
     sink.take(&mut out, true)?;
     Ok(match sink {

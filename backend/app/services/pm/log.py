@@ -92,7 +92,7 @@ _WRITTEN_IN_PLACE = frozenset({"string", "boolean", "integer", "floating", "mixe
 
 def _column_for_xes(s: pd.Series):
     """(kind, data, missing) for ``_rs.xes_write``."""
-    if _STR_IN_PLACE and s.dtype == object and pd.api.types.infer_dtype(s, skipna=False) == "string":
+    if _STR_IN_PLACE and s.dtype == object and _rs.log_all_str(s.to_numpy()):
         # Text in every cell: nothing is missing and Rust reads the str
         # objects where they are.
         return "obj", s.to_numpy(), None

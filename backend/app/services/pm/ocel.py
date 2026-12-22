@@ -561,16 +561,19 @@ def _attr_columns(df: pd.DataFrame, fixed: set) -> list[str]:
 
 
 def _is_text(col: pd.Series) -> bool:
-    """True for an object column with a str in every cell."""
-    return col.dtype == object and pd.api.types.infer_dtype(col, skipna=False) == "string"
+    """True for an object column, not empty, with a plain str in every
+    cell. (A column of str subclasses is not: it takes the general path,
+    which writes the same text.)"""
+    return col.dtype == object and _rs.log_all_str(col.to_numpy())
 
 
-def _text_list(col: pd.Series, fill: bool = False) -> list:
-    """``col.astype(str).tolist()`` (after ``fillna("")`` with ``fill``),
-    without the conversions when every cell is a str already."""
+def _text_array(col: pd.Series, fill: bool = False) -> np.ndarray:
+    """``col.astype(str)`` (after ``fillna("")`` with ``fill``) as an object
+    array, which is the column's own array when every cell is a str
+    already: the writer reads the strs where they are."""
     if _is_text(col):
-        return col.tolist()
-    return (col.fillna("") if fill else col).astype(str).tolist()
+        return col.to_numpy()
+    return (col.fillna("") if fill else col).astype(str).to_numpy(dtype=object)
 
 
 def _rows_of(index: pd.Index, keys: pd.Series) -> np.ndarray:
@@ -645,7 +648,7 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
     a_obj = a_obj[order]
     a_time = a_time[order]
     a_name = a_name[order]
-    a_val = np.asarray(a_val + [None], dtype=object)[:-1][order].tolist()
+    a_val = np.asarray(a_val + [None], dtype=object)[:-1][order]
 
     ev_index = pd.Index(events[EID].astype(str))
     ev_names: list[str] = []
@@ -663,7 +666,7 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
     order = np.argsort(e_ev, kind="stable")
     e_ev = e_ev[order]
     e_name = e_name[order]
-    e_val = np.asarray(e_val + [None], dtype=object)[:-1][order].tolist()
+    e_val = np.asarray(e_val + [None], dtype=object)[:-1][order]
 
     r_ev = _rows_of(ev_index, rel[EID])
     r_ok = (r_ev >= 0) if _is_text(rel[OID]) else (r_ev >= 0) & rel[OID].notna().to_numpy()
@@ -679,26 +682,26 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
         path,
         [(t, sorted(decl_ob.get(t, {}).items())) for t in object_types],
         [(t, sorted(decl_ev.get(t, {}).items())) for t in event_types],
-        _text_list(objects[OID]),
-        _text_list(objects[OTYPE]),
+        _text_array(objects[OID]),
+        _text_array(objects[OTYPE]),
         a_obj.astype(np.int64),
         [str(c) for c in ob_names],
         a_name,
         a_time.astype(np.int64),
         a_val,
         o_src[o_ok].astype(np.int64),
-        _text_list(o2o[OID_2][o_ok]),
-        _text_list(o2o[QUAL][o_ok], fill=True),
-        _text_list(events[EID]),
-        _text_list(events[ACT]),
+        _text_array(o2o[OID_2][o_ok]),
+        _text_array(o2o[QUAL][o_ok], fill=True),
+        _text_array(events[EID]),
+        _text_array(events[ACT]),
         _ns(events[TS]),
         e_ev.astype(np.int64),
         [str(c) for c in ev_names],
         e_name,
         e_val,
         r_ev[r_ok].astype(np.int64),
-        _text_list(rel[OID][r_ok]),
-        _text_list(qual[r_ok], fill=True),
+        _text_array(rel[OID][r_ok]),
+        _text_array(qual[r_ok], fill=True),
     )
     return path
 

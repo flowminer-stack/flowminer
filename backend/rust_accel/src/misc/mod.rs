@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 pub mod corr;
 pub mod ilp;
 pub mod org;
+pub(crate) mod runs;
 pub mod xes;
 
 /// Called from the crate's #[pymodule]. Add this area's functions here.

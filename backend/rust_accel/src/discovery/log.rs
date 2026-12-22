@@ -240,6 +240,101 @@ fn code_stretch(objs: &[PyObject]) -> Option<Stretch> {
     Some(Stretch { codes, uniq, first })
 }
 
+/// One numbering over the stretches of a column: the distinct texts in
+/// order of first appearance, the row where each first appears, and for
+/// every stretch the code of each of its own texts. That is the numbering
+/// of one pass over the column.
+fn merge_stretches(stretches: &[Stretch], stretch_rows: usize) -> (Vec<Text>, Vec<i64>, Vec<Vec<i32>>) {
+    let total: usize = stretches.iter().map(|st| st.uniq.len()).sum();
+    if total < 1 << 17 {
+        // Few texts: one table, the stretches in row order.
+        let mut table: TextTable = Default::default();
+        let mut uniq: Vec<Text> = Vec::new();
+        let mut first: Vec<i64> = Vec::new();
+        let mut maps: Vec<Vec<i32>> = Vec::with_capacity(stretches.len());
+        for (k, st) in stretches.iter().enumerate() {
+            let map = st
+                .uniq
+                .iter()
+                .zip(&st.first)
+                .map(|(&text, &row)| {
+                    *table.entry(text).or_insert_with(|| {
+                        uniq.push(text);
+                        first.push((k * stretch_rows) as i64 + row as i64);
+                        (uniq.len() - 1) as i32
+                    })
+                })
+                .collect();
+            maps.push(map);
+        }
+        return (uniq, first, maps);
+    }
+    // Many texts (a million case ids): one table would be a million hash
+    // lookups on one core. The texts are split by hash into parts, each
+    // part gets its own table on its own core, and the distinct texts are
+    // then numbered by the row they first appear in.
+    const PARTS: usize = 64;
+    let part_of = |t: &Text| -> usize {
+        let mut h = FxHasher::default();
+        t.hash(&mut h);
+        // Bits the parts' own tables do not look at first.
+        (h.finish() >> 40) as usize % PARTS
+    };
+    // Per stretch, the part of each of its texts.
+    let parts: Vec<Vec<u8>> = stretches.par_iter().map(|st| st.uniq.iter().map(|t| part_of(t) as u8).collect()).collect();
+    // Per part: its distinct texts with their first rows (stretches are
+    // visited in row order, so the first one met is the first in the
+    // column), and for every (stretch, text) of the part its number there.
+    struct Part {
+        texts: Vec<Text>,
+        first: Vec<i64>,
+        members: Vec<(u32, u32, u32)>, // stretch, index in the stretch, number in the part
+    }
+    let built: Vec<Part> = (0..PARTS)
+        .into_par_iter()
+        .map(|p| {
+            let mut table: TextTable = Default::default();
+            let mut part = Part { texts: Vec::new(), first: Vec::new(), members: Vec::new() };
+            for (k, st) in stretches.iter().enumerate() {
+                for (i, &in_part) in parts[k].iter().enumerate() {
+                    if in_part as usize != p {
+                        continue;
+                    }
+                    let text = st.uniq[i];
+                    let id = *table.entry(text).or_insert_with(|| {
+                        part.texts.push(text);
+                        part.first.push((k * stretch_rows) as i64 + st.first[i] as i64);
+                        (part.texts.len() - 1) as i32
+                    });
+                    part.members.push((k as u32, i as u32, id as u32));
+                }
+            }
+            part
+        })
+        .collect();
+    // Every distinct text, by first row: its place is its code.
+    let mut all: Vec<(i64, u32, u32)> = Vec::with_capacity(built.iter().map(|b| b.texts.len()).sum());
+    for (p, part) in built.iter().enumerate() {
+        all.extend(part.first.iter().enumerate().map(|(id, &row)| (row, p as u32, id as u32)));
+    }
+    all.par_sort_unstable();
+    let mut code_of: Vec<Vec<i32>> = built.iter().map(|b| vec![0; b.texts.len()]).collect();
+    let mut uniq = Vec::with_capacity(all.len());
+    let mut first = Vec::with_capacity(all.len());
+    for (code, &(row, p, id)) in all.iter().enumerate() {
+        code_of[p as usize][id as usize] = code as i32;
+        uniq.push(built[p as usize].texts[id as usize]);
+        first.push(row);
+    }
+    let mut maps: Vec<Vec<i32>> = stretches.iter().map(|st| vec![0; st.uniq.len()]).collect();
+    for (p, part) in built.iter().enumerate() {
+        for &(k, i, id) in &part.members {
+            maps[k as usize][i as usize] = code_of[p][id as usize];
+        }
+    }
+    (uniq, first, maps)
+}
+
 /// Rank of each of `uniq` in sorted order and the order itself, or None
 /// when they are sorted already.
 fn sort_texts(uniq: &[Text]) -> Option<(Vec<i32>, Vec<u32>)> {
@@ -316,28 +411,7 @@ pub fn log_factorize_str<'py>(
             return Ok(None);
         }
         let mut stretches: Vec<Stretch> = stretches.into_iter().flatten().collect();
-        // One table over the stretches in row order: a value gets its code
-        // where it first appears, as in one pass.
-        let mut table: TextTable = Default::default();
-        let mut uniq: Vec<Text> = Vec::new();
-        let mut first: Vec<i64> = Vec::new();
-        let mut maps: Vec<Vec<i32>> = Vec::with_capacity(stretches.len());
-        for (k, st) in stretches.iter().enumerate() {
-            let map = st
-                .uniq
-                .iter()
-                .zip(&st.first)
-                .map(|(&text, &row)| {
-                    *table.entry(text).or_insert_with(|| {
-                        uniq.push(text);
-                        first.push((k * STRETCH) as i64 + row as i64);
-                        (uniq.len() - 1) as i32
-                    })
-                })
-                .collect();
-            maps.push(map);
-        }
-        drop(table);
+        let (uniq, first, maps) = merge_stretches(&stretches, STRETCH);
         let mut codes = vec![0i32; n];
         codes.par_chunks_mut(STRETCH).zip(stretches.par_iter_mut()).zip(maps.par_iter()).for_each(|((out, st), map)| {
             for (o, &c) in out.iter_mut().zip(&st.codes) {
@@ -354,6 +428,35 @@ pub fn log_factorize_str<'py>(
         }
     }
     Ok(Some((PyArray1::from_vec(py, codes), PyArray1::from_vec(py, first))))
+}
+
+/// True when `values` is a 1-d object array, not empty, with an exact
+/// `str` in every cell: what the readers and writers ask before they read
+/// a column's strs in place. (pandas' `infer_dtype` answers the same
+/// question one cell at a time on one core, 30 ms per ten million cells
+/// and asked a dozen times per file written.)
+#[pyfunction]
+pub fn log_all_str<'py>(py: Python<'py>, values: &Bound<'py, PyAny>) -> bool {
+    let Ok(arr) = values.downcast::<PyArray1<PyObject>>() else {
+        return false;
+    };
+    let ro = arr.readonly();
+    let gathered: Vec<PyObject>;
+    let objs: &[PyObject] = match ro.as_slice() {
+        Ok(s) => s,
+        Err(_) => {
+            gathered = ro.as_array().iter().map(|o| o.clone_ref(py)).collect();
+            &gathered
+        }
+    };
+    let shared = Objects(objs);
+    let shared = &shared;
+    !objs.is_empty()
+        && (0..objs.len().div_ceil(1 << 16)).into_par_iter().all(|k| {
+            shared.0[k << 16..((k + 1) << 16).min(shared.0.len())]
+                .iter()
+                .all(|o| unsafe { pyo3::ffi::PyUnicode_CheckExact(o.as_ptr()) } != 0)
+        })
 }
 
 /// Rank in sorted order of a column of distinct Python strs (as

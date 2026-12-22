@@ -193,3 +193,27 @@ def test_xes_file_and_bytes_read_the_same_and_writing_needs_no_sorted_frame(tmp_
     assert (tmp_path / "sorted.xes").read_bytes() == raw
     assert from_file[CASE].tolist() == df[CASE].to_numpy()[order].tolist()
     assert from_file[ACT].tolist() == df[ACT].to_numpy()[order].tolist()
+
+
+@pytest.mark.parametrize("ordered", [False, True])
+def test_many_distinct_values_are_numbered_like_one_pass(ordered):
+    """Past 131,072 distinct texts the stretches of a long column are merged
+    in parts by hash, on all cores. The numbering must still be the one of
+    a single pass: order of first appearance, or sorted."""
+    import flowminer_accel as rs
+
+    rng = np.random.default_rng(11)
+    n = 700_000
+    ids = rng.integers(0, 400_000, n)
+    values = np.array([f"case é{i}" if i % 7 else f"c{i}" for i in ids], dtype=object)
+    if ordered:
+        values = values[np.argsort(ids, kind="stable")]  # runs of equal ids, like a log sorted by case
+    codes, first = rs.log_factorize_str(values, False)
+    want_codes, want_uniques = pd.factorize(values)
+    assert np.array_equal(codes, want_codes)
+    assert np.array_equal(first, pd.Series(values).drop_duplicates().index.to_numpy())
+    assert list(values[first]) == list(want_uniques)
+    codes, first = rs.log_factorize_str(values, True)
+    cat = pd.Categorical(values)
+    assert np.array_equal(codes, cat.codes)
+    assert list(values[first]) == list(cat.categories)
