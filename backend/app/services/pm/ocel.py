@@ -131,12 +131,21 @@ def _typed(col: pd.Series, typ: str | None) -> pd.Series:
 def _wide(owner: np.ndarray, names, values, n: int, types: dict) -> pd.DataFrame:
     """Long (owner, name, value) rows to one column per name, ``n`` rows.
     A later value for the same owner and name replaces an earlier one.
-    Columns come in the order their names first appear."""
-    if not len(names):
-        return pd.DataFrame(index=range(n))
+    Columns come in the order their names first appear. ``names`` is one
+    name per row, or ``(codes, names)`` with one code per row."""
+    if isinstance(names, tuple):
+        # (codes, the names they stand for): the parser's own numbering.
+        codes = np.asarray(names[0], dtype=np.int64)
+        uniques = np.empty(len(names[1]), dtype=object)
+        uniques[:] = names[1]
+        if not len(codes):
+            return pd.DataFrame(index=range(n))
+    else:
+        if not len(names):
+            return pd.DataFrame(index=range(n))
+        codes, uniques = pd.factorize(pd.Series(names, dtype=object).to_numpy())
     owner = np.asarray(owner, dtype=np.int64)
     vals = pd.Series(values, dtype=object).to_numpy()
-    codes, uniques = pd.factorize(pd.Series(names, dtype=object).to_numpy())
     # The last row of every (owner, name) pair is the one that counts.
     keep = ~pd.Series(owner * len(uniques) + codes).duplicated(keep="last").to_numpy()
     keep &= (owner >= 0) & (owner < n)
@@ -163,7 +172,8 @@ def _last_occurrence(ids: pd.Series) -> np.ndarray:
 
 
 def _from_raw(raw: dict) -> OCEL:
-    """Build an OCEL from the column dict the Rust parsers return.
+    """Build an OCEL from the column dict the Rust parsers return. The dict
+    is used up: the big arrays are taken out of it as they are read.
 
     The parsers know events and objects by row, so the clean-up that
     :func:`_finish` does by comparing id strings (which relation points at a
@@ -175,32 +185,47 @@ def _from_raw(raw: dict) -> OCEL:
     ev_types = {n: t for s, n, t in raw["attr_types"] if s == "event"}
     ob_types = {n: t for s, n, t in raw["attr_types"] if s == "object"}
 
+    take = raw.pop
     n_ev = len(raw["ev_id"])
+    # Plain ISO 8601 throughout: the parser read the times already, and
+    # then gives no text for them.
+    ev_time_ns = take("ev_time_ns", None)
+    if ev_time_ns is not None:
+        ns = np.asarray(ev_time_ns, dtype=np.int64)
+        times = pd.Series(ns.view("datetime64[ns]")).dt.tz_localize("UTC")
+        del ns, ev_time_ns
+    else:
+        times = take("ev_time")
     # An empty column given as a list is float64 in pandas, and the frames
     # of an empty log have always looked like that.
     events = pd.DataFrame({
-        EID: pd.Series(raw["ev_id"], dtype=object),
-        TS: raw["ev_time"] if n_ev else [],
-        ACT: raw["ev_type"] if n_ev else [],
+        EID: pd.Series(take("ev_id"), dtype=object),
+        TS: times if n_ev else [],
+        ACT: take("ev_type") if n_ev else [],
     })
-    ev_idx = np.asarray(raw["ev_attr_idx"], dtype=np.int64)
-    events = pd.concat([events, _wide(ev_idx, raw["ev_attr_name"], raw["ev_attr_val"], n_ev, ev_types)], axis=1)
+    timed = isinstance(times, pd.Series) and n_ev > 0
+    del times
+    ev_idx = np.asarray(take("ev_attr_idx"), dtype=np.int64)
+    ev_names = (take("ev_attr_name"), take("ev_attr_names"))
+    events = pd.concat([events, _wide(ev_idx, ev_names, take("ev_attr_val"), n_ev, ev_types)], axis=1)
+    del ev_idx, ev_names
     # A repeated id replaces the earlier entry: the last row of an id counts.
     ev_keep = np.asarray(raw["ev_keep"], dtype=bool)
 
     n_ob = len(raw["ob_id"])
-    ob_type = pd.Series(raw["ob_type"], dtype=object).to_numpy()
-    objects = pd.DataFrame({OID: pd.Series(raw["ob_id"], dtype=object), OTYPE: ob_type if n_ob else []})
+    ob_type = pd.Series(take("ob_type"), dtype=object).to_numpy()
+    objects = pd.DataFrame({OID: pd.Series(take("ob_id"), dtype=object), OTYPE: ob_type if n_ob else []})
     ob_keep = np.asarray(raw["ob_keep"], dtype=bool)
 
     # Object attributes: the first value of each (object, attribute) is the
     # object's own value; later ones are changes.
+    ob_names = take("ob_attr_names")
     oa = pd.DataFrame({
-        "i": np.asarray(raw["ob_attr_idx"], dtype=np.int64),
-        "name": pd.Series(raw["ob_attr_name"], dtype=object),
-        "v": pd.Series(raw["ob_attr_val"], dtype=object),
-        "time": pd.Series(raw["ob_attr_time"], dtype=object),
-        "change": np.asarray(raw["ob_attr_change"], dtype=bool),
+        "i": np.asarray(take("ob_attr_idx"), dtype=np.int64),
+        "name": np.asarray(take("ob_attr_name"), dtype=np.int64),  # codes into ob_names
+        "v": pd.Series(take("ob_attr_val"), dtype=object),
+        "time": pd.Series(take("ob_attr_time"), dtype=object),
+        "change": np.asarray(take("ob_attr_change"), dtype=bool),
     })
     oa = oa[ob_keep[oa["i"].to_numpy()]] if len(oa) else oa
     later = oa["time"].notna().to_numpy() & (
@@ -208,46 +233,56 @@ def _from_raw(raw: dict) -> OCEL:
     )
     first, changed = oa[~later], oa[later]
     objects = pd.concat(
-        [objects, _wide(first["i"].to_numpy(), first["name"].tolist(), first["v"].tolist(), n_ob, ob_types)],
+        [objects, _wide(first["i"].to_numpy(), (first["name"].to_numpy(), ob_names), first["v"].tolist(), n_ob, ob_types)],
         axis=1,
     )
     changes, change_ob = None, None
     if len(changed):
         ch = changed.reset_index(drop=True)
         change_ob = ch["i"].to_numpy()
-        wide = _wide(np.arange(len(ch)), ch["name"].tolist(), ch["v"].tolist(), len(ch), ob_types)
+        wide = _wide(np.arange(len(ch)), (ch["name"].to_numpy(), ob_names), ch["v"].tolist(), len(ch), ob_types)
+        names_arr = np.empty(len(ob_names), dtype=object)
+        names_arr[:] = ob_names
         changes = pd.concat(
             [
                 pd.DataFrame({
                     OID: objects[OID].to_numpy()[change_ob],
                     OTYPE: ob_type[change_ob],
                     TS: _to_utc(ch["time"]).array,
-                    FIELD: ch["name"].to_numpy(),
+                    FIELD: names_arr[ch["name"].to_numpy()],
                 }),
                 wide,
             ],
             axis=1,
         )
 
-    o2o_src = np.asarray(raw["o2o_src"], dtype=np.int64)
+    o2o_src = np.asarray(take("o2o_src"), dtype=np.int64)
     o2o = pd.DataFrame({
         OID: objects[OID].to_numpy()[o2o_src] if n_ob else pd.Series([], dtype=object),
-        OID_2: pd.Series(raw["o2o_tgt"], dtype=object),
-        QUAL: pd.Series(raw["o2o_q"], dtype=object),
+        OID_2: pd.Series(take("o2o_tgt"), dtype=object),
+        QUAL: pd.Series(take("o2o_q"), dtype=object),
     })
     o2o = o2o[ob_keep[o2o_src]] if len(o2o) else o2o
 
     # Relations as (event row, object row): of a kept event, to a known
-    # object, and the last one of every pair.
-    rel_ev = np.asarray(raw["rel_ev"], dtype=np.int64)
-    rel_ob = np.asarray(raw["rel_ob"], dtype=np.int64)
-    if raw.get("rel_rows") is not None:
-        rows = np.asarray(raw["rel_rows"], dtype=np.int64)  # the parser picked them
+    # object, and the last one of every pair. The parser's arrays are taken
+    # out of ``raw`` as they are used, so each is freed once its rows have
+    # been picked: on a log of ten million relations they are 80 MB apiece.
+    rel_ev = np.asarray(take("rel_ev"), dtype=np.int64)
+    rel_ob = np.asarray(take("rel_ob"), dtype=np.int64)
+    n_rel = len(rel_ev)
+    rows = take("rel_rows", None)
+    if rows is not None:
+        rows = np.asarray(rows, dtype=np.int64)  # the parser picked them
     else:
         rows = np.flatnonzero(ev_keep[rel_ev] & (rel_ob >= 0)) if len(rel_ev) else np.zeros(0, dtype=np.int64)
         pair = rel_ev[rows] * max(n_ob, 1) + rel_ob[rows]
         rows = rows[~pd.Series(pair).duplicated(keep="last").to_numpy()]
-    rel_ev, rel_ob = rel_ev[rows], rel_ob[rows]
+    # ``rows`` ascends, so it is every relation in file order exactly when
+    # none was left out; a gather with it would be a plain copy.
+    all_rows = len(rows) == n_rel
+    if not all_rows:
+        rel_ev, rel_ob = rel_ev[rows], rel_ob[rows]
 
     # Events and objects without any relation are dropped, as pm4py does.
     ev_used = np.zeros(n_ev, dtype=bool)
@@ -255,35 +290,57 @@ def _from_raw(raw: dict) -> OCEL:
     ob_used = np.zeros(n_ob, dtype=bool)
     ob_used[rel_ob] = True
 
-    events = events[ev_keep].copy()
-    if raw.get("ev_time_ns") is not None:
-        # Plain ISO 8601 throughout: the parser read the times already.
-        ns = np.asarray(raw["ev_time_ns"], dtype=np.int64)[ev_keep]
-        events[TS] = pd.Series(ns.view("datetime64[ns]"), index=events.index).dt.tz_localize("UTC")
-    else:
+    # A filter that keeps every row, or a sort of rows already in order,
+    # would copy the frame for nothing: those are skipped.
+    all_kept = bool(ev_keep.all())
+    if not all_kept:
+        events = events[ev_keep].copy()
+    if not timed:
         events[TS] = _to_utc(events[TS])
     ev_rows = np.flatnonzero(ev_keep)
     with_rel = ev_used[ev_rows]
-    events, ev_rows = events[with_rel].reset_index(drop=True), ev_rows[with_rel]
-    events = events.sort_values(TS, kind="mergesort")
+    if not with_rel.all():
+        events, ev_rows = events[with_rel], ev_rows[with_rel]
+        all_kept = False
+    if not all_kept:
+        events = events.reset_index(drop=True)
+    in_order = bool(events[TS].is_monotonic_increasing)
+    if not in_order:
+        events = events.sort_values(TS, kind="mergesort")
     # Position of every original event row in the sorted frame.
     pos = np.full(n_ev, -1, dtype=np.int64)
     pos[ev_rows[events.index.to_numpy()]] = np.arange(len(events))
-    events = events.reset_index(drop=True)
+    if not in_order:
+        events = events.reset_index(drop=True)
 
     # Relations keep their file order within a timestamp: that order decides
     # which of two simultaneous events comes first in an object's lifecycle.
     p = pos[rel_ev]
-    by_time = pd.Series(events[TS].array[p]).sort_values(kind="mergesort").index.to_numpy()
-    p, rows, rel_ob = p[by_time], rows[by_time], rel_ob[by_time]
-    rel = pd.DataFrame({
-        EID: events[EID].to_numpy()[p],
-        ACT: events[ACT].to_numpy()[p],
-        TS: events[TS].array[p],
-        OID: pd.Series(raw["rel_oid"], dtype=object).to_numpy()[rows],
-        OTYPE: ob_type[rel_ob] if n_ob else np.zeros(0),  # float64, like the empty objects table
-        QUAL: pd.Series(raw["rel_q"], dtype=object).to_numpy()[rows],
-    }, copy=False)  # the arrays are new and nothing else holds them: no need for pandas to copy them into blocks
+    del rel_ev, pos
+    # Events are in time order, so relations whose event positions never
+    # step back are in time order too, and a stable sort would leave them.
+    if len(p) and bool((p[1:] >= p[:-1]).all()):
+        by_time = None
+    else:
+        by_time = pd.Series(events[TS].array[p]).sort_values(kind="mergesort").index.to_numpy()
+        p, rows, rel_ob = p[by_time], rows[by_time], rel_ob[by_time]
+    as_parsed = all_rows and by_time is None
+    del by_time
+
+    def picked(key):
+        col = pd.Series(take(key), dtype=object).to_numpy()
+        return col if as_parsed else col[rows]
+
+    cols = {EID: events[EID].to_numpy()[p], ACT: events[ACT].to_numpy()[p], TS: events[TS].array[p]}
+    del p
+    cols[OID] = picked("rel_oid")
+    cols[OTYPE] = ob_type[rel_ob] if n_ob else np.zeros(0)  # float64, like the empty objects table
+    cols[QUAL] = picked("rel_q")
+    del rows
+    # The arrays are new and nothing else holds them: no need for pandas to
+    # copy them into blocks.
+    rel = pd.DataFrame(cols, copy=False)
+    del cols
     objects = objects[ob_keep & ob_used].reset_index(drop=True)
     if changes is not None:
         changes = changes[ob_used[change_ob]]

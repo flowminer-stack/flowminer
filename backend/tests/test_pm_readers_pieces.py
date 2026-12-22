@@ -257,9 +257,10 @@ def test_ocel_json_with_event_like_objects_inside_values_reads_right(stretch, tm
     assert raw["ev_id"].tolist() == [e["id"] for e in events]
     assert raw["ob_id"].tolist() == [o["id"] for o in objects]
     assert raw["rel_ev"].tolist() == [i for i in range(40) for _ in range(2)]
-    payloads = [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "payload"]
+    names = [raw["ev_attr_names"][c] for c in raw["ev_attr_name"].tolist()]
+    payloads = [v for n, v in zip(names, raw["ev_attr_val"].tolist()) if n == "payload"]
     assert payloads == [json.dumps(nested, sort_keys=True, separators=(",", ":"))] * 40
-    assert [v for n, v in zip(raw["ev_attr_name"].tolist(), raw["ev_attr_val"].tolist()) if n == "n"] == list(range(40))
+    assert [v for n, v in zip(names, raw["ev_attr_val"].tolist()) if n == "n"] == list(range(40))
 
 
 def test_ocel_without_cuts_reads_like_with_cuts(tmp_path):

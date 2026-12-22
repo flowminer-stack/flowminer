@@ -466,6 +466,30 @@ impl<'py> PyStrings<'py> {
         object_array(self.py, items)
     }
 
+    /// A column as codes in order of first appearance, and the strs the
+    /// codes stand for.
+    fn coded(&mut self, col: SymCol) -> (Vec<i64>, Bound<'py, PyList>) {
+        let mut code_of: rustc_hash::FxHashMap<u32, i64> = Default::default();
+        let names = PyList::empty(self.py);
+        let mut last = (NO_SYM, 0i64);
+        let codes = col
+            .0
+            .into_iter()
+            .map(|id| {
+                if id != last.0 {
+                    let next = code_of.len() as i64;
+                    let code = *code_of.entry(id).or_insert(next);
+                    if code == next {
+                        names.append(self.get(id)).expect("appending to a list");
+                    }
+                    last = (id, code);
+                }
+                last.1
+            })
+            .collect();
+        (codes, names)
+    }
+
     fn optional(&mut self, col: OptSymCol) -> Bound<'py, PyAny> {
         let py = self.py;
         let items: Vec<PyObject> =
@@ -586,6 +610,9 @@ impl Raw {
             None
         };
         d.set_item("rel_rows", rel_rows.map(|v| v.into_pyarray(py)))?;
+        // With the times as numbers nobody reads their text: the strs are
+        // not made (two million of them on the Age of Empires log).
+        let time_text = ev_time_ns.is_none();
         d.set_item("ev_time_ns", ev_time_ns.map(|v| v.into_pyarray(py)))?;
         d.set_item("ev_keep", ev_keep.into_pyarray(py))?;
         d.set_item("ob_keep", ob_keep.into_pyarray(py))?;
@@ -593,14 +620,21 @@ impl Raw {
         let mut s = PyStrings { py, strs: self.strs, made: (0..n).map(|_| None).collect() };
         d.set_item("ev_id", s.column(self.ev_id))?;
         d.set_item("ev_type", s.column(self.ev_type))?;
-        d.set_item("ev_time", s.column(self.ev_time))?;
+        d.set_item("ev_time", time_text.then(|| s.column(self.ev_time)))?;
         d.set_item("ev_attr_idx", self.ev_attr_idx.into_pyarray(py))?;
-        d.set_item("ev_attr_name", s.column(self.ev_attr_name))?;
+        // Attribute names as codes into a short list, in order of first
+        // appearance: what the Python side would otherwise work out by
+        // hashing one str per attribute value.
+        let (codes, names) = s.coded(self.ev_attr_name);
+        d.set_item("ev_attr_name", codes.into_pyarray(py))?;
+        d.set_item("ev_attr_names", names)?;
         d.set_item("ev_attr_val", s.values(self.ev_attr_val))?;
         d.set_item("ob_id", s.column(self.ob_id))?;
         d.set_item("ob_type", s.column(self.ob_type))?;
         d.set_item("ob_attr_idx", self.ob_attr_idx.into_pyarray(py))?;
-        d.set_item("ob_attr_name", s.column(self.ob_attr_name))?;
+        let (codes, names) = s.coded(self.ob_attr_name);
+        d.set_item("ob_attr_name", codes.into_pyarray(py))?;
+        d.set_item("ob_attr_names", names)?;
         d.set_item("ob_attr_val", s.values(self.ob_attr_val))?;
         d.set_item("ob_attr_time", s.optional(self.ob_attr_time))?;
         d.set_item("ob_attr_change", self.ob_attr_change.into_pyarray(py))?;
