@@ -7,7 +7,7 @@ import { useEventLogData, useProcessMap } from '@/hooks/useProcessMining';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { PageLoading } from '@/components/common/PageStates';
 import Markdown from '@/components/common/Markdown';
-import ProcessMap from '@/components/ProcessMap/ProcessMap';
+import ProcessMap, { flaggedSteps } from '@/components/ProcessMap/ProcessMap';
 // Lazy so the city code only loads when the City view is shown.
 const ProcessCityCanvas = lazy(() => import('@/components/ProcessMap/ProcessCityCanvas'));
 import MapToolbar from '@/components/ProcessMap/MapToolbar';
@@ -62,12 +62,9 @@ const MAP_VIEWS: { id: MapView; label: string }[] = [
   { id: 'happy_path', label: 'Happy path' },
 ];
 
-// instead of a 2D hairball; smaller logs open on the flat map.
-// is available) instead of a 2D hairball; smaller logs open on the flat map.
-const LARGE_EDGE_THRESHOLD = 80;
-
-// At/above this edge count the cytoscape canvas map gets sluggish, so the Sigma
-// WebGL renderer auto-engages on the Map tab (still overridable in Options).
+// At Full detail a map with this many paths is slow to place, so the Sigma
+// WebGL renderer takes over there (still overridable in Options). The other
+// levels show few enough paths for the normal map on any log.
 const SIGMA_EDGE_THRESHOLD = 600;
 
 // The map stage: inset background with a 20px dot grid, as in the artboard.
@@ -201,7 +198,7 @@ export default function ProcessViewPage() {
   const [tab, setTab] = useState<Tab>(tabParam ?? 'map');
 
   // Only force the tab from the URL when a `?tab=` param is present. A
-  // no-param landing is left free to default to the City view (below).
+  // no-param landing opens on the map.
   useEffect(() => {
     if (tabParam) setTab(tabParam);
   }, [tabParam]);
@@ -222,24 +219,6 @@ export default function ProcessViewPage() {
     },
     [setSearchParams],
   );
-
-  // Default large logs to the City instead of a 2D hairball, once per log,
-  // when no tab was requested. Decided during render
-  // (guarded by a ref) so there is no flash of the dense flat map.
-  const landedLogIdRef = useRef<string | null>(null);
-  if (discovery && eventLogId && landedLogIdRef.current !== eventLogId) {
-    landedLogIdRef.current = eventLogId;
-    if (
-      !tabParam &&
-      tab !== 'city' &&
-      discovery.edges.length >= LARGE_EDGE_THRESHOLD &&
-      // Genuine scale only: a small but dense log (say 16 activities and
-      // 100+ edges) reads better on the 2D map than as a 3D skyline.
-      discovery.nodes.length >= 30
-    ) {
-      setTab('city');
-    }
-  }
 
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<{ source: string; target: string } | null>(null);
@@ -281,18 +260,8 @@ export default function ProcessViewPage() {
   const [narrationLlmConfigured, setNarrationLlmConfigured] = useState(true);
 
   const [labelMode, setLabelMode] = useState<'absolute' | 'relative'>('absolute');
-  // Opt-in renderer. Cytoscape by default; 'sigma' is WebGL for very large DFGs.
-  const [renderEngine, setRenderEngine] = useState<'cytoscape' | 'sigma'>('cytoscape');
-
-  // Auto-engage Sigma for very large graphs, once per log. A manual toggle
-  // afterward sticks because the ref blocks re-evaluation for the same log.
-  const autoEngineLogRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!discovery || !eventLogId || autoEngineLogRef.current === eventLogId) return;
-    autoEngineLogRef.current = eventLogId;
-    const large = discovery.edges.length >= SIGMA_EDGE_THRESHOLD && isWebGLAvailable();
-    setRenderEngine(large ? 'sigma' : 'cytoscape');
-  }, [discovery, eventLogId]);
+  // The renderer picked in Options, or null to decide from the map's size.
+  const [pickedEngine, setPickedEngine] = useState<'cytoscape' | 'sigma' | null>(null);
 
   const [hiddenActivities, setHiddenActivities] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{ node: ProcessNode; x: number; y: number } | null>(null);
@@ -310,6 +279,11 @@ export default function ProcessViewPage() {
     for (const chip of chipsFromProcessFilter(urlFilters)) store.addChip(chip);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlFilters, eventLogId]);
+
+  const autoSigma =
+    detail === detailLevels.length - 1 && (discovery?.edges.length ?? 0) >= SIGMA_EDGE_THRESHOLD && isWebGLAvailable();
+  const renderEngine = pickedEngine ?? (autoSigma ? 'sigma' : 'cytoscape');
+  const sigma = renderEngine === 'sigma';
 
   // Bottleneck ratings colour the steps in Time mode, label the inspector and
   // give the Performance tab its badge. Cached per filter set.
@@ -439,22 +413,24 @@ export default function ProcessViewPage() {
     }
   };
 
-  // What the map shows: the same simplification ProcessMap runs, after the
-  // user's hidden steps are dropped, so the counts and the "hidden at this
-  // detail" line match the canvas.
+  // What the map shows: the same selection ProcessMap draws, so the counts
+  // and the "hidden at this detail" line match the canvas.
   const visible = useMemo(() => {
     if (!discovery) return { nodes: 0, edges: 0, hiddenNames: [] as string[] };
-    const keptNodes = discovery.nodes.filter((n) => !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label));
-    const kept = new Set(keptNodes.map((n) => n.id));
-    const keptEdges = discovery.edges.filter((e) => kept.has(e.source) && kept.has(e.target));
-    const { nodes, edges } = graphAtDetail(keptNodes, keptEdges, detail);
+    const { nodes, edges } = graphAtDetail(discovery.nodes, discovery.edges, detail, {
+      hidden: hiddenActivities,
+      keep: flaggedSteps(severities),
+      complete: algorithm === 'dfg',
+    });
     const shown = new Set(nodes.map((n) => n.id));
     return {
       nodes: nodes.length,
       edges: edges.length,
-      hiddenNames: keptNodes.filter((n) => !shown.has(n.id)).map((n) => n.label),
+      hiddenNames: discovery.nodes
+        .filter((n) => !shown.has(n.id) && !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label))
+        .map((n) => n.label),
     };
-  }, [discovery, hiddenActivities, detail]);
+  }, [discovery, hiddenActivities, detail, severities, algorithm]);
 
   // `?activity=<name>` (from "Show on map" elsewhere) selects that step once.
   const activityParam = searchParams.get('activity');
@@ -570,7 +546,6 @@ export default function ProcessViewPage() {
   const algorithmName = algorithmOptions.find((a) => a.value === algorithm)?.label ?? algorithm;
 
   const isMapView = tab === 'map' || tab === 'city' || tab === 'bpmn' || tab === 'happy_path';
-  const sigma = renderEngine === 'sigma';
 
   // Opens the create dialog in place; the baseline is measured from the log.
   const trackFix = (activity: string) => {
@@ -785,7 +760,7 @@ export default function ProcessViewPage() {
                       variant="muted"
                       size="sm"
                       value={renderEngine}
-                      onChange={setRenderEngine}
+                      onChange={setPickedEngine}
                       options={[
                         { value: 'cytoscape', label: 'Graph', title: 'Classic renderer with minimap, replay and export' },
                         { value: 'sigma', label: 'WebGL', title: 'Stays smooth on very large maps' },
@@ -906,6 +881,8 @@ export default function ProcessViewPage() {
           edge={selectedEdgeData}
           sourceLabel={edgeLabels.source}
           targetLabel={edgeLabels.target}
+          otherWay={discovery?.edges.find((e) => e.source === selectedEdgeData.target && e.target === selectedEdgeData.source && e.source !== e.target)}
+          onOtherWay={() => setSelectedEdge({ source: selectedEdgeData.target, target: selectedEdgeData.source })}
           onClose={() => setSelectedEdge(null)}
           onScope={() =>
             setPanelFilters((prev) => ({
@@ -1053,6 +1030,7 @@ export default function ProcessViewPage() {
         edges={discovery.edges}
         complexity={detailLevels[detail].value}
         detail={detail}
+        complete={algorithm === 'dfg'}
         layoutName={mapLayout}
         labelMode={labelMode}
         metric={metric}
@@ -1086,8 +1064,8 @@ export default function ProcessViewPage() {
 
   const legend =
     metric === 'frequency'
-      ? 'Line weight and labels: how many cases take each path. Bar under a step: how often it runs.'
-      : 'Colour: average wait before a step. Orange paths take more than a day; the darkest, more than a week.';
+      ? 'Line width and numbers: how often work goes straight from one step to the next. A case can take a path more than once. Bar under a step: how often it runs. ↻ repeats of the same step in a row.'
+      : 'Colour and numbers: average wait. Grey is 4 hours or less, full orange is 30 days or more. Line width: how often the path is taken. Filled steps are bottlenecks.';
 
   const slots = { toolbar: toolbarSlot, aside: asideSlot, setHeader: setViewHeader };
   const otherView =
@@ -1343,7 +1321,7 @@ export default function ProcessViewPage() {
 
           {tab === 'map' && discovery && discovery.nodes.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-line-divider px-3.5 py-2.5 text-[12px] text-fg-secondary">
-              <span>{sigma ? 'Line weight: how many cases take each path.' : legend}</span>
+              <span>{sigma ? 'Line width: how often each path is taken.' : legend}</span>
               {visible.hiddenNames.length > 0 && (
                 <span className="ml-auto text-fg-muted" title={visible.hiddenNames.join(', ')}>
                   Hidden at this detail: {listNames(visible.hiddenNames)}

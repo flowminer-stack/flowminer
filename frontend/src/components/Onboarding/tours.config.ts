@@ -80,7 +80,7 @@ export const TOURS: Tour[] = [
       {
         selector: '[data-tour="process-map-toolbar"]',
         title: 'Toolbar controls',
-        body: 'Show how many cases take each path, or how long they wait. Detail adds or hides the rarer steps. The map keeps your zoom and position when you change either.',
+        body: 'Show how often each path is taken, or how long cases wait. Detail adds or hides the rarer steps. The map keeps your zoom and position when you change either.',
       },
       {
         selector: '[data-tour="filter-chip-bar"]',

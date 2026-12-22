@@ -37,30 +37,29 @@ export const algorithmOptions: { value: Algorithm; label: string; short: string;
 ];
 
 /**
- * The map's detail slider. Each level keeps the busiest share of paths, up
- * to a cap so a large log stays readable, and drops activities that run far
- * less often than the busiest one. On a log with 16 activities and 115
- * paths, Medium shows about 12 activities and 18 paths, like the design.
+ * The map's detail slider. Each level drops steps that run far less often
+ * than the busiest one and shows the busiest connections. A connection is
+ * the traffic between two steps in both directions. Every step also keeps
+ * its strongest way in and out, so a map can show a few more than the cap.
  *
  * `value` is the old 0-100 complexity, kept for callers that still pass it.
  */
 export interface DetailLevel {
   label: string;
   value: number;
-  /** Share of paths to keep, ranked by how many cases take them. */
-  edgeShare: number;
-  /** Most paths to keep, whatever the share. */
-  maxEdges: number;
+  /** Connections to show, ranked by how many hand-offs they carry. */
+  maxLinks: number;
   /** Drop activities that run less than this share of the busiest one. */
   minNodeShare: number;
 }
 
 export const detailLevels: DetailLevel[] = [
-  { label: 'Simple', value: 20, edgeShare: 0.08, maxEdges: 14, minNodeShare: 0.1 },
-  { label: 'Low', value: 40, edgeShare: 0.12, maxEdges: 22, minNodeShare: 0.07 },
-  { label: 'Medium', value: 60, edgeShare: 0.16, maxEdges: 32, minNodeShare: 0.05 },
-  { label: 'High', value: 80, edgeShare: 0.35, maxEdges: 70, minNodeShare: 0.02 },
-  { label: 'Full', value: 100, edgeShare: 1, maxEdges: Infinity, minNodeShare: 0 },
+  { label: 'Simple', value: 20, maxLinks: 6, minNodeShare: 0.1 },
+  { label: 'Low', value: 40, maxLinks: 9, minNodeShare: 0.07 },
+  { label: 'Medium', value: 60, maxLinks: 13, minNodeShare: 0.05 },
+  { label: 'High', value: 80, maxLinks: 32, minNodeShare: 0.02 },
+  // Placing more than this takes seconds. The WebGL renderer draws them all.
+  { label: 'Full', value: 100, maxLinks: 600, minNodeShare: 0 },
 ];
 
 /** The level the map opens on. */

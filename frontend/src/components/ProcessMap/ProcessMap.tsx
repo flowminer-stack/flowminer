@@ -11,13 +11,24 @@ import {
   Map as MapIcon,
 } from 'lucide-react';
 import { formatNumber, formatDuration, pluralWord } from '../../utils/format';
-import { simplifyGraph } from '../../utils/simplifyGraph';
 import type { ProcessNode, ProcessEdge, Annotation } from '../../types';
 import { useUIStore } from '../../store';
 import { useMediaQuery, XL_QUERY } from '../../hooks/useMediaQuery';
 import ExportMenu from './ExportMenu';
-import { mapPalette, timeTier, type MapMetric, type StepSeverity } from './mapTheme';
-import { graphAtDetail } from './mapDetail';
+import { isSlow, mapPalette, waitColour, type MapMetric, type StepSeverity } from './mapTheme';
+import { detailLevels } from './mapControlsConfig';
+import {
+  END_ID,
+  START_ID,
+  lineWidth,
+  pickFlow,
+  placeFlow,
+  sampleRoute,
+  waitHeat,
+  type FlowPlacement,
+  type FlowSelection,
+  type Size,
+} from './flowLayout';
 
 // Register cytoscape extensions once. Guard against double-registration
 // (Vite HMR re-runs this module), which otherwise throws.
@@ -37,7 +48,6 @@ interface ProcessMapProps {
   onBackgroundTap?: () => void;
   selectedNode?: string;
   annotations?: Annotation[];
-  layoutDirection?: 'TB' | 'LR';
   layoutName?: LayoutName;
   colorBy?: 'frequency' | 'duration' | 'performance';
   cyRef?: React.MutableRefObject<Core | null>;
@@ -68,9 +78,9 @@ interface ProcessMapProps {
   // Activity-frequency threshold (Apromore triple slider): hide nodes
   // whose frequency falls below this percentile (0-100, default 0 = show all).
   activityThreshold?: number;
-  // What the map encodes. 'frequency': line weight and labels are case
-  // counts, a bar under each step shows how often it runs. 'time': colour
-  // is the average wait before a step or on a path.
+  // What the map encodes. Line width is always the number of hand-offs.
+  // 'frequency': labels are counts, a bar under each step shows how often it
+  // runs. 'time': colour and labels are the average wait.
   metric?: MapMetric;
   // Bottleneck rating per activity label, for the time mode node colours.
   severities?: Record<string, StepSeverity>;
@@ -82,6 +92,9 @@ interface ProcessMapProps {
   // Detail level (index into detailLevels). When set it replaces
   // `complexity`: rare activities drop out and only the busiest paths stay.
   detail?: number;
+  // The edges are every hand-off in the log (the directly-follows graph), so
+  // the number of cases that start or end at a step can be worked out.
+  complete?: boolean;
 }
 
 /* ── Theme-aware cytoscape styles ─────────────────────────────────────── */
@@ -95,7 +108,7 @@ function barImage(color: string): string {
   )}`;
 }
 
-const NODE_WIDTH = 148;
+const NODE_WIDTH = 172;
 const SANS = 'Geist, ui-sans-serif, system-ui, sans-serif';
 const MONO = '"Geist Mono", ui-monospace, monospace';
 
@@ -183,49 +196,69 @@ export function getCyStyles(isDark: boolean): any[] {
     {
       selector: 'edge',
       style: {
-        // Rounded elbows that flow top to bottom, like the design. Loops and
-        // parallel pairs fall back to bezier below.
-        'curve-style': 'taxi',
-        'taxi-direction': 'vertical',
-        'taxi-turn': '50%',
-        'taxi-turn-min-distance': 12,
-        'taxi-radius': 18,
-        'source-endpoint': 'outside-to-node',
+        // Plain curves for the layouts that don't route. The flow layout's
+        // edges carry their own route, see edge.routed.
+        'curve-style': 'bezier',
         'target-arrow-shape': 'triangle',
         'arrow-scale': 0.75,
         'line-color': p.edgeLow,
         'target-arrow-color': p.edgeLow,
+        'source-arrow-color': p.edgeLow,
         'width': 2,
         // Opaque base edges render >2x faster than semi-transparent ones
         // (the canvas must read back existing pixels to composite alpha).
         'opacity': 1,
         'label': 'data(label)',
-        'min-zoomed-font-size': 8,
+        'text-wrap': 'wrap',
+        'line-height': 1.3,
+        'min-zoomed-font-size': 7,
         'font-size': '11px',
         'font-family': MONO,
         'font-weight': 400,
         'color': p.edgeLabel,
-        // A halo in the stage colour, like the artboard's paint-order stroke.
-        'text-outline-color': p.stage,
-        'text-outline-width': 3,
-        'text-outline-opacity': 1,
+        // A patch in the stage colour keeps the numbers off the lines.
+        'text-background-color': p.stage,
+        'text-background-opacity': 1,
+        'text-background-shape': 'round-rectangle',
+        'text-background-padding': '2px',
         'transition-property': 'line-color opacity width',
         'transition-duration': '0.15s',
       } as any,
     },
     {
-      // Self-loops (rework on the same step) sit above the node's corner.
-      selector: 'edge:loop',
-      style: { 'curve-style': 'bezier', 'control-point-step-size': 56, 'loop-direction': '-30deg', 'loop-sweep': '-50deg' } as any,
+      // The route the layout worked out around the other steps, as offsets
+      // from the line between the two step centres.
+      selector: 'edge.routed',
+      style: {
+        'curve-style': 'segments',
+        'edge-distances': 'node-position',
+        'segment-weights': (e: EdgeSingular) => e.data('weights'),
+        'segment-distances': (e: EdgeSingular) => e.data('distances'),
+        'source-endpoint': (e: EdgeSingular) => e.data('from'),
+        'target-endpoint': (e: EdgeSingular) => e.data('to'),
+        'line-join': 'round',
+      } as any,
     },
     {
-      selector: 'edge.flat',
-      style: { 'curve-style': 'bezier' } as any,
+      selector: 'edge.up',
+      style: { 'source-arrow-shape': 'triangle' },
     },
     {
-      // Paths that run back up the map curve instead of folding into elbows.
-      selector: 'edge.back',
-      style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': 60, 'control-point-weights': 0.5 } as any,
+      selector: 'edge.up-only',
+      style: { 'target-arrow-shape': 'none' },
+    },
+    {
+      // Start and End of the process.
+      selector: 'node.terminal',
+      style: {
+        'shape': 'round-rectangle',
+        'corner-radius': 14,
+        'background-color': p.stage,
+        'border-color': p.nodeBorder,
+        'color': p.nodeTextMuted,
+        'font-size': '12px',
+        'events': 'no',
+      } as any,
     },
     {
       selector: 'edge[color]',
@@ -237,28 +270,24 @@ export function getCyStyles(isDark: boolean): any[] {
     },
     {
       selector: 'edge.tier-strong',
-      style: { 'line-color': p.edgeStrong, 'target-arrow-color': p.edgeStrong },
+      style: { 'line-color': p.edgeStrong, 'target-arrow-color': p.edgeStrong, 'source-arrow-color': p.edgeStrong },
     },
     {
-      selector: 'edge.tier-mid',
-      style: { 'line-color': p.edgeMid, 'target-arrow-color': p.edgeMid },
-    },
-    {
-      selector: 'edge.time-quiet',
-      style: { 'line-color': p.edgeQuiet, 'target-arrow-color': p.edgeQuiet },
-    },
-    {
-      selector: 'edge.time-slow',
-      style: { 'line-color': p.edgeSlow, 'target-arrow-color': p.edgeSlow, 'color': p.slowLabel },
-    },
-    {
-      selector: 'edge.time-slowest',
+      // Time mode: the warmer, the longer the wait.
+      selector: 'edge[heat]',
       style: {
-        'line-color': p.edgeSlowest,
-        'target-arrow-color': p.edgeSlowest,
-        'color': p.slowLabel,
-        'font-weight': 600,
+        'line-color': (e: EdgeSingular) => waitColour(p, e.data('heat')),
+        'target-arrow-color': (e: EdgeSingular) => waitColour(p, e.data('heat')),
+        'source-arrow-color': (e: EdgeSingular) => waitColour(p, e.data('heat')),
       } as any,
+    },
+    {
+      selector: 'edge.slow',
+      style: { 'color': p.slowLabel, 'font-weight': 600 } as any,
+    },
+    {
+      selector: 'edge.io',
+      style: { 'line-color': p.edgeQuiet, 'target-arrow-color': p.edgeQuiet },
     },
     {
       // Activities the model runs in parallel: the edge is a real hand-off
@@ -267,11 +296,20 @@ export function getCyStyles(isDark: boolean): any[] {
       style: { 'line-style': 'dashed' },
     },
     {
+      selector: 'edge.label-only',
+      style: {
+        'line-opacity': 0,
+        'source-arrow-shape': 'none',
+        'target-arrow-shape': 'none',
+        'events': 'no',
+      } as any,
+    },
+    {
       selector: 'edge:selected',
       style: {
         'line-color': p.select,
         'target-arrow-color': p.select,
-        'width': 3.5,
+        'source-arrow-color': p.select,
         'opacity': 1,
       },
     },
@@ -284,83 +322,118 @@ export function getCyStyles(isDark: boolean): any[] {
       // drops the labels (beyond what min-zoomed-font-size does), cutting
       // render cost and clutter where the most elements are on screen.
       selector: 'edge.lod-far',
-      style: { 'text-opacity': 0 },
+      style: { 'text-opacity': 0, 'text-background-opacity': 0 },
     },
   ];
 }
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
-function scaleValue(value: number, min: number, max: number, outMin: number, outMax: number): number {
-  if (max === min) return (outMin + outMax) / 2;
-  return outMin + ((value - min) / (max - min)) * (outMax - outMin);
-}
-
 // Rough line count for a wrapped label at 12.5px in the node's text width,
 // so long activity names get a taller box instead of spilling out.
 function labelLines(name: string): number {
   const perLine = Math.floor((NODE_WIDTH - 20) / 6.9);
-  return Math.min(3, Math.max(1, Math.ceil(name.length / perLine)));
+  let lines = 1;
+  let used = 0;
+  for (const word of name.split(/\s+/)) {
+    if (used > 0 && used + 1 + word.length > perLine) {
+      lines++;
+      used = word.length;
+    } else used += (used > 0 ? 1 : 0) + word.length;
+  }
+  return Math.min(4, lines);
 }
 
-function quantile(sorted: number[], q: number): number {
-  if (sorted.length === 0) return 0;
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+/** Past this many lines the twins cost more than they help. */
+const MAX_LABEL_EDGES = 160;
+const LABEL_EDGE = 'label:';
+
+const TERMINAL_SIZE: Size = { width: 92, height: 28 };
+const nodeSize = (label: string): Size => ({ width: NODE_WIDTH, height: 12 + (labelLines(label) + 1) * 15 });
+
+/** The numbers on a line, one row per direction. */
+function linkRows(link: { down: ProcessEdge | null; up: ProcessEdge | null }, text: (e: ProcessEdge) => string): string[] {
+  const { down, up } = link;
+  if (down && up) return [`↓ ${text(down)}`, `↑ ${text(up)}`];
+  if (up) return [`↑ ${text(up)}`];
+  return down ? [text(down)] : [];
 }
 
-function getFilteredElements(
-  nodes: ProcessNode[],
-  edges: ProcessEdge[],
-  complexity: number,
-  annotations: Annotation[] | undefined,
-  metric: MapMetric,
-  labelMode: 'absolute' | 'relative' = 'absolute',
-  hiddenActivities?: Set<string>,
-  activityThreshold = 0,
-  severities?: Record<string, StepSeverity>,
-  detail?: number,
+const countText = (e: ProcessEdge) => formatNumber(e.frequency);
+const waitText = (e: ProcessEdge) => (e.avg_duration == null ? 'n/a' : formatDuration(e.avg_duration));
+
+/**
+ * Place a selection. Labels get room for the longer of the count and the
+ * wait, so switching between Frequency and Time doesn't move the map.
+ */
+function layoutFlow(sel: FlowSelection): FlowPlacement {
+  const nodes = sel.nodes.map((n) => ({ id: n.id, ...nodeSize(n.label) }));
+  const has = (id: string) => sel.terminals.some((t) => t.a === id || t.b === id);
+  if (has(START_ID)) nodes.push({ id: START_ID, ...TERMINAL_SIZE });
+  if (has(END_ID)) nodes.push({ id: END_ID, ...TERMINAL_SIZE });
+  const box = (rows: string[]): Size => ({
+    width: Math.max(0, ...rows.map((r) => r.length)) * 6.9 + 10,
+    height: rows.length * 15 + 4,
+  });
+  const typical = sel.links.length ? sel.links[Math.floor(sel.links.length / 2)].n : 1;
+  return placeFlow(nodes, [
+    ...sel.links.map((l) => {
+      const a = box(linkRows(l, countText));
+      const b = box(linkRows(l, waitText));
+      return { a: l.a, b: l.b, n: l.n, label: { width: Math.max(a.width, b.width), height: a.height } };
+    }),
+    ...sel.terminals.map((t) => ({ a: t.a, b: t.b, n: t.n ?? typical, label: box([formatNumber(t.n ?? 0)]) })),
+  ]);
+}
+
+/** A placed route as Cytoscape's segment weights, distances and endpoints. */
+function routeData(place: FlowPlacement, link: FlowPlacement['links'][number]) {
+  const a = place.nodes.get(link.a)!;
+  const b = place.nodes.get(link.b)!;
+  const pts = sampleRoute(link);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const weights: string[] = [];
+  const distances: string[] = [];
+  for (const p of pts.slice(1, -1)) {
+    const px = p.x - a.x;
+    const py = p.y - a.y;
+    weights.push(((px * dx + py * dy) / (len * len)).toFixed(5));
+    distances.push(((py * dx - px * dy) / len).toFixed(2));
+  }
+  const last = pts[pts.length - 1];
+  return {
+    weights: weights.join(' '),
+    distances: distances.join(' '),
+    from: `${(pts[0].x - a.x).toFixed(1)}px ${(pts[0].y - a.y).toFixed(1)}px`,
+    to: `${(last.x - b.x).toFixed(1)}px ${(last.y - b.y).toFixed(1)}px`,
+  };
+}
+
+interface ElementOptions {
+  annotations?: Annotation[];
+  metric: MapMetric;
+  labelMode: 'absolute' | 'relative';
+  severities?: Record<string, StepSeverity>;
+}
+
+function buildElements(
+  sel: FlowSelection,
+  place: FlowPlacement | null,
+  allNodes: ProcessNode[],
+  allEdges: ProcessEdge[],
+  { annotations, metric, labelMode, severities }: ElementOptions,
 ) {
-  if (nodes.length === 0) return { cyNodes: [], cyEdges: [], visibleNodeCount: 0, visibleEdgeCount: 0 };
-
-  // Activity-frequency threshold (Apromore triple slider). Hide any
-  // non-start/non-end activity whose frequency falls below the given
-  // percentile of the frequency distribution.
-  if (activityThreshold > 0) {
-    const sorted = [...nodes.map((n) => n.frequency)].sort((a, b) => a - b);
-    const idx = Math.floor((activityThreshold / 100) * sorted.length);
-    const cutoff = sorted[idx] ?? 0;
-    nodes = nodes.filter((n) => n.is_start || n.is_end || n.frequency >= cutoff);
-    const kept = new Set(nodes.map((n) => n.id));
-    edges = edges.filter((e) => kept.has(e.source) && kept.has(e.target));
-  }
-
-  // Hide-events filter (Celonis): drop nodes whose id or label the user
-  // has chosen to hide, then drop edges that touch them.
-  if (hiddenActivities && hiddenActivities.size > 0) {
-    nodes = nodes.filter((n) => !hiddenActivities.has(n.id) && !hiddenActivities.has(n.label));
-    const kept = new Set(nodes.map((n) => n.id));
-    edges = edges.filter((e) => kept.has(e.source) && kept.has(e.target));
-  }
-
-  // Top-paths simplification: keep the strongest edges up to the detail
-  // level, with a bounded start/end connectivity guarantee.
-  const { nodes: visibleNodes, edges: connectedEdges } =
-    detail != null ? graphAtDetail(nodes, edges, detail) : simplifyGraph(nodes, edges, { complexity });
-
-  const maxFreq = Math.max(1, ...visibleNodes.map((n) => n.frequency));
-  const edgeFreqs = connectedEdges.map((e) => e.frequency);
-  const minEdgeFreq = Math.min(...edgeFreqs);
-  const maxEdgeFreq = Math.max(...edgeFreqs);
-  const sortedEdgeFreqs = [...edgeFreqs].sort((a, b) => a - b);
-  const strongCut = quantile(sortedEdgeFreqs, 0.75);
-  const midCut = quantile(sortedEdgeFreqs, 0.4);
-
   const annotatedNodeIds = new Set((annotations || []).filter((a) => a.activity_name).map((a) => a.activity_name));
-
-  const totalFreq = visibleNodes.reduce((s, n) => s + n.frequency, 0) || 1;
   const freqMode = metric === 'frequency';
+  const relative = labelMode === 'relative';
+  const maxFreq = sel.nodes.reduce((m, n) => Math.max(m, n.frequency), 1);
+  const totalRuns = allNodes.reduce((s, n) => s + n.frequency, 0) || 1;
+  const totalMoves = allEdges.reduce((s, e) => s + e.frequency, 0) || 1;
+  const loops = new Map(allEdges.filter((e) => e.source === e.target).map((e) => [e.source, e]));
 
-  const cyNodes = visibleNodes.map((node) => {
+  const cyNodes = sel.nodes.map((node) => {
     const classes: string[] = [];
     if (node.is_start) classes.push('start');
     if (node.is_end) classes.push('end');
@@ -370,68 +443,117 @@ function getFilteredElements(
     let barW = 0;
     if (freqMode) {
       classes.push('freq');
-      const runs =
-        labelMode === 'relative'
-          ? `${((node.frequency / totalFreq) * 100).toFixed(1)}%`
-          : formatNumber(node.frequency);
-      metricLabel = `${runs} ${pluralWord(node.frequency, 'run')}`;
+      const runs = relative ? `${((node.frequency / totalRuns) * 100).toFixed(1)}%` : formatNumber(node.frequency);
+      metricLabel = relative ? `${runs} of runs` : `${runs} ${pluralWord(node.frequency, 'run')}`;
+      // Straight repeats are a number in the box instead of a loop beside it.
+      const again = loops.get(node.id)?.frequency ?? 0;
+      if (again > 0 && !relative) metricLabel += `  ↻ ${formatNumber(again)}`;
       barW = Math.max(2, Math.round((node.frequency / maxFreq) * NODE_WIDTH));
     } else {
       classes.push(`sev-${severities?.[node.label] ?? 'low'}`);
       metricLabel = node.avg_duration == null ? 'no wait measured' : `${formatDuration(node.avg_duration)} wait`;
     }
-
-    const lines = labelLines(node.label);
-    const el: Record<string, unknown> = {
+    const at = place?.nodes.get(node.id);
+    return {
       data: {
         id: node.id,
         label: `${node.label}\n${metricLabel}`,
-        width: NODE_WIDTH,
-        height: 12 + (lines + 1) * 15,
+        ...nodeSize(node.label),
         barW,
         nodeData: node,
       },
+      ...(at ? { position: { x: at.x, y: at.y } } : {}),
       classes: classes.join(' '),
     };
-    return el;
   });
 
-  const totalEdgeFreq = connectedEdges.reduce((s, e) => s + e.frequency, 0) || 1;
+  const top = sel.links.reduce((m, l) => Math.max(m, l.n), 1);
+  const text = (e: ProcessEdge) =>
+    !freqMode ? waitText(e) : relative ? `${((e.frequency / totalMoves) * 100).toFixed(1)}%` : countText(e);
+  const routes = new Map((place?.links ?? []).map((l) => [`${l.a}\n${l.b}`, l]));
+  const route = (a: string, b: string) => {
+    const l = routes.get(`${a}\n${b}`);
+    return place && l ? routeData(place, l) : null;
+  };
 
-  const cyEdges = connectedEdges.map((edge) => {
+  const cyEdges = sel.links.map((link) => {
+    // The busier direction names the line and opens in the inspector first.
+    const main = !link.up || (link.down && link.down.frequency >= link.up.frequency) ? link.down! : link.up;
+    const r = route(link.a, link.b);
     const classes: string[] = [];
-    let label: string;
-    let width: number;
+    if (r) classes.push('routed');
+    if (link.up) classes.push('up');
+    if (!link.down) classes.push('up-only');
+    const waits = [link.down?.avg_duration, link.up?.avg_duration].filter((v): v is number => v != null);
+    const slowest = waits.length ? Math.max(...waits) : null;
     if (freqMode) {
-      width = scaleValue(edge.frequency, minEdgeFreq, maxEdgeFreq, 2.2, 6);
-      label =
-        labelMode === 'relative'
-          ? `${((edge.frequency / totalEdgeFreq) * 100).toFixed(1)}%`
-          : formatNumber(edge.frequency);
-      if (edge.frequency >= strongCut) classes.push('tier-strong');
-      else if (edge.frequency >= midCut) classes.push('tier-mid');
-    } else {
-      const tier = timeTier(edge.avg_duration);
-      classes.push(`time-${tier}`);
-      width = tier === 'slowest' ? 6 : tier === 'slow' ? 3 : 2;
-      label = edge.avg_duration == null ? '' : formatDuration(edge.avg_duration);
-    }
-    if (edge.relation === 'parallel') classes.push('parallel');
-
+      if (link.n >= top * 0.25) classes.push('tier-strong');
+    } else if (isSlow(slowest)) classes.push('slow');
+    if (main.relation === 'parallel') classes.push('parallel');
     return {
       data: {
-        id: `${edge.source}->${edge.target}`,
-        source: edge.source,
-        target: edge.target,
-        label,
-        width,
-        edgeData: edge,
+        id: `${main.source}->${main.target}`,
+        source: link.a,
+        target: link.b,
+        label: linkRows(link, text).join('\n'),
+        width: lineWidth(link.n, top),
+        volume: link.n,
+        ...(freqMode ? {} : { heat: waitHeat(slowest) }),
+        ...(r ?? {}),
+        edgeData: main,
+        otherWay: main === link.down ? link.up : link.down,
       },
       classes: classes.join(' '),
     };
   });
 
-  return { cyNodes, cyEdges, visibleNodeCount: visibleNodes.length, visibleEdgeCount: connectedEdges.length };
+  // Start and End only make sense where the layout reads top to bottom.
+  if (place) {
+    for (const [id, label] of [
+      [START_ID, 'Start'],
+      [END_ID, 'End'],
+    ]) {
+      const at = place.nodes.get(id);
+      if (!at) continue;
+      cyNodes.push({
+        data: { id, label, ...TERMINAL_SIZE, barW: 0 },
+        position: { x: at.x, y: at.y },
+        classes: 'terminal',
+      } as unknown as (typeof cyNodes)[number]);
+    }
+    for (const t of sel.terminals) {
+      cyEdges.push({
+        data: {
+          id: `${t.a}->${t.b}`,
+          source: t.a,
+          target: t.b,
+          label: t.n == null || !freqMode ? '' : relative ? '' : formatNumber(t.n),
+          width: t.n == null ? 2 : lineWidth(Math.min(t.n, top), top),
+          volume: t.n ?? 0,
+          ...(route(t.a, t.b) ?? {}),
+        },
+        classes: 'routed io',
+      } as unknown as (typeof cyEdges)[number]);
+    }
+  }
+  // Busy lines last, so they are drawn on top.
+  cyEdges.sort((x, y) => x.data.volume - y.data.volume);
+  if (!place || cyEdges.length > MAX_LABEL_EDGES) return { cyNodes, cyEdges };
+  // Cytoscape draws a label with its own line, so a later line can cross it.
+  // Each label gets an invisible twin of its line, drawn after all lines.
+  const labels = cyEdges
+    .filter((e) => e.data.label)
+    .map((e) => ({
+      data: { ...e.data, id: `${LABEL_EDGE}${e.data.id}`, edgeData: undefined },
+      classes: `${e.classes} label-only`,
+    }));
+  const lines = cyEdges.map((e) => ({ ...e, data: { ...e.data, label: '' } }));
+  return { cyNodes, cyEdges: [...lines, ...labels] };
+}
+
+/** Labels of the steps rated a bottleneck. */
+export function flaggedSteps(severities?: Record<string, StepSeverity>): Set<string> {
+  return new Set(Object.entries(severities ?? {}).filter(([, s]) => s !== 'low').map(([label]) => label));
 }
 
 /* ── Selection + focus helpers ────────────────────────────────────────── */
@@ -481,9 +603,10 @@ function focusOnNode(cy: Core, node: NodeSingular) {
 /* ── Component ────────────────────────────────────────────────────────── */
 
 // Fit the whole graph in the viewport. A wide or dense map fits at a zoom where
-// labels are unreadable, so below FLOOR the zoom stops there and the graph is
-// centred (pan to see the rest). Above it, every node is on screen.
+// labels are hard to read. Then the map fills the width instead, between these
+// two zooms, and starts at the top (pan to see the rest).
 const FIT_FLOOR = 0.62;
+const FIT_READABLE = 0.9;
 // A small map (a handful of steps) would fit at the global maxZoom and fill
 // the canvas with giant boxes. Above this it stays at this zoom, centred.
 const FIT_CEILING = 1.25;
@@ -505,15 +628,11 @@ function frameGraph(cy: Core) {
     });
     return;
   }
-  if (cy.zoom() < FIT_FLOOR) {
-    // Too big to fit at a readable size: keep the floor, centre it across,
-    // and show the top of the map, where the process starts.
-    cy.zoom(FIT_FLOOR);
+  if (cy.zoom() < FIT_READABLE) {
     const bb = cy.elements().boundingBox();
-    cy.pan({
-      x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * FIT_FLOOR,
-      y: 32 - bb.y1 * FIT_FLOOR,
-    });
+    const zoom = Math.max(FIT_FLOOR, Math.min(FIT_READABLE, (cy.width() - 48) / Math.max(1, bb.w)));
+    cy.zoom(zoom);
+    cy.pan({ x: cy.width() / 2 - ((bb.x1 + bb.x2) / 2) * zoom, y: 24 - bb.y1 * zoom });
   }
 }
 
@@ -526,7 +645,6 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   onBackgroundTap,
   selectedNode,
   annotations,
-  layoutDirection = 'TB',
   layoutName = 'dagre',
   colorBy: _colorBy = 'performance',
   cyRef: externalCyRef,
@@ -542,6 +660,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
   hideZoomControls = false,
   focusRequest,
   detail,
+  complete = false,
 }) => {
   // The old "highlight slow" toggle is the time mode now.
   const effectiveMetric: MapMetric = highlightSlow ? 'time' : metric;
@@ -653,8 +772,10 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         case 'grid':
           opts = { ...baseOpts, name: 'grid', rows: Math.ceil(Math.sqrt(cy.nodes().length)) };
           break;
-        default: // dagre
-          opts = { ...baseOpts, name: 'dagre', rankDir: layoutDirection, nodeSep: 44, rankSep: 36, edgeSep: 20 };
+        default: // the flow layout
+          // Positions and routes come from flowLayout; Cytoscape only moves
+          // the steps there.
+          opts = { ...baseOpts, name: 'preset', positions: (n: NodeSingular) => n.data('at') };
           break;
       }
       const layout = cy.layout(opts);
@@ -663,27 +784,10 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         if (layoutRef.current !== layout) return;
         layoutRef.current = null;
         layoutRunningRef.current = false;
-        // Paths that run back up the map (rework, returns) curve out to the
-        // side instead of folding into elbows over the forward paths.
-        cy.batch(() => {
-          cy.edges().forEach((e: any) => {
-            const dy = e.target().position('y') - e.source().position('y');
-            // Too close vertically for an elbow (same row, or a tall
-            // neighbour): draw a plain curve instead.
-            const room = (e.source().height() + e.target().height()) / 2 + 24;
-            const flat = !e.isLoop() && Math.abs(dy) < room;
-            e.toggleClass('flat', flat);
-            e.toggleClass('back', !e.isLoop() && !flat && dy < 0);
-          });
-        });
-        // Disconnected nodes pile up at a single point under the structure
-        // layouts (dagre/breadthfirst) — the Alpha Miner in particular yields
-        // a sparse model on noisy logs, leaving several activities with no
-        // edges, which made the map look like "one node". Spread those
-        // isolated nodes in a tidy grid beneath the connected graph so each is
-        // individually visible (and its label readable). The other layouts
-        // (grid/circle/concentric) already place every node, so we leave them.
-        if (layoutName === 'dagre' || layoutName === 'breadthfirst') {
+        // Steps without any path pile up at one point under the tree layout, so
+        // spread them in a grid beneath the connected ones. The flow layout
+        // and the others place every step themselves.
+        if (layoutName === 'breadthfirst') {
           const isolated = cy.nodes().filter((n: any) => n.degree(false) === 0);
           if (isolated.length > 1) {
             const connected = cy.nodes().filter((n: any) => n.degree(false) > 0);
@@ -720,7 +824,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
           const tooSmall = rw < vw * 0.3 && rh < vh * 0.3;
           // A graph wider than the view at the readable floor is framed
           // as well as it can be already, so only a zoomed-in view counts.
-          const tooBig = (rw > vw * 1.6 || rh > vh * 1.6) && z > FIT_FLOOR * 1.05;
+          const tooBig = (rw > vw * 1.6 || rh > vh * 1.6) && z > FIT_READABLE * 1.05;
           if (tooSmall || tooBig) shouldFit = true;
         }
         if (shouldFit) {
@@ -744,7 +848,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
       layoutRunningRef.current = true;
       layout.run();
     },
-    [layoutDirection, layoutName, centerPending],
+    [layoutName, centerPending],
   );
 
   useEffect(() => {
@@ -881,25 +985,47 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     cy.style(getCyStyles(isDark) as any);
   }, [isDark, isReady]);
 
-  // Memoize the cytoscape element array so filter + scale work only runs
-  // when the upstream props actually change — not on every parent re-render
-  // that happens to pass new object identities.
-  const { cyNodes, cyEdges, visibleNodeCount, visibleEdgeCount } = useMemo(
-    () =>
-      getFilteredElements(
-        nodes,
-        edges,
-        complexity,
-        annotations,
-        effectiveMetric,
-        labelMode,
-        hiddenActivities,
-        activityThreshold,
-        severities,
-        detail,
-      ),
-    [nodes, edges, complexity, annotations, effectiveMetric, labelMode, hiddenActivities, activityThreshold, severities, detail],
+  // What to show. Bottlenecks stay on the map at every level.
+  const selection = useMemo(() => {
+    let shown = nodes;
+    let paths = edges;
+    // Activity-frequency threshold: hide activities under this percentile.
+    if (activityThreshold > 0) {
+      const sorted = nodes.map((n) => n.frequency).sort((a, b) => a - b);
+      const cutoff = sorted[Math.floor((activityThreshold / 100) * sorted.length)] ?? 0;
+      shown = nodes.filter((n) => n.is_start || n.is_end || n.frequency >= cutoff);
+      const kept = new Set(shown.map((n) => n.id));
+      paths = edges.filter((e) => kept.has(e.source) && kept.has(e.target));
+    }
+    const nearest = detailLevels.reduce(
+      (best, l, i) => (Math.abs(l.value - complexity) < Math.abs(detailLevels[best].value - complexity) ? i : best),
+      0,
+    );
+    return pickFlow(shown, paths, detail ?? nearest, {
+      hidden: hiddenActivities,
+      keep: flaggedSteps(severities),
+      complete: complete && activityThreshold === 0,
+    });
+  }, [nodes, edges, complexity, detail, hiddenActivities, activityThreshold, severities, complete]);
+
+  // Placing is the slow part, so it only depends on what is shown.
+  const placement = useMemo(
+    () => (layoutName === 'dagre' && selection.nodes.length > 0 ? layoutFlow(selection) : null),
+    [selection, layoutName],
   );
+
+  const { cyNodes, cyEdges } = useMemo(
+    () =>
+      buildElements(selection, placement, nodes, edges, {
+        annotations,
+        metric: effectiveMetric,
+        labelMode,
+        severities,
+      }),
+    [selection, placement, nodes, edges, annotations, effectiveMetric, labelMode, severities],
+  );
+  const visibleNodeCount = selection.nodes.length;
+  const visibleEdgeCount = selection.links.length;
 
   // Update elements
   useEffect(() => {
@@ -924,17 +1050,18 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
       [
         ...cyNodes.map((n: any) => {
           const pos = prev.get(n.data.id);
-          return pos ? { ...n, position: pos } : n;
+          const el = { ...n, data: { ...n.data, at: n.position } };
+          return pos ? { ...el, position: { ...pos } } : el;
         }),
         ...cyEdges,
       ] as any,
     );
 
     // Decide whether to re-fit. Fit ONLY on (a) the first non-empty
-    // layout, or (b) a change of layout type/direction (positions change
+    // layout, or (b) a change of layout type (positions change
     // wholesale). A filter/slider/theme change re-runs layout with
     // fit:false so the viewport stays exactly where the user left it.
-    const layoutKey = `${layoutName}:${layoutDirection}`;
+    const layoutKey = layoutName;
     const layoutChanged =
       prevLayoutKeyRef.current !== '' && prevLayoutKeyRef.current !== layoutKey;
     const doFit = (!hasInitialFitRef.current || layoutChanged) && cyNodes.length > 0;
@@ -950,7 +1077,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     // The re-added elements carry no selection state — re-apply the
     // highlight/dimming so it survives a filter/slider/theme change.
     applySelectionHighlight(cy, selectedNodeRef.current);
-  }, [cyNodes, cyEdges, isReady, runLayout, layoutName, layoutDirection]);
+  }, [cyNodes, cyEdges, isReady, runLayout, layoutName]);
 
   // Click / hover / context-menu events
   useEffect(() => {
@@ -960,18 +1087,19 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     const handleNodeTap = (evt: EventObject) => {
       const node = evt.target as NodeSingular;
       const nodeData = node.data('nodeData') as ProcessNode;
+      setHover(null);
       if (nodeData && onNodeClick) onNodeClick(nodeData);
       if (nodeData && onAddActivityFilter) onAddActivityFilter(nodeData.label);
       // Zoom-to-selection is driven from the explicit user tap — NOT the
       // selectedNode prop — so programmatic/external selection (AI "show
       // details", side-by-side sync) never yanks the camera, and it can't
       // race the first-load fit.
-      focusOnNode(cy, node);
+      if (nodeData) focusOnNode(cy, node);
     };
 
     const handleEdgeTap = (evt: EventObject) => {
       const edge = evt.target as EdgeSingular;
-      const edgeData = edge.data('edgeData') as ProcessEdge;
+      const edgeData = edge.data('edgeData') as ProcessEdge | undefined;
       if (edgeData && onEdgeClick) onEdgeClick(edgeData);
     };
 
@@ -1016,6 +1144,8 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
     cy.on('tap', handleBackgroundTap);
     cy.on('mouseover', 'node', handleNodeHoverIn);
     cy.on('mouseout', 'node', handleNodeHoverOut);
+    // The card sits at a fixed spot, so it goes when the camera moves.
+    cy.on('viewport', handleNodeHoverOut);
     cy.on('cxttap', 'node', handleNodeCxt);
 
     return () => {
@@ -1024,6 +1154,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
       cy.off('tap', handleBackgroundTap);
       cy.off('mouseover', 'node', handleNodeHoverIn);
       cy.off('mouseout', 'node', handleNodeHoverOut);
+      cy.off('viewport', handleNodeHoverOut);
       cy.off('cxttap', 'node', handleNodeCxt);
     };
   }, [onNodeClick, onEdgeClick, onBackgroundTap, onAddActivityFilter, onContextMenu, showHoverTooltip, isReady]);
@@ -1277,7 +1408,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
         aria-label={`Process map graph showing ${visibleNodeCount} ${
           visibleNodeCount === 1 ? 'activity' : 'activities'
         } and ${visibleEdgeCount} ${
-          visibleEdgeCount === 1 ? 'transition' : 'transitions'
+          visibleEdgeCount === 1 ? 'connection' : 'connections'
         }. Arrow keys pan, plus and minus zoom, 0 fits the whole map. On touch devices, pinch to zoom and drag to pan.`}
         className="h-full w-full transition-opacity duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none"
         style={{ touchAction: 'none', opacity: placing ? 0 : 1 }}
@@ -1285,7 +1416,7 @@ const ProcessMap: React.FC<ProcessMapProps> = ({
 
       <p className="sr-only" aria-live="polite">
         Discovered process map with {visibleNodeCount} {visibleNodeCount === 1 ? 'activity' : 'activities'} and{' '}
-        {visibleEdgeCount} {visibleEdgeCount === 1 ? 'transition' : 'transitions'} currently visible.
+        {visibleEdgeCount} {visibleEdgeCount === 1 ? 'connection' : 'connections'} currently visible.
       </p>
 
       {/* Hover tooltip with the step's numbers, so a glance needs no click. */}

@@ -99,13 +99,15 @@ export function mapPalette(isDark: boolean): MapPalette {
 
 const DAY = 86_400;
 
-/** Edge tier in time mode: more than a week, more than a day, or quick. */
-export function timeTier(seconds: number | null | undefined): 'slowest' | 'slow' | 'quiet' {
-  if (seconds == null) return 'quiet';
-  if (seconds > 7 * DAY) return 'slowest';
-  if (seconds > DAY) return 'slow';
-  return 'quiet';
+/** From quiet grey to the slowest orange, `t` in 0..1. */
+export function waitColour(p: MapPalette, t: number): string {
+  const at = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const c = [0, 1, 2].map((i) => Math.round(at(p.edgeQuiet, i) + (at(p.edgeSlowest, i) - at(p.edgeQuiet, i)) * t));
+  return `rgb(${c.join(',')})`;
 }
+
+/** Waits past a day get the warm label. */
+export const isSlow = (seconds: number | null | undefined) => seconds != null && seconds > DAY;
 
 /** Bottleneck severities from the API folded into the map's three looks. */
 export function stepSeverity(sev: string | undefined, flagged: boolean | undefined): StepSeverity {

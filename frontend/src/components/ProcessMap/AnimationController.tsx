@@ -122,7 +122,9 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
 
       // Flash the edge from source → target
       if (evt.source && edgeId) {
-        const edge = cy.getElementById(edgeId);
+        // The map draws both directions as one line, named after the busier.
+        const own = cy.getElementById(edgeId);
+        const edge = own.length > 0 ? own : cy.getElementById(`${targetId}->${toNodeId(evt.source)}`);
 
         if (edge && edge.length > 0) {
           const edgeTimerKey = `edge_${edgeId}`;
@@ -163,7 +165,7 @@ const AnimationController: React.FC<AnimationControllerProps> = ({
         .css({
           'line-color': flashColor,
           'target-arrow-color': flashColor,
-          'width': 4,
+          'source-arrow-color': flashColor,
           'opacity': 1,
           'z-index': 999,
           'transition-property': 'line-color target-arrow-color width opacity',

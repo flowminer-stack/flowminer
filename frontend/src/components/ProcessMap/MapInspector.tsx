@@ -175,18 +175,21 @@ export interface PathInspectorProps {
   edge: ProcessEdge;
   sourceLabel: string;
   targetLabel: string;
+  /** The hand-offs back from target to source, drawn on the same line. */
+  otherWay?: ProcessEdge;
+  onOtherWay?: () => void;
   onClose: () => void;
   onScope: () => void;
   onExclude: () => void;
   onDetails: () => void;
 }
 
-export function PathInspector({ edge, sourceLabel, targetLabel, onClose, onScope, onExclude, onDetails }: PathInspectorProps) {
+export function PathInspector({ edge, sourceLabel, targetLabel, otherWay, onOtherWay, onClose, onScope, onExclude, onDetails }: PathInspectorProps) {
   return (
     <>
       <PanelHead kicker="Path" title={`${sourceLabel} → ${targetLabel}`} onClose={onClose} />
       <div className="grid grid-cols-3 gap-2">
-        <Metric label="Cases" value={edge.frequency.toLocaleString()} />
+        <Metric label="Hand-offs" value={edge.frequency.toLocaleString()} />
         <Metric label="Avg time" value={dur(edge.avg_duration)} />
         <Metric label="Median" value={dur(edge.median_duration)} />
       </div>
@@ -194,6 +197,11 @@ export function PathInspector({ edge, sourceLabel, targetLabel, onClose, onScope
         {plural(edge.frequency, 'time')} a case went straight from {sourceLabel} to {targetLabel}
         {edge.avg_duration != null ? `, taking ${formatDuration(edge.avg_duration)} on average.` : '.'}
       </p>
+      {otherWay && (
+        <Button size="sm" onClick={onOtherWay} className="self-start text-[13px]">
+          See the way back ({otherWay.frequency.toLocaleString()})
+        </Button>
+      )}
       <div className="mt-auto flex flex-col gap-2">
         <Button variant="primary" size="lg" className="w-full text-[13px]" onClick={onScope}>
           Scope to cases with this path
