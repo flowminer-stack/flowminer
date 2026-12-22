@@ -101,6 +101,8 @@ def _cluster_stats(cluster_df: pd.DataFrame) -> dict | None:
     order = np.argsort(codes, kind="stable")
     ends = np.cumsum(np.bincount(codes, minlength=n_cases)).tolist()
     acts = cluster_df[ACTIVITY_COL].to_numpy()
+    # str(a) of a str is itself: an activity column that is all text needs no call per event.
+    all_text = acts.dtype == object and pd.api.types.infer_dtype(acts, skipna=False) == "string"
     variant_counts: dict[tuple, int] = {}
     start = 0
     for end in ends:
@@ -110,7 +112,7 @@ def _cluster_stats(cluster_df: pd.DataFrame) -> dict | None:
         # quicksort of the datetime64 values, which is what decides the
         # order of events with equal timestamps.
         rows = rows[np.argsort(stamps[rows], kind="quicksort")]
-        variant = tuple(str(a) for a in acts[rows].tolist())
+        variant = tuple(acts[rows].tolist()) if all_text else tuple(str(a) for a in acts[rows].tolist())
         variant_counts[variant] = variant_counts.get(variant, 0) + 1
     top_variant = list(max(variant_counts, key=lambda k: variant_counts[k])) if variant_counts else []
     return {"case_count": n_cases, "avg_duration": avg_duration, "top_variant": top_variant}
