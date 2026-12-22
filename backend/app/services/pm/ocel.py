@@ -436,7 +436,7 @@ def read_ocel_sqlite(path: str, con=None) -> OCEL:
 
         for t in ("event", "object", "event_object"):
             if t not in tables:
-                raise ValueError(f"The SQLite file has no '{t}' table, so it is not an OCEL 2.0 log.")
+                raise ValueError(f"The SQLite file has no '{t}' table, so it is not an OCEL 2.0 log. To build a log from its tables, open it in the event log builder.")
 
         def typed_tables(kind: str) -> list[tuple[str, str]]:
             mt = f"{kind}_map_type"

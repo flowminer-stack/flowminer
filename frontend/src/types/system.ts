@@ -14,8 +14,13 @@ export interface LogBuilderJoin {
 }
 
 export interface LogBuilderEventSpec {
-  activity_name: string;
+  /** A fixed name for the event. */
+  activity_name?: string;
+  /** Or the column that names it, for a table with a row per event. */
+  activity_column?: string;
   timestamp_column: string;
+  /** The time of day, when the table keeps it apart from the date. */
+  time_column?: string;
 }
 
 export interface LogBuilderBuildRequest {
@@ -31,12 +36,14 @@ export interface LogBuilderBuildRequest {
   // and reference them by index from each join's `right_source`.
   additional_sources?: string[];
   joins?: LogBuilderJoin[];
+  /** Uploaded databases the tables came from; deleted after the build. */
+  databases?: string[];
 }
 
 export interface LogBuilderColumn {
   name: string;
   dtype: string;
-  kind: 'text' | 'numeric' | 'datetime' | 'datetime_like';
+  kind: 'text' | 'numeric' | 'datetime' | 'datetime_like' | 'clock';
   nunique: number;
   null_ratio: number;
 }
@@ -46,6 +53,22 @@ export interface LogBuilderUploadResponse {
   columns: LogBuilderColumn[];
   sample_rows: Record<string, unknown>[];
   total_rows: number;
+}
+
+/** One table of an uploaded SQLite database. */
+export interface LogBuilderDatabaseTable {
+  name: string;
+  columns: { name: string; type: string }[];
+  row_count: number;
+  foreign_keys: { column: string; ref_table: string; ref_column: string }[];
+  looks_like_event_log: boolean;
+}
+
+/** What uploading a SQLite database returns: its tables, to pick from. */
+export interface LogBuilderDatabase {
+  database: string;
+  file_name: string;
+  tables: LogBuilderDatabaseTable[];
 }
 
 export interface LogBuilderBuildResponse {

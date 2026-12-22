@@ -47,9 +47,10 @@ def test_tpch_lineitem_primary_join(tpch_paths, tmp_path):
     out = tmp_path / "tpch_log.csv"
     result = build_event_log(**tpch_join_args(tpch_paths, output_path=str(out)))
 
-    # case = order; 4 timestamp columns unpivot to 4 events per line item.
+    # case = order; 3 dates per line item, and one per order.
     assert result["total_cases"] == n_cases
-    assert result["total_events"] == 4 * n_lines
+    # An order is placed once, however many lines it has.
+    assert result["total_events"] == 3 * n_lines + n_cases
     assert set(result["activities"]) == {"Order Placed", "Committed", "Shipped", "Received"}
 
     log = pd.read_csv(out)

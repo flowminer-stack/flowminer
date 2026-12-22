@@ -26,6 +26,8 @@ import { useActiveContextStore } from '@/components/Layout/useActiveContext';
 import { useUIStore } from '@/store';
 import type {
   LogBuilderColumn,
+  LogBuilderDatabase,
+  LogBuilderDatabaseTable,
   LogBuilderJoin,
   LogBuilderUploadResponse,
 } from '@/types';
@@ -42,6 +44,8 @@ interface SourceTable {
   joinLeftOn: string;
   joinRightOn: string;
   joinHow: JoinHow;
+  /** Set when the table was picked from an uploaded database. */
+  from?: { database: string; table: string };
 }
 
 // A column on the assembled wide table, tagged with the source it came from so
@@ -57,7 +61,11 @@ interface WideColumn extends LogBuilderColumn {
 interface EventMapping {
   id: number;
   activity_name: string;
+  /** Set when each row names its own event; then activity_name is unused. */
+  activity_column?: string;
   timestamp_column: string;
+  /** Time of day kept in its own column, as SAP does. */
+  time_column?: string;
 }
 
 // Standard = one row per case → a classic (case-centric) event log.
@@ -105,10 +113,139 @@ const JOIN_HOWS: { value: JoinHow; label: string }[] = [
   { value: 'outer', label: 'Outer (keep everything)' },
 ];
 
+const ACCEPT = '.csv,.parquet,.xlsx,.xls,.db,.sqlite,.sqlite3';
+
 const RIGHT_SUFFIX = '_right';
 
 function sourceLabel(s: SourceTable, index: number): string {
   return s.preview.file_name || `Source ${index + 1}`;
+}
+
+/** The time-of-day column that goes with a date column: posting_time for
+ *  posting_date, created_clock for created_day. */
+function clockFor(dateColumn: string, columns: WideColumn[]): string | undefined {
+  const stem = (name: string) => name.replace(/[_\s-]?[a-z]+$/i, '').toLowerCase();
+  const date = columns.find((c) => c.name === dateColumn);
+  return columns.find((c) => c.kind === 'clock' && c.sourceId === date?.sourceId && stem(c.name) === stem(dateColumn))?.name;
+}
+
+/** Join columns from a foreign key between a picked table and one in use. */
+function foreignKeyJoin(
+  from: { database: string; table: string },
+  databases: LogBuilderDatabase[],
+  sources: SourceTable[],
+  wideColumns: WideColumn[],
+): { left: string; right: string } | undefined {
+  const tables = databases.find((d) => d.database === from.database)?.tables ?? [];
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const picked = tables.find((t) => t.name === from.table);
+  for (const s of sources) {
+    if (s.from?.database !== from.database) continue;
+    const used = tables.find((t) => t.name === s.from?.table);
+    const out = picked?.foreign_keys.find((k) => used && same(k.ref_table, used.name));
+    const back = used?.foreign_keys.find((k) => same(k.ref_table, from.table));
+    const [left, right] = out ? [out.ref_column, out.column] : back ? [back.column, back.ref_column] : [];
+    const wide = wideColumns.find((c) => c.sourceId === s.id && left && same(c.originalName, left));
+    // SQLite ignores case in names, the join doesn't.
+    const rightName = picked?.columns.find((c) => right && same(c.name, right))?.name;
+    if (wide && rightName) return { left: wide.name, right: rightName };
+  }
+  return undefined;
+}
+
+/** The tables of an uploaded database, each with a button to use it. */
+function DatabaseTables({
+  database,
+  used,
+  joining,
+  loading,
+  lock,
+  onUse,
+}: {
+  database: LogBuilderDatabase;
+  used: string[];
+  joining: boolean;
+  loading: string | null;
+  lock: string | null;
+  onUse: (table: string) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const q = search.trim().toLowerCase();
+  // Real databases have many empty tables; those go last.
+  const shown = [...database.tables].sort((a, b) => Number(a.row_count === 0) - Number(b.row_count === 0)).filter(
+    (t) => !q || t.name.toLowerCase().includes(q) || t.columns.some((c) => c.name.toLowerCase().includes(q)),
+  );
+  const links = (t: LogBuilderDatabaseTable) => [...new Set(t.foreign_keys.map((k) => k.ref_table))];
+  return (
+    <Card aria-label={`Tables in ${database.file_name}`}>
+      <CardHeader
+        title={`Tables in ${database.file_name}`}
+        subtitle={
+          joining
+            ? 'Pick a table to join. Its key is filled in when the database links it to a table in use.'
+            : 'Start with the most detailed table, such as order lines or a status history. You can join the tables it links to after that.'
+        }
+        action={
+          database.tables.length > 8 ? (
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Find a table or column"
+              aria-label="Find a table or column"
+            />
+          ) : undefined
+        }
+      />
+      <Table minWidth={640}>
+        <thead>
+          <tr>
+            <th scope="col">Table</th>
+            <th scope="col">Rows</th>
+            <th scope="col">Columns</th>
+            <th scope="col">Links to</th>
+            <th scope="col">
+              <span className="sr-only">Use</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((t) => (
+            <tr key={t.name}>
+              <td className="font-mono text-[12px]">{t.name}</td>
+              <td className="font-mono text-[12px]">{t.row_count.toLocaleString()}</td>
+              <td className="text-[12px]" title={t.columns.map((c) => c.name).join(', ')}>
+                {t.columns.slice(0, 4).map((c) => c.name).join(', ')}
+                {t.columns.length > 4 && ` +${t.columns.length - 4}`}
+              </td>
+              <td className="text-[12px]">{links(t).join(', ')}</td>
+              <td className="text-right">
+                {used.includes(t.name) ? (
+                  <Pill shape="tag">In use</Pill>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onUse(t.name)}
+                    disabled={loading !== null || t.row_count === 0}
+                    lockReason={lock}
+                    aria-label={`${joining ? 'Join' : 'Use'} ${t.name}`}
+                    icon={
+                      loading === `${database.database}/${t.name}` ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : undefined
+                    }
+                  >
+                    {joining ? 'Join' : 'Use'}
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      {shown.length === 0 && <CardBody>No table or column matches.</CardBody>}
+    </Card>
+  );
 }
 
 export default function EventLogBuilderPage() {
@@ -123,7 +260,10 @@ export default function EventLogBuilderPage() {
   const addSourceInputRef = useRef<HTMLInputElement>(null);
 
   const [sources, setSources] = useState<SourceTable[]>([]);
+  const [databases, setDatabases] = useState<LogBuilderDatabase[]>([]);
   const [uploading, setUploading] = useState(false);
+  // The database table being read, as "database/table".
+  const [loadingTable, setLoadingTable] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
   const [logName, setLogName] = useState('Built log');
   const [buildMode, setBuildMode] = useState<BuildMode>('standard');
@@ -199,6 +339,8 @@ export default function EventLogBuilderPage() {
     [wideColumns],
   );
 
+  const clockColumns = useMemo(() => wideColumns.filter((c) => c.kind === 'clock'), [wideColumns]);
+
   // Build a client-side preview of the joined wide table from each source's
   // sample rows. This is a best-effort, in-memory left/inner join purely for
   // the UI. the real join happens server-side at build time.
@@ -244,6 +386,7 @@ export default function EventLogBuilderPage() {
 
   const resetAll = () => {
     setSources([]);
+    setDatabases([]);
     setEvents([]);
     setPassthrough([]);
     setCaseIdColumn('');
@@ -288,7 +431,7 @@ export default function EventLogBuilderPage() {
   // Apply an AI suggestion's output: pre-fill case_id, resource, and event rows.
   // Called both automatically (after primary upload, standard mode, no recipe)
   // and manually via the "Suggest mapping with AI" button.
-  const applySuggestion = (s: SuggestMappingResponse, currentWideColumns: WideColumn[]) => {
+  const applySuggestion = (s: SuggestMappingResponse, currentWideColumns: WideColumn[], totalRows: number) => {
     const colNames = new Set(currentWideColumns.map((c) => c.name));
     if (s.case_id_column && colNames.has(s.case_id_column)) {
       setCaseIdColumn(s.case_id_column);
@@ -307,12 +450,23 @@ export default function EventLogBuilderPage() {
       ? s.activity_column
       : null;
 
+    // A case id that repeats means a row per event, and then the activity
+    // column names each row's event. With a row per case, every timestamp
+    // column is its own event.
+    const caseCol = currentWideColumns.find((c) => c.name === s.case_id_column);
+    if (tsColName && actColName && caseCol && caseCol.nunique < totalRows) {
+      setEvents([{ id: 1, activity_name: '', activity_column: actColName, timestamp_column: tsColName, time_column: clockFor(tsColName, currentWideColumns) }]);
+      setNextId(2);
+      return;
+    }
+
     if (tsColName) {
       const mapped: EventMapping[] = [
         {
           id: 1,
-          activity_name: actColName ? humanize(actColName) : humanize(tsColName),
+          activity_name: humanize(tsColName),
           timestamp_column: tsColName,
+          time_column: clockFor(tsColName, currentWideColumns),
         },
       ];
       // Supplement with remaining datetime columns (up to 6 total).
@@ -320,7 +474,7 @@ export default function EventLogBuilderPage() {
         (c) => (c.kind === 'datetime' || c.kind === 'datetime_like') && c.name !== tsColName,
       );
       dtCols.slice(0, 5).forEach((c, i) => {
-        mapped.push({ id: i + 2, activity_name: humanize(c.name), timestamp_column: c.name });
+        mapped.push({ id: i + 2, activity_name: humanize(c.name), timestamp_column: c.name, time_column: clockFor(c.name, currentWideColumns) });
       });
       setEvents(mapped);
       setNextId(mapped.length + 1);
@@ -332,6 +486,7 @@ export default function EventLogBuilderPage() {
   const callSuggestMapping = async (
     stagingPath: string,
     currentWideColumns: WideColumn[],
+    totalRows: number,
     autoApply: boolean,
   ) => {
     setAiSuggesting(true);
@@ -340,7 +495,7 @@ export default function EventLogBuilderPage() {
       const suggestion = await logBuilder.suggestMapping({ staging_path: stagingPath });
       setAiSuggestion(suggestion);
       if (autoApply) {
-        applySuggestion(suggestion, currentWideColumns);
+        applySuggestion(suggestion, currentWideColumns, totalRows);
       }
     } catch (err: unknown) {
       setAiSuggestError(errMsg(err));
@@ -349,90 +504,109 @@ export default function EventLogBuilderPage() {
     }
   };
 
-  // Upload the very first (primary) source and auto-suggest a mapping.
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    // Clear any previous AI suggestion state when a new file is uploaded.
+  // Use a table as the primary source and suggest a mapping for it.
+  const startWith = (r: LogBuilderUploadResponse & { file_name?: string }, from?: SourceTable['from']) => {
+    // Clear any previous AI suggestion state when the primary table changes.
     setAiSuggestion(null);
     setAiSuggestError(null);
-    try {
-      const r = await logBuilder.uploadRaw(file);
-      const sid = nextSourceId;
-      const newSource: SourceTable = { id: sid, preview: r, joinLeftOn: '', joinRightOn: '', joinHow: 'left' };
-      setSources([newSource]);
-      setNextSourceId(sid + 1);
+    const sid = nextSourceId;
+    setSources([{ id: sid, preview: r, joinLeftOn: '', joinRightOn: '', joinHow: 'left', from }]);
+    setNextSourceId(sid + 1);
 
-      // When a content pack is active its process scaffold takes precedence.
-      // Don't overwrite the recipe's events/case-id with auto-detection.
-      if (selectedRecipeId) return;
+    // When a content pack is active its process scaffold takes precedence.
+    // Don't overwrite the recipe's events/case-id with auto-detection.
+    if (selectedRecipeId) return;
 
-      // Build the wide-column list for the new single source (mirrors wideColumns memo).
-      const initialWideColumns: WideColumn[] = r.columns.map((c) => ({
-        ...c,
-        sourceId: sid,
-        sourceLabel: file.name || `Source 1`,
-        originalName: c.name,
+    // Build the wide-column list for the new single source (mirrors wideColumns memo).
+    const initialWideColumns: WideColumn[] = r.columns.map((c) => ({
+      ...c,
+      sourceId: sid,
+      sourceLabel: r.file_name || `Source 1`,
+      originalName: c.name,
+    }));
+
+    if (buildMode === 'standard') {
+      // Fire AI suggestion and auto-apply in standard mode (no recipe).
+      // The heuristic fallback is handled server-side; we never block the upload.
+      void callSuggestMapping(r.staging_path, initialWideColumns, r.total_rows, true);
+    } else {
+      // OCEL mode: still seed a simple heuristic so the user has something to start with.
+      const tsCols = r.columns.filter((c) => c.kind === 'datetime' || c.kind === 'datetime_like');
+      const mapped = tsCols.slice(0, 6).map((c, i) => ({
+        id: i + 1,
+        activity_name: humanize(c.name),
+        timestamp_column: c.name,
+        time_column: clockFor(c.name, initialWideColumns),
       }));
-
-      if (buildMode === 'standard') {
-        // Fire AI suggestion and auto-apply in standard mode (no recipe).
-        // The heuristic fallback is handled server-side; we never block the upload.
-        void callSuggestMapping(r.staging_path, initialWideColumns, true);
-      } else {
-        // OCEL mode: still seed a simple heuristic so the user has something to start with.
-        const tsCols = r.columns.filter((c) => c.kind === 'datetime' || c.kind === 'datetime_like');
-        const mapped = tsCols.slice(0, 6).map((c, i) => ({
-          id: i + 1,
-          activity_name: humanize(c.name),
-          timestamp_column: c.name,
-        }));
-        setEvents(mapped);
-        setNextId(mapped.length + 1);
-      }
-    } catch (err: unknown) {
-      addNotification({ type: 'error', title: 'Upload failed', message: errMsg(err) });
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setEvents(mapped);
+      setNextId(mapped.length + 1);
     }
   };
 
-  // Upload an additional source to join onto the assembled table.
-  const handleAddSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  // Join a table onto the assembled one. The keys come from the database's
+  // foreign keys when it has one between this table and a table already in
+  // use, else from a column both sides share. The left key must use the
+  // wide-table name (which may carry a _right suffix from a previous join),
+  // not the original source name.
+  const joinTable = (r: LogBuilderUploadResponse & { file_name?: string }, from?: SourceTable['from']) => {
+    const key = from && foreignKeyJoin(from, databases, sources, wideColumns);
+    const sharedRight = r.columns.find((c) => wideColumns.some((wc) => wc.originalName === c.name));
+    const sharedLeftWide = sharedRight
+      ? wideColumns.find((wc) => wc.originalName === sharedRight.name)
+      : undefined;
+    const sid = nextSourceId;
+    setSources((prev) => [
+      ...prev,
+      {
+        id: sid,
+        preview: r,
+        joinLeftOn: key ? key.left : sharedLeftWide?.name ?? '',
+        joinRightOn: key ? key.right : sharedRight?.name ?? '',
+        joinHow: 'left',
+        from,
+      },
+    ]);
+    setNextSourceId(sid + 1);
+  };
+
+  // A table file becomes the primary source, or joins onto it. A database
+  // lists its tables to pick from.
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
     setUploading(true);
     try {
       const r = await logBuilder.uploadRaw(file);
-      const sid = nextSourceId;
-      // Auto-suggest join keys: find a column the new source shares with the
-      // current assembled table (matched by original/unsuffixed name). The
-      // left key must use the wide-table name (which may carry a _right suffix
-      // from a previous join), not the original source name.
-      const sharedRight = r.columns.find((c) =>
-        wideColumns.some((wc) => wc.originalName === c.name),
-      );
-      const sharedLeftWide = sharedRight
-        ? wideColumns.find((wc) => wc.originalName === sharedRight.name)
-        : undefined;
-      setSources((prev) => [
-        ...prev,
-        {
-          id: sid,
-          preview: r,
-          joinLeftOn: sharedLeftWide?.name ?? '',
-          joinRightOn: sharedRight?.name ?? '',
-          joinHow: 'left',
-        },
-      ]);
-      setNextSourceId(sid + 1);
+      if ('tables' in r) setDatabases((prev) => [...prev, r]);
+      else if (sources.length === 0) startWith(r);
+      else joinTable(r);
     } catch (err: unknown) {
       addNotification({ type: 'error', title: 'Upload failed', message: errMsg(err) });
     } finally {
       setUploading(false);
-      if (addSourceInputRef.current) addSourceInputRef.current.value = '';
+      input.value = '';
+    }
+  };
+
+  const useDatabaseTable = async (database: string, table: string) => {
+    setLoadingTable(`${database}/${table}`);
+    try {
+      const r = await logBuilder.databaseTable(database, table);
+      const from = { database, table };
+      if (sources.length === 0) startWith(r, from);
+      else joinTable(r, from);
+      if (r.columns_left_out.length > 0) {
+        addNotification({
+          type: 'info',
+          title: `Left out ${plural(r.columns_left_out.length, 'binary column')}`,
+          message: r.columns_left_out.join(', '),
+        });
+      }
+    } catch (err: unknown) {
+      addNotification({ type: 'error', title: `Couldn't read ${table}`, message: errMsg(err) });
+    } finally {
+      setLoadingTable(null);
     }
   };
 
@@ -487,7 +661,7 @@ export default function EventLogBuilderPage() {
     joinsConfigured &&
     designationReady &&
     events.length > 0 &&
-    events.every((e) => e.activity_name && e.timestamp_column) &&
+    events.every((e) => (e.activity_name || e.activity_column) && e.timestamp_column) &&
     !!logName;
 
   const handleBuild = async () => {
@@ -510,11 +684,13 @@ export default function EventLogBuilderPage() {
         name: logName,
         staging_path: primary.preview.staging_path,
         events: events.map((e) => ({
-          activity_name: e.activity_name,
+          ...(e.activity_column ? { activity_column: e.activity_column } : { activity_name: e.activity_name }),
           timestamp_column: e.timestamp_column,
+          ...(e.time_column ? { time_column: e.time_column } : {}),
         })),
         resource_column: resourceColumn || null,
         passthrough_columns: passthrough,
+        ...(databases.length > 0 ? { databases: databases.map((d) => d.database) } : {}),
         ...(isMultiSource ? { additional_sources, joins } : {}),
         ...(isOcel
           ? // OCEL mode: case_id is ignored server-side; designate object types.
@@ -559,6 +735,18 @@ export default function EventLogBuilderPage() {
 
   if (uploading) return <LoadingSpinner size="lg" text="Uploading…" fullPage />;
 
+  const databaseCards = databases.map((d) => (
+    <DatabaseTables
+      key={d.database}
+      database={d}
+      used={sources.filter((s) => s.from?.database === d.database).map((s) => s.from!.table)}
+      joining={sources.length > 0}
+      loading={loadingTable}
+      lock={lock}
+      onUse={(table) => void useDatabaseTable(d.database, table)}
+    />
+  ));
+
   const primary = sources[0];
   const breadcrumb = project
     ? [{ label: 'Projects', to: '/projects' }, { label: project.name, to: `/projects/${project.id}` }]
@@ -569,9 +757,9 @@ export default function EventLogBuilderPage() {
       <PageHeader
         breadcrumb={breadcrumb}
         title="Event log builder"
-        subtitle="Turn wide tables with a timestamp column per step into a standard or object-centric (OCEL) event log."
+        subtitle="Turn your tables, or the tables of a SQLite database, into a standard or object-centric (OCEL) event log."
         actions={
-          primary ? (
+          primary || databases.length > 0 ? (
             <Button variant="secondary" size="lg" onClick={resetAll}>
               Start over
             </Button>
@@ -579,7 +767,9 @@ export default function EventLogBuilderPage() {
         }
       />
 
-      {!primary ? (
+      {!primary && databases.length > 0 ? (
+        databaseCards
+      ) : !primary ? (
         <SetupFirst
           id="builder-h"
           title="Build a log from a wide table"
@@ -587,13 +777,13 @@ export default function EventLogBuilderPage() {
           steps={[
             {
               title: 'Upload the main table',
-              hint: 'CSV, Parquet or Excel. One row per case.',
+              hint: 'CSV, Parquet or Excel with one row per case, or a SQLite database to pick tables from.',
               children: (
                 <div className="flex flex-col items-start">
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".csv,.parquet,.xlsx,.xls"
+                    accept={ACCEPT}
                     onChange={handleUpload}
                     className="hidden"
                   />
@@ -643,8 +833,8 @@ export default function EventLogBuilderPage() {
                   <input
                     ref={addSourceInputRef}
                     type="file"
-                    accept=".csv,.parquet,.xlsx,.xls"
-                    onChange={handleAddSource}
+                    accept={ACCEPT}
+                    onChange={handleUpload}
                     className="hidden"
                   />
                   <Button
@@ -710,6 +900,8 @@ export default function EventLogBuilderPage() {
               ))}
             </CardBody>
           </Card>
+
+          {databaseCards}
 
           {/* ── Step 2: Wide-table preview ──────────────────────────────── */}
           <Card aria-labelledby="wide-h">
@@ -846,7 +1038,7 @@ export default function EventLogBuilderPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => callSuggestMapping(sources[0].preview.staging_path, wideColumns, true)}
+                    onClick={() => callSuggestMapping(sources[0].preview.staging_path, wideColumns, sources[0].preview.total_rows, true)}
                     disabled={aiSuggesting}
                     title="Let the AI fill in the column mapping"
                     icon={aiSuggesting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
@@ -999,7 +1191,7 @@ export default function EventLogBuilderPage() {
               <CardHeader
                 id="ev-h"
                 title="Events"
-                subtitle="One per step: its name and the column with its time."
+                subtitle="One per step: its name and the column with its time. If each row already is an event, take the name from a column."
                 action={
                   <Button variant="secondary" size="sm" onClick={addEvent} icon={<Plus size={13} />}>
                     Add event
@@ -1012,13 +1204,27 @@ export default function EventLogBuilderPage() {
                 )}
                 {events.map((ev) => (
                   <div key={ev.id} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface-1 p-2">
-                    <Input
+                    <Select
+                      className="min-w-[140px] flex-1"
+                      aria-label="Where the event name comes from"
+                      value={ev.activity_column ?? ''}
+                      onChange={(e) => updateEvent(ev.id, 'activity_column', e.target.value)}
+                    >
+                      <option value="">Fixed name</option>
+                      {wideColumns.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          Name from {c.name}
+                          {isMultiSource ? ` (${c.sourceLabel})` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                    {!ev.activity_column && <Input
                       controlClassName="min-w-[140px] flex-1"
                       aria-label="Activity name"
                       placeholder="Activity name"
                       value={ev.activity_name}
                       onChange={(e) => updateEvent(ev.id, 'activity_name', e.target.value)}
-                    />
+                    />}
                     <ArrowRight size={14} className="text-fg-muted" aria-hidden />
                     <Select
                       className="min-w-[140px] flex-1"
@@ -1034,11 +1240,27 @@ export default function EventLogBuilderPage() {
                         </option>
                       ))}
                     </Select>
+                    {clockColumns.length > 0 && (
+                      <Select
+                        className="min-w-[140px] flex-1"
+                        aria-label="Time of day column"
+                        value={ev.time_column ?? ''}
+                        onChange={(e) => updateEvent(ev.id, 'time_column', e.target.value)}
+                      >
+                        <option value="">No separate time</option>
+                        {clockColumns.map((c) => (
+                          <option key={c.name} value={c.name}>
+                            Time from {c.name}
+                            {isMultiSource ? ` (${c.sourceLabel})` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
                       iconOnly
-                      aria-label={`Remove ${ev.activity_name || 'event'}`}
+                      aria-label={`Remove ${ev.activity_column || ev.activity_name || 'event'}`}
                       onClick={() => removeEvent(ev.id)}
                       icon={<Trash2 size={14} />}
                     />

@@ -74,8 +74,9 @@ _DF_LOAD_LOCKS: dict[tuple, threading.Lock] = {}
 # sidecars regenerate. v2: rows with a null case id are dropped instead of
 # becoming a ghost "nan" case. v3: the mapped columns always win over columns
 # that already carry a standard name, times are always UTC, and rows without a
-# readable time are dropped.
-_NORM_VERSION = 3
+# readable time are dropped. v4: dates written as numbers
+# (20230102) are read as such, not as 1970.
+_NORM_VERSION = 4
 
 
 def _normalized_sidecar_path(file_path: str, mapping_key: tuple) -> str:

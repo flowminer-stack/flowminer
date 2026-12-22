@@ -26,6 +26,8 @@ from collections.abc import Mapping
 
 import pandas as pd
 
+from app.services.infra.tabular import plain_ids
+
 from app.services.infra.safe_expression import UnsafeExpressionError, safe_eval
 
 logger = logging.getLogger(__name__)
@@ -229,6 +231,10 @@ def _join_table(df: pd.DataFrame, step: dict, right_df: pd.DataFrame) -> pd.Data
     # Detect that up front and reject it with a clear message instead of
     # producing a wrong log. pandas' validate="many_to_one" enforces exactly
     # this (it raises MergeError when the right key is not unique).
+    if how in ("left", "inner"):
+        # A row without a key matches nothing (pandas would match it to
+        # every row on the left that has none either).
+        right_df = right_df.dropna(subset=right_on)
     dup_count = right_df.duplicated(subset=right_on).sum()
     if dup_count:
         raise ValueError(
@@ -248,13 +254,16 @@ def _join_table(df: pd.DataFrame, step: dict, right_df: pd.DataFrame) -> pd.Data
     mismatched = [
         (lk, rk) for lk, rk in zip(left_on, right_on)
         if df[lk].dtype != right_df[rk].dtype
+        # A whole-number key with gaps is read as decimals; pandas compares
+        # those with whole numbers by value.
+        and not (pd.api.types.is_numeric_dtype(df[lk]) and pd.api.types.is_numeric_dtype(right_df[rk]))
     ]
     if mismatched:
         df = df.copy()
         right_df = right_df.copy()
         for lk, rk in mismatched:
-            df[lk] = df[lk].astype(str)
-            right_df[rk] = right_df[rk].astype(str)
+            df[lk] = plain_ids(df[lk]).astype("string").astype(object)
+            right_df[rk] = plain_ids(right_df[rk]).astype("string").astype(object)
 
     return df.merge(
         right_df,

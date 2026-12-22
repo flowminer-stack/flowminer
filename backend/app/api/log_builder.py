@@ -27,6 +27,8 @@ from app.models import (
     SourceType,
     User,
 )
+from app.services.infra.sqlite_tables import SQLITE_EXTENSIONS, copy_table, list_tables
+from app.services.infra.uploads import safe_filename
 from app.services.log_builder import build_event_log, build_ocel, preview_table
 
 logger = logging.getLogger(__name__)
@@ -35,8 +37,13 @@ router = APIRouter()
 
 
 class BuilderEvent(BaseModel):
-    activity_name: str
+    # A fixed name, or the column that names the event in each row (a table
+    # with a row per event, such as a status history).
+    activity_name: str | None = None
+    activity_column: str | None = None
     timestamp_column: str
+    # The time of day, when the table keeps it apart from the date.
+    time_column: str | None = None
     resource_column: str | None = None
     cost_column: str | None = None
 
@@ -72,6 +79,8 @@ class BuildRequest(BaseModel):
     # /upload-raw; joins reference them by index (or explicit path).
     additional_sources: list[str] = []
     joins: list[BuilderJoin] = []
+    # Uploaded SQLite databases the tables came from, deleted after the build.
+    databases: list[str] = []
     # Object-centric (OCEL) build. When ``ocel_mode`` is True the same wide
     # table (single- or multi-table) is unpivoted into an OCEL 2.0 log instead
     # of a traditional case-centric log: each column in ``object_type_columns``
@@ -133,16 +142,20 @@ async def upload_raw(
     ``staging_path`` is that name, not a server path. The upload stops at
     ``MAX_UPLOAD_SIZE`` and compressed formats are checked for how far they
     expand before anything parses them.
+
+    A SQLite database gives its list of tables instead, and ``database``, the
+    reference to pass to ``/database-table`` for each table to use.
     """
-    from app.services.infra.uploads import check_decompressed_size, safe_filename, save_upload
+    from app.services.infra.uploads import check_decompressed_size, save_upload
 
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename required")
     ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in {".csv", ".parquet", ".xlsx", ".xls"}:
+    is_database = ext in SQLITE_EXTENSIONS
+    if not is_database and ext not in {".csv", ".parquet", ".xlsx", ".xls"}:
         raise HTTPException(
             status_code=400,
-            detail="Builder supports .csv, .parquet, .xlsx, .xls",
+            detail="Builder supports .csv, .parquet, .xlsx, .xls and SQLite databases (.db, .sqlite)",
         )
 
     stored_name = safe_filename(file.filename, default=f"upload{ext}")
@@ -153,6 +166,16 @@ async def upload_raw(
     display_name = os.path.basename(file.filename.replace("\\", "/")).replace("\x00", "")
     path = os.path.join(_staging_dir(), unique)
     await save_upload(file, path)
+
+    if is_database:
+        try:
+            tables = await asyncio.to_thread(list_tables, path)
+            if not tables:
+                raise ValueError("The database has no tables.")
+        except ValueError as e:
+            os.remove(path)
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"database": unique, "file_name": display_name, "tables": tables}
 
     try:
         check_decompressed_size(path)
@@ -167,6 +190,39 @@ async def upload_raw(
         "file_name": display_name,
         **preview,
     }
+
+
+class DatabaseTableRequest(BaseModel):
+    database: str
+    table: str
+
+
+@router.post("/database-table")
+async def database_table(
+    body: DatabaseTableRequest,
+    _current_user: User = Depends(get_current_active_user),
+):
+    """Take one table out of an uploaded SQLite database. The answer is that
+    of ``/upload-raw`` for a file, so the table is used like any other."""
+    database = _validate_staging_path(body.database)
+    if not database.lower().endswith(SQLITE_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="Not a SQLite database")
+    unique = f"{uuid_mod.uuid4().hex}_table.parquet"
+    path = os.path.join(_staging_dir(), unique)
+
+    def _run() -> dict:
+        left_out = copy_table(database, body.table, path)
+        return {**preview_table(path), "columns_left_out": left_out}
+
+    try:
+        preview = await asyncio.to_thread(_run)
+    except Exception as e:
+        if os.path.exists(path):
+            os.remove(path)
+        if isinstance(e, ValueError):
+            raise HTTPException(status_code=400, detail=str(e))
+        raise
+    return {"staging_path": unique, "file_name": body.table, **preview}
 
 
 @router.post("/build", status_code=status.HTTP_201_CREATED)
@@ -196,6 +252,7 @@ async def build(
     # The rest of the build works on the resolved paths only.
     body.staging_path = _validate_staging_path(body.staging_path)
     body.additional_sources = [_validate_staging_path(src) for src in body.additional_sources]
+    body.databases = [_validate_staging_path(src) for src in body.databases]
 
     # Validate every join's right_source that is given as an explicit path.
     # A numeric right_source references an already-validated additional source
@@ -225,11 +282,12 @@ async def build(
             detail="case_id_column is required for a standard (non-OCEL) build",
         )
 
-    output_name = f"{uuid_mod.uuid4().hex}_builder_{body.name}.csv"
+    output_name = f"{uuid_mod.uuid4().hex}_builder_{safe_filename(body.name)}.csv"
     output_path = os.path.join(project_dir, output_name)
 
     try:
-        result = build_event_log(
+        result = await asyncio.to_thread(
+            build_event_log,
             file_path=body.staging_path,
             case_id_column=body.case_id_column,
             events=[e.model_dump() for e in body.events],
@@ -274,7 +332,7 @@ async def build(
     await db.refresh(event_log)
 
     # Clean up staging files — not needed after build (primary + additional).
-    for path in [body.staging_path, *body.additional_sources]:
+    for path in [body.staging_path, *body.additional_sources, *body.databases]:
         try:
             os.remove(path)
         except OSError:
@@ -438,11 +496,12 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
 
     # OCEL 2.0 JSON output so it round-trips through the OCEL readers/writers and
     # the .jsonocel extension is one _read_ocel knows how to reload.
-    output_name = f"{uuid_mod.uuid4().hex}_builder_{body.name}.jsonocel"
+    output_name = f"{uuid_mod.uuid4().hex}_builder_{safe_filename(body.name)}.jsonocel"
     output_path = os.path.join(settings.UPLOAD_DIR, str(body.project_id), output_name)
 
     try:
-        result = build_ocel(
+        result = await asyncio.to_thread(
+            build_ocel,
             file_path=body.staging_path,
             object_type_columns=body.object_type_columns,
             events=[e.model_dump() for e in body.events],
@@ -496,7 +555,7 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
         logger.warning("Could not cache built OCEL %s in memory: %s", event_log.id, e)
 
     # Clean up staging files — not needed after build (primary + additional).
-    for path in [body.staging_path, *body.additional_sources]:
+    for path in [body.staging_path, *body.additional_sources, *body.databases]:
         try:
             os.remove(path)
         except OSError:
@@ -545,7 +604,7 @@ async def suggest_mapping_endpoint(
     if body.staging_path:
         path = _validate_staging_path(body.staging_path)
         try:
-            preview = preview_table(path)
+            preview = await asyncio.to_thread(preview_table, path)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Failed to preview file: {e}")
         columns = preview["columns"]

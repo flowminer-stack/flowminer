@@ -66,10 +66,52 @@ def _day_first(text: pd.Series) -> bool:
 
 def _from_numbers(values: pd.Series) -> pd.Series:
     middle = values.abs().median()
+    # 20230102 and 20230102162800, the way SAP writes them. As epoch values
+    # they would be in 1970 or in no unit at all.
+    for form, low, high in (("%Y%m%d", 19000101, 21001231), ("%Y%m%d%H%M%S", 19000101000000, 21001231235959)):
+        if low <= middle <= high:
+            text = pd.Series(pd.NA, index=values.index, dtype="string")
+            whole = values.notna() & (values % 1 == 0) & values.between(low, high)
+            text[whole] = values[whole].astype("int64").astype("string")
+            return pd.to_datetime(text, format=form, utc=True, errors="coerce")
     for unit, low, high in _EPOCH_UNITS:
         if low <= middle <= high:
             return pd.to_datetime(values, unit=unit, utc=True, errors="coerce")
     return pd.to_datetime(values, utc=True, errors="coerce")
+
+
+def plain_ids(col: pd.Series) -> pd.Series:
+    """Ids as they were in the table. A column of whole numbers with gaps,
+    from the table itself or from a join, is read as decimals, and order 17
+    would become "17.0", a different object from 17."""
+    if pd.api.types.is_float_dtype(col):
+        filled = col.dropna()
+        if len(filled) and (filled % 1 == 0).all() and filled.abs().max() < 2**53:
+            return col.astype("Int64")
+    return col
+
+
+def parse_clock(values: pd.Series) -> pd.Series:
+    """A time of day as the time since midnight, NaT where it can't be read:
+    ``16:28``, ``16:28:00``, ``162800`` (SAP; ``70500`` once a CSV reader has
+    made it a number) or seconds since midnight."""
+    text = values.astype("string").str.strip().str.replace(r"^(\d+)\.0+$", r"\1", regex=True)
+    digits = text.str.fullmatch(r"\d{1,6}").fillna(False).astype(bool)
+    out = pd.to_timedelta(
+        text.where(~digits).str.replace(r"^(\d{1,2}:\d{2})$", r"\1:00", regex=True), errors="coerce"
+    )
+    if digits.any():
+        n = text[digits].astype("int64")
+        h, m, s = n // 10000, n // 100 % 100, n % 100
+        # Seconds since midnight soon show a minute or second over 59, and
+        # a name like posting_seconds says it for a short table.
+        as_clock = (h < 24) & (m < 60) & (s < 60)
+        of_day = n < 86400
+        if of_day.all() and (re.search("sec", str(values.name), re.I) or not as_clock.all()):
+            out[digits] = pd.to_timedelta(n, unit="s")
+        else:
+            out[digits] = pd.to_timedelta((h * 3600 + m * 60 + s).where(as_clock), unit="s")
+    return out.where((out >= pd.Timedelta(0)) & (out < pd.Timedelta(days=1)))
 
 
 def parse_times(values: pd.Series) -> pd.Series:

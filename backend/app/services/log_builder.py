@@ -11,12 +11,14 @@ and wants:
 """
 
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from app.services.infra.tabular import csv_separator, parse_times
+from app.services.infra.tabular import csv_separator, parse_clock, parse_times, plain_ids
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,66 @@ def _load_dataframe(file_path: str) -> pd.DataFrame:
     raise ValueError(f"Unsupported file type for builder: {ext}")
 
 
+def _check_event(ev: dict, df: pd.DataFrame) -> None:
+    ts_col, name_col = ev.get("timestamp_column"), ev.get("activity_column")
+    if not ts_col or not (ev.get("activity_name") or name_col):
+        raise ValueError("Each event needs a timestamp_column and an activity_name or activity_column")
+    if ts_col not in df.columns:
+        raise ValueError(f"Timestamp column '{ts_col}' not found")
+    if name_col and name_col not in df.columns:
+        raise ValueError(f"Activity column '{name_col}' not found")
+    if ev.get("time_column") and ev["time_column"] not in df.columns:
+        raise ValueError(f"Time column '{ev['time_column']}' not found")
+
+
+def _times(ev: dict, df: pd.DataFrame) -> pd.Series:
+    """When each row's event happened. A row without a readable time of day
+    keeps its date, at midnight."""
+    when = parse_times(df[ev["timestamp_column"]])
+    if not ev.get("time_column"):
+        return when
+    clock = parse_clock(df[ev["time_column"]]).fillna(pd.Timedelta(0))
+    return when.dt.normalize() + clock
+
+
+def _activities(ev: dict, df: pd.DataFrame, index: pd.Index):
+    """The event name for the rows at ``index``: one for all, or each row's
+    own from ``activity_column`` (missing where the row has none)."""
+    if not ev.get("activity_column"):
+        return ev["activity_name"]
+    names = plain_ids(df.loc[index, ev["activity_column"]]).astype("string").str.strip()
+    return names.where(names != "")
+
+
+_CLOCK = re.compile(r"\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?")
+_CLOCK_WORDS = re.compile(r"(^|[^a-z])(time|clock|seconds|hour)([^a-z]|$)|uzeit", re.I)
+_TIME_WORDS = re.compile(r"(^|[^a-z])(epoch|unix|time|timestamp|date|day|at|ts|datum|erdat|aedat|budat|bldat|udate)([^a-z]|$)", re.I)
+
+
+def _is_clock(col: pd.Series) -> bool:
+    """A time of day without its date. Bare digits need a name that says so."""
+    values = col.dropna().head(50)
+    if values.empty:
+        return False
+    text = values.astype(str).str.strip()
+    if not text.map(lambda t: bool(_CLOCK.fullmatch(t))).all():
+        # SAP pads the hour with a zero; as a number that zero is gone.
+        digits = text.str.fullmatch(r"\d{1,6}(\.0)?").all()
+        if not digits or not _CLOCK_WORDS.search(str(col.name)) or text.str.len().max() < 5:
+            return False
+    return bool(parse_clock(values).notna().all())
+
+
+def _is_dated_number(col: pd.Series) -> bool:
+    """Dates kept as a number: 20230102, or seconds or milliseconds since
+    1970. The name has to say so too: an amount can be as large."""
+    values = col.dropna().head(50)
+    if not _TIME_WORDS.search(str(col.name)) or values.empty or (values < 19000101).any():
+        return False
+    years = parse_times(values).dt.year
+    return bool(years.between(1990, 2100).all())
+
+
 def preview_table(file_path: str, limit: int = 20) -> dict:
     """Return columns, sample rows, and inferred column kinds."""
     df = _load_dataframe(file_path)
@@ -44,7 +106,8 @@ def preview_table(file_path: str, limit: int = 20) -> dict:
     for col in sample.columns:
         if pd.api.types.is_datetime64_any_dtype(sample[col]):
             sample[col] = sample[col].astype(str)
-    sample = sample.where(pd.notnull(sample), None)
+    # As objects, or a gap in a number column stays NaN, which JSON can't hold.
+    sample = sample.astype(object).where(pd.notnull(sample), None)
 
     # Infer column kind
     columns = []
@@ -54,7 +117,9 @@ def preview_table(file_path: str, limit: int = 20) -> dict:
         if pd.api.types.is_datetime64_any_dtype(df[col]):
             kind = "datetime"
         elif pd.api.types.is_numeric_dtype(df[col]):
-            kind = "numeric"
+            kind = "clock" if _is_clock(df[col]) else "datetime_like" if _is_dated_number(df[col]) else "numeric"
+        elif _is_clock(df[col]):
+            kind = "clock"
         else:
             # Try parsing as datetime
             try:
@@ -85,7 +150,7 @@ def _assemble_wide_table(
     additional_sources: list[str] | None = None,
     joins: list[dict] | None = None,
     path_validator: Callable[[str], str] | None = None,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, dict[str, str]]:
     """Load the primary source and optionally join additional tables into one
     wide DataFrame before the wide->long pivot.
 
@@ -108,20 +173,24 @@ def _assemble_wide_table(
     directly. When ``None`` (the legacy single-source / trusted in-process
     callers) no extra confinement is applied.
 
-    Returns the assembled DataFrame. Falls back to a plain load of
-    ``file_path`` when no joins are supplied (single-source path).
+    Returns the assembled DataFrame and, for each column that came from a
+    joined table, the marker column holding that table's row number. An order
+    joined onto its three lines appears three times, and the marker tells
+    that it is one order. Without joins this is a plain load of
+    ``file_path``.
     """
     df = _load_dataframe(file_path)
 
+    row_of: dict[str, str] = {}
     if not joins:
-        return df
+        return df, row_of
 
     # Reuse the ETL executor's join step so join semantics stay identical
     # across the builder and the pipeline editor.
     from app.services.etl_executor import _join_table
 
     additional = additional_sources or []
-    for spec in joins:
+    for number, spec in enumerate(joins):
         right = spec.get("right_source")
         # Allow referencing an uploaded additional source by index.
         if right is None:
@@ -138,9 +207,24 @@ def _assemble_wide_table(
             # Explicit string path: confine it to the allowed staging dir.
             right = path_validator(right)
         step = {k: v for k, v in spec.items() if k != "right_source"}
-        df = _join_table(df, {**step, "type": "join_table"}, _load_dataframe(right))
+        marker = f"\x00row{number}"
+        right_df = _load_dataframe(right)
+        right_df[marker] = np.arange(len(right_df))
+        before = set(df.columns)
+        df = _join_table(df, {**step, "type": "join_table"}, right_df)
+        # A custom left suffix renames columns that were there already.
+        left_suffix = (spec.get("suffixes") or [""])[0] or ""
+        for col in df.columns:
+            if col in before:
+                continue
+            old = col[: -len(left_suffix)] if left_suffix and col.endswith(left_suffix) else None
+            if old in before and old not in df.columns:
+                if old in row_of:
+                    row_of[col] = row_of[old]
+            else:
+                row_of[col] = marker
 
-    return df
+    return df, row_of
 
 
 def build_event_log(
@@ -165,7 +249,8 @@ def build_event_log(
     Args:
         file_path: Primary source table path (CSV/Parquet/Excel)
         case_id_column: Column holding the case identifier (on the wide table)
-        events: List of {activity_name, timestamp_column} (+ optional
+        events: List of {activity_name or activity_column,
+                timestamp_column} (+ optional
                 resource_column, cost_column override per event)
         resource_column: Default resource column for every event
         passthrough_columns: Columns copied onto every event row
@@ -182,7 +267,7 @@ def build_event_log(
     Returns:
         dict with total_events, total_cases, output_path
     """
-    df = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
+    df, row_of = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
     if case_id_column not in df.columns:
         raise ValueError(f"case_id_column '{case_id_column}' not found")
 
@@ -196,22 +281,25 @@ def build_event_log(
 
     rows: list[dict] = []
     for ev in events:
-        activity = ev.get("activity_name")
-        ts_col = ev.get("timestamp_column")
-        if not activity or not ts_col:
-            raise ValueError("Each event needs activity_name and timestamp_column")
-        if ts_col not in df.columns:
-            raise ValueError(f"Timestamp column '{ts_col}' not found")
+        _check_event(ev, df)
+        ts_col = ev["timestamp_column"]
 
         ev_resource_col = ev.get("resource_column") or resource_column
         ev_cost_col = ev.get("cost_column")
 
         sub = df[[case_id_column, ts_col] + passthrough].copy()
         # Parse timestamps
-        sub[ts_col] = parse_times(sub[ts_col])
+        sub[ts_col] = _times(ev, df)
         sub = sub.dropna(subset=[ts_col])
         sub = sub.rename(columns={case_id_column: "case_id", ts_col: "timestamp"})
-        sub["activity"] = activity
+        sub["case_id"] = plain_ids(sub["case_id"])
+        sub["activity"] = _activities(ev, df, sub.index)
+        sub = sub.dropna(subset=["activity"])
+        if ts_col in row_of:
+            # One event per row of the table the time came from, however many
+            # rows of the main table that row was joined to.
+            source_row = df.loc[sub.index, row_of[ts_col]]
+            sub = sub[~pd.DataFrame({"c": sub["case_id"], "r": source_row}).duplicated()]
 
         if ev_resource_col and ev_resource_col in df.columns:
             sub["resource"] = df.loc[sub.index, ev_resource_col].values
@@ -242,6 +330,18 @@ def build_event_log(
         "output_path": output_path,
         "columns": out_df.columns.tolist(),
     }
+
+
+def _merge_rows(sub: pd.DataFrame, source_row: pd.Series, id_columns: list[str]) -> pd.DataFrame:
+    """One row per ``source_row``, listing its distinct ids the way
+    ``convert_log_to_ocel`` splits them again."""
+    if not source_row.duplicated().any():
+        return sub
+    out = sub.groupby(source_row, sort=False).first()
+    for col in id_columns:
+        ids = pd.DataFrame({"r": source_row, "id": sub[col]}).dropna().drop_duplicates()
+        out[col] = ids.groupby("r")["id"].agg(" AND ".join).reindex(out.index).astype("string")
+    return out
 
 
 def build_ocel(
@@ -281,7 +381,7 @@ def build_ocel(
     """
     from app.services.pm import ocel as pm_ocel
 
-    df = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
+    df, row_of = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
 
     if not object_type_columns:
         raise ValueError("At least one object type column is required for an OCEL build")
@@ -297,20 +397,24 @@ def build_ocel(
     # the standard names so convert_log_to_ocel can pick them up directly.
     rows: list[pd.DataFrame] = []
     for ev in events:
-        activity = ev.get("activity_name")
-        ts_col = ev.get("timestamp_column")
-        if not activity or not ts_col:
-            raise ValueError("Each event needs activity_name and timestamp_column")
-        if ts_col not in df.columns:
-            raise ValueError(f"Timestamp column '{ts_col}' not found")
+        _check_event(ev, df)
+        ts_col = ev["timestamp_column"]
 
         sub = df[object_type_columns + [ts_col]].copy()
-        sub[ts_col] = parse_times(sub[ts_col])
+        # Object ids must be strings (objects are keyed by id value).
+        for col in object_type_columns:
+            sub[col] = plain_ids(sub[col]).astype("string")
+        sub[ts_col] = _times(ev, df)
         sub = sub.dropna(subset=[ts_col])
         # Drop rows where every object id is null — they relate no objects.
         sub = sub.dropna(subset=object_type_columns, how="all")
         sub = sub.rename(columns={ts_col: "time:timestamp"})
-        sub["concept:name"] = activity
+        sub["concept:name"] = _activities(ev, df, sub.index)
+        sub = sub.dropna(subset=["concept:name"])
+        if ts_col in row_of and len(sub):
+            # One event per row of the table the time came from, related to
+            # the objects of every row it was joined to.
+            sub = _merge_rows(sub, df.loc[sub.index, row_of[ts_col]], object_type_columns)
         rows.append(sub)
 
     if not rows:
@@ -320,9 +424,6 @@ def build_ocel(
     if long_df.empty:
         raise ValueError("No valid events produced after parsing timestamps")
 
-    # Object ids must be strings (objects are keyed by id value).
-    for col in object_type_columns:
-        long_df[col] = long_df[col].astype("string")
 
     long_df = long_df.sort_values("time:timestamp").reset_index(drop=True)
 

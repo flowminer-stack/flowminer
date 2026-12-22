@@ -1,6 +1,7 @@
 import api from './http';
 import type {
   LogBuilderBuildRequest as BaseLogBuilderBuildRequest,
+  LogBuilderDatabase,
   LogBuilderUploadResponse,
   LogBuilderBuildResponse as BaseLogBuilderBuildResponse,
 } from '@/types';
@@ -120,13 +121,22 @@ export interface ProcessRecipe {
 }
 
 export const logBuilder = {
-  uploadRaw: async (file: File): Promise<LogBuilderUploadResponse> => {
+  /** A table file gives its preview, a SQLite database its list of tables. */
+  uploadRaw: async (file: File): Promise<LogBuilderUploadResponse | LogBuilderDatabase> => {
     const formData = new FormData();
     formData.append('file', file);
-    const r = await api.post<LogBuilderUploadResponse>(
+    const r = await api.post<LogBuilderUploadResponse | LogBuilderDatabase>(
       '/log-builder/upload-raw',
       formData,
     );
+    return r.data;
+  },
+  /** Take one table out of an uploaded database, to use like an uploaded file. */
+  databaseTable: async (
+    database: string,
+    table: string,
+  ): Promise<LogBuilderUploadResponse & { file_name: string; columns_left_out: string[] }> => {
+    const r = await api.post('/log-builder/database-table', { database, table });
     return r.data;
   },
   // Build a long event log from one staging table, optionally joining in
