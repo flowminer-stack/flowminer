@@ -63,6 +63,8 @@ redrawn.
 - Findings no longer hang on a resource that appears once or twice.
 - Events without a case, step or time no longer crash several analyses.
 - Drift ignores the last, unfinished period and compares windows of similar size.
+- Variants of a log with several events at the same time are counted in file
+  order. BPI Challenge 2019 has 11,973, not 12,019.
 - The causal map listed unlinked steps as if they were results.
 
 ## [0.4.0] — 2026-12-20
