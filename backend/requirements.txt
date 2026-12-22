@@ -29,7 +29,7 @@ pydantic-settings
 # JWT signing and verification. Replaced python-jose (X-040: CVE-2026-85394
 # and its ecdsa dependency). Every decode goes through app.api.deps.decode_token,
 # which pins the algorithm.
-PyJWT>=2.10,<3
+PyJWT>=2.15.1,<3
 passlib[bcrypt]
 bcrypt==4.1.3
 python-multipart
