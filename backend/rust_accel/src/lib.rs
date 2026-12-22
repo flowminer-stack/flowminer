@@ -561,13 +561,21 @@ fn compute_activity_durations<'py>(
 ///
 /// Returns dict with "profiles" and "deviations" lists. A deviation's
 /// "case_code" is the case's category code; the wrapper maps it to the id.
+///
+/// With `keep`, when there are more deviations than that, only the `keep`
+/// with the largest |actual - expected| are returned (ties in the order
+/// they were found) and "deviations_total" says how many there were. A
+/// log of millions of events has hundreds of thousands, and a dict for
+/// each was most of this function's time.
 #[pyfunction]
+#[pyo3(signature = (case_codes, act_codes, act_labels, ts_ns, keep=None))]
 fn compute_temporal_profile<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
     act_codes: PyReadonlyArray1<'py, i32>,
     act_labels: Vec<String>,
     ts_ns: PyReadonlyArray1<'py, i64>,
+    keep: Option<usize>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
@@ -667,7 +675,8 @@ fn compute_temporal_profile<'py>(
 
     // Pass 2: flag the first deviation per (case, pair).
     let zeta = 2.0f64;
-    let deviations = PyList::empty(py);
+    // (case, a, b, expected, actual)
+    let mut found: Vec<(i32, usize, usize, f64, f64)> = Vec::new();
     let mut seen_first = vec![0.0f64; n_acts];
     let mut seen_last = vec![0.0f64; n_acts];
     let mut flagged = vec![false; n_acts * n_acts];
@@ -695,16 +704,7 @@ fn compute_temporal_profile<'py>(
                 let (delta, z) = if z_new > z_old { (d_new, z_new) } else { (d_old, z_old) };
 
                 if z > zeta {
-                    let d = PyDict::new(py);
-                    d.set_item("case_code", case_ids[ci])?;
-                    let pair_list = PyList::empty(py);
-                    pair_list.append(&act_labels[a])?;
-                    pair_list.append(&act_labels[b])?;
-                    d.set_item("activity_pair", pair_list)?;
-                    d.set_item("expected", mean)?;
-                    d.set_item("actual", delta)?;
-                    d.set_item("is_deviation", true)?;
-                    deviations.append(d)?;
+                    found.push((case_ids[ci] as i32, a, b, mean, delta));
                     flagged[pair] = true;
                     flagged_list.push(pair);
                 }
@@ -719,6 +719,28 @@ fn compute_temporal_profile<'py>(
 
     let result = PyDict::new(py);
     result.set_item("profiles", profiles)?;
+    let total = found.len();
+    let severity = |d: &(i32, usize, usize, f64, f64)| (d.4 - d.3).abs();
+    if let Some(keep) = keep.filter(|&k| total > k && !found.iter().any(|d| severity(d).is_nan())) {
+        // The most severe first; a stable sort keeps ties as found.
+        let mut order: Vec<usize> = (0..total).collect();
+        order.sort_by(|&x, &y| severity(&found[y]).partial_cmp(&severity(&found[x])).unwrap());
+        found = order[..keep].iter().map(|&i| found[i]).collect();
+        result.set_item("deviations_total", total)?;
+    }
+    let deviations = PyList::empty(py);
+    for (case, a, b, expected, actual) in found {
+        let d = PyDict::new(py);
+        d.set_item("case_code", case)?;
+        let pair_list = PyList::empty(py);
+        pair_list.append(&act_labels[a])?;
+        pair_list.append(&act_labels[b])?;
+        d.set_item("activity_pair", pair_list)?;
+        d.set_item("expected", expected)?;
+        d.set_item("actual", actual)?;
+        d.set_item("is_deviation", true)?;
+        deviations.append(d)?;
+    }
     result.set_item("deviations", deviations)?;
     Ok(result)
 }

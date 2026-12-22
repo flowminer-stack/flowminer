@@ -259,15 +259,15 @@ def compute_temporal_profile(df: pd.DataFrame, keep: int | None = None) -> dict 
         return None
     p = _encode(df)
     result = _rs.compute_temporal_profile(
-        p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"],
+        p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"], keep,
     )
     # The native function knows cases by category code; report the case id,
     # as the pandas path does.
     # One gather for all of them: indexing the category index once per
     # deviation was 1.4 s for the 458,000 deviations of BPIC 2018.
     raw = result["deviations"]
-    total = len(raw)
-    if keep is not None and total > keep:
+    total = result.get("deviations_total", len(raw))  # set when Rust picked the `keep` already
+    if keep is not None and len(raw) > keep:
         severity = np.fromiter((abs(float(d["actual"]) - float(d["expected"])) for d in raw), dtype=np.float64, count=total)
         if not np.isnan(severity).any():
             top = np.argsort(-severity, kind="stable")[:keep].tolist()
