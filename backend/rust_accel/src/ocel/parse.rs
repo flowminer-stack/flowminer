@@ -630,7 +630,267 @@ fn value_id(v: &Value) -> String {
     }
 }
 
+/// The object and event rows of one OCEL 2.0 element, straight into the
+/// columns.
+fn push_object(raw: &mut Raw, ob: Ob2) {
+    let i = raw.ob_id.len() as i64;
+    raw.ob_id.push_sym(ob.id);
+    raw.ob_type.push_sym(ob.typ);
+    for a in ob.attributes.unwrap_or_default() {
+        raw.ob_attr_idx.push(i);
+        raw.ob_attr_name.push_sym(a.name);
+        raw.ob_attr_val.push_cell(a.value.0);
+        raw.ob_attr_time.push_sym(a.time.and_then(|t| t.0));
+        raw.ob_attr_change.push(false);
+    }
+    for r in ob.relationships.unwrap_or_default() {
+        raw.o2o_src.push(i);
+        raw.o2o_tgt.push_sym(r.object_id);
+        raw.o2o_q.push_sym(r.qualifier);
+    }
+}
+
+fn push_event(raw: &mut Raw, ev: Ev2) {
+    let i = raw.ev_id.len() as i64;
+    raw.ev_id.push_sym(ev.id);
+    raw.ev_type.push_sym(ev.typ);
+    raw.ev_time.push_sym(ev.time);
+    for a in ev.attributes.unwrap_or_default() {
+        raw.ev_attr_idx.push(i);
+        raw.ev_attr_name.push_sym(a.name);
+        raw.ev_attr_val.push_cell(a.value.0);
+    }
+    for r in ev.relationships.unwrap_or_default() {
+        raw.rel_ev.push(i);
+        raw.rel_oid.push_sym(r.object_id);
+        raw.rel_q.push_sym(r.qualifier);
+    }
+}
+
+/// A file read a stretch at a time: the bytes from the current position
+/// on, refilled when a value runs past what is loaded and trimmed behind
+/// the position, so memory stays at one stretch however big the file is.
+struct Window {
+    file: std::fs::File,
+    buf: Vec<u8>,
+    eof: bool,
+    stretch: usize,
+}
+
+const STRETCH: usize = 16 << 20;
+
+impl Window {
+    /// Load more of the file; false at its end.
+    fn more(&mut self) -> bool {
+        use std::io::Read;
+        if self.eof {
+            return false;
+        }
+        let old = self.buf.len();
+        self.buf.resize(old + self.stretch.max(old), 0);
+        let mut filled = old;
+        while filled < self.buf.len() {
+            match self.file.read(&mut self.buf[filled..]) {
+                Ok(0) => {
+                    self.eof = true;
+                    break;
+                }
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => {
+                    self.eof = true;
+                    break;
+                }
+            }
+        }
+        self.buf.truncate(filled);
+        filled > old
+    }
+
+    fn byte(&mut self, i: usize) -> Option<u8> {
+        while i >= self.buf.len() {
+            if !self.more() {
+                return None;
+            }
+        }
+        Some(self.buf[i])
+    }
+
+    fn skip_ws(&mut self, mut i: usize) -> usize {
+        while matches!(self.byte(i), Some(b' ' | b'\n' | b'\t' | b'\r')) {
+            i += 1;
+        }
+        i
+    }
+
+    /// One value of type T starting at `at` (which must be `{`, `[` or
+    /// `"`) and the position after it. A value cut off by the end of what
+    /// is loaded is tried again with more loaded.
+    fn value<T: serde::de::DeserializeOwned>(&mut self, at: usize) -> Option<(T, usize)> {
+        if !matches!(self.byte(at), Some(b'{' | b'[' | b'"')) {
+            return None;
+        }
+        loop {
+            let mut it = serde_json::Deserializer::from_slice(&self.buf[at..]).into_iter::<T>();
+            match it.next() {
+                Some(Ok(v)) => return Some((v, at + it.byte_offset())),
+                _ if self.more() => {}
+                _ => return None,
+            }
+        }
+    }
+
+    /// Skip a value of any kind.
+    fn skip_value(&mut self, at: usize) -> Option<usize> {
+        match self.byte(at)? {
+            b'{' | b'[' | b'"' => self.value::<serde::de::IgnoredAny>(at).map(|(_, end)| end),
+            _ => {
+                // A number or a literal: up to the next delimiter.
+                let mut end = at;
+                while !matches!(self.byte(end)?, b',' | b'}' | b']' | b' ' | b'\n' | b'\t' | b'\r') {
+                    end += 1;
+                }
+                let text = std::str::from_utf8(&self.buf[at..end]).ok()?;
+                serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+                Some(end)
+            }
+        }
+    }
+
+    fn is_null(&mut self, at: usize) -> bool {
+        (0..4).all(|k| self.byte(at + k) == Some(b"null"[k]))
+    }
+
+    /// Forget everything before `at`; returns the new index of `at`.
+    fn trim(&mut self, at: usize) -> usize {
+        if at < self.stretch {
+            return at;
+        }
+        self.buf.drain(..at);
+        0
+    }
+}
+
+/// An OCEL 2.0 JSON file read one event and one object at a time.
+///
+/// The plain route (`parse_json_whole`) loads the file and turns all of it
+/// into structs before the columns are filled: the file and a second form
+/// of it in memory at once, 2.4 GB for a 1.5 GB log. This walks the
+/// top-level object itself, hands each element of `events` and `objects`
+/// to serde on its own, and keeps only a stretch of the file loaded.
+///
+/// It handles the shape every writer produces. Anything else (OCEL 1.0
+/// keys, a repeated key, `events` that is not an array of objects, an
+/// element serde refuses, text after the document) returns None, and the
+/// caller parses the file the plain way, which gives the right result or
+/// the right error for those.
+fn parse_json_stream(path: &str, stretch: usize) -> Option<Raw> {
+    let mut w = Window { file: std::fs::File::open(path).ok()?, buf: Vec::new(), eof: false, stretch: stretch.max(1) };
+    let mut raw = Raw::default();
+    let mut object_types: Option<Vec<TypeDecl>> = None;
+    let mut event_types: Option<Vec<TypeDecl>> = None;
+    let (mut saw_events, mut saw_objects) = (false, false);
+    let mut seen: Vec<String> = Vec::new();
+    let mut i = w.skip_ws(0);
+    if w.byte(i) != Some(b'{') {
+        return None;
+    }
+    i = w.skip_ws(i + 1);
+    if w.byte(i) == Some(b'}') {
+        return None;
+    }
+    loop {
+        let (key, after) = w.value::<String>(i)?;
+        if seen.contains(&key) || key.starts_with("ocel:") {
+            return None;
+        }
+        i = w.skip_ws(after);
+        if w.byte(i) != Some(b':') {
+            return None;
+        }
+        i = w.skip_ws(i + 1);
+        match key.as_str() {
+            "events" | "objects" if !w.is_null(i) => {
+                if w.byte(i) != Some(b'[') {
+                    return None;
+                }
+                i = w.skip_ws(i + 1);
+                if w.byte(i) == Some(b']') {
+                    i += 1;
+                } else {
+                    loop {
+                        if w.byte(i) != Some(b'{') {
+                            return None;
+                        }
+                        if key == "events" {
+                            let (ev, end) = w.value::<Ev2>(i)?;
+                            push_event(&mut raw, ev);
+                            i = end;
+                        } else {
+                            let (ob, end) = w.value::<Ob2>(i)?;
+                            push_object(&mut raw, ob);
+                            i = end;
+                        }
+                        i = w.trim(i);
+                        i = w.skip_ws(i);
+                        match w.byte(i)? {
+                            b',' => i = w.skip_ws(i + 1),
+                            b']' => {
+                                i += 1;
+                                break;
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+                if key == "events" {
+                    saw_events = true;
+                } else {
+                    saw_objects = true;
+                }
+            }
+            "objectTypes" | "eventTypes" if !w.is_null(i) => {
+                let (decls, end) = w.value::<Vec<TypeDecl>>(i)?;
+                if key == "objectTypes" {
+                    object_types = Some(decls);
+                } else {
+                    event_types = Some(decls);
+                }
+                i = end;
+            }
+            _ => i = w.skip_value(i)?,
+        }
+        seen.push(key);
+        i = w.skip_ws(i);
+        match w.byte(i)? {
+            b',' => i = w.skip_ws(i + 1),
+            b'}' => {
+                i += 1;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    i = w.skip_ws(i);
+    if w.byte(i).is_some() || !(saw_events || saw_objects) {
+        return None;
+    }
+    raw.version = "2.0";
+    for (scope, decls) in [("object", &object_types), ("event", &event_types)] {
+        for t in decls.iter().flatten() {
+            for a in &t.attributes {
+                raw.attr_types.push((scope.to_string(), a.name.clone(), a.typ.clone()));
+            }
+        }
+    }
+    Some(raw)
+}
+
 pub fn parse_json(bytes: &[u8]) -> Result<Raw, String> {
+    parse_json_whole(bytes)
+}
+
+fn parse_json_whole(bytes: &[u8]) -> Result<Raw, String> {
     let root: Root = serde_json::from_slice(bytes).map_err(|e| format!("invalid OCEL JSON: {e}"))?;
     let mut raw = Raw::default();
     if root.events.is_some() || root.objects.is_some() {
@@ -642,36 +902,11 @@ pub fn parse_json(bytes: &[u8]) -> Result<Raw, String> {
                 }
             }
         }
-        for (i, ob) in root.objects.unwrap_or_default().into_iter().enumerate() {
-            raw.ob_id.push_sym(ob.id);
-            raw.ob_type.push_sym(ob.typ);
-            for a in ob.attributes.unwrap_or_default() {
-                raw.ob_attr_idx.push(i as i64);
-                raw.ob_attr_name.push_sym(a.name);
-                raw.ob_attr_val.push_cell(a.value.0);
-                raw.ob_attr_time.push_sym(a.time.and_then(|t| t.0));
-                raw.ob_attr_change.push(false);
-            }
-            for r in ob.relationships.unwrap_or_default() {
-                raw.o2o_src.push(i as i64);
-                raw.o2o_tgt.push_sym(r.object_id);
-                raw.o2o_q.push_sym(r.qualifier);
-            }
+        for ob in root.objects.unwrap_or_default() {
+            push_object(&mut raw, ob);
         }
-        for (i, ev) in root.events.unwrap_or_default().into_iter().enumerate() {
-            raw.ev_id.push_sym(ev.id);
-            raw.ev_type.push_sym(ev.typ);
-            raw.ev_time.push_sym(ev.time);
-            for a in ev.attributes.unwrap_or_default() {
-                raw.ev_attr_idx.push(i as i64);
-                raw.ev_attr_name.push_sym(a.name);
-                raw.ev_attr_val.push_cell(a.value.0);
-            }
-            for r in ev.relationships.unwrap_or_default() {
-                raw.rel_ev.push(i as i64);
-                raw.rel_oid.push_sym(r.object_id);
-                raw.rel_q.push_sym(r.qualifier);
-            }
+        for ev in root.events.unwrap_or_default() {
+            push_event(&mut raw, ev);
         }
         return Ok(raw);
     }
@@ -1039,10 +1274,18 @@ fn v1_value(
 
 /// Read and parse a file; the file's bytes are freed before the Python
 /// objects are built, so a big log doesn't hold both at once.
-fn parse_file(path: &str, parse: fn(&[u8]) -> Result<Raw, String>) -> Result<Raw, String> {
-    let data = std::fs::read(path).map_err(|e| format!("could not read the file: {e}"))?;
+fn parse_file(path: &str, json: bool, stretch: usize) -> Result<Raw, String> {
     SYMBOLS.with(|t| t.borrow_mut().take());
-    let parsed = parse(&data);
+    // OCEL 2.0 JSON in its usual shape is read a stretch at a time.
+    let streamed = if json { parse_json_stream(path, stretch) } else { None };
+    let parsed = match streamed {
+        Some(raw) => Ok(raw),
+        None => {
+            SYMBOLS.with(|t| t.borrow_mut().take());
+            let data = std::fs::read(path).map_err(|e| format!("could not read the file: {e}"));
+            data.and_then(|data| if json { parse_json(&data) } else { parse_xml(&data) })
+        }
+    };
     let strs = SYMBOLS.with(|t| t.borrow_mut().take());
     parsed.map(|mut raw| {
         raw.strs = strs;
@@ -1050,14 +1293,17 @@ fn parse_file(path: &str, parse: fn(&[u8]) -> Result<Raw, String>) -> Result<Raw
     })
 }
 
+/// `stretch_bytes` is how much of the file is loaded at a time; tests pass
+/// a tiny one so that values straddle the reloads.
 #[pyfunction]
-pub fn ocel_parse_json<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let raw = py.allow_threads(|| parse_file(path, parse_json)).map_err(PyValueError::new_err)?;
+#[pyo3(signature = (path, stretch_bytes=STRETCH))]
+pub fn ocel_parse_json<'py>(py: Python<'py>, path: &str, stretch_bytes: usize) -> PyResult<Bound<'py, PyDict>> {
+    let raw = py.allow_threads(|| parse_file(path, true, stretch_bytes)).map_err(PyValueError::new_err)?;
     raw.into_py(py)
 }
 
 #[pyfunction]
 pub fn ocel_parse_xml<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let raw = py.allow_threads(|| parse_file(path, parse_xml)).map_err(PyValueError::new_err)?;
+    let raw = py.allow_threads(|| parse_file(path, false, STRETCH)).map_err(PyValueError::new_err)?;
     raw.into_py(py)
 }

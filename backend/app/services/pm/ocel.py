@@ -275,7 +275,7 @@ def _from_raw(raw: dict) -> OCEL:
         OID: pd.Series(raw["rel_oid"], dtype=object).to_numpy()[rows],
         OTYPE: ob_type[rel_ob] if n_ob else np.zeros(0),  # float64, like the empty objects table
         QUAL: pd.Series(raw["rel_q"], dtype=object).to_numpy()[rows],
-    })
+    }, copy=False)  # the arrays are new and nothing else holds them: no need for pandas to copy them into blocks
     objects = objects[ob_keep & ob_used].reset_index(drop=True)
     if changes is not None:
         changes = changes[ob_used[change_ob]]
