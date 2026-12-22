@@ -1082,6 +1082,7 @@ export default function ProcessViewPage() {
             eventLogId={eventLogId}
             filters={stableFilters}
             slots={slots}
+            complete={algorithm === 'dfg'}
           />
         </Suspense>
       ) : mapError ? (
