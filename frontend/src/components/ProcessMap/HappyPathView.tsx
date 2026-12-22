@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, GitBranch, X } from 'lucide-react';
 import clsx from 'clsx';
 import { mining } from '@/api/client';
+import { alignTo, commonRoute } from '@/utils/commonRoute';
 import { formatDuration, formatNumber, plural, pluralWord } from '@/utils/format';
-import type { VariantResponse, Variant, ProcessFilter } from '@/types';
+import type { VariantResponse, ProcessFilter } from '@/types';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import ErrorState from '@/components/common/ErrorState';
 import { EmptyState, ScrollFade, SegmentedControl, Select, useScrollEdges } from '@/components/ui';
@@ -22,6 +23,7 @@ interface HappyPathViewProps {
 const MAX_STEPS = 12;
 const COMPARE = ['1', '3', '5', '7'] as const;
 type Compare = (typeof COMPARE)[number];
+type Source = 'top' | 'shared' | 'own';
 
 const storageKey = (id: string) => `flowminer-happy-path::${id}`;
 
@@ -33,31 +35,6 @@ function loadCustom(id: string): string[] | null {
   } catch {
     return null;
   }
-}
-
-/**
- * Draft a reference path from the steps most cases share: every activity
- * that occurs in at least half of the cases, in its average position.
- */
-function draftPath(variants: Variant[], totalCases: number): string[] {
-  const stats = new Map<string, { cases: number; pos: number }>();
-  for (const v of variants) {
-    const seen = new Set<string>();
-    v.activities.forEach((a, i) => {
-      const s = stats.get(a) ?? { cases: 0, pos: 0 };
-      if (!seen.has(a)) {
-        s.cases += v.frequency;
-        s.pos += (i / Math.max(1, v.activities.length - 1)) * v.frequency;
-        seen.add(a);
-      }
-      stats.set(a, s);
-    });
-  }
-  const total = totalCases || variants.reduce((n, v) => n + v.frequency, 0);
-  return [...stats.entries()]
-    .filter(([, s]) => s.cases >= total * 0.5)
-    .sort((a, b) => a[1].pos / a[1].cases - b[1].pos / b[1].cases)
-    .map(([a]) => a);
 }
 
 /** A sideways scroller with fades on the cut-off sides, for the variant
@@ -76,10 +53,10 @@ function FadeScroller({ className, children }: { className?: string; children: R
 }
 
 /**
- * Happy path: the route cases should take (the most common variant, or a path
- * the user sets), and where the top variants leave it. Steps line up by
- * position; a step that matches the reference at that position is dark, a
- * detour is outlined.
+ * Happy path: the route cases should take (the most common variant, the steps
+ * most cases share, or a path the user sets), and where the top variants
+ * leave it. Each variant is aligned with the reference: its steps on the path
+ * are dark, a detour is outlined, and what it leaves out is named.
  */
 export default function HappyPathView({ eventLogId, filters, slots }: HappyPathViewProps) {
   const fKey = filters ? JSON.stringify(filters) : '';
@@ -88,7 +65,8 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   const [error, setError] = useState<string | null>(null);
   const [compare, setCompare] = useState<Compare>('3');
   const [custom, setCustom] = useState<string[] | null>(() => loadCustom(eventLogId));
-  const [useCustom, setUseCustom] = useState(() => loadCustom(eventLogId) !== null);
+  // null: not picked yet, so the page chooses between the two automatic ones.
+  const [source, setSource] = useState<Source | null>(() => (loadCustom(eventLogId) ? 'own' : null));
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -107,7 +85,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   useEffect(() => {
     const saved = loadCustom(eventLogId);
     setCustom(saved);
-    setUseCustom(saved !== null);
+    setSource(saved ? 'own' : null);
   }, [eventLogId]);
 
   const variants = useMemo(() => data?.variants ?? [], [data]);
@@ -128,8 +106,8 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   };
 
   const chooseCustom = () => {
-    setUseCustom(true);
-    if (!custom) saveCustom(draftPath(variants, totalCases));
+    setSource('own');
+    if (!custom) saveCustom(commonRoute(variants, totalCases));
   };
 
   if (loading)
@@ -155,17 +133,21 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
   }
 
   const top = variants[0];
-  const reference = useCustom && custom ? custom : top.activities;
   const n = Number(compare);
   const shown = variants.slice(0, n);
   const coveredCases = shown.reduce((s, v) => s + v.frequency, 0);
   const coverage = totalCases > 0 ? (coveredCases / totalCases) * 100 : 0;
-  const steps = Math.min(MAX_STEPS, Math.max(...shown.map((v) => v.activities.length), reference.length));
 
   // A short top variant is a poor yardstick: warn when it has well under the
   // case-weighted average number of steps.
   const avgLen = variants.reduce((s, v) => s + v.activities.length * v.frequency, 0) / Math.max(1, variants.reduce((s, v) => s + v.frequency, 0));
   const shortTop = top.activities.length < avgLen * 0.6;
+  const shared = commonRoute(variants, totalCases);
+  const picked: Source = source ?? (shortTop && shared.length > top.activities.length ? 'shared' : 'top');
+  const useCustom = picked === 'own' && custom !== null;
+  const reference = useCustom ? custom! : picked === 'shared' ? shared : top.activities;
+
+  const steps = Math.min(MAX_STEPS, Math.max(...shown.map((v) => v.activities.length), reference.length));
 
   const move = (i: number, d: -1 | 1) => {
     if (!custom) return;
@@ -201,9 +183,11 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
             </button>
           }
         >
-          The most common variant stops after {top.activities[top.activities.length - 1]}:{' '}
-          {top.activities.length} {top.activities.length === 1 ? 'step' : 'steps'}, {formatNumber(top.frequency)} {pluralWord(top.frequency, 'case')}.
-          A typical case has about {plural(Math.round(avgLen), 'step')}, so set the path you expect instead.
+          The most common variant has only {plural(top.activities.length, 'step')} and covers {formatNumber(top.frequency)} of{' '}
+          {formatNumber(totalCases)} {pluralWord(totalCases, 'case')}, while a typical case has about {Math.round(avgLen)}.{' '}
+          {picked === 'shared'
+            ? 'So the page compares with the steps that at least half of the cases share.'
+            : 'It says little about how cases should run.'}
         </Callout>
       )}
 
@@ -214,7 +198,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
               Where variants leave it
             </h3>
             <span className="text-[12px] text-fg-muted">
-              Steps line up by position. Dark = on the reference path, outlined = a detour.
+              Dark steps are on the reference path, outlined ones are a detour.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
@@ -230,10 +214,11 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
           <div className="flex flex-col" style={{ minWidth: 200 + steps * 92 }}>
             {shown.map((v, idx) => {
               const extra = v.activities.length - steps;
+              const { onPath, missing } = alignTo(reference, v.activities);
               return (
+                <div key={v.id ?? idx} className="border-t border-line-divider py-2.5">
                 <div
-                  key={v.id ?? idx}
-                  className="grid items-center gap-1.5 border-t border-line-divider py-2.5"
+                  className="grid items-center gap-1.5"
                   style={{ gridTemplateColumns: `110px repeat(${steps}, minmax(0, 1fr)) 90px` }}
                 >
                   <span className="flex flex-col gap-0.5">
@@ -249,11 +234,11 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
                           +{extra + 1} more
                         </span>
                       );
-                    const on = reference[j] === a;
+                    const on = onPath[j];
                     return (
                       <span
                         key={j}
-                        title={on ? `${a}, on the reference path` : `${a}, a detour`}
+                        title={on ? `${a}, on the reference path` : reference.includes(a) ? `${a}, again or out of order` : `${a}, a detour`}
                         className={clsx(
                           'flex h-[30px] items-center justify-center truncate rounded-[7px] px-1.5 text-[12px]',
                           on
@@ -269,6 +254,10 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
                     {v.avg_duration != null ? formatDuration(v.avg_duration) : 'n/a'}
                   </span>
                 </div>
+                {missing.length > 0 && (
+                  <p className="mt-1.5 pl-[116px] text-[12px] text-fg-muted">Leaves out {missing.join(', ')}.</p>
+                )}
+                </div>
               );
             })}
           </div>
@@ -283,8 +272,9 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
           </h3>
           <div role="radiogroup" aria-label="Reference path" className="inline-flex gap-0.5 rounded-[9px] bg-tint p-[3px]">
             {[
-              { on: !useCustom, label: 'Most common variant', pick: () => setUseCustom(false) },
-              { on: useCustom, label: 'Your own', pick: chooseCustom },
+              { on: picked === 'top', label: 'Top variant', pick: () => setSource('top') },
+              { on: picked === 'shared', label: 'Shared steps', pick: () => setSource('shared') },
+              { on: picked === 'own', label: 'Your own', pick: chooseCustom },
             ].map((o) => (
               <button
                 key={o.label}
@@ -293,7 +283,7 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
                 aria-checked={o.on}
                 onClick={o.pick}
                 className={clsx(
-                  'h-[30px] rounded-[7px] px-3 text-[13px]',
+                  'h-[30px] whitespace-nowrap rounded-[7px] px-2.5 text-[12.5px]',
                   o.on ? 'bg-surface-2 font-medium text-fg shadow-card' : 'text-fg-secondary hover:text-fg',
                 )}
               >
@@ -360,7 +350,9 @@ export default function HappyPathView({ eventLogId, filters, slots }: HappyPathV
         <span className="text-[12px] text-fg-muted">
           {useCustom
             ? 'Your path, drafted from the steps most cases share. Reorder or remove steps with the arrows; it is saved in this browser.'
-            : 'Picked automatically: variant 1, the single most frequent path.'}
+            : picked === 'shared'
+              ? 'Every step at least half of the cases have, in the order they usually come.'
+              : 'Variant 1, the single most frequent path.'}
         </span>
       </section>
 

@@ -354,9 +354,9 @@ const BPMNViewer: React.FC<BPMNViewerProps> = ({ eventLogId, filters, slots }) =
     body = (
       <>
         <div className="relative min-h-[380px] flex-1 overflow-auto bg-surface-1" style={DOT_GRID_STYLE}>
-          <div className="flex min-h-full w-max items-center">
+          <FitWidth width={diagram.w} height={diagram.h}>
             <TreeDiagram diagram={diagram} />
-          </div>
+          </FitWidth>
           {treeLoading && <span className="absolute right-3 top-3 text-[12px] text-fg-muted">Updating…</span>}
         </div>
         <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2 border-t border-line-divider px-3.5 py-2.5 text-[12px] text-fg-secondary">
@@ -766,3 +766,27 @@ function StageBox({
 }
 
 export default BPMNViewer;
+
+/** Below this the task names get too small to read, so the drawing scrolls. */
+const MIN_FIT = 0.55;
+
+/** Scales a fixed-size drawing down until it fits the width it has. */
+function FitWidth({ width, height, children }: { width: number; height: number; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => setRoom(entries[0]?.contentRect.width ?? 0));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const scale = room > 0 ? Math.max(MIN_FIT, Math.min(1, room / width)) : 1;
+  return (
+    <div ref={ref} className="flex min-h-full items-center">
+      <div className="mx-auto shrink-0" style={{ width: width * scale, height: height * scale }}>
+        <div style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}>{children}</div>
+      </div>
+    </div>
+  );
+}

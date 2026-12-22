@@ -9,7 +9,7 @@ import FilterScopeNotice from '@/components/common/FilterScopeNotice';
 import RelatedAnalyses from '@/components/common/RelatedAnalyses';
 import VariantExplainDrawer from '@/components/Variants/VariantExplainDrawer';
 import VariantEvolution from '@/components/Variants/VariantEvolution';
-import VariantSankey from '@/components/Variants/VariantSankey';
+import VariantFlow from '@/components/Variants/VariantFlow';
 import VariantDNA from '@/components/Variants/VariantDNA';
 import LogScopeBar from '@/components/Filters/LogScopeBar';
 import LogExportShare from '@/components/Filters/LogExportShare';
@@ -341,7 +341,7 @@ export default function VariantsPage() {
 
               {activeTab === 'flow' && (
                 <div className="p-4">
-                  <VariantSankey variants={all} />
+                  <VariantFlow variants={all} totalCases={cases} />
                 </div>
               )}
               {activeTab === 'sequence' && (

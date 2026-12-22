@@ -5,7 +5,7 @@ import type { EChartsOption } from 'echarts';
 import EChart, { safeHtml } from '@/components/common/EChart';
 import { useResolvedColors } from '@/components/viz/echartsViz';
 
-// The shared wrapper registers bar, sankey and heatmap. KPI and initiative
+// The shared wrapper registers bar and heatmap. KPI and initiative
 // trends are lines. echarts.use is global and idempotent.
 echarts.use([LineChart]);
 

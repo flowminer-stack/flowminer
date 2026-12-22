@@ -154,10 +154,12 @@ export default function CausalMapPage() {
     const nodeSet = new Set(data.nodes);
     const validEdges = data.edges.filter((e) => nodeSet.has(e.source) && nodeSet.has(e.target));
     if (validEdges.length === 0) return;
+    const linked = new Set(validEdges.flatMap((e) => [e.source, e.target]));
     const absMax = Math.max(...validEdges.map((e) => Math.abs(e.weight)), 0.001);
 
     const elements = [
-      ...data.nodes.map((n) => ({ data: { id: n, label: n } })),
+      // Steps without a link are listed under the map.
+      ...data.nodes.filter((n) => linked.has(n)).map((n) => ({ data: { id: n, label: n } })),
       ...validEdges.map((e, i) => {
         const a = Math.abs(e.weight) / absMax;
         const width = 1.5 + a * 5;
@@ -263,6 +265,8 @@ export default function CausalMapPage() {
     ? data.edges.filter((e) => data.nodes.includes(e.source) && data.nodes.includes(e.target)).length
     : 0;
   const empty = !data || validEdgeCount === 0;
+  const linkedNames = new Set((data?.edges ?? []).flatMap((e) => [e.source, e.target]));
+  const unlinked = empty ? [] : (data?.nodes ?? []).filter((n) => !linkedNames.has(n));
 
   return (
     <Page width="wide" gap="md">
@@ -365,6 +369,12 @@ export default function CausalMapPage() {
           </>
         )}
       </Card>
+
+      {unlinked.length > 0 && (
+        <p className="text-[13px] text-fg-secondary">
+          No link this strong for {unlinked.length === 1 ? 'one step' : `${unlinked.length} steps`}: {unlinked.join(', ')}.
+        </p>
+      )}
 
       <HowItWorks
         lead="Other views show what goes with slow cases. This one uses causal discovery (DirectLiNGAM) to estimate which steps' time drives the time of others. The estimate holds only if the effects are linear, the noise is not bell-shaped and no hidden factor drives two steps at once."

@@ -1,16 +1,14 @@
-import { Fragment, useMemo } from 'react';
+import { useMemo } from 'react';
+import clsx from 'clsx';
 import { Card, CardBody, CardHeader } from '@/components/ui';
-import { seriesColor } from '@/components/viz/echartsViz';
-import { plural } from '@/utils/format';
+import { alignTo, commonRoute } from '@/utils/commonRoute';
+import { formatNumber, plural, pluralWord } from '@/utils/format';
 
 interface Variant {
   id: number;
   activities: string[];
   frequency: number;
   percentage: number;
-  avg_duration?: number | null;
-  min_duration?: number | null;
-  max_duration?: number | null;
 }
 
 interface Props {
@@ -18,45 +16,37 @@ interface Props {
   totalCases: number;
 }
 
-// Hash a string to an index in the palette. Deterministic and stable across renders.
-function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
+const ROWS = 25;
+
+/** Steps in a row that repeat fold into one block with a count. */
+function fold(steps: string[], onPath: boolean[]) {
+  const out: { name: string; times: number; shared: boolean }[] = [];
+  steps.forEach((name, i) => {
+    const last = out[out.length - 1];
+    if (last && last.name === name) last.times++;
+    else out.push({ name, times: 1, shared: onPath[i] });
+    if (onPath[i]) out[out.length - 1].shared = true;
+  });
+  return out;
 }
 
-// Token-derived categorical colours, so blocks follow the light and dark themes.
-function activityColor(name: string): string {
-  return seriesColor(hashStr(name));
-}
+/**
+ * The top variants as rows of steps. Steps on the common route stay quiet;
+ * colour is kept for what makes a variant different. (One colour per
+ * activity ran out of colours and gave two activities the same one.)
+ */
+export default function VariantDNA({ variants, totalCases }: Props) {
+  const route = useMemo(() => commonRoute(variants, 0), [variants]);
+  const rows = useMemo(
+    () =>
+      variants.slice(0, ROWS).map((v) => {
+        const { onPath, missing } = alignTo(route, v.activities);
+        return { v, blocks: fold(v.activities, onPath), missing };
+      }),
+    [variants, route],
+  );
 
-// How many "steps" (columns) do we need?
-function maxSteps(variants: Variant[]): number {
-  return Math.max(...variants.map((v) => v.activities.length), 1);
-}
-
-export default function VariantDNA({ variants }: Props) {
-  const top = useMemo(() => variants.slice(0, 25), [variants]);
-
-  const steps = useMemo(() => maxSteps(top), [top]);
-
-  // Legend: activities sorted by total frequency across top variants.
-  const legend = useMemo(() => {
-    const freq = new Map<string, number>();
-    for (const v of top) {
-      for (const a of v.activities) {
-        freq.set(a, (freq.get(a) ?? 0) + v.frequency);
-      }
-    }
-    return Array.from(freq.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 12)
-      .map(([name]) => name);
-  }, [top]);
-
-  if (top.length === 0) {
+  if (rows.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border border-line bg-surface-1">
         <p className="text-[13px] text-fg-muted">No variants to display.</p>
@@ -64,110 +54,58 @@ export default function VariantDNA({ variants }: Props) {
     );
   }
 
-  // Block width: fill available space per step, min 32 px, max 80 px.
-  const BLOCK_W = 'minmax(32px, 80px)';
-  const META_W = 160; // px
-
   return (
     <Card>
       <CardHeader
-        title="Variant DNA"
-        subtitle={`Each row is a variant and each block is one activity step. Columns align so common prefixes line up. Hover a block for the activity name. Showing top ${top.length} of ${plural(variants.length, 'variant')}.`}
+        title="What makes each variant different"
+        subtitle={
+          route.length > 0
+            ? `Grey steps are on the common route, the steps at least half of the cases have. Orange steps are extra, repeated or out of order. Top ${rows.length} of ${plural(variants.length, 'variant')}.`
+            : `No step is in at least half of the cases, so there is no common route to compare with. Top ${rows.length} of ${plural(variants.length, 'variant')}.`
+        }
       />
       <CardBody>
-      <div className="overflow-auto">
-        {/* Grid: meta column + one column per step */}
-        <div
-          className="min-w-max"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: `${META_W}px repeat(${steps}, ${BLOCK_W})`,
-            gap: '2px 2px',
-          }}
-        >
-          {/* Header row */}
-          <div className="flex items-center pb-1 text-[12px] font-medium text-fg-muted">
-            Variant
-          </div>
-          {Array.from({ length: steps }, (_, i) => (
-            <div
-              key={i}
-              className="pb-1 text-center font-mono text-[11px] text-fg-muted"
-            >
-              {i + 1}
-            </div>
-          ))}
-
-          {/* Variant rows */}
-          {top.map((v, rowIdx) => (
-            <Fragment key={v.id}>
-              {/* Meta */}
-              <div
-                key={`meta-${v.id}`}
-                className="flex items-center gap-2 pr-2"
-                style={{ minHeight: 24 }}
-              >
-                <span className="shrink-0 font-mono text-[11px] font-medium text-fg-secondary">
-                  #{rowIdx + 1}
+        {route.length > 0 && (
+          <p className="mb-3 text-[13px] leading-relaxed text-fg-secondary">
+            <span className="text-fg-muted">Common route: </span>
+            {route.join(' → ')}
+          </p>
+        )}
+        <div className="overflow-x-auto">
+          <ul className="flex min-w-max flex-col">
+            {rows.map(({ v, blocks, missing }, i) => (
+              <li key={v.id} className="flex items-center gap-3 border-t border-line-divider py-1.5">
+                <span className="flex w-[132px] shrink-0 items-baseline gap-2 font-mono text-[11.5px]">
+                  <span className="w-7 font-medium text-fg-secondary">#{i + 1}</span>
+                  <span className="text-fg-muted" title={`${formatNumber(v.frequency)} of ${formatNumber(totalCases)} ${pluralWord(totalCases, 'case')}`}>
+                    {formatNumber(v.frequency)} · {v.percentage.toFixed(1)}%
+                  </span>
                 </span>
-                <span className="truncate font-mono text-[11px] text-fg-muted">
-                  {v.frequency.toLocaleString()}
+                <span className="flex items-center gap-1">
+                  {blocks.map((b, k) => (
+                    <span
+                      key={k}
+                      title={b.shared ? `${b.name}, on the common route` : route.includes(b.name) ? `${b.name}, again or out of order` : `${b.name}, extra`}
+                      className={clsx(
+                        'flex h-6 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-[11.5px]',
+                        b.shared || route.length === 0 ? 'bg-tint text-fg-secondary' : 'bg-accent-soft font-medium text-accent-strong',
+                      )}
+                    >
+                      {b.name}
+                      {b.times > 1 && <span className="font-mono text-[11px]">×{b.times}</span>}
+                    </span>
+                  ))}
+                  {missing.length > 0 && (
+                    <span className="ml-1 whitespace-nowrap text-[11.5px] text-fg-muted">
+                      without {missing.slice(0, 3).join(', ')}
+                      {missing.length > 3 ? ` and ${missing.length - 3} more` : ''}
+                    </span>
+                  )}
                 </span>
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-muted">
-                  {v.percentage.toFixed(1)}%
-                </span>
-              </div>
-
-              {/* Activity blocks */}
-              {Array.from({ length: steps }, (_, col) => {
-                const act = v.activities[col];
-                if (!act) {
-                  return (
-                    <div
-                      key={`block-${v.id}-${col}`}
-                      className="rounded-sm"
-                      style={{ minHeight: 24, backgroundColor: 'transparent' }}
-                    />
-                  );
-                }
-                const bg = activityColor(act);
-                return (
-                  <div
-                    key={`block-${v.id}-${col}`}
-                    title={act}
-                    className="flex items-center justify-center overflow-hidden rounded-sm px-1 text-[11px] font-medium text-surface-0"
-                    style={{
-                      minHeight: 24,
-                      backgroundColor: bg,
-                      opacity: 0.92,
-                    }}
-                  >
-                    <span className="truncate leading-none">{act}</span>
-                  </div>
-                );
-              })}
-            </Fragment>
-          ))}
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
-
-      {/* Legend */}
-      {legend.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-line-divider pt-3">
-          {legend.map((name) => (
-            <span
-              key={name}
-              className="flex items-center gap-1.5 text-[12px] text-fg-secondary"
-            >
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                style={{ backgroundColor: activityColor(name) }}
-              />
-              {name}
-            </span>
-          ))}
-        </div>
-      )}
       </CardBody>
     </Card>
   );

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 // Tree-shaken ECharts: register only the chart types + components we use so the
 // bundle carries a fraction of the full library (~1.1MB) instead of all of it.
 import * as echarts from 'echarts/core';
-import { SankeyChart, HeatmapChart, BarChart, LineChart, PieChart, ScatterChart, GaugeChart } from 'echarts/charts';
+import { HeatmapChart, BarChart, LineChart, PieChart, ScatterChart, GaugeChart } from 'echarts/charts';
 import {
   TooltipComponent,
   GridComponent,
@@ -17,7 +17,6 @@ import type { EChartsOption } from 'echarts';
 import { useUIStore } from '@/store';
 
 echarts.use([
-  SankeyChart,
   HeatmapChart,
   BarChart,
   LineChart,
