@@ -303,6 +303,17 @@ straight into the flat count table now, and a repeat is found by its hash and a 
 the table. Peak RSS on BPIC 2018 went from 977 MB to 828 MB. Same rows in the same order,
 same net.
 
+### 23. OCEL JSON writer reads strings in place (`809f6f7`)
+
+The writer copied every id, type, attribute name, qualifier and text value into a String on
+the way in, and the Python side built a list with one attribute name per value. Strings are
+now written from the Python strs where they are, a string that needs no escaping skips the
+escaper, and attribute names travel as codes into a short list. The files are
+byte-identical on the eleven test logs and on 120 generated ones with odd values (inf,
+quotes, numpy scalars, timestamps).
+
+{{table before now only=ocel.write}}
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -370,8 +381,10 @@ change, or needs a decision.
 - ILP miner on BPIC 2018: 3 s on 16 cores, two thirds of it in the integer solver (microlp).
 - Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s.
 - XES writing of BPIC 2018: 2.7 s on one core. It reads Python strs, so it holds the GIL.
-- OCEL JSON writing (1.6 s for the Boston log): the Python side builds long lists and Rust
-  copies every string out of them. Not looked at closely yet; export is the rarer path.
+- OCEL JSON writing of the Age of Empires log: 4.3 s, of which 2.6 s is pandas preparing
+  the columns (matching ten million relation ids to event rows by string, missing-value
+  masks over string columns). The row numbers the reader already works with would replace
+  most of that, if the OCEL object kept them.
 - Precision on Inductive Miner models where the silent-closure search hits its
   20,000-marking limit (BPIC 2019): 0.25 s, all of it that search.
 - Flat tasks on the 9.6M-event log take 0.8 to 1.3 s and peak 300 to 600 MB above the loaded

@@ -97,6 +97,9 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | ocel.read | container-logistics | 0.17 s | 0.08 s | 2.1x | 0.17 s | 0.08 s | 151 MB | 130 MB | 103 MB |
 | ocel.read | order-management | 0.01 s | 0.01 s | 0.6x | 0.01 s | 0.01 s | 106 MB | 119 MB | 103 MB |
 | ocel.read | windows-events | 0.52 s | 0.24 s | 2.2x | 0.52 s | 0.24 s | 275 MB | 192 MB | 103 MB |
+| ocel.write | aoe2 | 5.21 s | 4.31 s | 1.2x | 5.21 s | 4.31 s | 4260 MB | 2076 MB | 1165 MB |
+| ocel.write | boston-food-inspections | 1.44 s | 1.16 s | 1.2x | 1.44 s | 1.16 s | 1142 MB | 570 MB | 471 MB |
+| ocel.write | windows-events | 0.17 s | 0.14 s | 1.2x | 0.17 s | 0.14 s | 275 MB | 193 MB | 185 MB |
 | org.handover | bpic2019 | 0.39 s | 0.10 s | 4.0x | 0.39 s | 0.24 s | 616 MB | 611 MB | 517 MB |
 | org.handover | bpic2019x4 | 1.43 s | 0.35 s | 4.1x | 1.43 s | 0.92 s | 1843 MB | 1643 MB | 1313 MB |
 | org.handover | bpic2019x6 | 3.15 s | 0.67 s | 4.7x | 3.14 s | 1.82 s | 2701 MB | 2425 MB | 1955 MB |
@@ -579,6 +582,21 @@ straight into the flat count table now, and a repeat is found by its hash and a 
 the table. Peak RSS on BPIC 2018 went from 977 MB to 828 MB. Same rows in the same order,
 same net.
 
+### 23. OCEL JSON writer reads strings in place (`809f6f7`)
+
+The writer copied every id, type, attribute name, qualifier and text value into a String on
+the way in, and the Python side built a list with one attribute name per value. Strings are
+now written from the Python strs where they are, a string that needs no escaping skips the
+escaper, and attribute names travel as codes into a short list. The files are
+byte-identical on the eleven test logs and on 120 generated ones with odd values (inf,
+quotes, numpy scalars, timestamps).
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| ocel.write | aoe2 | 5.21 s | 4.31 s | 1.2x | 5.21 s | 4.31 s | 4260 MB | 2076 MB | 1165 MB |
+| ocel.write | boston-food-inspections | 1.44 s | 1.16 s | 1.2x | 1.44 s | 1.16 s | 1142 MB | 570 MB | 471 MB |
+| ocel.write | windows-events | 0.17 s | 0.14 s | 1.2x | 0.17 s | 0.14 s | 275 MB | 193 MB | 185 MB |
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -646,8 +664,10 @@ change, or needs a decision.
 - ILP miner on BPIC 2018: 3 s on 16 cores, two thirds of it in the integer solver (microlp).
 - Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s.
 - XES writing of BPIC 2018: 2.7 s on one core. It reads Python strs, so it holds the GIL.
-- OCEL JSON writing (1.6 s for the Boston log): the Python side builds long lists and Rust
-  copies every string out of them. Not looked at closely yet; export is the rarer path.
+- OCEL JSON writing of the Age of Empires log: 4.3 s, of which 2.6 s is pandas preparing
+  the columns (matching ten million relation ids to event rows by string, missing-value
+  masks over string columns). The row numbers the reader already works with would replace
+  most of that, if the OCEL object kept them.
 - Precision on Inductive Miner models where the silent-closure search hits its
   20,000-marking limit (BPIC 2019): 0.25 s, all of it that search.
 - Flat tasks on the 9.6M-event log take 0.8 to 1.3 s and peak 300 to 600 MB above the loaded

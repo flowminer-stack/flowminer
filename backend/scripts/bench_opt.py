@@ -59,6 +59,13 @@ FILE_TASKS = {
         "out = os.path.join(tempfile.mkdtemp(dir=os.environ.get('BENCH_TMP')), 'out.xes')",
         "write_xes(df, out)\nos.remove(out)",
     ),
+    "ocel.write": (
+        "from app.services.pm.ocel import read_ocel, write_ocel2_json\n"
+        "import tempfile, os\n"
+        "ocel = read_ocel(path)\n"
+        "out = os.path.join(tempfile.mkdtemp(dir=os.environ.get('BENCH_TMP')), 'out.json')",
+        "write_ocel2_json(ocel, out)\nos.remove(out)",
+    ),
     # ocel_store refuses very large files; the reader itself is what is measured.
     "ocel.read": ("from app.services.pm.ocel import read_ocel", "ocel = read_ocel(path)"),
 }
