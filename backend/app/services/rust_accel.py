@@ -98,6 +98,14 @@ def _encode_frame(df: pd.DataFrame) -> dict:
     }
 
 
+def _case_labels(df: pd.DataFrame, p: dict) -> np.ndarray:
+    """The case id of every case code of ``_encode`` (an object array)."""
+    cc = _enc.column_codes(df, CASE_COL) if p["rows"] is None else None
+    if cc is not None and p["case_codes"] is cc.sorted_codes:
+        return cc.sorted_uniques
+    return np.asarray(df[CASE_COL].astype("category").cat.categories, dtype=object)
+
+
 def _side_codes(df: pd.DataFrame, col: str, p: dict) -> tuple[np.ndarray, list]:
     """Category codes (-1 for missing) and labels of another column, for
     the rows ``_encode`` kept."""
@@ -235,11 +243,17 @@ def compute_activity_durations(df: pd.DataFrame) -> dict | None:
     ))
 
 
-def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
+def compute_temporal_profile(df: pd.DataFrame, keep: int | None = None) -> dict | None:
     """Temporal profile: mean/stdev per eventually-follows pair + deviations.
 
     Returns dict with "profiles" and "deviations" lists, or ``None``
     if Rust is unavailable.
+
+    With ``keep``, when there are more deviations than that, only the
+    ``keep`` with the largest ``|actual - expected|`` are returned (ties in
+    their original order, as a stable sort leaves them) and
+    ``"deviations_total"`` holds how many there were. A caller that shows
+    500 does not pay for half a million dicts.
     """
     if not RUST_AVAILABLE:
         return None
@@ -249,18 +263,30 @@ def compute_temporal_profile(df: pd.DataFrame) -> dict | None:
     )
     # The native function knows cases by category code; report the case id,
     # as the pandas path does.
-    case_ids = df[CASE_COL].astype("category").cat.categories
+    # One gather for all of them: indexing the category index once per
+    # deviation was 1.4 s for the 458,000 deviations of BPIC 2018.
+    raw = result["deviations"]
+    total = len(raw)
+    if keep is not None and total > keep:
+        severity = np.fromiter((abs(float(d["actual"]) - float(d["expected"])) for d in raw), dtype=np.float64, count=total)
+        if not np.isnan(severity).any():
+            top = np.argsort(-severity, kind="stable")[:keep].tolist()
+            raw = [raw[i] for i in top]
+    case_ids = _case_labels(df, p)[np.fromiter((d["case_code"] for d in raw), dtype=np.int64, count=len(raw))].tolist()
     deviations = [
         {
-            "case_id": str(case_ids[int(d["case_code"])]),
+            "case_id": str(case_id),
             "activity_pair": list(d["activity_pair"]),
             "expected": d["expected"],
             "actual": d["actual"],
             "is_deviation": d["is_deviation"],
         }
-        for d in result["deviations"]
+        for d, case_id in zip(raw, case_ids)
     ]
-    return {"profiles": list(result["profiles"]), "deviations": deviations}
+    out = {"profiles": list(result["profiles"]), "deviations": deviations}
+    if len(raw) != total:
+        out["deviations_total"] = total
+    return out
 
 
 def compute_rework(df: pd.DataFrame) -> dict | None:
@@ -425,12 +451,7 @@ def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
     # Map case codes back to labels: one gather per batch. (Indexing the
     # category index once per case of every batch was 1.4M calls on BPIC
     # 2019, after turning the case column into a category a second time.)
-    cc = _enc.column_codes(df, CASE_COL) if p["rows"] is None else None
-    if cc is not None:
-        labels, plain = cc.sorted_uniques, True
-    else:
-        labels, plain = np.asarray(df[CASE_COL].astype("category").cat.categories, dtype=object), False
+    labels = _case_labels(df, p)
     for b in batches:
-        ids = labels[np.asarray(b.pop("case_codes"), dtype=np.int64)].tolist()
-        b["case_ids"] = ids if plain else [str(c) for c in ids]
+        b["case_ids"] = [str(c) for c in labels[np.asarray(b.pop("case_codes"), dtype=np.int64)].tolist()]
     return batches

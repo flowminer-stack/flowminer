@@ -78,8 +78,12 @@ def get_temporal_profile(df: pd.DataFrame) -> dict:
         stdev}), deviations (list of deviation dicts per case).
     """
     # Rust fast path
-    rs_result = _rs_temporal(df)
+    rs_result = _rs_temporal(df, keep=_MAX_TEMPORAL_DEVIATIONS)
     if rs_result is not None:
+        if "deviations_total" in rs_result:
+            # Capped already, in the order _cap_temporal_deviations gives.
+            rs_result["deviations_truncated"] = True
+            return rs_result
         return _cap_temporal_deviations(rs_result)
 
     import math

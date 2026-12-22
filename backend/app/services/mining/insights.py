@@ -14,6 +14,8 @@ from app.services.ingestion import (
     COST_COL,
 )
 
+from app.services.evidence_rules import _by_case_and_time
+from app.services.pm import encoding as _enc
 from app.services.evidence_rules import (
     RETURN_VISIT_LABEL,
     RETURN_VISIT_NOTE,
@@ -33,6 +35,16 @@ def _vcount(v: dict) -> int:
 def _rework_case_ids(df: pd.DataFrame, rework_result: dict | None) -> set:
     """Cases that repeat a step, leaving out steps repeated by design."""
     routine = {str(a['activity']) for a in (rework_result or {}).get('routine_repeats') or []}
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        # Plain str columns: count (case, activity) pairs as numbers
+        # instead of grouping two string columns.
+        pairs, n = np.unique(cc.codes.astype(np.int64) * len(ac) + ac.codes, return_counts=True)
+        repeated = n > 1
+        if routine:
+            repeated &= ~np.isin(ac.uniques[pairs % len(ac)], list(routine))
+        return set(cc.uniques[np.unique(pairs[repeated] // len(ac))].tolist())
     counts = df.groupby([CASE_COL, ACTIVITY_COL]).size().reset_index(name='cnt')
     counts = counts[(counts['cnt'] > 1) & ~counts[ACTIVITY_COL].astype(str).isin(routine)]
     return set(counts[CASE_COL].unique())
@@ -62,6 +74,15 @@ def _fmt_dur(seconds):
 
 def _cases_with_edge(df: pd.DataFrame, source: str, target: str) -> list:
     """Ids of the cases where ``target`` directly follows ``source``."""
+    coded = _by_case_and_time(df) if len(df) else None
+    if coded is not None:
+        case, act, _, labels, _ = coded
+        if source not in labels or target not in labels:
+            return []
+        hit = (act[:-1] == labels.index(source)) & (act[1:] == labels.index(target)) & (case[:-1] == case[1:])
+        # Cases ascend in this order, so their codes come out as the old
+        # walk met them.
+        return _enc.column_codes(df, CASE_COL).sorted_uniques[np.unique(case[:-1][hit])].tolist()
     ordered = df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]].sort_values(
         [CASE_COL, TIMESTAMP_COL], kind="stable"
     )
@@ -71,6 +92,16 @@ def _cases_with_edge(df: pd.DataFrame, source: str, target: str) -> list:
 
 
 def generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = None) -> dict:
+    """Findings for a log; see ``_generate_insights`` for what they are.
+
+    The dozen analyses behind them all start by turning the case and
+    activity columns into codes. Inside ``shared(df)`` that happens once.
+    """
+    with _enc.shared(df):
+        return _generate_insights(engine, df, fte_hourly_rate)
+
+
+def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None = None) -> dict:
     """
     Run multiple analyses on the DataFrame and generate plain-language insights.
 
