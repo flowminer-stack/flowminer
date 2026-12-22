@@ -237,6 +237,7 @@ def build_event_log(
     additional_sources: list[str] | None = None,
     joins: list[dict] | None = None,
     path_validator: Callable[[str], str] | None = None,
+    more_tables: list[dict] | None = None,
 ) -> dict:
     """Unpivot a wide table into a long event log.
 
@@ -263,10 +264,56 @@ def build_event_log(
                 join ``right_source`` to confine it to the allowed staging dir
                 (defense-in-depth against path traversal). See
                 ``_assemble_wide_table``.
+        more_tables: Further tables with events of their own for the same
+                log, each a dict of the arguments above (without
+                ``output_path``). Their case ids must be the same ids.
 
     Returns:
         dict with total_events, total_cases, output_path
     """
+    first = dict(
+        file_path=file_path, case_id_column=case_id_column, events=events, resource_column=resource_column,
+        passthrough_columns=passthrough_columns, additional_sources=additional_sources, joins=joins,
+    )
+    parts = [_event_rows(**part, path_validator=path_validator) for part in [first, *(more_tables or [])]]
+    if len({part["case_id"].dtype for part in parts}) > 1:
+        # 17 in one table and "17" in another are the same case.
+        for part in parts:
+            part["case_id"] = part["case_id"].astype("string")
+    out_df = pd.concat(parts, ignore_index=True)
+    if out_df.empty:
+        raise ValueError("No valid events produced: check that the timestamp columns have data")
+    out_df = out_df.sort_values(["case_id", "timestamp"], kind="stable").reset_index(drop=True)
+
+    # Reorder so core columns come first
+    core = ["case_id", "activity", "timestamp"]
+    optional = [c for c in ["resource", "cost"] if c in out_df.columns]
+    rest = [c for c in out_df.columns if c not in core + optional]
+    out_df = out_df[core + optional + rest]
+
+    if output_path:
+        out_df.to_csv(output_path, index=False)
+
+    return {
+        "total_events": int(len(out_df)),
+        "total_cases": int(out_df["case_id"].nunique()),
+        "activities": sorted(out_df["activity"].unique().tolist()),
+        "output_path": output_path,
+        "columns": out_df.columns.tolist(),
+    }
+
+
+def _event_rows(
+    file_path: str,
+    case_id_column: str,
+    events: list[dict],
+    resource_column: str | None = None,
+    passthrough_columns: list[str] | None = None,
+    additional_sources: list[str] | None = None,
+    joins: list[dict] | None = None,
+    path_validator: Callable[[str], str] | None = None,
+) -> pd.DataFrame:
+    """The events of one table, one row each."""
     df, row_of = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
     if case_id_column not in df.columns:
         raise ValueError(f"case_id_column '{case_id_column}' not found")
@@ -308,28 +355,7 @@ def build_event_log(
 
         rows.append(sub)
 
-    if not rows:
-        raise ValueError("No valid events produced — check timestamp columns have data")
-
-    out_df = pd.concat(rows, ignore_index=True)
-    out_df = out_df.sort_values(["case_id", "timestamp"]).reset_index(drop=True)
-
-    # Reorder so core columns come first
-    core = ["case_id", "activity", "timestamp"]
-    optional = [c for c in ["resource", "cost"] if c in out_df.columns]
-    rest = [c for c in out_df.columns if c not in core + optional]
-    out_df = out_df[core + optional + rest]
-
-    if output_path:
-        out_df.to_csv(output_path, index=False)
-
-    return {
-        "total_events": int(len(out_df)),
-        "total_cases": int(out_df["case_id"].nunique()),
-        "activities": sorted(out_df["activity"].unique().tolist()),
-        "output_path": output_path,
-        "columns": out_df.columns.tolist(),
-    }
+    return pd.concat(rows, ignore_index=True)
 
 
 def _merge_rows(sub: pd.DataFrame, source_row: pd.Series, id_columns: list[str]) -> pd.DataFrame:
@@ -352,6 +378,8 @@ def build_ocel(
     additional_sources: list[str] | None = None,
     joins: list[dict] | None = None,
     path_validator: Callable[[str], str] | None = None,
+    object_type_names: dict[str, str] | None = None,
+    more_tables: list[dict] | None = None,
 ) -> dict:
     """Assemble a wide table (single or multi-table) and emit an OCEL 2.0 log.
 
@@ -374,6 +402,11 @@ def build_ocel(
         output_path: Where to write the resulting ``.jsonocel`` file (OCEL 2.0).
         additional_sources / joins / path_validator: See
             :func:`_assemble_wide_table`.
+        object_type_names: The object type for a column, where it isn't the
+            column's own name. Tables call the same thing ``order_id`` and
+            ``order_ref``; both can be ``order``.
+        more_tables: Further tables with events of their own, each a dict of
+            the arguments above (without ``output_path``).
 
     Returns:
         dict with ``object_types``, ``event_count``, ``object_count``,
@@ -381,51 +414,16 @@ def build_ocel(
     """
     from app.services.pm import ocel as pm_ocel
 
-    df, row_of = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
-
-    if not object_type_columns:
-        raise ValueError("At least one object type column is required for an OCEL build")
-    missing_ot = [c for c in object_type_columns if c not in df.columns]
-    if missing_ot:
-        raise ValueError(f"Object type columns not found on the assembled table: {missing_ot}")
-
-    if not events:
-        raise ValueError("At least one event mapping is required")
-
-    # Unpivot the wide table into a long event table, carrying every object-id
-    # column onto each event row. The activity/timestamp columns are renamed to
-    # the standard names so convert_log_to_ocel can pick them up directly.
-    rows: list[pd.DataFrame] = []
-    for ev in events:
-        _check_event(ev, df)
-        ts_col = ev["timestamp_column"]
-
-        sub = df[object_type_columns + [ts_col]].copy()
-        # Object ids must be strings (objects are keyed by id value).
-        for col in object_type_columns:
-            sub[col] = plain_ids(sub[col]).astype("string")
-        sub[ts_col] = _times(ev, df)
-        sub = sub.dropna(subset=[ts_col])
-        # Drop rows where every object id is null — they relate no objects.
-        sub = sub.dropna(subset=object_type_columns, how="all")
-        sub = sub.rename(columns={ts_col: "time:timestamp"})
-        sub["concept:name"] = _activities(ev, df, sub.index)
-        sub = sub.dropna(subset=["concept:name"])
-        if ts_col in row_of and len(sub):
-            # One event per row of the table the time came from, related to
-            # the objects of every row it was joined to.
-            sub = _merge_rows(sub, df.loc[sub.index, row_of[ts_col]], object_type_columns)
-        rows.append(sub)
-
-    if not rows:
-        raise ValueError("No valid events produced — check timestamp columns have data")
-
-    long_df = pd.concat(rows, ignore_index=True)
+    first = dict(
+        file_path=file_path, object_type_columns=object_type_columns, events=events,
+        additional_sources=additional_sources, joins=joins, object_type_names=object_type_names,
+    )
+    parts = [_object_event_rows(**part, path_validator=path_validator) for part in [first, *(more_tables or [])]]
+    long_df = pd.concat(parts, ignore_index=True)
     if long_df.empty:
         raise ValueError("No valid events produced after parsing timestamps")
-
-
-    long_df = long_df.sort_values("time:timestamp").reset_index(drop=True)
+    object_type_columns = [c for c in long_df.columns if c not in ("time:timestamp", "concept:name")]
+    long_df = long_df.sort_values("time:timestamp", kind="stable").reset_index(drop=True)
 
     try:
         ocel = pm_ocel.convert_log_to_ocel(
@@ -464,3 +462,62 @@ def build_ocel(
         "output_path": output_path,
         "ocel": ocel,
     }
+
+
+def _object_event_rows(
+    file_path: str,
+    object_type_columns: list[str],
+    events: list[dict],
+    additional_sources: list[str] | None = None,
+    joins: list[dict] | None = None,
+    path_validator: Callable[[str], str] | None = None,
+    object_type_names: dict[str, str] | None = None,
+) -> pd.DataFrame:
+    """The events of one table, one row each, with a column of object ids per
+    object type."""
+    df, row_of = _assemble_wide_table(file_path, additional_sources, joins, path_validator)
+
+    if not object_type_columns:
+        raise ValueError("At least one object type column is required for an OCEL build")
+    missing_ot = [c for c in object_type_columns if c not in df.columns]
+    if missing_ot:
+        raise ValueError(f"Object type columns not found on the assembled table: {missing_ot}")
+
+    if not events:
+        raise ValueError("At least one event mapping is required")
+
+    # Unpivot the wide table into a long event table, carrying every object-id
+    # column onto each event row. The activity/timestamp columns are renamed to
+    # the standard names so convert_log_to_ocel can pick them up directly.
+    rows: list[pd.DataFrame] = []
+    for ev in events:
+        _check_event(ev, df)
+        ts_col = ev["timestamp_column"]
+
+        sub = df[object_type_columns + [ts_col]].copy()
+        # Object ids must be strings (objects are keyed by id value).
+        for col in object_type_columns:
+            sub[col] = plain_ids(sub[col]).astype("string")
+        sub[ts_col] = _times(ev, df)
+        sub = sub.dropna(subset=[ts_col])
+        # Drop rows where every object id is null — they relate no objects.
+        sub = sub.dropna(subset=object_type_columns, how="all")
+        sub = sub.rename(columns={ts_col: "time:timestamp"})
+        sub["concept:name"] = _activities(ev, df, sub.index)
+        sub = sub.dropna(subset=["concept:name"])
+        if ts_col in row_of and len(sub):
+            # One event per row of the table the time came from, related to
+            # the objects of every row it was joined to.
+            sub = _merge_rows(sub, df.loc[sub.index, row_of[ts_col]], object_type_columns)
+        rows.append(sub)
+
+    out = pd.concat(rows, ignore_index=True)
+    ids = pd.DataFrame(index=out.index)
+    for col in object_type_columns:
+        name = ((object_type_names or {}).get(col) or col).strip()
+        if name in ids.columns:  # two columns of one type, such as an order and its parent
+            both = out[col].notna() & ids[name].notna()
+            ids[name] = (ids[name] + " AND " + out[col]).where(both, ids[name].fillna(out[col]))
+        else:
+            ids[name] = out[col]
+    return ids.assign(**{"time:timestamp": out["time:timestamp"], "concept:name": out["concept:name"]})

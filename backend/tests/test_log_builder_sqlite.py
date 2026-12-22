@@ -215,3 +215,50 @@ def test_an_order_joined_to_its_lines_is_created_once(tmp_path, ocel):
         assert got.groupby(["case_id", "activity"]).size().to_dict() == {
             (1, "Create"): 1, (1, "Pick"): 2, (2, "Create"): 1, (2, "Pick"): 1,
         }
+
+
+@pytest.mark.parametrize("ocel", [False, True])
+def test_events_from_several_tables_make_one_log(tmp_path, ocel):
+    from app.services.log_builder import build_event_log, build_ocel
+
+    (tmp_path / "orders.csv").write_text("id,parent,created\n1,,2024-01-01\n2,1,2024-01-03\n")
+    # The same orders under another column name, one of them as text.
+    (tmp_path / "scans.csv").write_text("order_ref,scan,at\n1,packed,2024-01-02\n2,packed,2024-01-04\nX9,lost,2024-01-05\n")
+    orders = dict(file_path=str(tmp_path / "orders.csv"), events=[{"activity_name": "Create", "timestamp_column": "created"}])
+    scans = dict(file_path=str(tmp_path / "scans.csv"), events=[{"activity_column": "scan", "timestamp_column": "at"}])
+    if ocel:
+        out = build_ocel(
+            **orders, object_type_columns=["id", "parent"], object_type_names={"id": "order", "parent": "order"},
+            output_path=str(tmp_path / "o.jsonocel"),
+            more_tables=[{**scans, "object_type_columns": ["order_ref"], "object_type_names": {"order_ref": "order"}}],
+        )
+        assert (out["event_count"], out["object_count"], out["object_types"]) == (5, 3, ["order"])
+        rel = out["ocel"].relations
+        assert rel["ocel:oid"].value_counts().to_dict() == {"1": 3, "2": 2, "X9": 1}
+    else:
+        log = str(tmp_path / "log.csv")
+        out = build_event_log(**orders, case_id_column="id", output_path=log, more_tables=[{**scans, "case_id_column": "order_ref"}])
+        assert (out["total_events"], out["total_cases"]) == (5, 3)
+        got = pd.read_csv(log, dtype=str).groupby("case_id")["activity"].agg(list).to_dict()
+        assert got == {"1": ["Create", "packed"], "2": ["Create", "packed"], "X9": ["lost"]}
+
+
+@pytest.mark.asyncio
+async def test_a_further_table_can_not_name_a_file_elsewhere(client: AsyncClient, make_user, shop, tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "up"))
+    headers = auth_header((await make_user())[1])
+    project = (await client.post("/api/v1/projects", json={"name": "Shop"}, headers=headers)).json()
+    r = await client.post("/api/v1/log-builder/upload-raw", files={"file": ("a.csv", b"id,at\n1,2024-01-01\n")}, headers=headers)
+    table = {"staging_path": r.json()["staging_path"], "case_id_column": "id", "events": [{"activity_name": "A", "timestamp_column": "at"}]}
+    for bad in (
+        {**table, "staging_path": shop},
+        {**table, "additional_sources": [shop]},
+        {**table, "joins": [{"right_source": shop, "left_on": ["id"]}]},
+    ):
+        body = {**table, "project_id": project["id"], "name": "x", "more_tables": [bad]}
+        assert (await client.post("/api/v1/log-builder/build", json=body, headers=headers)).status_code == 400
+    body = {**table, "project_id": project["id"], "name": "x", "more_tables": [table]}
+    r = await client.post("/api/v1/log-builder/build", json=body, headers=headers)
+    assert r.status_code == 201 and r.json()["total_events"] == 2

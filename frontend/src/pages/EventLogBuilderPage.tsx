@@ -29,6 +29,7 @@ import type {
   LogBuilderDatabase,
   LogBuilderDatabaseTable,
   LogBuilderJoin,
+  LogBuilderTable,
   LogBuilderUploadResponse,
 } from '@/types';
 import { plural } from '@/utils/format';
@@ -66,6 +67,19 @@ interface EventMapping {
   timestamp_column: string;
   /** Time of day kept in its own column, as SAP does. */
   time_column?: string;
+}
+
+// A table whose events are mapped, set aside while the next one is mapped. The
+// log gets the events of all of them.
+interface MappedTable {
+  id: number;
+  sources: SourceTable[];
+  caseIdColumn: string;
+  objectTypeColumns: string[];
+  objectTypeNames: Record<string, string>;
+  resourceColumn: string;
+  events: EventMapping[];
+  passthrough: string[];
 }
 
 // Standard = one row per case → a classic (case-centric) event log.
@@ -115,6 +129,36 @@ const JOIN_HOWS: { value: JoinHow; label: string }[] = [
 
 const ACCEPT = '.csv,.parquet,.xlsx,.xls,.db,.sqlite,.sqlite3';
 
+/** What the backend needs to know about one mapped table. */
+function toRequestTable(t: MappedTable, isOcel: boolean): LogBuilderTable {
+  const [primary, ...additional] = t.sources;
+  return {
+    staging_path: primary.preview.staging_path,
+    events: t.events.map((e) => ({
+      ...(e.activity_column ? { activity_column: e.activity_column } : { activity_name: e.activity_name }),
+      timestamp_column: e.timestamp_column,
+      ...(e.time_column ? { time_column: e.time_column } : {}),
+    })),
+    resource_column: t.resourceColumn || null,
+    passthrough_columns: t.passthrough,
+    ...(additional.length > 0
+      ? {
+          // additional_sources is indexed 0-based; join.right_source references it.
+          additional_sources: additional.map((s) => s.preview.staging_path),
+          joins: additional.map((s, i) => ({
+            right_source: i,
+            left_on: [s.joinLeftOn],
+            right_on: [s.joinRightOn],
+            how: s.joinHow,
+          })),
+        }
+      : {}),
+    ...(isOcel
+      ? { object_type_columns: t.objectTypeColumns, object_type_names: t.objectTypeNames }
+      : { case_id_column: t.caseIdColumn }),
+  };
+}
+
 const RIGHT_SUFFIX = '_right';
 
 function sourceLabel(s: SourceTable, index: number): string {
@@ -157,6 +201,7 @@ function foreignKeyJoin(
 function DatabaseTables({
   database,
   used,
+  mapped,
   joining,
   loading,
   lock,
@@ -164,6 +209,7 @@ function DatabaseTables({
 }: {
   database: LogBuilderDatabase;
   used: string[];
+  mapped: string[];
   joining: boolean;
   loading: string | null;
   lock: string | null;
@@ -211,7 +257,9 @@ function DatabaseTables({
         <tbody>
           {shown.map((t) => (
             <tr key={t.name}>
-              <td className="font-mono text-[12px]">{t.name}</td>
+              <td className="font-mono text-[12px]">
+                {t.name} {mapped.includes(t.name) && !used.includes(t.name) && <Pill shape="tag">Mapped</Pill>}
+              </td>
               <td className="font-mono text-[12px]">{t.row_count.toLocaleString()}</td>
               <td className="text-[12px]" title={t.columns.map((c) => c.name).join(', ')}>
                 {t.columns.slice(0, 4).map((c) => c.name).join(', ')}
@@ -270,6 +318,10 @@ export default function EventLogBuilderPage() {
   const [caseIdColumn, setCaseIdColumn] = useState('');
   // OCEL mode: each selected wide-table column becomes one OCEL object type.
   const [objectTypeColumns, setObjectTypeColumns] = useState<string[]>([]);
+  // The object type of a column, where it isn't the column's own name.
+  const [objectTypeNames, setObjectTypeNames] = useState<Record<string, string>>({});
+  // Tables mapped before the one on screen.
+  const [mapped, setMapped] = useState<MappedTable[]>([]);
   const [resourceColumn, setResourceColumn] = useState<string>('');
   const [events, setEvents] = useState<EventMapping[]>([]);
   const [passthrough, setPassthrough] = useState<string[]>([]);
@@ -384,20 +436,26 @@ export default function EventLogBuilderPage() {
     return { rows, nonUniqueKeys };
   }, [sources]);
 
-  const resetAll = () => {
+  const clearTable = () => {
     setSources([]);
-    setDatabases([]);
     setEvents([]);
     setPassthrough([]);
     setCaseIdColumn('');
     setObjectTypeColumns([]);
+    setObjectTypeNames({});
     setResourceColumn('');
     setNextId(1);
+    setAiSuggestion(null);
+    setAiSuggestError(null);
+  };
+
+  const resetAll = () => {
+    clearTable();
+    setDatabases([]);
+    setMapped([]);
     setNextSourceId(1);
     setLogName('Built log');
     setSelectedRecipeId('');
-    setAiSuggestion(null);
-    setAiSuggestError(null);
   };
 
   // Apply a content pack: pre-fill the editable process scaffold from the
@@ -433,6 +491,10 @@ export default function EventLogBuilderPage() {
   // and manually via the "Suggest mapping with AI" button.
   const applySuggestion = (s: SuggestMappingResponse, currentWideColumns: WideColumn[], totalRows: number) => {
     const colNames = new Set(currentWideColumns.map((c) => c.name));
+    // The case id is the same id in every table, so a column with the name
+    // already used for it beats a guess.
+    const usedCaseId = mapped.map((t) => t.caseIdColumn).find((c) => colNames.has(c));
+    if (usedCaseId) s = { ...s, case_id_column: usedCaseId };
     if (s.case_id_column && colNames.has(s.case_id_column)) {
       setCaseIdColumn(s.case_id_column);
     }
@@ -515,7 +577,8 @@ export default function EventLogBuilderPage() {
 
     // When a content pack is active its process scaffold takes precedence.
     // Don't overwrite the recipe's events/case-id with auto-detection.
-    if (selectedRecipeId) return;
+    // It describes the first table only.
+    if (selectedRecipeId && mapped.length === 0) return;
 
     // Build the wide-column list for the new single source (mirrors wideColumns memo).
     const initialWideColumns: WideColumn[] = r.columns.map((c) => ({
@@ -656,47 +719,72 @@ export default function EventLogBuilderPage() {
   // both modes.
   const designationReady = isOcel ? objectTypeColumns.length > 0 : !!caseIdColumn;
 
-  const canBuild =
+  const tableReady =
     sources.length > 0 &&
     joinsConfigured &&
     designationReady &&
     events.length > 0 &&
-    events.every((e) => (e.activity_name || e.activity_column) && e.timestamp_column) &&
-    !!logName;
+    events.every((e) => (e.activity_name || e.activity_column) && e.timestamp_column);
+
+  // Tables set aside in the other build mode lack its designation.
+  const mappedReady = mapped.every((t) => (isOcel ? t.objectTypeColumns.length > 0 : !!t.caseIdColumn));
+
+  const canBuild = mappedReady && !!logName && (tableReady || (sources.length === 0 && mapped.length > 0));
+
+  const currentTable = (): MappedTable => ({
+    id: sources[0].id,
+    sources,
+    caseIdColumn,
+    objectTypeColumns,
+    objectTypeNames,
+    resourceColumn,
+    events,
+    passthrough,
+  });
+
+  // Set the table on screen aside and start on another one.
+  const mapAnotherTable = () => {
+    setMapped((prev) => [...prev, currentTable()]);
+    clearTable();
+    window.scrollTo({ top: 0 });
+  };
+
+  // Bring a table back on screen. The one there now is set aside if it is
+  // finished; the button is off when it isn't.
+  const editMapped = (t: MappedTable) => {
+    setMapped((prev) => {
+      const rest = prev.filter((m) => m.id !== t.id);
+      return tableReady ? [...rest, currentTable()] : rest;
+    });
+    clearTable();
+    setSources(t.sources);
+    setCaseIdColumn(t.caseIdColumn);
+    setObjectTypeColumns(t.objectTypeColumns);
+    setObjectTypeNames(t.objectTypeNames);
+    setResourceColumn(t.resourceColumn);
+    setEvents(t.events);
+    setPassthrough(t.passthrough);
+    setNextId(Math.max(0, ...t.events.map((e) => e.id)) + 1);
+  };
 
   const handleBuild = async () => {
-    if (!canBuild || !projectId || sources.length === 0) return;
+    if (!canBuild || !projectId) return;
     setBuilding(true);
     try {
-      const primary = sources[0];
-      const additional = sources.slice(1);
-      // additional_sources is indexed 0-based; join.right_source references it.
-      const additional_sources = additional.map((s) => s.preview.staging_path);
-      const joins: LogBuilderJoin[] = additional.map((s, i) => ({
-        right_source: i,
-        left_on: [s.joinLeftOn],
-        right_on: [s.joinRightOn],
-        how: s.joinHow,
-      }));
+      const [first, ...others] = [...mapped, ...(tableReady ? [currentTable()] : [])].map((t) =>
+        toRequestTable(t, isOcel),
+      );
 
       const r = await logBuilder.build({
         project_id: projectId,
         name: logName,
-        staging_path: primary.preview.staging_path,
-        events: events.map((e) => ({
-          ...(e.activity_column ? { activity_column: e.activity_column } : { activity_name: e.activity_name }),
-          timestamp_column: e.timestamp_column,
-          ...(e.time_column ? { time_column: e.time_column } : {}),
-        })),
-        resource_column: resourceColumn || null,
-        passthrough_columns: passthrough,
+        ...first,
+        ...(others.length > 0 ? { more_tables: others } : {}),
         ...(databases.length > 0 ? { databases: databases.map((d) => d.database) } : {}),
-        ...(isMultiSource ? { additional_sources, joins } : {}),
         ...(isOcel
           ? // OCEL mode: case_id is ignored server-side; designate object types.
-            { ocel_mode: true, object_type_columns: objectTypeColumns }
+            { ocel_mode: true }
           : {
-              case_id_column: caseIdColumn,
               // Recipes are case-centric; only attach in standard mode.
               ...(selectedRecipeId ? { recipe_id: selectedRecipeId } : {}),
             }),
@@ -740,12 +828,83 @@ export default function EventLogBuilderPage() {
       key={d.database}
       database={d}
       used={sources.filter((s) => s.from?.database === d.database).map((s) => s.from!.table)}
+      mapped={mapped.flatMap((t) => t.sources).filter((s) => s.from?.database === d.database).map((s) => s.from!.table)}
       joining={sources.length > 0}
       loading={loadingTable}
       lock={lock}
       onUse={(table) => void useDatabaseTable(d.database, table)}
     />
   ));
+
+  const mappedCard = mapped.length > 0 && (
+    <Card aria-labelledby="mapped-h">
+      <CardHeader
+        id="mapped-h"
+        title={
+          <span className="inline-flex items-center gap-2">
+            Tables already mapped <Pill shape="count">{mapped.length}</Pill>
+          </span>
+        }
+        subtitle={
+          isOcel
+            ? 'Their events go into the same log. Give the same thing the same object type in every table.'
+            : 'Their events go into the same log. The case id has to be the same id in every table.'
+        }
+      />
+      <CardBody className="flex flex-col gap-2">
+        {mapped.map((t) => {
+          const name = t.sources.map(sourceLabel).join(' + ');
+          return (
+            <div key={t.id} className="flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-surface-1 p-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-mono text-[13px] text-fg">{name}</div>
+                <div className="text-[12px] text-fg-muted">
+                  {t.events.map((e) => (e.activity_column ? `names from ${e.activity_column}` : e.activity_name)).join(', ')}
+                  {' · '}
+                  {isOcel
+                    ? t.objectTypeColumns.map((c) => t.objectTypeNames[c] || c).join(', ') || 'no object types yet'
+                    : t.caseIdColumn
+                      ? `case id ${t.caseIdColumn}`
+                      : 'no case id yet'}
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => editMapped(t)}
+                disabled={sources.length > 0 && !tableReady}
+                title={sources.length > 0 && !tableReady ? 'Finish the table below first' : undefined}
+                aria-label={`Edit ${name}`}
+              >
+                Edit
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                aria-label={`Remove ${name}`}
+                onClick={() => setMapped((prev) => prev.filter((m) => m.id !== t.id))}
+                icon={<Trash2 size={14} />}
+              />
+            </div>
+          );
+        })}
+      </CardBody>
+    </Card>
+  );
+
+  const buildButton = (
+    <Button
+      variant="primary"
+      size="lg"
+      onClick={handleBuild}
+      lockReason={lock}
+      disabled={!canBuild || building}
+      icon={isOcel ? <Boxes size={15} /> : <Wand2 size={15} />}
+    >
+      {building ? 'Building…' : isOcel ? 'Build OCEL log' : 'Build event log'}
+    </Button>
+  );
 
   const primary = sources[0];
   const breadcrumb = project
@@ -759,7 +918,7 @@ export default function EventLogBuilderPage() {
         title="Event log builder"
         subtitle="Turn your tables, or the tables of a SQLite database, into a standard or object-centric (OCEL) event log."
         actions={
-          primary || databases.length > 0 ? (
+          primary || databases.length > 0 || mapped.length > 0 ? (
             <Button variant="secondary" size="lg" onClick={resetAll}>
               Start over
             </Button>
@@ -767,8 +926,25 @@ export default function EventLogBuilderPage() {
         }
       />
 
-      {!primary && databases.length > 0 ? (
-        databaseCards
+      {mappedCard}
+
+      {!primary && (databases.length > 0 || mapped.length > 0) ? (
+        <>
+          {databaseCards}
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <input ref={fileInputRef} type="file" accept={ACCEPT} onChange={handleUpload} className="hidden" />
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={() => fileInputRef.current?.click()}
+              lockReason={lock}
+              icon={<Upload size={15} />}
+            >
+              Upload another file
+            </Button>
+            {mapped.length > 0 && buildButton}
+          </div>
+        </>
       ) : !primary ? (
         <SetupFirst
           id="builder-h"
@@ -1114,12 +1290,19 @@ export default function EventLogBuilderPage() {
                         );
                       })}
                     </div>
-                    {objectTypeColumns.length > 0 && (
-                      <p className="m-0 mt-1.5 text-[12px] text-fg-muted">
-                        {objectTypeColumns.length} object type
-                        {objectTypeColumns.length === 1 ? '' : 's'} selected
-                      </p>
-                    )}
+                    {objectTypeColumns.map((c) => (
+                      <div key={c} className="mt-1.5 flex items-center gap-2 text-[12px]">
+                        <span className="min-w-[120px] font-mono">{c}</span>
+                        <ArrowRight size={13} className="text-fg-muted" aria-hidden />
+                        <Input
+                          controlClassName="flex-1"
+                          aria-label={`Object type for ${c}`}
+                          placeholder={c}
+                          value={objectTypeNames[c] ?? ''}
+                          onChange={(e) => setObjectTypeNames((p) => ({ ...p, [c]: e.target.value }))}
+                        />
+                      </div>
+                    ))}
                   </Field>
                 ) : (
                   <Field
@@ -1277,16 +1460,15 @@ export default function EventLogBuilderPage() {
             {joinsConfigured && isOcel && objectTypeColumns.length === 0 && (
               <span className="text-[13px] text-warning">Pick at least one object type column.</span>
             )}
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={handleBuild}
-              lockReason={lock}
-              disabled={!canBuild || building}
-              icon={isOcel ? <Boxes size={15} /> : <Wand2 size={15} />}
-            >
-              {building ? 'Building…' : isOcel ? 'Build OCEL log' : 'Build event log'}
+            {!mappedReady && (
+              <span className="text-[13px] text-warning">
+                {isOcel ? 'A mapped table has no object types yet. Edit it above.' : 'A mapped table has no case id yet. Edit it above.'}
+              </span>
+            )}
+            <Button variant="secondary" size="lg" onClick={mapAnotherTable} disabled={!tableReady || building} icon={<Plus size={15} />}>
+              Add events from another table
             </Button>
+            {buildButton}
           </div>
         </>
       )}

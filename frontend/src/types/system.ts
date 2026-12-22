@@ -23,6 +23,20 @@ export interface LogBuilderEventSpec {
   time_column?: string;
 }
 
+/** One table with events, plus what joins onto it. */
+export interface LogBuilderTable {
+  staging_path: string;
+  case_id_column?: string;
+  events: LogBuilderEventSpec[];
+  resource_column?: string | null;
+  passthrough_columns?: string[];
+  additional_sources?: string[];
+  joins?: LogBuilderJoin[];
+  object_type_columns?: string[];
+  /** The object type of a column, where it isn't the column's own name. */
+  object_type_names?: Record<string, string>;
+}
+
 export interface LogBuilderBuildRequest {
   project_id: string;
   name: string;
@@ -38,6 +52,8 @@ export interface LogBuilderBuildRequest {
   joins?: LogBuilderJoin[];
   /** Uploaded databases the tables came from; deleted after the build. */
   databases?: string[];
+  /** Further tables with events of their own for the same log. */
+  more_tables?: LogBuilderTable[];
 }
 
 export interface LogBuilderColumn {

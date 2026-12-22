@@ -63,22 +63,60 @@ class BuilderJoin(BaseModel):
     suffixes: list[str] | None = None
 
 
-class BuildRequest(BaseModel):
-    project_id: UUID
-    name: str
+class BuilderTable(BaseModel):
+    """One more table with events of its own for the same log. The fields mean
+    what they mean on ``BuildRequest``."""
+
     staging_path: str
-    # case_id_column is the case identifier for a STANDARD (traditional) build.
-    # In OCEL mode it is unused (objects, not a single case id, drive the log) —
-    # so it is optional and only required/validated for the standard path.
     case_id_column: str | None = None
     events: list[BuilderEvent]
     resource_column: str | None = None
     passthrough_columns: list[str] | None = None
+    additional_sources: list[str] = []
+    joins: list[BuilderJoin] = []
+    object_type_columns: list[str] = []
+    object_type_names: dict[str, str] = {}
+
+    def resolve_paths(self) -> None:
+        """Resolve every staging reference to a file inside the staging dir, or
+        raise. A numeric ``right_source`` is an index into
+        ``additional_sources`` and needs no check of its own."""
+        self.staging_path = _validate_staging_path(self.staging_path)
+        self.additional_sources = [_validate_staging_path(src) for src in self.additional_sources]
+        for join in self.joins:
+            if isinstance(join.right_source, str) and not join.right_source.isdigit():
+                _validate_staging_path(join.right_source)
+
+    def build_args(self, ocel: bool) -> dict:
+        args = dict(
+            file_path=self.staging_path,
+            events=[e.model_dump() for e in self.events],
+            additional_sources=self.additional_sources,
+            joins=[j.model_dump() for j in self.joins],
+        )
+        if ocel:
+            return {**args, "object_type_columns": self.object_type_columns, "object_type_names": self.object_type_names}
+        return {
+            **args,
+            "case_id_column": self.case_id_column,
+            "resource_column": self.resource_column,
+            "passthrough_columns": self.passthrough_columns,
+        }
+
+
+class BuildRequest(BuilderTable):
+    project_id: UUID
+    name: str
+    # Further tables with events for the same log, when they are spread over
+    # several (one table per step, say).
+    more_tables: list[BuilderTable] = []
+    # case_id_column is the case identifier for a STANDARD (traditional) build.
+    # In OCEL mode it is unused (objects, not a single case id, drive the log) —
+    # so it is optional and only required/validated for the standard path.
+    case_id_column: str | None = None
     # Optional multi-table support. Single-source requests omit both and behave
     # exactly as before. Each additional source is a staging path uploaded via
     # /upload-raw; joins reference them by index (or explicit path).
-    additional_sources: list[str] = []
-    joins: list[BuilderJoin] = []
     # Uploaded SQLite databases the tables came from, deleted after the build.
     databases: list[str] = []
     # Object-centric (OCEL) build. When ``ocel_mode`` is True the same wide
@@ -90,13 +128,19 @@ class BuildRequest(BaseModel):
     # it by id. Single-source and multi-table assembly work identically here —
     # they share the same join/staging plumbing as the standard build.
     ocel_mode: bool = False
-    object_type_columns: list[str] = []
     # When set, the named vertical recipe's enrichment (default alert rules,
     # default KPIs, and reference Petri net) is materialised against the new
     # log after a successful build: real Alert + CustomKPI rows are committed
     # and the reference model is persisted so conformance can replay against it.
     # Standard builds without a recipe_id are unaffected.
     recipe_id: str | None = None
+
+
+def _staged_files(body: BuildRequest) -> set[str]:
+    return {
+        *body.databases,
+        *(path for t in (body, *body.more_tables) for path in (t.staging_path, *t.additional_sources)),
+    }
 
 
 def _staging_dir() -> str:
@@ -250,18 +294,9 @@ async def build(
     # Resolve the primary staging reference to a file inside the staging
     # directory, and every additional source the same way, before any I/O.
     # The rest of the build works on the resolved paths only.
-    body.staging_path = _validate_staging_path(body.staging_path)
-    body.additional_sources = [_validate_staging_path(src) for src in body.additional_sources]
+    for table in (body, *body.more_tables):
+        table.resolve_paths()
     body.databases = [_validate_staging_path(src) for src in body.databases]
-
-    # Validate every join's right_source that is given as an explicit path.
-    # A numeric right_source references an already-validated additional source
-    # by index, so it needs no separate check; only string paths can escape the
-    # staging dir and must pass the same guard as the primary/additional paths.
-    for join in body.joins:
-        right = join.right_source
-        if isinstance(right, str) and not right.isdigit():
-            _validate_staging_path(right)
 
     # Write output into the regular project upload dir
     project_dir = os.path.join(settings.UPLOAD_DIR, str(body.project_id))
@@ -276,7 +311,7 @@ async def build(
     if body.ocel_mode:
         return await _build_ocel(body, db)
 
-    if not body.case_id_column:
+    if not all(table.case_id_column for table in (body, *body.more_tables)):
         raise HTTPException(
             status_code=400,
             detail="case_id_column is required for a standard (non-OCEL) build",
@@ -288,14 +323,9 @@ async def build(
     try:
         result = await asyncio.to_thread(
             build_event_log,
-            file_path=body.staging_path,
-            case_id_column=body.case_id_column,
-            events=[e.model_dump() for e in body.events],
-            resource_column=body.resource_column,
-            passthrough_columns=body.passthrough_columns,
+            **body.build_args(ocel=False),
+            more_tables=[t.build_args(ocel=False) for t in body.more_tables],
             output_path=output_path,
-            additional_sources=body.additional_sources,
-            joins=[j.model_dump() for j in body.joins],
             # Defense-in-depth: re-validate every explicit string join
             # right_source inside the build so a path can never escape the
             # staging dir even if the loop above is bypassed.
@@ -332,7 +362,7 @@ async def build(
     await db.refresh(event_log)
 
     # Clean up staging files — not needed after build (primary + additional).
-    for path in [body.staging_path, *body.additional_sources, *body.databases]:
+    for path in _staged_files(body):
         try:
             os.remove(path)
         except OSError:
@@ -488,7 +518,7 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
     /ocel/upload endpoint (object_types, file_path on disk, objects-as-cases)
     so ``_get_ocel_or_404`` can re-parse it after a restart.
     """
-    if not body.object_type_columns:
+    if not all(table.object_type_columns for table in (body, *body.more_tables)):
         raise HTTPException(
             status_code=400,
             detail="object_type_columns must contain at least one column for an OCEL build",
@@ -502,12 +532,9 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
     try:
         result = await asyncio.to_thread(
             build_ocel,
-            file_path=body.staging_path,
-            object_type_columns=body.object_type_columns,
-            events=[e.model_dump() for e in body.events],
+            **body.build_args(ocel=True),
+            more_tables=[t.build_args(ocel=True) for t in body.more_tables],
             output_path=output_path,
-            additional_sources=body.additional_sources,
-            joins=[j.model_dump() for j in body.joins],
             # Defense-in-depth: re-validate every explicit string join
             # right_source inside the build so a path can never escape the
             # staging dir even if the API-level loop is bypassed.
@@ -555,7 +582,7 @@ async def _build_ocel(body: "BuildRequest", db: AsyncSession) -> dict:
         logger.warning("Could not cache built OCEL %s in memory: %s", event_log.id, e)
 
     # Clean up staging files — not needed after build (primary + additional).
-    for path in [body.staging_path, *body.additional_sources, *body.databases]:
+    for path in _staged_files(body):
         try:
             os.remove(path)
         except OSError:

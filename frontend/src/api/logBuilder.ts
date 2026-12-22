@@ -25,6 +25,7 @@ export type LogBuilderBuildRequest = Omit<BaseLogBuilderBuildRequest, 'case_id_c
   ocel_mode?: boolean;
   /** Wide-table columns to materialise as OCEL object types (OCEL mode only). */
   object_type_columns?: string[];
+  object_type_names?: Record<string, string>;
   /**
    * Optional process content pack (recipe) id. When set, the backend
    * auto-creates the recipe's default Alert rows + CustomKPIs and attaches its
