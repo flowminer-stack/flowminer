@@ -516,12 +516,21 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
     ob_index = pd.Index(objects[OID].astype(str))
     ob_type_of = pd.Series(objects[OTYPE].astype(str).to_numpy(), index=ob_index)
 
-    # Object attributes as a long table: initial values, then changes.
+    # Object attributes as a long table: initial values, then changes. The
+    # attribute of each row is a code into ``ob_names``: a list of names
+    # with one entry per value is millions of pointers for nothing.
+    ob_names: list[str] = []
     a_obj, a_name, a_time, a_val = [], [], [], []
+
+    def name_code(names: list[str], c: str) -> int:
+        if c not in names:
+            names.append(c)
+        return names.index(c)
+
     for c in ob_cols:
         mask = objects[c].notna().to_numpy()
         a_obj.append(np.flatnonzero(mask))
-        a_name += [c] * int(mask.sum())
+        a_name.append(np.full(int(mask.sum()), name_code(ob_names, c), dtype=np.int64))
         a_time.append(np.zeros(int(mask.sum()), dtype=np.int64))
         a_val += _plain(objects[c][mask])
     decl_ob: dict[str, dict[str, str]] = {}
@@ -535,35 +544,38 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
         for c in ch_cols:
             mask = ((ch[FIELD] == c) & ch[c].notna()).to_numpy()
             a_obj.append(ch_pos[mask])
-            a_name += [c] * int(mask.sum())
+            a_name.append(np.full(int(mask.sum()), name_code(ob_names, c), dtype=np.int64))
             a_time.append(ch_ns[mask])
             a_val += _plain(ch[c][mask])
             for t in ob_type_of.iloc[ch_pos[mask]].unique():
                 decl_ob.setdefault(t, {}).setdefault(c, _attr_type(ch[c][mask].infer_objects()))
     a_obj = np.concatenate(a_obj) if a_obj else np.zeros(0, dtype=np.int64)
+    a_name = np.concatenate(a_name) if a_name else np.zeros(0, dtype=np.int64)
     a_time = np.concatenate(a_time) if a_time else np.zeros(0, dtype=np.int64)
     # Initial values first, then changes by time, for each object.
     order = np.lexsort((a_time, a_obj))
     a_obj = a_obj[order]
     a_time = a_time[order]
-    a_name = [a_name[i] for i in order]
-    a_val = [a_val[i] for i in order]
+    a_name = a_name[order]
+    a_val = np.asarray(a_val + [None], dtype=object)[:-1][order].tolist()
 
     ev_index = pd.Index(events[EID].astype(str))
+    ev_names: list[str] = []
     e_ev, e_name, e_val = [], [], []
     decl_ev: dict[str, dict[str, str]] = {}
     for c in ev_cols:
         mask = events[c].notna().to_numpy()
         e_ev.append(np.flatnonzero(mask))
-        e_name += [c] * int(mask.sum())
+        e_name.append(np.full(int(mask.sum()), name_code(ev_names, c), dtype=np.int64))
         e_val += _plain(events[c][mask])
         for t in events.loc[mask, ACT].astype(str).unique():
             decl_ev.setdefault(t, {})[c] = _attr_type(events[c])
     e_ev = np.concatenate(e_ev) if e_ev else np.zeros(0, dtype=np.int64)
+    e_name = np.concatenate(e_name) if e_name else np.zeros(0, dtype=np.int64)
     order = np.argsort(e_ev, kind="stable")
     e_ev = e_ev[order]
-    e_name = [e_name[i] for i in order]
-    e_val = [e_val[i] for i in order]
+    e_name = e_name[order]
+    e_val = np.asarray(e_val + [None], dtype=object)[:-1][order].tolist()
 
     r_ev = ev_index.get_indexer(rel[EID].astype(str))
     r_ok = (r_ev >= 0) & rel[OID].notna().to_numpy()
@@ -582,6 +594,7 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
         objects[OID].astype(str).tolist(),
         objects[OTYPE].astype(str).tolist(),
         a_obj.astype(np.int64),
+        [str(c) for c in ob_names],
         a_name,
         a_time.astype(np.int64),
         a_val,
@@ -592,6 +605,7 @@ def write_ocel2_json(ocel: OCEL, path: str) -> str:
         events[ACT].astype(str).tolist(),
         _ns(events[TS]),
         e_ev.astype(np.int64),
+        [str(c) for c in ev_names],
         e_name,
         e_val,
         r_ev[r_ok].astype(np.int64),
