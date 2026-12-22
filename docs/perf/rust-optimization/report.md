@@ -22,7 +22,8 @@ The `load.sidecar` rows measure the load on its own.
 for the missing-activity panic. "now" is the tip of this branch at the last round. The
 tasks are the ones of `bench_switch.py` (the calls the app makes), on sepsis (15k events),
 BPIC 2019 (1.6M), BPIC 2018 (2.5M, long traces), BPIC 2019 x4 (6.4M) and x6 (9.6M), plus
-XES and OCEL file reads and writes and the load of a log's parquet file.
+XES and OCEL file reads and writes, the load of a log's parquet file, and from round 7 on
+eight request paths of `app/services/mining` (section 33).
 
 A run is killed after 180 s and shown as "gave up". `conformance.alignment` gives the
 aligner a 600 s budget, so on the big logs it runs into that limit by design, before and
@@ -103,6 +104,46 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | load.sidecar | bpic2019x4 | 0.46 s | 0.55 s | 0.8x | 1.08 s | 0.90 s | 1251 MB | 623 MB | 107 MB |
 | load.sidecar | bpic2019x6 | 0.74 s | 0.84 s | 0.9x | 1.58 s | 1.39 s | 1917 MB | 786 MB | 107 MB |
 | load.sidecar | sepsis | 0.03 s | 0.02 s | 1.3x | 0.08 s | 0.07 s | 176 MB | 179 MB | 107 MB |
+| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 230 MB |
+| mining.batches | bpic2019 | 1.71 s | 0.92 s | 1.9x | 1.71 s | 1.32 s | 723 MB | 554 MB | 258 MB |
+| mining.batches | bpic2019x4 | 6.87 s | 3.57 s | 1.9x | 6.87 s | 5.45 s | 2134 MB | 1561 MB | 493 MB |
+| mining.batches | bpic2019x6 | 8.03 s | 4.48 s | 1.8x | 8.03 s | 7.66 s | 2809 MB | 1882 MB | 635 MB |
+| mining.batches | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.01 s | 204 MB | 202 MB | 198 MB |
+| mining.dcr | bpic2018 | 2.09 s | 0.71 s | 2.9x | 2.09 s | 0.95 s | 618 MB | 443 MB | 230 MB |
+| mining.dcr | bpic2019 | 0.45 s | 0.20 s | 2.3x | 0.45 s | 0.43 s | 579 MB | 369 MB | 260 MB |
+| mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.29 s | 1516 MB | 814 MB | 494 MB |
+| mining.dcr | bpic2019x6 | 2.65 s | 0.62 s | 4.3x | 2.65 s | 2.31 s | 2226 MB | 1136 MB | 645 MB |
+| mining.dcr | sepsis | 0.02 s | 0.01 s | 3.2x | 0.02 s | 0.01 s | 204 MB | 202 MB | 200 MB |
+| mining.declare | bpic2018 | 8.21 s | 0.75 s | 11.0x | 8.20 s | 0.99 s | 618 MB | 441 MB | 226 MB |
+| mining.declare | bpic2019 | 1.06 s | 0.19 s | 5.7x | 1.06 s | 0.38 s | 598 MB | 367 MB | 255 MB |
+| mining.declare | bpic2019x4 | 1.75 s | 0.37 s | 4.7x | 1.75 s | 1.29 s | 1502 MB | 814 MB | 493 MB |
+| mining.declare | bpic2019x6 | 3.24 s | 0.63 s | 5.2x | 3.24 s | 2.27 s | 2216 MB | 1128 MB | 637 MB |
+| mining.declare | sepsis | 0.10 s | 0.01 s | 10.6x | 0.10 s | 0.02 s | 204 MB | 202 MB | 199 MB |
+| mining.insights | bpic2018 | 15.77 s | 5.86 s | 2.7x | 15.76 s | 5.95 s | 1422 MB | 1228 MB | 280 MB |
+| mining.insights | bpic2019 | 10.80 s | 5.99 s | 1.8x | 11.87 s | 7.26 s | 1142 MB | 1045 MB | 310 MB |
+| mining.insights | bpic2019x4 | 46.63 s | 24.80 s | 1.9x | 47.77 s | 27.03 s | 3549 MB | 3277 MB | 541 MB |
+| mining.insights | bpic2019x6 | 83.86 s | 42.67 s | 2.0x | 84.98 s | 45.65 s | 4933 MB | 4451 MB | 691 MB |
+| mining.insights | sepsis | 0.34 s | 0.21 s | 1.6x | 0.34 s | 0.32 s | 262 MB | 282 MB | 247 MB |
+| mining.log_skeleton | bpic2018 | 5.22 s | 0.04 s | 125.9x | 5.22 s | 0.22 s | 537 MB | 313 MB | 227 MB |
+| mining.log_skeleton | bpic2019 | 2.88 s | 0.08 s | 36.1x | 2.88 s | 0.37 s | 622 MB | 350 MB | 262 MB |
+| mining.log_skeleton | bpic2019x4 | 9.74 s | 0.22 s | 43.6x | 9.74 s | 1.34 s | 1681 MB | 843 MB | 493 MB |
+| mining.log_skeleton | bpic2019x6 | 14.80 s | 0.42 s | 35.0x | 14.80 s | 2.40 s | 2519 MB | 1197 MB | 633 MB |
+| mining.log_skeleton | sepsis | 0.06 s | 0.00 s |  | 0.06 s | 0.01 s | 196 MB | 204 MB | 203 MB |
+| mining.ltl | bpic2018 | 1.39 s | 0.68 s | 2.1x | 1.39 s | 0.68 s | 671 MB | 370 MB | 224 MB |
+| mining.ltl | bpic2019 | 5.72 s | 0.44 s | 13.0x | 5.72 s | 0.44 s | 697 MB | 343 MB | 259 MB |
+| mining.ltl | bpic2019x4 | 23.43 s | 1.91 s | 12.3x | 23.43 s | 1.91 s | 2054 MB | 805 MB | 499 MB |
+| mining.ltl | bpic2019x6 | 35.41 s | 3.14 s | 11.3x | 35.40 s | 3.14 s | 3113 MB | 1100 MB | 644 MB |
+| mining.ltl | sepsis | 0.03 s | 0.00 s |  | 0.03 s | 0.00 s | 209 MB | 199 MB | 199 MB |
+| mining.rework | bpic2018 | 6.09 s | 1.29 s | 4.7x | 6.08 s | 1.49 s | 1119 MB | 598 MB | 227 MB |
+| mining.rework | bpic2019 | 1.02 s | 0.34 s | 3.0x | 1.02 s | 0.71 s | 671 MB | 414 MB | 261 MB |
+| mining.rework | bpic2019x4 | 4.60 s | 1.28 s | 3.6x | 4.60 s | 3.00 s | 2006 MB | 1067 MB | 491 MB |
+| mining.rework | bpic2019x6 | 8.66 s | 2.14 s | 4.0x | 8.66 s | 5.34 s | 3132 MB | 1484 MB | 635 MB |
+| mining.rework | sepsis | 0.03 s | 0.01 s | 2.8x | 0.03 s | 0.02 s | 205 MB | 203 MB | 200 MB |
+| mining.temporal_profile | bpic2018 | 2.90 s | 1.08 s | 2.7x | 2.90 s | 1.21 s | 1002 MB | 753 MB | 233 MB |
+| mining.temporal_profile | bpic2019 | 0.69 s | 0.41 s | 1.7x | 0.69 s | 0.76 s | 649 MB | 462 MB | 256 MB |
+| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.69 s | 1.6x | 2.79 s | 3.21 s | 1808 MB | 1194 MB | 496 MB |
+| mining.temporal_profile | bpic2019x6 | 6.06 s | 3.35 s | 1.8x | 6.05 s | 6.24 s | 2762 MB | 1704 MB | 640 MB |
+| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 203 MB | 200 MB | 197 MB |
 | ocel.read | aoe2 | 17.13 s | 2.18 s | 7.9x | 16.74 s | 9.99 s | 4260 MB | 1267 MB | 104 MB |
 | ocel.read | boston-food-inspections | 3.84 s | 1.08 s | 3.6x | 3.84 s | 3.51 s | 1142 MB | 581 MB | 104 MB |
 | ocel.read | container-logistics | 0.17 s | 0.08 s | 2.2x | 0.17 s | 0.12 s | 151 MB | 137 MB | 104 MB |
@@ -849,6 +890,133 @@ qualifiers and lone surrogates (same error).
 | ocel.write | order-management | not run | 0.00 s |  | not run | 0.00 s | not run | 107 MB | 107 MB |
 | ocel.write | windows-events | 0.17 s | 0.07 s | 2.5x | 0.17 s | 0.27 s | 275 MB | 232 MB | 182 MB |
 
+### 33. The mining request paths, measured for the first time
+
+Rounds 1 to 6 measured discovery, conformance, organisational and "advanced" mining and
+the file readers and writers. The pages behind `app/services/mining/` (findings, rework,
+Declare, DCR, log skeleton, LTL, batches, temporal profile) had never been timed on a big
+log. On BPIC 2019 and 2018 they turned out to be the slowest requests left: findings took
+10 to 15 s, Declare 8 s, an LTL check 6 s, the log skeleton 3 to 5 s. Sections 34 to 38
+are what was done about that; the `mining.*` rows below are measured like every other flat
+task.
+
+The outputs of 25 of these paths on 19 logs were recorded from the unchanged build before
+any of it was touched (475 results), and compared again after each change.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 230 MB |
+| mining.batches | bpic2019 | 1.71 s | 0.92 s | 1.9x | 1.71 s | 1.32 s | 723 MB | 554 MB | 258 MB |
+| mining.batches | bpic2019x4 | 6.87 s | 3.57 s | 1.9x | 6.87 s | 5.45 s | 2134 MB | 1561 MB | 493 MB |
+| mining.batches | bpic2019x6 | 8.03 s | 4.48 s | 1.8x | 8.03 s | 7.66 s | 2809 MB | 1882 MB | 635 MB |
+| mining.batches | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.01 s | 204 MB | 202 MB | 198 MB |
+| mining.dcr | bpic2018 | 2.09 s | 0.71 s | 2.9x | 2.09 s | 0.95 s | 618 MB | 443 MB | 230 MB |
+| mining.dcr | bpic2019 | 0.45 s | 0.20 s | 2.3x | 0.45 s | 0.43 s | 579 MB | 369 MB | 260 MB |
+| mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.29 s | 1516 MB | 814 MB | 494 MB |
+| mining.dcr | bpic2019x6 | 2.65 s | 0.62 s | 4.3x | 2.65 s | 2.31 s | 2226 MB | 1136 MB | 645 MB |
+| mining.dcr | sepsis | 0.02 s | 0.01 s | 3.2x | 0.02 s | 0.01 s | 204 MB | 202 MB | 200 MB |
+| mining.declare | bpic2018 | 8.21 s | 0.75 s | 11.0x | 8.20 s | 0.99 s | 618 MB | 441 MB | 226 MB |
+| mining.declare | bpic2019 | 1.06 s | 0.19 s | 5.7x | 1.06 s | 0.38 s | 598 MB | 367 MB | 255 MB |
+| mining.declare | bpic2019x4 | 1.75 s | 0.37 s | 4.7x | 1.75 s | 1.29 s | 1502 MB | 814 MB | 493 MB |
+| mining.declare | bpic2019x6 | 3.24 s | 0.63 s | 5.2x | 3.24 s | 2.27 s | 2216 MB | 1128 MB | 637 MB |
+| mining.declare | sepsis | 0.10 s | 0.01 s | 10.6x | 0.10 s | 0.02 s | 204 MB | 202 MB | 199 MB |
+| mining.insights | bpic2018 | 15.77 s | 5.86 s | 2.7x | 15.76 s | 5.95 s | 1422 MB | 1228 MB | 280 MB |
+| mining.insights | bpic2019 | 10.80 s | 5.99 s | 1.8x | 11.87 s | 7.26 s | 1142 MB | 1045 MB | 310 MB |
+| mining.insights | bpic2019x4 | 46.63 s | 24.80 s | 1.9x | 47.77 s | 27.03 s | 3549 MB | 3277 MB | 541 MB |
+| mining.insights | bpic2019x6 | 83.86 s | 42.67 s | 2.0x | 84.98 s | 45.65 s | 4933 MB | 4451 MB | 691 MB |
+| mining.insights | sepsis | 0.34 s | 0.21 s | 1.6x | 0.34 s | 0.32 s | 262 MB | 282 MB | 247 MB |
+| mining.log_skeleton | bpic2018 | 5.22 s | 0.04 s | 125.9x | 5.22 s | 0.22 s | 537 MB | 313 MB | 227 MB |
+| mining.log_skeleton | bpic2019 | 2.88 s | 0.08 s | 36.1x | 2.88 s | 0.37 s | 622 MB | 350 MB | 262 MB |
+| mining.log_skeleton | bpic2019x4 | 9.74 s | 0.22 s | 43.6x | 9.74 s | 1.34 s | 1681 MB | 843 MB | 493 MB |
+| mining.log_skeleton | bpic2019x6 | 14.80 s | 0.42 s | 35.0x | 14.80 s | 2.40 s | 2519 MB | 1197 MB | 633 MB |
+| mining.log_skeleton | sepsis | 0.06 s | 0.00 s |  | 0.06 s | 0.01 s | 196 MB | 204 MB | 203 MB |
+| mining.ltl | bpic2018 | 1.39 s | 0.68 s | 2.1x | 1.39 s | 0.68 s | 671 MB | 370 MB | 224 MB |
+| mining.ltl | bpic2019 | 5.72 s | 0.44 s | 13.0x | 5.72 s | 0.44 s | 697 MB | 343 MB | 259 MB |
+| mining.ltl | bpic2019x4 | 23.43 s | 1.91 s | 12.3x | 23.43 s | 1.91 s | 2054 MB | 805 MB | 499 MB |
+| mining.ltl | bpic2019x6 | 35.41 s | 3.14 s | 11.3x | 35.40 s | 3.14 s | 3113 MB | 1100 MB | 644 MB |
+| mining.ltl | sepsis | 0.03 s | 0.00 s |  | 0.03 s | 0.00 s | 209 MB | 199 MB | 199 MB |
+| mining.rework | bpic2018 | 6.09 s | 1.29 s | 4.7x | 6.08 s | 1.49 s | 1119 MB | 598 MB | 227 MB |
+| mining.rework | bpic2019 | 1.02 s | 0.34 s | 3.0x | 1.02 s | 0.71 s | 671 MB | 414 MB | 261 MB |
+| mining.rework | bpic2019x4 | 4.60 s | 1.28 s | 3.6x | 4.60 s | 3.00 s | 2006 MB | 1067 MB | 491 MB |
+| mining.rework | bpic2019x6 | 8.66 s | 2.14 s | 4.0x | 8.66 s | 5.34 s | 3132 MB | 1484 MB | 635 MB |
+| mining.rework | sepsis | 0.03 s | 0.01 s | 2.8x | 0.03 s | 0.02 s | 205 MB | 203 MB | 200 MB |
+| mining.temporal_profile | bpic2018 | 2.90 s | 1.08 s | 2.7x | 2.90 s | 1.21 s | 1002 MB | 753 MB | 233 MB |
+| mining.temporal_profile | bpic2019 | 0.69 s | 0.41 s | 1.7x | 0.69 s | 0.76 s | 649 MB | 462 MB | 256 MB |
+| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.69 s | 1.6x | 2.79 s | 3.21 s | 1808 MB | 1194 MB | 496 MB |
+| mining.temporal_profile | bpic2019x6 | 6.06 s | 3.35 s | 1.8x | 6.05 s | 6.24 s | 2762 MB | 1704 MB | 640 MB |
+| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 203 MB | 200 MB | 197 MB |
+
+### 34. LTL check once per distinct trace (`acfc79f`)
+
+`check_ltl` walked `groupby(case)` and built a DataFrame per case to get its activities:
+20 µs a case, 5.8 s for the 250,000 cases of BPIC 2019. The formula only looks at the
+sequence of activities, so it is now evaluated once per distinct trace. Cases come in the
+same order as before (first appearance in time order), so the 200 sample violations are
+the same ones. A categorical case column or a missing activity keeps the old loop, which
+has its own answer for those.
+
+The same commit takes two per-row Python loops out of batch detection: a `pd.Timestamp`
+per batch for its start and end (now `pm/timefmt.py`, one numpy call for all of them, the
+same strings), and one index lookup per case of every batch in the Rust wrapper, 1.4M
+lookups on BPIC 2019.
+
+### 35. Return-visit and routine-repeat detectors on codes (`825397c`)
+
+Rework, bottlenecks, findings, Blueprint and the dashboard all ask
+`app/services/evidence_rules.py` which hand-offs are time between visits and which
+activities repeat by design. Both detectors sorted the log by case and time as strings and
+then grouped and counted strings. `detect_routine_repeats` also turned every timestamp
+into a `pd.Timestamp` object to look (case, time) pairs up in a Python set, and compared
+the whole activity column with each activity name in turn: 5.7 s on BPIC 2018.
+
+With case and activity as the integer codes of section 1 and times as nanoseconds, the
+same counts, medians and shares come from `bincount` and `unique`. The medians are taken
+over the same values in the same order, so they are the same floats. Columns that are not
+plain str keep the pandas path.
+
+### 36. Declare, DCR and log skeleton counts in Rust (`d74afe7`, `3904b61`)
+
+`get_declare` looped over the variants and, inside each, over every ordered pair of its
+activities, with two more loops for the alternate templates: 8 s for the 28,000 variants
+of BPIC 2018. `discover_dcr_rules` needs two of the same counts (its "condition" is
+Declare's Precedence, its "response" Declare's Response) and took 2.2 s for them.
+`get_log_skeleton` first built a Python list per case with `groupby.agg(list)` and then
+looped the same way: 3 to 5 s.
+
+`rust_accel/src/misc/declare.rs` counts on all cores: `declare_counts` over variants,
+`skeleton_counts` over cases read straight from the coded columns. Every count is a whole
+number and the rules are comparisons of counts, so the results are the same; the Python
+code that applies the rules and writes the narratives is unchanged. Logs with more than
+400 activities keep the Python loops, because the counts are ten tables of n by n.
+`tests/test_pm_declare_counts.py` compares the two paths on generated logs.
+
+### 37. Temporal profile caps before it builds (`8302232`)
+
+The native temporal profile returned a dict per deviation, 458,000 on BPIC 2018. The
+wrapper rebuilt each one with an index lookup for the case id, and the caller then sorted
+them and kept the 500 most severe. The wrapper now picks the 500 first (same order: a
+stable sort by severity) and builds only those.
+
+### 38. Findings share one encoding (`8302232`)
+
+`generate_insights` runs a dozen analyses on the same frame, and each coded the case and
+activity columns again. It now runs inside `shared(df)` (section 1), so they share the
+codes and the case-and-time order of section 35. Its two helpers that grouped string
+columns work on the codes.
+
+Findings are still the slowest request, 6 s on BPIC 2018. What is left in them is spread
+over root-cause analysis (1.6 s comparing 50 resources, a string `isin` over all cases for
+each), bottlenecks, batches and several pandas group-bys of 0.2 to 0.5 s each.
+
+### 39. Root cause: cases per resource from codes (`7ec4d36`)
+
+`_analyze_resources` compares the case durations of the cases a resource worked on with
+the rest, for the 50 busiest resources. To find those cases it dropped duplicate (case,
+resource) rows as strings, grouped them into a Python list of case ids per resource, and
+ran a string `isin` over all cases for each resource. With the case codes of section 1
+the distinct pairs are one `np.unique` and each resource's cases a slice. The durations
+compared, and so the means and p-values, are the same Series as before.
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -892,7 +1060,7 @@ qualifiers and lone surrogates (same error).
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 6): 3547 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 7): 3600 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -907,6 +1075,10 @@ qualifiers and lone surrogates (same error).
   byte-identical; 4,000 generated documents parse the same.
 - Alignments: same costs, same alignments, same visited and queued state counts.
 - Parquet reader: same frame as `pd.read_parquet`, column by column.
+- Mining request paths: 25 calls (findings, rework, Declare, DCR, log skeleton, LTL,
+  batches, temporal profile, case explorer, organisational checks, statistics, variants,
+  bottlenecks, simulation summary) on 19 logs, 475 results recorded from the unchanged
+  build, all equal.
 
 ## Bug fixed on the way
 
@@ -917,8 +1089,26 @@ event into the last case's row; they skip it now.
 
 ## Next
 
-What is left, biggest first, as of round 6. For the next round, in this order:
+What is left, biggest first, as of round 7. For the next round, in this order:
 
+- Findings (`generate_insights`) on big logs: 5.7 s on BPIC 2018, 42 s on the 9.6M-event
+  log, the slowest request there is. A profile on 6.4M events shows no single culprit any
+  more: pandas factorizes string columns 34 times (5.2 s), mostly `groupby(case)` and
+  `groupby(activity)` inside bottlenecks, root cause, case overlap and the findings code
+  itself, and sorts 113 times (3.9 s). The fix is the one of section 1 applied to pandas:
+  inside `shared(df)`, group by the integer codes (or a Categorical built from them, which
+  costs nothing) and put the case ids back on the result. One helper, about 30 call sites
+  in `bottleneck.py`, `root_cause.py`, `mining/insights.py`, `mining/performance.py`,
+  `transition_cache.py`. Each site needs its result compared; the recorded outputs of the
+  mining paths (`mine0/`) cover them.
+- Batches on a log with many batches: 4.5 s on 9.6M events. The native function returns a
+  dict per batch with its list of case codes; the wrapper and `get_batches` then walk them
+  in Python. `get_batches` only needs the counts and times.
+- Temporal profile: 3.2 s on 9.6M events, 1.0 s on BPIC 2018, of which 0.6 s is Rust
+  building a dict per deviation before the 500 kept are picked. The pick belongs in Rust.
+- Other mining paths not yet looked at, on BPIC 2018: dotted chart 1.3 s, timeline 1.0 s,
+  simulation summary 1.6 s, bottlenecks 1.1 s, rework 1.2 s (0.4 s of it the variant
+  ranking), LTL 0.6 s (two pandas factorizes).
 - Alignment: a full alignment of sepsis takes 4.9 s on 8 threads, 60% of the CPU time in
   the LP. Making the LP faster without changing which optimal solution it returns (and so
   which alignment the user sees) is not obvious. The thread count is a setting now
@@ -926,7 +1116,7 @@ What is left, biggest first, as of round 6. For the next round, in this order:
 - Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s on 16 threads
   for 20,000 cases. Fewer threads may well be faster, but KMeans sums in a different order
   with a different thread count, so the labels are not guaranteed to stay the same.
-- ILP miner on BPIC 2018: 2.6 s on 16 threads, three quarters of it in microlp. See the
+- ILP miner on BPIC 2018: 2.4 s on 16 threads, three quarters of it in microlp. See the
   dropped list for why the solver stays.
 - XES reading of BPIC 2018: 2.2 s, of which gunzip on one core is 1.4 s and the Python
   strs of two id columns 0.6 s. A gzip stream cannot be inflated on several cores without
@@ -939,23 +1129,28 @@ What is left, biggest first, as of round 6. For the next round, in this order:
 - Boston OCEL read: 1.1 s, half of it `_wide` in pandas (one typed column per attribute:
   `to_numeric`, `infer_objects`, `to_datetime` per column). Moving that to Rust means
   reproducing pandas' type inference exactly.
-- Flat tasks on the 9.6M-event log take 0.7 to 1.2 s. The string coder is 0.2 to 0.3 s of
-  each, and DFG, edge durations and activity durations are three passes over the events
-  (0.4 s together) that one pass could share.
-- Token replay on the 9.6M-event log: 1.2 s, not profiled again since round 4.
+- Flat tasks on the 9.6M-event log take 0.7 to 1.0 s. DFG, edge durations and activity
+  durations are three passes over the events (0.4 s together) that one pass could share.
 - XES writing of BPIC 2018: 1.2 s, of which 0.75 s is the kernel copying 2 GB into the
   page cache.
-- Precision on Inductive Miner models where the silent-closure search hits its
-  20,000-marking limit (BPIC 2019): 0.25 s, all of it that search.
 - `ConformanceService.find_deviations` filters the whole frame once per deviating case. No
   route calls it today; if one ever does, it needs a grouped pass first.
 
 To resume: branch `feat/rust-core-opt`, build with `maturin develop --release` in
 `backend/rust_accel`. Baseline tree and extension for "before" runs and for differential
-checks are `basetree/` and `base_ext/` in the scratch folder named in the brief, next to
-`golden.py` (flat logs, `run_gold.sh <out>`), `run_gold_ocel.sh <out>` (11 OCEL files),
-`gcmp.py <gold0> <out>` (compares, ILP as sets), `ocel_edge3.py` and `ocel_write_fuzz.py`
-(generated OCEL documents, frames and written bytes), `xes_fuzz.py` and `xes_bench.py`
-(XES parse digests, frame hashes, file SHA-1). Outputs of the unchanged build are in
-`gold0/`, `oe3_base.pkl` and `owf_base.pkl`. Those files live on a RAM disk and are gone
-after a reboot; the scripts are short and the baseline is commit `bfc8a6a`.
+checks are `basetree/` and `base_ext/` in the scratch folder named in the brief
+(`.../scratchpad/opt`). The checks, all in that folder:
+
+- `run_gold.sh <out>` then `gcmp.py gold0 <out>`: about 60 steps per flat log on 21 logs
+  (`golden.py`); ILP places compared as sets.
+- `run_gold_ocel.sh <out>` then `gcmp.py gold0 <out>`: 11 OCEL files.
+- `run_mine.sh <out> [prefix]` then `gcmp.py mine0 <out>`: the 25 mining paths on 19 logs
+  (`mine_t.py`; `mine_prof.py <log> <step>` profiles one).
+- `ocel_edge3.py` and `ocel_write_fuzz.py` (generated OCEL documents: frames against
+  `oe3_base.pkl`, written bytes against `owf_base.pkl`), `xes_fuzz.py` and `xes_bench.py`
+  (XES parse digests, frame hashes, file SHA-1).
+
+`snap.sh <name>` copies the app and the built extension so a long check is not disturbed
+by the next build. Those files live on a RAM disk and are gone after a reboot. The
+scripts are short, the baseline is commit `bfc8a6a`, and `bench_opt.py --tree ... --ext
+...` rebuilds "before" numbers from it.
