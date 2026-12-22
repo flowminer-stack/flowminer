@@ -656,37 +656,95 @@ fn precision(cn: &CNet, variants: &[Vec<u32>], counts: &[u64], amap: &[Option<us
     }
 
     // Replay the prefix tree once and note the marking each prefix
-    // reaches. Few markings are distinct, so they are stored once.
+    // reaches. Few markings are distinct, so they are stored once. The top
+    // of the tree is walked here until it has fanned out into a few
+    // hundred subtrees; those are then replayed on all cores, each with
+    // its own table of markings, and the tables are merged.
     let r = Replayer::new(cn);
-    let mut vis = Visit::new(cn.n_trans());
     let mut marking_ids: FxHashMap<Marking, u32> = FxHashMap::default();
     let mut markings: Vec<Marking> = Vec::new();
     let mut marking_of = vec![NO_MARKING; nodes.len()];
-    let mut stack: Vec<(usize, Marking)> = vec![(0, r.start().m)];
+
+    /// Replay one step from `m` over activity `a`; None when the prefix
+    /// needs missing tokens (it and what follows are skipped).
+    fn advance(r: &Replayer, amap: &[Option<usize>], run: &mut Run, vis: &mut Visit, m: &[u32], a: u32) -> Option<Marking> {
+        run.m.clear();
+        run.m.extend_from_slice(m);
+        if let Some(l) = amap[a as usize] {
+            let (_, ok) = r.step(run, vis, l);
+            run.activated.clear();
+            if !ok {
+                return None;
+            }
+        }
+        Some(run.m.clone())
+    }
+
+    let mut intern = |m: &Marking, ids: &mut FxHashMap<Marking, u32>, all: &mut Vec<Marking>| -> u32 {
+        match ids.get(m) {
+            Some(&id) => id,
+            None => {
+                let id = all.len() as u32;
+                all.push(m.clone());
+                ids.insert(m.clone(), id);
+                id
+            }
+        }
+    };
+
+    const FAN_OUT: usize = 256;
+    let mut vis = Visit::new(cn.n_trans());
     let mut run = Run::default();
-    while let Some((node, m)) = stack.pop() {
+    let mut frontier: VecDeque<(usize, Marking)> = VecDeque::from([(0usize, r.start().m)]);
+    while frontier.len() < FAN_OUT {
+        let Some((node, m)) = frontier.pop_front() else { break };
         if nodes[node].weight > 0 {
-            marking_of[node] = match marking_ids.get(&m) {
-                Some(&id) => id,
-                None => {
-                    let id = markings.len() as u32;
-                    markings.push(m.clone());
-                    marking_ids.insert(m.clone(), id);
-                    id
-                }
-            };
+            marking_of[node] = intern(&m, &mut marking_ids, &mut markings);
         }
         for &(a, child) in &nodes[node].children {
-            run.m.clear();
-            run.m.extend_from_slice(&m);
-            if let Some(l) = amap[a as usize] {
-                let (_, ok) = r.step(&mut run, &mut vis, l);
-                run.activated.clear();
-                if !ok {
-                    continue;
-                }
+            if let Some(next) = advance(&r, amap, &mut run, &mut vis, &m, a) {
+                frontier.push_back((child, next));
             }
-            stack.push((child, run.m.clone()));
+        }
+    }
+    let subtrees: Vec<(Vec<(u32, u32)>, Vec<Marking>)> = frontier
+        .into_iter()
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map_init(
+            || (Visit::new(cn.n_trans()), Run::default()),
+            |(vis, run), (root, start)| {
+                let mut ids: FxHashMap<Marking, u32> = FxHashMap::default();
+                let mut all: Vec<Marking> = Vec::new();
+                let mut of_node: Vec<(u32, u32)> = Vec::new();
+                let mut stack: Vec<(usize, Marking)> = vec![(root, start)];
+                while let Some((node, m)) = stack.pop() {
+                    if nodes[node].weight > 0 {
+                        let id = match ids.get(&m) {
+                            Some(&id) => id,
+                            None => {
+                                let id = all.len() as u32;
+                                all.push(m.clone());
+                                ids.insert(m.clone(), id);
+                                id
+                            }
+                        };
+                        of_node.push((node as u32, id));
+                    }
+                    for &(a, child) in &nodes[node].children {
+                        if let Some(next) = advance(&r, amap, run, vis, &m, a) {
+                            stack.push((child, next));
+                        }
+                    }
+                }
+                (of_node, all)
+            },
+        )
+        .collect();
+    for (of_node, local) in subtrees {
+        let map: Vec<u32> = local.iter().map(|m| intern(m, &mut marking_ids, &mut markings)).collect();
+        for (node, id) in of_node {
+            marking_of[node as usize] = map[id as usize];
         }
     }
     drop(marking_ids);
