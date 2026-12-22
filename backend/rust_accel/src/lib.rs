@@ -1673,7 +1673,12 @@ fn compute_prefix_features<'py>(
 ///
 /// Returns a list of batch dicts sorted by case count (desc), then activity,
 /// resource and start.
+///
+/// Without `with_cases` the dicts carry no `case_codes`: a caller that
+/// only shows the batches does not pay for a list of cases in each.
 #[pyfunction]
+#[pyo3(signature = (case_codes, act_codes, act_labels, res_codes, res_labels, ts_ns, merge_distance_secs, min_batch_size, with_cases=true))]
+#[allow(clippy::too_many_arguments)]
 fn compute_batches<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
@@ -1684,6 +1689,7 @@ fn compute_batches<'py>(
     ts_ns: PyReadonlyArray1<'py, i64>,
     merge_distance_secs: f64,
     min_batch_size: usize,
+    with_cases: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
@@ -1770,7 +1776,9 @@ fn compute_batches<'py>(
         )?;
         d.set_item("num_cases", b.cases.len())?;
         d.set_item("num_events", b.n_events)?;
-        d.set_item("case_codes", b.cases.clone())?;
+        if with_cases {
+            d.set_item("case_codes", b.cases.clone())?;
+        }
         d.set_item("start_ns", b.start)?;
         d.set_item("end_ns", b.end)?;
         result.append(d)?;

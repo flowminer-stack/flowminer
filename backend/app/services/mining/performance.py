@@ -286,7 +286,7 @@ def get_batches(df: pd.DataFrame) -> dict:
     if RESOURCE_COL not in df.columns:
         return {"batches": []}
 
-    rs = _rs_batches(df)
+    rs = _rs_batches(df, with_cases=False)
     if rs is not None:
         # All the times in two numpy calls: a pd.Timestamp per batch, twice,
         # was a third of this function on a log with 100,000 batches.

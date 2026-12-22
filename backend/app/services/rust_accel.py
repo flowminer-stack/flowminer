@@ -428,7 +428,7 @@ def compute_prefix_features(df: pd.DataFrame):
 
 
 def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
-                    min_batch_size: int = 2):
+                    min_batch_size: int = 2, with_cases: bool = True):
     """Batch detection (Martin et al. 2015) in Rust, for single-timestamp logs.
 
     Returns a list of batch dicts (activity, resource, batch_type, num_cases,
@@ -446,8 +446,12 @@ def compute_batches(df: pd.DataFrame, merge_distance: int = 15 * 60,
     batches = list(_rs.compute_batches(
         p["case_codes"], p["act_codes"], p["act_labels"],
         res_codes, res_labels, p["ts_ns"],
-        float(merge_distance), int(min_batch_size),
+        float(merge_distance), int(min_batch_size), bool(with_cases),
     ))
+    if not with_cases:
+        # The caller shows the batches and does not ask which cases are in
+        # them: no list of case ids per batch.
+        return batches
     # Map case codes back to labels: one gather per batch. (Indexing the
     # category index once per case of every batch was 1.4M calls on BPIC
     # 2019, after turning the case column into a category a second time.)
