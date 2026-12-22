@@ -4,8 +4,10 @@ Supports CSV, XES, Parquet, and Excel formats.
 """
 
 import gzip
+import html
 import logging
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -260,6 +262,32 @@ class IngestionService:
             "sample_rows": sample_df.to_dict(orient="records"),
             "total_rows": len(df),
         }
+
+    def check_time_column(self, file_path: str, column: str) -> None:
+        """Raise ``ValueError`` when the first values of ``column`` are not
+        dates. Reads only the start of the file where the format allows it;
+        anything it can't judge passes and is left to the full read."""
+        try:
+            ext = self._detect_file_type(file_path)
+            if ext == ".csv":
+                values = pd.read_csv(
+                    file_path, usecols=[column], nrows=1000, sep=csv_separator(file_path),
+                    encoding="utf-8", encoding_errors="replace",
+                )[column]
+            elif ext == ".xes":
+                with open(file_path, encoding="utf-8", errors="replace") as f:
+                    head = f.read(4 * 1024 * 1024)
+                name = re.escape(html.escape(column, quote=True))
+                values = pd.Series(re.findall(rf'key="{name}"\s+value="([^"]*)"', head)[:1000], dtype=object)
+            elif ext == ".parquet":
+                values = pd.read_parquet(file_path, columns=[column])[column].head(1000)
+            else:
+                values = pd.read_excel(file_path, usecols=[column], nrows=1000)[column]
+        except Exception as e:  # noqa: BLE001: the full read reports what is wrong
+            logger.debug("Could not check the time column of %s: %s", file_path, e)
+            return
+        if _has_text(values).any() and parse_times(values).notna().sum() == 0:
+            _readable_times(values, column)
 
     async def apply_column_mapping(self, file_path: str, mapping: dict) -> dict:
         """

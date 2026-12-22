@@ -200,3 +200,26 @@ def test_treemap_says_what_it_can_split_by():
     with pytest.raises(HTTPException) as e:
         _activity_treemap(_small_log().assign(region="x"), "a", RESOURCE_COL)
     assert e.value.detail == "This log has no resource column. Split by one of: region."
+
+
+@pytest.mark.parametrize("ext", [".csv", ".xes", ".parquet", ".xlsx"])
+def test_time_column_is_checked_when_it_is_mapped(tmp_path, ext):
+    from app.services.pm.log import write_xes
+
+    t = pd.Timestamp("2024-01-01", tz="UTC")
+    df = pd.DataFrame({CASE_COL: ["1", "1"], ACTIVITY_COL: ["a", "b"], "when": [t, t], "junk": ["?", "?"], "gap": [None, None]})
+    f = str(tmp_path / f"log{ext}")
+    if ext == ".csv":
+        df.to_csv(f, index=False)
+    elif ext == ".xes":
+        write_xes(df, f)
+    elif ext == ".parquet":
+        df.to_parquet(f)
+    else:
+        df.assign(when=df["when"].dt.tz_localize(None)).to_excel(f, index=False)
+    svc = IngestionService()
+    svc.check_time_column(f, "when")
+    svc.check_time_column(f, "gap")
+    svc.check_time_column(f, "not there")
+    with pytest.raises(ValueError, match="doesn't hold dates"):
+        svc.check_time_column(f, "junk")

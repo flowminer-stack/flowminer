@@ -403,15 +403,10 @@ async def preview_event_log(
         )
 
     try:
-        # Use ingestion service to load raw data
-        preview_data = await ingestion_service.process_upload(
-            event_log.file_path, event_log.name
-        )
-
-        columns = preview_data["columns"]
-        # Return up to 100 rows (process_upload returns 20, so we reload if needed)
         import pandas as pd
-        df = ingestion_service._load_raw_dataframe(event_log.file_path)
+
+        # In a thread: a large file takes a while and must not hold up other requests.
+        df = await run_in_threadpool(ingestion_service._load_raw_dataframe, event_log.file_path)
         total_rows = len(df)
         sample_df = df.head(100).copy()
 
@@ -463,6 +458,15 @@ async def set_column_mapping(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Event log file not found on disk",
         )
+
+    # Say so now when the time column holds no dates. Otherwise the mapping is
+    # saved, the background task fails unseen and every page of the log errors.
+    try:
+        await run_in_threadpool(
+            ingestion_service.check_time_column, event_log.file_path, body.timestamp_column
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     # Update column mapping on the record
     event_log.case_id_column = body.case_id_column
@@ -529,7 +533,8 @@ async def preview_timestamp_repair(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Timestamp column not configured")
 
     try:
-        result = ingestion_service.repair_timestamps(
+        result = await run_in_threadpool(
+            ingestion_service.repair_timestamps,
             file_path=event_log.file_path,
             case_id_col=event_log.case_id_column or "case:concept:name",
             timestamp_col=event_log.timestamp_column,
@@ -561,7 +566,8 @@ async def apply_timestamp_repair(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Timestamp column not configured")
 
     try:
-        result = ingestion_service.repair_timestamps(
+        result = await run_in_threadpool(
+            ingestion_service.repair_timestamps,
             file_path=event_log.file_path,
             case_id_col=event_log.case_id_column or "case:concept:name",
             timestamp_col=event_log.timestamp_column,
