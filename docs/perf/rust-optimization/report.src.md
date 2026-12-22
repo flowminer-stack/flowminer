@@ -608,6 +608,22 @@ ran a string `isin` over all cases for each resource. With the case codes of sec
 the distinct pairs are one `np.unique` and each resource's cases a slice. The durations
 compared, and so the means and p-values, are the same Series as before.
 
+### 40. Batches without a case list each, temporal deviations picked in Rust (`01c87c8`, `59881ef`)
+
+Two follow-ups to sections 34 and 37, after the 9.6M-event log showed batches at 4.5 s and
+the temporal profile at 3.2 s.
+
+`get_batches` shows each batch's activity, resource, size and times. The native function
+also returned the cases of every batch, which the wrapper turned into lists of ids, for
+300,000 batches. A `with_cases` flag, on by default, leaves them out for this caller:
+4.5 s to 1.1 s on the 9.6M-event log, and 0.5 GB less at the peak.
+
+The native temporal profile now collects deviations as tuples, sorts them by severity
+(a stable sort, so ties stay in the order they were found, which is what sorting the full
+list in Python gave) and builds dicts for the 500 kept. BPIC 2018: 1.0 s to 0.5 s.
+`tests/test_pm_temporal_keep.py` checks the kept ones against the head of the sorted full
+list on logs with many ties.
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -651,7 +667,7 @@ compared, and so the means and p-values, are the same Series as before.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 7): 3600 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 7): 3606 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -682,8 +698,9 @@ event into the last case's row; they skip it now.
 
 What is left, biggest first, as of round 7. For the next round, in this order:
 
-- Findings (`generate_insights`) on big logs: 5.7 s on BPIC 2018, 42 s on the 9.6M-event
-  log, the slowest request there is. A profile on 6.4M events shows no single culprit any
+- Findings (`generate_insights`) on big logs: 5 s on BPIC 2018, about 40 s on the
+  9.6M-event log, the slowest request there is, and 4 GB at the peak there (the results of
+  the sub-analyses and what pandas allocates for each group-by are never handed back). A profile on 6.4M events shows no single culprit any
   more: pandas factorizes string columns 34 times (5.2 s), mostly `groupby(case)` and
   `groupby(activity)` inside bottlenecks, root cause, case overlap and the findings code
   itself, and sorts 113 times (3.9 s). The fix is the one of section 1 applied to pandas:
@@ -692,11 +709,9 @@ What is left, biggest first, as of round 7. For the next round, in this order:
   in `bottleneck.py`, `root_cause.py`, `mining/insights.py`, `mining/performance.py`,
   `transition_cache.py`. Each site needs its result compared; the recorded outputs of the
   mining paths (`mine0/`) cover them.
-- Batches on a log with many batches: 4.5 s on 9.6M events. The native function returns a
-  dict per batch with its list of case codes; the wrapper and `get_batches` then walk them
-  in Python. `get_batches` only needs the counts and times.
-- Temporal profile: 3.2 s on 9.6M events, 1.0 s on BPIC 2018, of which 0.6 s is Rust
-  building a dict per deviation before the 500 kept are picked. The pick belongs in Rust.
+- Temporal profile on the 9.6M-event log: 2.7 s, now mostly the two passes over the
+  eventually-follows pairs of every case, on one core.
+- Batches on the 9.6M-event log: 1.1 s, 0.7 s of it the native detection on one core.
 - Other mining paths not yet looked at, on BPIC 2018: dotted chart 1.3 s, timeline 1.0 s,
   simulation summary 1.6 s, bottlenecks 1.1 s, rework 1.2 s (0.4 s of it the variant
   ranking), LTL 0.6 s (two pandas factorizes).

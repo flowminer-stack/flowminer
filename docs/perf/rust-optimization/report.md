@@ -104,11 +104,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | load.sidecar | bpic2019x4 | 0.46 s | 0.55 s | 0.8x | 1.08 s | 0.90 s | 1251 MB | 623 MB | 107 MB |
 | load.sidecar | bpic2019x6 | 0.74 s | 0.84 s | 0.9x | 1.58 s | 1.39 s | 1917 MB | 786 MB | 107 MB |
 | load.sidecar | sepsis | 0.03 s | 0.02 s | 1.3x | 0.08 s | 0.07 s | 176 MB | 179 MB | 107 MB |
-| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 230 MB |
-| mining.batches | bpic2019 | 1.71 s | 0.92 s | 1.9x | 1.71 s | 1.32 s | 723 MB | 554 MB | 258 MB |
-| mining.batches | bpic2019x4 | 6.87 s | 3.57 s | 1.9x | 6.87 s | 5.45 s | 2134 MB | 1561 MB | 493 MB |
-| mining.batches | bpic2019x6 | 8.03 s | 4.48 s | 1.8x | 8.03 s | 7.66 s | 2809 MB | 1882 MB | 635 MB |
-| mining.batches | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.01 s | 204 MB | 202 MB | 198 MB |
+| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 223 MB |
+| mining.batches | bpic2019 | 1.71 s | 0.31 s | 5.5x | 1.71 s | 0.52 s | 723 MB | 464 MB | 261 MB |
+| mining.batches | bpic2019x4 | 6.87 s | 1.30 s | 5.3x | 6.87 s | 2.37 s | 2134 MB | 1221 MB | 483 MB |
+| mining.batches | bpic2019x6 | 8.03 s | 1.11 s | 7.2x | 8.03 s | 2.95 s | 2809 MB | 1324 MB | 638 MB |
+| mining.batches | sepsis | 0.02 s | 0.01 s | 2.9x | 0.02 s | 0.01 s | 204 MB | 204 MB | 200 MB |
 | mining.dcr | bpic2018 | 2.09 s | 0.71 s | 2.9x | 2.09 s | 0.95 s | 618 MB | 443 MB | 230 MB |
 | mining.dcr | bpic2019 | 0.45 s | 0.20 s | 2.3x | 0.45 s | 0.43 s | 579 MB | 369 MB | 260 MB |
 | mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.29 s | 1516 MB | 814 MB | 494 MB |
@@ -119,11 +119,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | mining.declare | bpic2019x4 | 1.75 s | 0.37 s | 4.7x | 1.75 s | 1.29 s | 1502 MB | 814 MB | 493 MB |
 | mining.declare | bpic2019x6 | 3.24 s | 0.63 s | 5.2x | 3.24 s | 2.27 s | 2216 MB | 1128 MB | 637 MB |
 | mining.declare | sepsis | 0.10 s | 0.01 s | 10.6x | 0.10 s | 0.02 s | 204 MB | 202 MB | 199 MB |
-| mining.insights | bpic2018 | 15.77 s | 5.86 s | 2.7x | 15.76 s | 5.95 s | 1422 MB | 1228 MB | 280 MB |
-| mining.insights | bpic2019 | 10.80 s | 5.99 s | 1.8x | 11.87 s | 7.26 s | 1142 MB | 1045 MB | 310 MB |
-| mining.insights | bpic2019x4 | 46.63 s | 24.80 s | 1.9x | 47.77 s | 27.03 s | 3549 MB | 3277 MB | 541 MB |
-| mining.insights | bpic2019x6 | 83.86 s | 42.67 s | 2.0x | 84.98 s | 45.65 s | 4933 MB | 4451 MB | 691 MB |
-| mining.insights | sepsis | 0.34 s | 0.21 s | 1.6x | 0.34 s | 0.32 s | 262 MB | 282 MB | 247 MB |
+| mining.insights | bpic2018 | 15.77 s | 5.11 s | 3.1x | 15.76 s | 5.19 s | 1422 MB | 1122 MB | 277 MB |
+| mining.insights | bpic2019 | 10.80 s | 5.39 s | 2.0x | 11.87 s | 6.70 s | 1142 MB | 1030 MB | 315 MB |
+| mining.insights | bpic2019x4 | 46.63 s | 23.45 s | 2.0x | 47.77 s | 25.56 s | 3549 MB | 3171 MB | 544 MB |
+| mining.insights | bpic2019x6 | 83.86 s | 40.14 s | 2.1x | 84.98 s | 43.22 s | 4933 MB | 4206 MB | 689 MB |
+| mining.insights | sepsis | 0.34 s | 0.19 s | 1.7x | 0.34 s | 0.30 s | 262 MB | 282 MB | 248 MB |
 | mining.log_skeleton | bpic2018 | 5.22 s | 0.04 s | 125.9x | 5.22 s | 0.22 s | 537 MB | 313 MB | 227 MB |
 | mining.log_skeleton | bpic2019 | 2.88 s | 0.08 s | 36.1x | 2.88 s | 0.37 s | 622 MB | 350 MB | 262 MB |
 | mining.log_skeleton | bpic2019x4 | 9.74 s | 0.22 s | 43.6x | 9.74 s | 1.34 s | 1681 MB | 843 MB | 493 MB |
@@ -139,11 +139,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | mining.rework | bpic2019x4 | 4.60 s | 1.28 s | 3.6x | 4.60 s | 3.00 s | 2006 MB | 1067 MB | 491 MB |
 | mining.rework | bpic2019x6 | 8.66 s | 2.14 s | 4.0x | 8.66 s | 5.34 s | 3132 MB | 1484 MB | 635 MB |
 | mining.rework | sepsis | 0.03 s | 0.01 s | 2.8x | 0.03 s | 0.02 s | 205 MB | 203 MB | 200 MB |
-| mining.temporal_profile | bpic2018 | 2.90 s | 1.08 s | 2.7x | 2.90 s | 1.21 s | 1002 MB | 753 MB | 233 MB |
-| mining.temporal_profile | bpic2019 | 0.69 s | 0.41 s | 1.7x | 0.69 s | 0.76 s | 649 MB | 462 MB | 256 MB |
-| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.69 s | 1.6x | 2.79 s | 3.21 s | 1808 MB | 1194 MB | 496 MB |
-| mining.temporal_profile | bpic2019x6 | 6.06 s | 3.35 s | 1.8x | 6.05 s | 6.24 s | 2762 MB | 1704 MB | 640 MB |
-| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 203 MB | 200 MB | 197 MB |
+| mining.temporal_profile | bpic2018 | 2.90 s | 0.46 s | 6.3x | 2.90 s | 0.60 s | 1002 MB | 396 MB | 233 MB |
+| mining.temporal_profile | bpic2019 | 0.69 s | 0.35 s | 2.0x | 0.69 s | 0.72 s | 649 MB | 417 MB | 257 MB |
+| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.33 s | 2.1x | 2.79 s | 2.92 s | 1808 MB | 1021 MB | 500 MB |
+| mining.temporal_profile | bpic2019x6 | 6.06 s | 2.74 s | 2.2x | 6.05 s | 5.67 s | 2762 MB | 1435 MB | 633 MB |
+| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.1x | 0.01 s | 0.01 s | 203 MB | 203 MB | 200 MB |
 | ocel.read | aoe2 | 17.13 s | 2.18 s | 7.9x | 16.74 s | 9.99 s | 4260 MB | 1267 MB | 104 MB |
 | ocel.read | boston-food-inspections | 3.84 s | 1.08 s | 3.6x | 3.84 s | 3.51 s | 1142 MB | 581 MB | 104 MB |
 | ocel.read | container-logistics | 0.17 s | 0.08 s | 2.2x | 0.17 s | 0.12 s | 151 MB | 137 MB | 104 MB |
@@ -905,11 +905,11 @@ any of it was touched (475 results), and compared again after each change.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 230 MB |
-| mining.batches | bpic2019 | 1.71 s | 0.92 s | 1.9x | 1.71 s | 1.32 s | 723 MB | 554 MB | 258 MB |
-| mining.batches | bpic2019x4 | 6.87 s | 3.57 s | 1.9x | 6.87 s | 5.45 s | 2134 MB | 1561 MB | 493 MB |
-| mining.batches | bpic2019x6 | 8.03 s | 4.48 s | 1.8x | 8.03 s | 7.66 s | 2809 MB | 1882 MB | 635 MB |
-| mining.batches | sepsis | 0.02 s | 0.01 s | 1.9x | 0.02 s | 0.01 s | 204 MB | 202 MB | 198 MB |
+| mining.batches | bpic2018 | 0.00 s | 0.00 s |  | 0.00 s | 0.00 s | 408 MB | 277 MB | 223 MB |
+| mining.batches | bpic2019 | 1.71 s | 0.31 s | 5.5x | 1.71 s | 0.52 s | 723 MB | 464 MB | 261 MB |
+| mining.batches | bpic2019x4 | 6.87 s | 1.30 s | 5.3x | 6.87 s | 2.37 s | 2134 MB | 1221 MB | 483 MB |
+| mining.batches | bpic2019x6 | 8.03 s | 1.11 s | 7.2x | 8.03 s | 2.95 s | 2809 MB | 1324 MB | 638 MB |
+| mining.batches | sepsis | 0.02 s | 0.01 s | 2.9x | 0.02 s | 0.01 s | 204 MB | 204 MB | 200 MB |
 | mining.dcr | bpic2018 | 2.09 s | 0.71 s | 2.9x | 2.09 s | 0.95 s | 618 MB | 443 MB | 230 MB |
 | mining.dcr | bpic2019 | 0.45 s | 0.20 s | 2.3x | 0.45 s | 0.43 s | 579 MB | 369 MB | 260 MB |
 | mining.dcr | bpic2019x4 | 1.18 s | 0.33 s | 3.5x | 1.18 s | 1.29 s | 1516 MB | 814 MB | 494 MB |
@@ -920,11 +920,11 @@ any of it was touched (475 results), and compared again after each change.
 | mining.declare | bpic2019x4 | 1.75 s | 0.37 s | 4.7x | 1.75 s | 1.29 s | 1502 MB | 814 MB | 493 MB |
 | mining.declare | bpic2019x6 | 3.24 s | 0.63 s | 5.2x | 3.24 s | 2.27 s | 2216 MB | 1128 MB | 637 MB |
 | mining.declare | sepsis | 0.10 s | 0.01 s | 10.6x | 0.10 s | 0.02 s | 204 MB | 202 MB | 199 MB |
-| mining.insights | bpic2018 | 15.77 s | 5.86 s | 2.7x | 15.76 s | 5.95 s | 1422 MB | 1228 MB | 280 MB |
-| mining.insights | bpic2019 | 10.80 s | 5.99 s | 1.8x | 11.87 s | 7.26 s | 1142 MB | 1045 MB | 310 MB |
-| mining.insights | bpic2019x4 | 46.63 s | 24.80 s | 1.9x | 47.77 s | 27.03 s | 3549 MB | 3277 MB | 541 MB |
-| mining.insights | bpic2019x6 | 83.86 s | 42.67 s | 2.0x | 84.98 s | 45.65 s | 4933 MB | 4451 MB | 691 MB |
-| mining.insights | sepsis | 0.34 s | 0.21 s | 1.6x | 0.34 s | 0.32 s | 262 MB | 282 MB | 247 MB |
+| mining.insights | bpic2018 | 15.77 s | 5.11 s | 3.1x | 15.76 s | 5.19 s | 1422 MB | 1122 MB | 277 MB |
+| mining.insights | bpic2019 | 10.80 s | 5.39 s | 2.0x | 11.87 s | 6.70 s | 1142 MB | 1030 MB | 315 MB |
+| mining.insights | bpic2019x4 | 46.63 s | 23.45 s | 2.0x | 47.77 s | 25.56 s | 3549 MB | 3171 MB | 544 MB |
+| mining.insights | bpic2019x6 | 83.86 s | 40.14 s | 2.1x | 84.98 s | 43.22 s | 4933 MB | 4206 MB | 689 MB |
+| mining.insights | sepsis | 0.34 s | 0.19 s | 1.7x | 0.34 s | 0.30 s | 262 MB | 282 MB | 248 MB |
 | mining.log_skeleton | bpic2018 | 5.22 s | 0.04 s | 125.9x | 5.22 s | 0.22 s | 537 MB | 313 MB | 227 MB |
 | mining.log_skeleton | bpic2019 | 2.88 s | 0.08 s | 36.1x | 2.88 s | 0.37 s | 622 MB | 350 MB | 262 MB |
 | mining.log_skeleton | bpic2019x4 | 9.74 s | 0.22 s | 43.6x | 9.74 s | 1.34 s | 1681 MB | 843 MB | 493 MB |
@@ -940,11 +940,11 @@ any of it was touched (475 results), and compared again after each change.
 | mining.rework | bpic2019x4 | 4.60 s | 1.28 s | 3.6x | 4.60 s | 3.00 s | 2006 MB | 1067 MB | 491 MB |
 | mining.rework | bpic2019x6 | 8.66 s | 2.14 s | 4.0x | 8.66 s | 5.34 s | 3132 MB | 1484 MB | 635 MB |
 | mining.rework | sepsis | 0.03 s | 0.01 s | 2.8x | 0.03 s | 0.02 s | 205 MB | 203 MB | 200 MB |
-| mining.temporal_profile | bpic2018 | 2.90 s | 1.08 s | 2.7x | 2.90 s | 1.21 s | 1002 MB | 753 MB | 233 MB |
-| mining.temporal_profile | bpic2019 | 0.69 s | 0.41 s | 1.7x | 0.69 s | 0.76 s | 649 MB | 462 MB | 256 MB |
-| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.69 s | 1.6x | 2.79 s | 3.21 s | 1808 MB | 1194 MB | 496 MB |
-| mining.temporal_profile | bpic2019x6 | 6.06 s | 3.35 s | 1.8x | 6.05 s | 6.24 s | 2762 MB | 1704 MB | 640 MB |
-| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 203 MB | 200 MB | 197 MB |
+| mining.temporal_profile | bpic2018 | 2.90 s | 0.46 s | 6.3x | 2.90 s | 0.60 s | 1002 MB | 396 MB | 233 MB |
+| mining.temporal_profile | bpic2019 | 0.69 s | 0.35 s | 2.0x | 0.69 s | 0.72 s | 649 MB | 417 MB | 257 MB |
+| mining.temporal_profile | bpic2019x4 | 2.79 s | 1.33 s | 2.1x | 2.79 s | 2.92 s | 1808 MB | 1021 MB | 500 MB |
+| mining.temporal_profile | bpic2019x6 | 6.06 s | 2.74 s | 2.2x | 6.05 s | 5.67 s | 2762 MB | 1435 MB | 633 MB |
+| mining.temporal_profile | sepsis | 0.01 s | 0.01 s | 1.1x | 0.01 s | 0.01 s | 203 MB | 203 MB | 200 MB |
 
 ### 34. LTL check once per distinct trace (`acfc79f`)
 
@@ -1017,6 +1017,22 @@ ran a string `isin` over all cases for each resource. With the case codes of sec
 the distinct pairs are one `np.unique` and each resource's cases a slice. The durations
 compared, and so the means and p-values, are the same Series as before.
 
+### 40. Batches without a case list each, temporal deviations picked in Rust (`01c87c8`, `59881ef`)
+
+Two follow-ups to sections 34 and 37, after the 9.6M-event log showed batches at 4.5 s and
+the temporal profile at 3.2 s.
+
+`get_batches` shows each batch's activity, resource, size and times. The native function
+also returned the cases of every batch, which the wrapper turned into lists of ids, for
+300,000 batches. A `with_cases` flag, on by default, leaves them out for this caller:
+4.5 s to 1.1 s on the 9.6M-event log, and 0.5 GB less at the peak.
+
+The native temporal profile now collects deviations as tuples, sorts them by severity
+(a stable sort, so ties stay in the order they were found, which is what sorting the full
+list in Python gave) and builds dicts for the 500 kept. BPIC 2018: 1.0 s to 0.5 s.
+`tests/test_pm_temporal_keep.py` checks the kept ones against the head of the sorted full
+list on logs with many ties.
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -1060,7 +1076,7 @@ compared, and so the means and p-values, are the same Series as before.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after round 7): 3600 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (after round 7): 3606 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
   generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
@@ -1091,8 +1107,9 @@ event into the last case's row; they skip it now.
 
 What is left, biggest first, as of round 7. For the next round, in this order:
 
-- Findings (`generate_insights`) on big logs: 5.7 s on BPIC 2018, 42 s on the 9.6M-event
-  log, the slowest request there is. A profile on 6.4M events shows no single culprit any
+- Findings (`generate_insights`) on big logs: 5 s on BPIC 2018, about 40 s on the
+  9.6M-event log, the slowest request there is, and 4 GB at the peak there (the results of
+  the sub-analyses and what pandas allocates for each group-by are never handed back). A profile on 6.4M events shows no single culprit any
   more: pandas factorizes string columns 34 times (5.2 s), mostly `groupby(case)` and
   `groupby(activity)` inside bottlenecks, root cause, case overlap and the findings code
   itself, and sorts 113 times (3.9 s). The fix is the one of section 1 applied to pandas:
@@ -1101,11 +1118,9 @@ What is left, biggest first, as of round 7. For the next round, in this order:
   in `bottleneck.py`, `root_cause.py`, `mining/insights.py`, `mining/performance.py`,
   `transition_cache.py`. Each site needs its result compared; the recorded outputs of the
   mining paths (`mine0/`) cover them.
-- Batches on a log with many batches: 4.5 s on 9.6M events. The native function returns a
-  dict per batch with its list of case codes; the wrapper and `get_batches` then walk them
-  in Python. `get_batches` only needs the counts and times.
-- Temporal profile: 3.2 s on 9.6M events, 1.0 s on BPIC 2018, of which 0.6 s is Rust
-  building a dict per deviation before the 500 kept are picked. The pick belongs in Rust.
+- Temporal profile on the 9.6M-event log: 2.7 s, now mostly the two passes over the
+  eventually-follows pairs of every case, on one core.
+- Batches on the 9.6M-event log: 1.1 s, 0.7 s of it the native detection on one core.
 - Other mining paths not yet looked at, on BPIC 2018: dotted chart 1.3 s, timeline 1.0 s,
   simulation summary 1.6 s, bottlenecks 1.1 s, rework 1.2 s (0.4 s of it the variant
   ranking), LTL 0.6 s (two pandas factorizes).
