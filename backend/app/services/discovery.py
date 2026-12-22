@@ -371,6 +371,8 @@ class DiscoveryService:
         try:
             net, im, fm = pm_discovery.discover_petri_net_alpha(df)
             return self._petri_net_to_dict(net, im, fm, df, block_structured=False)
+        except ValueError:
+            raise  # too many places for a net; the message is for the user
         except Exception as e:
             logger.error(f"Error in Alpha Miner discovery: {e}", exc_info=True)
             raise

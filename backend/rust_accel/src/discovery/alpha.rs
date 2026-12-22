@@ -9,8 +9,16 @@
 use super::log::{traces, Log};
 use crate::net::Net;
 use numpy::PyReadonlyArray1;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+
+/// More places than this is no model anyone can read, and on a log with a
+/// lot of parallel work their number has no bound: one with 311 activities
+/// used up all memory.
+const MAX_PLACES: usize = 50_000;
+/// The same for the search itself, which can run long between two places.
+const MAX_STEPS: usize = 20_000_000;
 
 fn bits(set: &[u64]) -> impl Iterator<Item = usize> + '_ {
     set.iter().enumerate().flat_map(|(i, &w)| {
@@ -32,39 +40,49 @@ fn and(a: &[u64], b: &[u64]) -> Vec<u64> {
 /// Every maximal clique once (Bron and Kerbosch 1973, with the pivot rule of
 /// Tomita, Tanaka and Takahashi 2006). `open` can still join `clique`; `done`
 /// could too, but its cliques are already reported. A branch that can no
-/// longer hold a node of each side is dropped.
+/// longer hold a node of each side is dropped. False when `found` or the
+/// step count called it off.
 fn cliques(
     adj: &[Vec<u64>],
     sides: &[Vec<u64>; 2],
     clique: &mut Vec<usize>,
     mut open: Vec<u64>,
     mut done: Vec<u64>,
-    found: &mut impl FnMut(&[usize]),
-) {
+    steps: &mut usize,
+    found: &mut impl FnMut(&[usize]) -> bool,
+) -> bool {
+    if *steps == 0 {
+        return false;
+    }
+    *steps -= 1;
     let reachable = |side: &[u64]| {
         clique.iter().any(|&u| side[u / 64] >> (u % 64) & 1 == 1) || side.iter().zip(&open).any(|(x, y)| x & y != 0)
     };
     if !sides.iter().all(|s| reachable(s)) {
-        return;
+        return true;
     }
     let pivot = bits(&open)
         .chain(bits(&done))
         .max_by_key(|&u| adj[u].iter().zip(&open).map(|(x, y)| (x & y).count_ones()).sum::<u32>());
     let Some(pivot) = pivot else {
-        found(clique);
-        return;
+        return found(clique);
     };
     let branch: Vec<usize> = bits(&open).filter(|&v| adj[pivot][v / 64] >> (v % 64) & 1 == 0).collect();
     for v in branch {
         clique.push(v);
-        cliques(adj, sides, clique, and(&open, &adj[v]), and(&done, &adj[v]), found);
+        let go_on = cliques(adj, sides, clique, and(&open, &adj[v]), and(&done, &adj[v]), steps, found);
         clique.pop();
+        if !go_on {
+            return false;
+        }
         open[v / 64] &= !(1 << (v % 64));
         done[v / 64] |= 1 << (v % 64);
     }
+    true
 }
 
-pub(crate) fn alpha(log: &Log) -> Net {
+/// None when the log has more places than fit a net (see `MAX_PLACES`).
+pub(crate) fn alpha(log: &Log) -> Option<Net> {
     let n = log.labels.len();
     let mut follows = vec![vec![false; n]; n];
     let mut start = vec![false; n];
@@ -119,14 +137,18 @@ pub(crate) fn alpha(log: &Log) -> Net {
     }
     let all: Vec<u64> = sides[0].iter().zip(&sides[1]).map(|(x, y)| x | y).collect();
     let mut maximal: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
-    cliques(&adj, &sides, &mut Vec::new(), all, vec![0u64; words], &mut |c| {
+    let complete = cliques(&adj, &sides, &mut Vec::new(), all, vec![0u64; words], &mut { MAX_STEPS }, &mut |c| {
         let side = |right: bool| {
             let mut v: Vec<usize> = c.iter().map(|&u| nodes[u]).filter(|n| n.1 == right).map(|n| n.0).collect();
             v.sort_unstable();
             v
         };
         maximal.push((side(false), side(true)));
+        maximal.len() <= MAX_PLACES
     });
+    if !complete {
+        return None;
+    }
     maximal.sort();
 
     let mut net = Net::default();
@@ -162,7 +184,7 @@ pub(crate) fn alpha(log: &Log) -> Net {
     }
     net.initial_marking = vec![(p_start, 1)];
     net.final_marking = vec![(p_end, 1)];
-    net
+    Some(net)
 }
 
 #[pyfunction]
@@ -174,6 +196,11 @@ pub fn discover_petri_net_alpha<'py>(
     ts_ns: PyReadonlyArray1<'py, i64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let log = traces(case_codes.as_slice()?, act_codes.as_slice()?, ts_ns.as_slice()?, act_labels);
-    let net = py.allow_threads(|| alpha(&log));
-    net.to_py(py)
+    match py.allow_threads(|| alpha(&log)) {
+        Some(net) => net.to_py(py),
+        None => Err(PyValueError::new_err(
+            "The Alpha Miner can't draw this log: too many of its activities run in parallel, which gives \
+             more than 50,000 places. Use the Inductive Miner, or filter the log to fewer activities.",
+        )),
+    }
 }

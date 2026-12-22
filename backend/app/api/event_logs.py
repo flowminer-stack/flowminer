@@ -413,7 +413,8 @@ async def preview_event_log(
         # Convert timestamps to strings for JSON serialization
         for col in sample_df.columns:
             if pd.api.types.is_datetime64_any_dtype(sample_df[col]):
-                sample_df[col] = sample_df[col].astype(str)
+                # An empty date stays empty instead of reading "NaT".
+                sample_df[col] = sample_df[col].astype(str).where(sample_df[col].notna())
 
         # Replace NaN with None
         sample_df = sample_df.where(pd.notnull(sample_df), None)
