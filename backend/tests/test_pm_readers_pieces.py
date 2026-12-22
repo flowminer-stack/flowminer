@@ -74,6 +74,12 @@ def test_xes_in_pieces_is_xes_in_one_pass(seed, tmp_path):
     path = tmp_path / "log.xes.gz"
     path.write_bytes(gzip.compress(doc))
     assert _plain(rs.xes_read_path(str(path), 64)) == whole
+    # Trace attributes given once per trace, repeated here, are the same columns.
+    compact = rs.xes_read(doc, 200, True)
+    for col in compact["columns"]:
+        if "repeat" in col:
+            col["data"] = np.repeat(col["data"], col.pop("repeat"))
+    assert _plain(compact) == whole
 
 
 def _ocel(seed: int) -> dict:

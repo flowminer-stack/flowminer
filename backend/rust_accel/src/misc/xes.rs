@@ -1313,7 +1313,7 @@ fn column_to_py<'py>(py: Python<'py>, mut c: Column, n: usize) -> PyResult<Bound
     Ok(d)
 }
 
-fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed) -> PyResult<Bound<'py, PyDict>> {
+fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed, compact: bool) -> PyResult<Bound<'py, PyDict>> {
     let n = parsed.n_rows as usize;
     // Column order: by the first row that has the attribute; within a row,
     // the event's attributes in document order, then the trace's.
@@ -1327,7 +1327,20 @@ fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed) -> PyResult<Bound<'py, PyD
     order.sort_by_key(|o| (o.0, o.1, o.2));
     let cols = PyList::empty(py);
     // Each column is freed as soon as its Python form exists.
-    for (_, _, _, c) in order {
+    for (_, _, _, mut c) in order {
+        if compact && !c.ends.is_empty() && c.kinds & K_OBJ == 0 && c.covered() == n {
+            // A trace attribute that every trace has: one value per trace
+            // and how many rows each covers. numpy repeats them, instead
+            // of this loop filling in millions of cells one by one.
+            let lengths: Vec<i64> = c.rows.iter().zip(&c.ends).map(|(r, e)| (e - r) as i64).collect();
+            let k = c.rows.len();
+            c.rows = (0..k as u32).collect();
+            c.ends = Vec::new();
+            let d = column_to_py(py, c, k)?;
+            d.set_item("repeat", lengths.into_pyarray(py))?;
+            cols.append(d)?;
+            continue;
+        }
         cols.append(column_to_py(py, c, n)?)?;
     }
     release_freed_memory();
@@ -1347,19 +1360,23 @@ fn parsed_to_py<'py>(py: Python<'py>, parsed: Parsed) -> PyResult<Bound<'py, PyD
 ///
 /// `piece_bytes` is the size of the pieces parsed in parallel; tests pass
 /// a tiny one to put a cut between every two traces.
+///
+/// With `compact`, a trace attribute that every trace has comes as one
+/// value per trace plus `repeat`, the number of rows of each trace; the
+/// caller expands it (`numpy.repeat`).
 #[pyfunction]
-#[pyo3(signature = (data, piece_bytes=PIECE))]
-pub fn xes_read<'py>(py: Python<'py>, data: &[u8], piece_bytes: usize) -> PyResult<Bound<'py, PyDict>> {
+#[pyo3(signature = (data, piece_bytes=PIECE, compact=false))]
+pub fn xes_read<'py>(py: Python<'py>, data: &[u8], piece_bytes: usize, compact: bool) -> PyResult<Bound<'py, PyDict>> {
     let parsed = py.allow_threads(|| parse_pieces(data, piece_bytes)).map_err(PyValueError::new_err)?;
-    parsed_to_py(py, parsed)
+    parsed_to_py(py, parsed, compact)
 }
 
 /// :func:`xes_read` of a file, plain or gzipped. The file is read (and
 /// decompressed) as it is parsed, so neither the file nor the XML text is
 /// ever in memory as a whole.
 #[pyfunction]
-#[pyo3(signature = (path, piece_bytes=PIECE))]
-pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf, piece_bytes: usize) -> PyResult<Bound<'py, PyDict>> {
+#[pyo3(signature = (path, piece_bytes=PIECE, compact=false))]
+pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf, piece_bytes: usize, compact: bool) -> PyResult<Bound<'py, PyDict>> {
     use std::io::{BufReader, Read, Seek};
     let parsed = py
         .allow_threads(|| -> Result<Parsed, String> {
@@ -1375,7 +1392,7 @@ pub fn xes_read_path<'py>(py: Python<'py>, path: std::path::PathBuf, piece_bytes
             }
         })
         .map_err(PyValueError::new_err)?;
-    parsed_to_py(py, parsed)
+    parsed_to_py(py, parsed, compact)
 }
 
 // ── writing ──────────────────────────────────────────────────────────

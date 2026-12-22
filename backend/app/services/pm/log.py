@@ -56,15 +56,17 @@ def read_xes(source) -> pd.DataFrame:
     nanoseconds are kept.
     """
     if isinstance(source, (bytes, bytearray, memoryview)):
-        parsed = _rs.xes_read(_xes_bytes(source))
+        parsed = _rs.xes_read(_xes_bytes(source), compact=True)
     else:
         # A file is parsed as it is read and decompressed: the XML text of
         # a big log (2 GB for BPIC 2018) is never held in memory.
-        parsed = _rs.xes_read_path(os.fspath(source))
+        parsed = _rs.xes_read_path(os.fspath(source), compact=True)
     n = parsed["n_rows"]
     data: dict[str, pd.Series] = {}
     for col in parsed["columns"]:
         kind, values = col["kind"], col["data"]
+        if "repeat" in col:  # a trace attribute: one value per trace, repeated over its events
+            values = np.repeat(values, col["repeat"])
         if kind == "date":
             s = pd.Series(np.asarray(values, dtype="int64").view("datetime64[ns]")).dt.tz_localize("UTC")
         elif kind == "object":
