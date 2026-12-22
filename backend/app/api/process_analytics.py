@@ -850,8 +850,9 @@ def _cohort_significance(df: pd.DataFrame, cohort_a: list[str], cohort_b: list[s
         if scistats is None or len(x) < 2 or len(y) < 2:
             return None
         try:
-            _, p = scistats.mannwhitneyu(x, y, alternative="two-sided")
-            return float(p)
+            from app.services.pm.exactstats import mann_whitney_p
+
+            return mann_whitney_p(x, y)
         except Exception:
             return None
 

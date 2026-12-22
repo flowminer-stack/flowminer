@@ -14,6 +14,9 @@ are the same fractions the standard library gets, and they are rounded
 the same way (once, to the nearest float), so the results are the same
 floats. Anything this does not cover (short input, a value that is not
 finite) goes to the standard library.
+
+``mann_whitney_p`` is scipy's two-sided Mann-Whitney test with a fast
+exact method.
 """
 
 from __future__ import annotations
@@ -21,8 +24,10 @@ from __future__ import annotations
 import math
 import statistics
 from fractions import Fraction
+from functools import lru_cache
 
 import numpy as np
+from scipy import stats
 
 # Below this the standard library is fast enough.
 _SMALL = 64
@@ -105,3 +110,45 @@ def stdev(values) -> float:
     sx, sxx = _scaled(sx, exponent), _scaled(sxx, 2 * exponent)
     mss = (n * sxx - sx * sx) / n / (n - 1)
     return _sqrt_of_fraction(mss.numerator, mss.denominator)
+
+
+@lru_cache(maxsize=16)
+def _u_cdf(m: int, n: int) -> np.ndarray:
+    """P(U <= k) for k up to m*n/2, U the Mann-Whitney statistic of samples
+    of size m and n without ties.
+
+    The number of orderings with U = k is the coefficient of q^k in the
+    Gaussian binomial [m+n choose m], the product over i = 1..m of
+    (1 - q^(n+i)) / (1 - q^i). Multiplying by the numerator is a shifted
+    subtraction and dividing by the denominator a running sum with stride
+    i, so the whole table takes O(m * m * n) array steps.
+    """
+    size = m * n // 2 + 1
+    f = np.zeros(size)
+    f[0] = 1.0
+    for i in range(1, m + 1):
+        if n + i < size:
+            f[n + i:] -= f[: size - n - i].copy()
+        for start in range(i):
+            np.cumsum(f[start::i], out=f[start::i])
+    return np.cumsum(f) / float(math.comb(m + n, m))
+
+
+def mann_whitney_p(x, y) -> float:
+    """Two-sided Mann-Whitney U p-value, the number
+    ``scipy.stats.mannwhitneyu(x, y)`` returns.
+
+    scipy switches to its exact method when a sample has 8 values or fewer
+    and nothing is tied, and builds that distribution one cell at a time in
+    Python: minutes for 8 cases against 1,500, which hung the findings of a
+    log with a rarely seen resource. The exact case is worked out here
+    instead; every other case goes to scipy.
+    """
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    m, n = sorted((len(x), len(y)))
+    both = np.concatenate([x, y])
+    if not 0 < m <= 8 or np.isnan(both).any() or len(np.unique(both)) < len(both):
+        return float(stats.mannwhitneyu(x, y, alternative="two-sided")[1])
+    u = float(stats.rankdata(both)[: len(x)].sum()) - len(x) * (len(x) + 1) / 2
+    low = int(min(u, m * n - u))
+    return min(1.0, 2.0 * float(_u_cdf(m, n)[low]))

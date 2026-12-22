@@ -231,22 +231,36 @@ def test_des_capacity_is_the_observed_concurrency():
     assert params["observed"]["avg_case_duration_s"] == pytest.approx(5 * DAY + 2 * HOUR)
 
 
-def test_des_baseline_matches_a_real_log():
-    """Sepsis: about 15k events with long, varied gaps between steps."""
+def test_des_baseline_matches_a_real_log(tmp_path):
+    """Farm payments: about 17k events with long, varied gaps between steps."""
     from pathlib import Path
 
+    from app.services.mining_engine import mining_engine
     from app.services.simulation_des import DESSimulator
 
-    path = Path(__file__).resolve().parents[3] / "docs" / "examples" / "sepsis.csv.1bfdf15cbfaf.norm.parquet"
-    if not path.exists():
-        pytest.skip("sepsis sample not present")
+    path = tmp_path / "farm_payments.csv"
+    path.write_bytes((Path(__file__).resolve().parents[3] / "docs" / "examples" / "farm_payments.csv").read_bytes())
     sim = DESSimulator()
-    params = sim.mine_simulation_parameters(pd.read_parquet(path))
+    params = sim.mine_simulation_parameters(
+        mining_engine.load_event_log(str(path), "case_id", "activity", "timestamp", "resource", None)
+    )
     res = sim.simulate(params, {}, runs=3, max_cases=1000)
     assert res["baseline"]["avg_case_duration_s"] == pytest.approx(
         res["observed"]["avg_case_duration_s"], rel=0.15
     )
     assert res["delta"]["avg_case_duration_pct"] == 0
+
+
+def test_des_parameters_with_an_activity_nobody_is_named_on():
+    # Some events have a resource, but no event of B does.
+    from app.services.simulation_des import DESSimulator
+
+    df, _ = syn.bottleneck_log(30)
+    df = _loaded(df)
+    df.loc[df["concept:name"] == "B", "org:resource"] = None
+    params = DESSimulator().mine_simulation_parameters(df)
+    assert params["act_resource_map"]["B"] is None
+    assert params["act_resource_map"]["C"]
 
 
 def test_des_automating_a_step_changes_only_that_step():

@@ -13,6 +13,7 @@ import pandas as pd
 from scipy import stats
 
 from app.services.pm import encoding as _enc
+from app.services.pm.exactstats import mann_whitney_p
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class _Ranks:
 
     ``p_value`` returns None when scipy would take another route (NaNs,
     an empty side, or its exact method for a small side without ties);
-    the caller then calls scipy.
+    the caller then uses ``exactstats.mann_whitney_p``.
     """
 
     def __init__(self, values: np.ndarray):
@@ -315,7 +316,7 @@ class RootCauseService:
         p = ranks.p_value(mask) if ranks is not None else None
         if p is None:
             try:
-                _, p = stats.mannwhitneyu(affected.to_numpy(), normal.to_numpy(), alternative="two-sided")
+                p = mann_whitney_p(affected.to_numpy(), normal.to_numpy())
             except ValueError:
                 return None
         return round(float(p), 6) if np.isfinite(p) else None

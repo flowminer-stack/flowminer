@@ -332,10 +332,11 @@ class DESSimulator:
         elif res_col and res_col in df.columns:
             for act, res in (
                 df.groupby(act_col)[res_col]
-                .agg(lambda x: x.mode().iloc[0] if len(x) > 0 else None)
+                # No mode when every event of the activity lacks a resource.
+                .agg(lambda x: next(iter(x.mode()), None))
                 .items()
             ):
-                act_resource_map[act] = str(res) if res is not None else None
+                act_resource_map[act] = str(res) if pd.notna(res) else None
         else:
             for act in activity_durations:
                 act_resource_map[act] = None
