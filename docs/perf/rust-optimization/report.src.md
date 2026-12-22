@@ -230,6 +230,35 @@ does not touch.
 
 {{table before now only=advanced.ilp,xes.write}}
 
+### 16. OCEL parser picks the relations and reads the event times (`089cfb0`)
+
+Two passes pandas made over every relation and event move into the parser, which has what
+they need at hand. Relations are stored event by event, so the last one of each (event,
+object) pair is found inside one event's run, without hashing ten million pairs. Event
+times in plain ISO 8601 (`2021-03-04T05:06:07`, optional fraction, optional `Z` or
+`+01:00`) become ns as the strings are interned, each distinct one once. Anything else is
+left to pandas, and so is a column that mixes times with and without an offset: pandas
+gives the ones without an offset the offset of their neighbours there, which a per-string
+parser cannot reproduce. Checked against pandas on 4,000 single strings and 300 columns.
+
+{{table before now only=ocel.read}}
+
+### 17. First N cases from the case codes (`f6eb33d`)
+
+Clustering, features, ILP and correlation mining run on the first 20,000 cases of a bigger
+log. Finding them took `nunique`, `unique` and `isin` over the case column. With the
+column coded in order of first appearance they are the codes below 20,000.
+
+{{table before now only=advanced.}}
+
+### 18. Fewer allocations in variant counting and alignment search (`ada6c5e`)
+
+The Inductive Miner made a Vec for every case before looking its trace up among the
+variants. It reuses one buffer and copies only a variant it has not seen. The aligner kept
+one Vec of LP values per search state. They sit in one arena now. Same variants in the same
+order, same alignments and state counts. Small: a few percent on discovery of logs with
+millions of cases.
+
 ## Tried and dropped
 
 - Fat LTO with one codegen unit in the release profile: no measurable change on alignment,
@@ -258,9 +287,10 @@ does not touch.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
+- Full backend suite after round 3: 3502 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
-  generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal.
+  generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
   The logs include shuffled rows, rows ordered by time, missing values, integer and
   categorical case ids and non-ASCII names. The one step that needs care is the ILP
   service result, which lists places from a Python set, so its order changes from run to
