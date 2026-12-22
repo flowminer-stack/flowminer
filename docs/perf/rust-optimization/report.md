@@ -631,9 +631,27 @@ event into the last case's row; they skip it now.
 
 ## Next
 
-Open costs, biggest first, as of the last round:
+What is left, biggest first, as of the last round. Most of it is in code this work does not
+change, or needs a decision.
 
-- OCEL reading of the 1.5 GB Age of Empires log: 7.2 s, about 4.5 s of it JSON parsing on one core.
-- XES writing of BPIC 2018: 7.5 s, single core (it reads Python strs, so it holds the GIL).
-- Alignment: the search outside the LP (state storage, solution vectors per node).
-- ILP miner on BPIC 2018: 4.2 s.
+- Age of Empires OCEL (1.5 GB JSON): 5.7 s. About 3.8 s is serde parsing the JSON on one
+  core, at 400 MB/s. Parsing in parallel was tried and did not pay (see above).
+- Alignment: a full alignment of sepsis takes 5 s on 8 threads. The aligner uses at most 8
+  by design. On a 16-core machine that is half the cores: raising the cap would halve the
+  wall time and double the worst-case memory (512 MB per search). Left for a decision. In
+  the search itself, 60% of the CPU time is the LP; making it faster without changing which
+  optimal solution it returns (and so which alignment the user sees) is not obvious.
+- XES reading of BPIC 2018: 3.6 s. Gunzip on one core is 1.1 s of it and building the
+  Python columns another 1 s.
+- ILP miner on BPIC 2018: 3 s on 16 cores, two thirds of it in the integer solver (microlp).
+- Clustering: 1.6 to 2.5 s, of which scikit-learn's KMeans is 1.1 to 2 s.
+- XES writing of BPIC 2018: 2.7 s on one core. It reads Python strs, so it holds the GIL.
+- OCEL JSON writing (1.6 s for the Boston log): the Python side builds long lists and Rust
+  copies every string out of them. Not looked at closely yet; export is the rarer path.
+- Precision on Inductive Miner models where the silent-closure search hits its
+  20,000-marking limit (BPIC 2019): 0.25 s, all of it that search.
+- Flat tasks on the 9.6M-event log take 0.8 to 1.3 s and peak 300 to 600 MB above the loaded
+  frame. The frame itself (1.9 GB of Python strings for 9.6M events) is what dominates
+  memory, and that is a decision about how the app stores logs, outside the mining core.
+- `ConformanceService.find_deviations` filters the whole frame once per deviating case. No
+  route calls it today; if one ever does, it needs a grouped pass first.
