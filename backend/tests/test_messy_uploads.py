@@ -170,3 +170,33 @@ def test_case_ids_with_slashes_match_the_routes():
     paths = {r.path for r in router.routes}
     assert any(p.endswith("/cases/{event_log_id}/{case_id:path}") for p in paths)
     assert any(p.endswith("/predict/explain/{event_log_id}/{case_id:path}") for p in paths)
+
+
+def _small_log():
+    t = pd.Timestamp("2024-01-01", tz="UTC")
+    rows = [("1", "a"), ("1", "b"), ("1", "a"), ("2", "a"), ("2", "b")]
+    return pd.DataFrame(
+        [(c, a, t + pd.Timedelta(hours=i)) for i, (c, a) in enumerate(rows)],
+        columns=[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL],
+    )
+
+
+def test_rework_alert_agrees_with_the_rework_page():
+    from app.services.alert_engine import AlertEngine
+    from app.services.mining.discovery_views import get_rework
+
+    df = _small_log()
+    want = get_rework(df)["overall_rework_rate"]
+    assert want == 50.0
+    assert AlertEngine()._compute_rework_rate(df) == want
+    assert AlertEngine()._compute_rework_rate(df.iloc[:0]) == 0.0
+
+
+def test_treemap_says_what_it_can_split_by():
+    from fastapi import HTTPException
+
+    from app.api.process_analytics import _activity_treemap
+
+    with pytest.raises(HTTPException) as e:
+        _activity_treemap(_small_log().assign(region="x"), "a", RESOURCE_COL)
+    assert e.value.detail == "This log has no resource column. Split by one of: region."

@@ -715,7 +715,13 @@ def _activity_treemap(df: pd.DataFrame, activity: str, split_by: str) -> dict:
     if not (df[ACTIVITY_COL] == activity).any():
         raise HTTPException(status_code=404, detail="Activity not found in log")
     if split_by not in df.columns:
-        raise HTTPException(status_code=404, detail=f"Attribute '{split_by}' not in log")
+        others = [str(c) for c in df.columns if c not in (CASE_COL, ACTIVITY_COL, TIMESTAMP_COL)][:8]
+        missing = "resource column" if split_by == RESOURCE_COL else f"column '{split_by}'"
+        raise HTTPException(
+            status_code=404,
+            detail=f"This log has no {missing}."
+            + (f" Split by one of: {', '.join(others)}." if others else " It has no other columns to split by."),
+        )
 
     dwell_df = _add_dwell(df)
     sub = dwell_df[dwell_df[ACTIVITY_COL] == activity].dropna(subset=[split_by])

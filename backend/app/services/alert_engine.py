@@ -176,22 +176,13 @@ class AlertEngine:
         return float(durations.max())
 
     def _compute_rework_rate(self, df: pd.DataFrame) -> float:
-        """
-        Percentage of cases that contain at least one repeated activity.
-        A repeated activity is one that appears more than once in a single case.
-        """
-        total_cases = df[CASE_COL].nunique()
-        if total_cases == 0:
+        """Percentage of cases with rework, as on the rework page: steps
+        repeated by design don't count, so an alert and the KPI agree."""
+        from app.services.mining.discovery_views import get_rework
+
+        if df.empty:
             return 0.0
-
-        # For each case, count unique activities vs total activities
-        case_stats = df.groupby(CASE_COL)[ACTIVITY_COL].agg(
-            total_count="count", unique_count="nunique"
-        )
-        # Cases with rework have total_count > unique_count
-        rework_cases = (case_stats["total_count"] > case_stats["unique_count"]).sum()
-
-        return float((rework_cases / total_cases) * 100)
+        return float(get_rework(df).get("overall_rework_rate") or 0.0)
 
     def _compute_variant_count(self, df: pd.DataFrame) -> float:
         """Number of unique process variants (unique activity sequences)."""
