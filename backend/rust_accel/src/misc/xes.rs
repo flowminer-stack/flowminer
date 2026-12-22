@@ -127,23 +127,56 @@ pub fn parse_datetime_ns(s: &str) -> Option<i64> {
     secs.checked_mul(1_000_000_000)?.checked_add(frac_ns)
 }
 
-fn format_datetime_ns(ns: i64) -> String {
+fn push_digits(out: &mut Vec<u8>, mut v: i64, width: usize) {
+    let mut buf = [b'0'; 20];
+    let mut at = buf.len();
+    while v > 0 || buf.len() - at < width {
+        at -= 1;
+        buf[at] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    out.extend_from_slice(&buf[at..]);
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.fraction]+00:00` appended to `out`.
+fn write_datetime_ns(out: &mut Vec<u8>, ns: i64) {
     let secs = ns.div_euclid(1_000_000_000);
     let frac = ns.rem_euclid(1_000_000_000);
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
     let (y, m, d) = civil_from_days(days);
-    let mut out = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        y, m, d, rem / 3600, (rem / 60) % 60, rem % 60
-    );
-    if frac != 0 {
-        let f = format!("{:09}", frac);
-        out.push('.');
-        out.push_str(f.trim_end_matches('0'));
+    if !(0..=9999).contains(&y) {
+        // Outside what the fast path prints: the general formatter.
+        out.extend_from_slice(format!("{:04}", y).as_bytes());
+    } else {
+        push_digits(out, y, 4);
     }
-    out.push_str("+00:00");
-    out
+    out.push(b'-');
+    push_digits(out, m, 2);
+    out.push(b'-');
+    push_digits(out, d, 2);
+    out.push(b'T');
+    push_digits(out, rem / 3600, 2);
+    out.push(b':');
+    push_digits(out, (rem / 60) % 60, 2);
+    out.push(b':');
+    push_digits(out, rem % 60, 2);
+    if frac != 0 {
+        out.push(b'.');
+        let start = out.len();
+        push_digits(out, frac, 9);
+        while out.len() > start && out[out.len() - 1] == b'0' {
+            out.pop();
+        }
+    }
+    out.extend_from_slice(b"+00:00");
+}
+
+#[cfg(test)]
+fn format_datetime_ns(ns: i64) -> String {
+    let mut out = Vec::new();
+    write_datetime_ns(&mut out, ns);
+    String::from_utf8(out).unwrap()
 }
 
 // ── reading ──────────────────────────────────────────────────────────
@@ -1326,7 +1359,18 @@ fn escape_char(out: &mut Vec<u8>, ch: char) {
     }
 }
 
+/// True for a byte that goes into the document as it is: ASCII, not a
+/// control character, none of the five that XML escapes.
+#[inline]
+fn plain_byte(b: u8) -> bool {
+    b >= 0x20 && b < 0x80 && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'')
+}
+
 fn escape_into(out: &mut Vec<u8>, s: &str) {
+    if s.bytes().all(plain_byte) {
+        out.extend_from_slice(s.as_bytes());
+        return;
+    }
     for ch in s.chars() {
         escape_char(out, ch);
     }
@@ -1335,8 +1379,13 @@ fn escape_into(out: &mut Vec<u8>, s: &str) {
 /// Escape a Python str read in place (no UTF-8 copy is made of it).
 fn escape_text(out: &mut Vec<u8>, t: &crate::discovery::log::Text) -> PyResult<()> {
     if let Some(bytes) = t.narrow() {
-        for &b in bytes {
-            escape_char(out, b as char);
+        // Nearly every value is plain ASCII and is copied in one go.
+        if bytes.iter().copied().all(plain_byte) {
+            out.extend_from_slice(bytes);
+        } else {
+            for &b in bytes {
+                escape_char(out, b as char);
+            }
         }
         return Ok(());
     }
@@ -1347,83 +1396,124 @@ fn escape_text(out: &mut Vec<u8>, t: &crate::discovery::log::Text) -> PyResult<(
     Ok(())
 }
 
+/// The arrays of one column, held for as long as the document is written.
 enum WCol<'a> {
     Str(Vec<Option<String>>),
     /// An object array read in place: str cells, others where the mask says missing.
-    Obj(PyReadonlyArray1<'a, PyObject>, PyReadonlyArray1<'a, bool>),
+    Obj(PyReadonlyArray1<'a, PyObject>, Option<PyReadonlyArray1<'a, bool>>),
     Int(PyReadonlyArray1<'a, i64>, PyReadonlyArray1<'a, bool>),
     Float(PyReadonlyArray1<'a, f64>),
     Bool(PyReadonlyArray1<'a, bool>, PyReadonlyArray1<'a, bool>),
     Date(PyReadonlyArray1<'a, i64>, PyReadonlyArray1<'a, bool>),
 }
 
-impl WCol<'_> {
-    /// Write the value of row `i` (escaped) into `val` and return its XES
-    /// tag, or None when it is missing.
-    fn get(&self, py: Python<'_>, i: usize, val: &mut Vec<u8>) -> PyResult<Option<&'static str>> {
-        Ok(match self {
-            WCol::Str(v) => match &v[i] {
-                Some(s) => {
-                    escape_into(val, s);
-                    Some("string")
-                }
-                None => None,
-            },
-            WCol::Obj(v, m) => {
-                if m.as_array()[i] {
-                    return Ok(None);
-                }
-                let obj = &v.as_array()[i];
-                match unsafe { crate::discovery::log::text_of(obj.as_ptr()) } {
-                    Some(t) => escape_text(val, &t)?,
-                    // A str subclass (numpy.str_...): its text.
-                    None => escape_into(val, obj.bind(py).str()?.to_str()?),
-                }
-                Some("string")
-            }
-            WCol::Int(v, m) => {
-                if m.as_array()[i] {
-                    return Ok(None);
-                }
-                let _ = write!(val, "{}", v.as_array()[i]);
-                Some("int")
-            }
-            WCol::Float(v) => {
-                let f = v.as_array()[i];
-                if f.is_nan() {
-                    return Ok(None);
-                }
-                let _ = write!(val, "{:?}", f);
-                Some("float")
-            }
-            WCol::Bool(v, m) => {
-                if m.as_array()[i] {
-                    return Ok(None);
-                }
-                val.extend_from_slice(if v.as_array()[i] { b"true" } else { b"false" });
-                Some("boolean")
-            }
-            WCol::Date(v, m) => {
-                if m.as_array()[i] {
-                    return Ok(None);
-                }
-                val.extend_from_slice(format_datetime_ns(v.as_array()[i]).as_bytes());
-                Some("date")
-            }
-        })
+/// A column as slices, for the inner loop.
+enum Cells<'a> {
+    Str(&'a [Option<String>]),
+    Obj(Objs<'a>, Option<std::borrow::Cow<'a, [bool]>>),
+    Int(std::borrow::Cow<'a, [i64]>, std::borrow::Cow<'a, [bool]>),
+    Float(std::borrow::Cow<'a, [f64]>),
+    Bool(std::borrow::Cow<'a, [bool]>, std::borrow::Cow<'a, [bool]>),
+    Date(std::borrow::Cow<'a, [i64]>, std::borrow::Cow<'a, [bool]>),
+}
+
+/// The cells of an object column: the array's own, or gathered from a
+/// strided view.
+enum Objs<'a> {
+    Borrowed(&'a [PyObject]),
+    Owned(Vec<PyObject>),
+}
+
+impl std::ops::Deref for Objs<'_> {
+    type Target = [PyObject];
+    fn deref(&self) -> &[PyObject] {
+        match self {
+            Objs::Borrowed(s) => s,
+            Objs::Owned(v) => v,
+        }
     }
 }
 
-/// `<tag key="..." value="..."/>` with the already escaped key and value.
-fn attr_line(out: &mut Vec<u8>, indent: &[u8], tag: &str, key: &[u8], val: &[u8]) {
-    out.extend_from_slice(indent);
-    out.push(b'<');
-    out.extend_from_slice(tag.as_bytes());
-    out.extend_from_slice(b" key=\"");
-    out.extend_from_slice(key);
-    out.extend_from_slice(b"\" value=\"");
-    out.extend_from_slice(val);
-    out.extend_from_slice(b"\"/>\n");
+fn cow<'a, T: numpy::Element + Clone>(a: &'a PyReadonlyArray1<'_, T>) -> std::borrow::Cow<'a, [T]> {
+    match a.as_slice() {
+        Ok(s) => std::borrow::Cow::Borrowed(s),
+        Err(_) => std::borrow::Cow::Owned(a.as_array().iter().cloned().collect()),
+    }
+}
+
+impl WCol<'_> {
+    fn cells<'a>(&'a self, py: Python<'_>) -> Cells<'a> {
+        match self {
+            WCol::Str(v) => Cells::Str(v),
+            WCol::Obj(v, m) => Cells::Obj(
+                match v.as_slice() {
+                    Ok(s) => Objs::Borrowed(s),
+                    Err(_) => Objs::Owned(v.as_array().iter().map(|o| o.clone_ref(py)).collect()),
+                },
+                m.as_ref().map(cow),
+            ),
+            WCol::Int(v, m) => Cells::Int(cow(v), cow(m)),
+            WCol::Float(v) => Cells::Float(cow(v)),
+            WCol::Bool(v, m) => Cells::Bool(cow(v), cow(m)),
+            WCol::Date(v, m) => Cells::Date(cow(v), cow(m)),
+        }
+    }
+}
+
+impl Cells<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Cells::Str(v) => v.len(),
+            Cells::Obj(v, m) => m.as_ref().map_or(v.len(), |m| v.len().min(m.len())),
+            Cells::Int(v, m) | Cells::Date(v, m) => v.len().min(m.len()),
+            Cells::Float(v) => v.len(),
+            Cells::Bool(v, m) => v.len().min(m.len()),
+        }
+    }
+
+    fn tag(&self) -> &'static str {
+        match self {
+            Cells::Str(_) | Cells::Obj(..) => "string",
+            Cells::Int(..) => "int",
+            Cells::Float(_) => "float",
+            Cells::Bool(..) => "boolean",
+            Cells::Date(..) => "date",
+        }
+    }
+
+    fn missing(&self, i: usize) -> bool {
+        match self {
+            Cells::Str(v) => v[i].is_none(),
+            Cells::Obj(_, m) => m.as_ref().is_some_and(|m| m[i]),
+            Cells::Int(_, m) | Cells::Date(_, m) => m[i],
+            Cells::Bool(_, m) => m[i],
+            Cells::Float(v) => v[i].is_nan(),
+        }
+    }
+
+    /// Append the escaped value of row `i`, which is not missing.
+    fn write(&self, py: Python<'_>, i: usize, out: &mut Vec<u8>) -> PyResult<()> {
+        match self {
+            Cells::Str(v) => escape_into(out, v[i].as_deref().unwrap_or("")),
+            Cells::Obj(v, _) => {
+                let obj = &v[i];
+                match unsafe { crate::discovery::log::text_of(obj.as_ptr()) } {
+                    Some(t) => escape_text(out, &t)?,
+                    // Not a plain str (a bool, a number, a str subclass): its str().
+                    None => escape_into(out, obj.bind(py).str()?.to_str()?),
+                }
+            }
+            Cells::Int(v, _) => {
+                let _ = write!(out, "{}", v[i]);
+            }
+            Cells::Float(v) => {
+                let _ = write!(out, "{:?}", v[i]);
+            }
+            Cells::Bool(v, _) => out.extend_from_slice(if v[i] { b"true" } else { b"false" }),
+            Cells::Date(v, _) => write_datetime_ns(out, v[i]),
+        }
+        Ok(())
+    }
 }
 
 /// Where the document goes: a file, a chunk at a time, or memory.
@@ -1469,7 +1559,7 @@ pub fn xes_write<'py>(
     path: Option<std::path::PathBuf>,
     order: Option<PyReadonlyArray1<'py, i64>>,
 ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-    let mut cols: Vec<(Vec<u8>, bool, WCol)> = Vec::new();
+    let mut held: Vec<(Vec<u8>, bool, WCol)> = Vec::new();
     let mut prefixes: Vec<String> = Vec::new();
     for (key, kind, data, mask) in &columns {
         let is_trace = key.starts_with("case:");
@@ -1482,7 +1572,7 @@ pub fn xes_write<'py>(
         };
         let col = match kind.as_str() {
             "str" => WCol::Str(data.extract()?),
-            "obj" => WCol::Obj(data.extract()?, mask_arr(mask)?),
+            "obj" => WCol::Obj(data.extract()?, mask.as_ref().map(|m| m.extract()).transpose()?),
             "int" => WCol::Int(data.extract()?, mask_arr(mask)?),
             "float" => WCol::Float(data.extract()?),
             "bool" => WCol::Bool(data.extract()?, mask_arr(mask)?),
@@ -1491,7 +1581,7 @@ pub fn xes_write<'py>(
         };
         let mut escaped = Vec::new();
         escape_into(&mut escaped, name);
-        cols.push((escaped, is_trace, col));
+        held.push((escaped, is_trace, col));
     }
     let order = match &order {
         Some(o) => {
@@ -1506,16 +1596,25 @@ pub fn xes_write<'py>(
         }
         None => None,
     };
-    for (_, _, col) in &cols {
-        let len = match col {
-            WCol::Str(v) => v.len(),
-            WCol::Obj(v, m) => v.as_array().len().min(m.as_array().len()),
-            WCol::Int(v, m) | WCol::Date(v, m) => v.as_array().len().min(m.as_array().len()),
-            WCol::Float(v) => v.as_array().len(),
-            WCol::Bool(v, m) => v.as_array().len().min(m.as_array().len()),
-        };
-        if len < n_rows {
+    // Per column: its cells as slices and everything of its line that
+    // comes before the value, `<tag key="name" value="`, built once.
+    let mut trace_cols: Vec<(Vec<u8>, Cells)> = Vec::new();
+    let mut event_cols: Vec<(Vec<u8>, Cells)> = Vec::new();
+    for (name, is_trace, col) in &held {
+        let cells = col.cells(py);
+        if cells.len() < n_rows {
             return Err(PyValueError::new_err("a column is shorter than n_rows"));
+        }
+        let mut lead: Vec<u8> = Vec::new();
+        lead.extend_from_slice(if *is_trace { b"\t\t<".as_slice() } else { b"\t\t\t<".as_slice() });
+        lead.extend_from_slice(cells.tag().as_bytes());
+        lead.extend_from_slice(b" key=\"");
+        lead.extend_from_slice(name);
+        lead.extend_from_slice(b"\" value=\"");
+        if *is_trace {
+            trace_cols.push((lead, cells));
+        } else {
+            event_cols.push((lead, cells));
         }
     }
     let row = |r: usize| order.map_or(r, |o| o[r] as usize);
@@ -1525,7 +1624,6 @@ pub fn xes_write<'py>(
         None => Sink::Memory(Vec::with_capacity(n_rows * 200 + 1024)),
     };
     let mut out: Vec<u8> = Vec::with_capacity((1 << 20) + 4096);
-    let mut val: Vec<u8> = Vec::new();
     out.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n");
     out.extend_from_slice(b"<log xes.version=\"1849-2016\" xes.features=\"nested-attributes\" xmlns=\"http://www.xes-standard.org/\">\n");
     for (name, prefix) in [("Concept", "concept"), ("Time", "time"), ("Organizational", "org"), ("Lifecycle", "lifecycle")] {
@@ -1545,23 +1643,22 @@ pub fn xes_write<'py>(
             continue;
         }
         out.extend_from_slice(b"\t<trace>\n");
-        for (name, is_trace, col) in &cols {
-            if *is_trace {
-                val.clear();
-                if let Some(tag) = col.get(py, row(s), &mut val)? {
-                    attr_line(&mut out, b"\t\t", tag, name, &val);
-                }
+        let first = row(s);
+        for (lead, cells) in &trace_cols {
+            if !cells.missing(first) {
+                out.extend_from_slice(lead);
+                cells.write(py, first, &mut out)?;
+                out.extend_from_slice(b"\"/>\n");
             }
         }
         for r in s..e {
             let i = row(r);
             out.extend_from_slice(b"\t\t<event>\n");
-            for (name, is_trace, col) in &cols {
-                if !*is_trace {
-                    val.clear();
-                    if let Some(tag) = col.get(py, i, &mut val)? {
-                        attr_line(&mut out, b"\t\t\t", tag, name, &val);
-                    }
+            for (lead, cells) in &event_cols {
+                if !cells.missing(i) {
+                    out.extend_from_slice(lead);
+                    cells.write(py, i, &mut out)?;
+                    out.extend_from_slice(b"\"/>\n");
                 }
             }
             out.extend_from_slice(b"\t\t</event>\n");
