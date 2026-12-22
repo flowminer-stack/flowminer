@@ -129,3 +129,82 @@ def tally(codes: np.ndarray, labels) -> dict[str, int]:
     uniq, first, counts = np.unique(codes, return_index=True, return_counts=True)
     order = np.argsort(first, kind="stable")
     return {str(labels[c]): int(n) for c, n in zip(uniq[order].tolist(), counts[order].tolist())}
+
+
+def _identity(result):
+    return result
+
+
+def groupby(df: pd.DataFrame, by, sort: bool = True):
+    """``df.groupby(by, sort=sort)`` without hashing the strings again.
+
+    ``by`` is a column name or a list of them. Returns
+    ``(grouped, restore)``. When every key is an all-``str`` column the
+    groups come from the cached codes, as Categoricals, and
+    ``restore(result)`` puts the plain values back as the index of an
+    aggregated result, so it equals what grouping by the columns
+    themselves gives (same order, same object index, same names). Results
+    that keep the frame's own index (``diff``, ``shift``, ``cumcount``)
+    need no ``restore``. For any other column this is the pandas call and
+    ``restore`` does nothing.
+    """
+    cols = [by] if isinstance(by, str) else list(by)
+    coded = [column_codes(df, c) for c in cols] if len(df) else [None]
+    if any(cc is None for cc in coded):
+        return df.groupby(by, sort=sort), _identity
+
+    def key(col, cc):
+        def build():
+            codes, labels = (cc.sorted_codes, cc.sorted_uniques) if sort else (cc.codes, cc.uniques)
+            labels = pd.Index(labels, dtype=object)
+            return pd.Categorical.from_codes(codes, categories=labels), labels
+
+        return memo(df, ("groupkey", col, sort), build)
+
+    keys = [key(col, cc) for col, cc in zip(cols, coded)]
+    if len(cols) == 1:
+        labels = keys[0][1]
+
+        def restore(result):
+            result.index = labels.rename(cols[0])
+            return result
+
+        return df.groupby(keys[0][0], sort=sort, observed=True), restore
+
+    def restore_many(result):
+        result.index = pd.MultiIndex(
+            levels=[k[1] for k in keys], codes=result.index.codes, names=cols, verify_integrity=False
+        )
+        return result
+
+    return df.groupby([k[0] for k in keys], sort=sort, observed=True), restore_many
+
+
+def nunique(df: pd.DataFrame, col: str) -> int:
+    """``df[col].nunique()`` from the cached codes when there are any."""
+    cc = column_codes(df, col) if len(df) else None
+    return len(cc) if cc is not None else int(df[col].nunique())
+
+
+def case_span(df: pd.DataFrame, case_col: str, ts_col: str) -> pd.DataFrame:
+    """First and last time of every case:
+    ``df.groupby(case_col)[ts_col].agg(["min", "max"])``, computed once per
+    ``shared(df)`` block. Shared: callers must not write to it."""
+
+    def build():
+        grouped, restore = groupby(df, case_col)
+        return restore(grouped[ts_col].agg(["min", "max"]))
+
+    return memo(df, ("span", case_col, ts_col), build)
+
+
+def value_counts(df: pd.DataFrame, col: str) -> pd.Series:
+    """``df[col].value_counts()`` from the cached codes when there are any:
+    the counts in order of first appearance, sorted the way pandas sorts
+    them, so ties come out in the same order."""
+    cc = column_codes(df, col) if len(df) else None
+    if cc is None:
+        return df[col].value_counts()
+    counts = np.bincount(cc.codes, minlength=len(cc)).astype(np.int64)
+    idx = pd.Index(cc.uniques, dtype=object, name=col)
+    return pd.Series(counts, index=idx, name="count").sort_values(ascending=False)

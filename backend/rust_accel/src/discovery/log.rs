@@ -487,6 +487,25 @@ pub fn log_sort_distinct_str<'py>(
     Ok(Some((PyArray1::from_vec(py, rank), PyArray1::from_vec(py, order))))
 }
 
+/// Row numbers in (case code, `ts`, row) order: the permutation
+/// `np.lexsort((ts, case_codes))` gives, without a comparison sort of
+/// every event when the rows are already in that order or only need
+/// grouping by case.
+#[pyfunction]
+pub fn log_order<'py>(
+    py: Python<'py>,
+    case_codes: PyReadonlyArray1<'py, i32>,
+    ts: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let cases = case_codes.as_slice()?;
+    let ts = ts.as_slice()?;
+    if cases.len() != ts.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err("case_codes and ts differ in length"));
+    }
+    let out: Vec<i64> = py.allow_threads(|| order(cases, ts).into_iter().map(|i| i as i64).collect());
+    Ok(PyArray1::from_vec(py, out))
+}
+
 /// A log's events in case and time order, for the conformance functions.
 ///
 /// `case_codes` are codes 0..n_cases (no missing ones), `ts` the sort key

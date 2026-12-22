@@ -6,6 +6,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
 from app.services.pm.timefmt import iso_utc
 
 from app.services.ingestion import (
@@ -320,15 +321,17 @@ def _concurrency(df: pd.DataFrame) -> dict:
     """
     if df.empty:
         return {"max_overlap": 0, "avg_overlap": 0.0, "concurrency": []}
-    grp = df.groupby(CASE_COL, sort=False)[TIMESTAMP_COL]
+    # First and last time of every case. Both lists are sorted below, so
+    # the order the cases come in does not matter.
+    span = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)
 
     def _ns(ts: pd.Series) -> np.ndarray:
         if ts.dt.tz is not None:
             ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
         return np.sort(ts.to_numpy().astype("datetime64[ns]").astype(np.int64))
 
-    starts = _ns(grp.min())
-    ends = _ns(grp.max())
+    starts = _ns(span["min"])
+    ends = _ns(span["max"])
 
     # Peak: sweep the start and end instants. At equal times starts come
     # first, so a case that ends exactly when another starts overlaps it
@@ -368,9 +371,9 @@ def get_case_overlap(df: pd.DataFrame) -> dict:
     """
     from app.services.pm.log import get_case_overlap as _case_overlap
 
-    overlap_list = _case_overlap(df)
-
-    out = _concurrency(df)
+    with _enc.shared(df):
+        overlap_list = _case_overlap(df)
+        out = _concurrency(df)
     out["overlaps"] = overlap_list
     out["max_case_overlap"] = max(overlap_list) if overlap_list else 0
     out["avg_case_overlap"] = round(float(sum(overlap_list) / len(overlap_list)), 3) if overlap_list else 0.0

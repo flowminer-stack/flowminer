@@ -49,6 +49,120 @@ def _rework_case_ids(df: pd.DataFrame, rework_result: dict | None) -> set:
     counts = counts[(counts['cnt'] > 1) & ~counts[ACTIVITY_COL].astype(str).isin(routine)]
     return set(counts[CASE_COL].unique())
 
+
+def _rework_by_primary_resource(df: pd.DataFrame, rework_cases: set) -> list[tuple]:
+    """``(resource, cases, cases with rework)`` per resource, resources in
+    sorted order, counting each case for its primary resource: the one
+    with the most events in the case, the alphabetically first on a tie.
+    """
+    cc = _enc.column_codes(df, CASE_COL)
+    rc = _enc.column_codes(df, RESOURCE_COL) if cc is not None else None
+    if rc is not None:
+        # Plain str columns: (case, resource) pairs as numbers. np.unique
+        # returns them by case, then resource, both in sorted order.
+        n_res = len(rc)
+        pairs, events = np.unique(cc.sorted_codes.astype(np.int64) * n_res + rc.sorted_codes, return_counts=True)
+        case = pairs // n_res
+        # Most events first within a case; the sort is stable, so ties stay
+        # in resource order.
+        order = np.lexsort((-events, case))
+        case, pairs = case[order], pairs[order]
+        lead = np.ones(len(case), dtype=bool)
+        lead[1:] = case[1:] != case[:-1]
+        case, primary = case[lead], pairs[lead] % n_res
+        ids = cc.sorted_uniques[case].tolist()
+        reworked = np.fromiter((cid in rework_cases for cid in ids), dtype=bool, count=len(ids))
+        total = np.bincount(primary, minlength=n_res)
+        hit = np.bincount(primary[reworked], minlength=n_res)
+        names = rc.sorted_uniques
+        return [(names[i], int(total[i]), int(hit[i])) for i in np.flatnonzero(total).tolist()]
+    # Count (case, resource) pairs, sort by count desc then resource asc
+    # (the alphabetic tie-break mirrors pandas mode().iloc[0]).
+    _res_counts = (
+        df.groupby([CASE_COL, RESOURCE_COL], sort=False)
+        .size()
+        .rename('_cnt')
+        .reset_index()
+        .sort_values([CASE_COL, '_cnt', RESOURCE_COL], ascending=[True, False, True])
+    )
+    case_resource = (
+        _res_counts
+        .drop_duplicates(subset=CASE_COL, keep='first')
+        .set_index(CASE_COL)[RESOURCE_COL]
+    )
+    resource_cases = case_resource.groupby(case_resource).apply(lambda g: g.index.tolist())
+    return [
+        (resource, len(case_ids), sum(1 for cid in case_ids if cid in rework_cases))
+        for resource, case_ids in resource_cases.items()
+    ]
+
+
+
+def _start_end_counts(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """How many cases start, and how many end, with each activity, most
+    common first. Events are taken in the order of
+    ``df.sort_values(time)``, which is not a stable sort: which of two
+    events with the same time comes first is whatever that sort says.
+    """
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        # The same permutation sort_values(time) applies, then the first
+        # and last row of every case in it, on codes.
+        order = df[TIMESTAMP_COL].array.argsort()
+        case = cc.codes[order]
+        at = np.arange(len(case))
+        first = np.empty(len(cc), dtype=np.int64)
+        last = np.empty(len(cc), dtype=np.int64)
+        first[case[::-1]] = at[::-1]  # on a repeated index the last write wins
+        last[case] = at
+        # Cases in the order the sorted frame meets them, as groupby(sort=False) lists them.
+        seen = np.argsort(first, kind="stable")
+        names = ac.uniques
+
+        def counts(rows):
+            return pd.Series(names[ac.codes[order[rows[seen]]]], name=ACTIVITY_COL).value_counts()
+
+        return counts(first), counts(last)
+    # Sort only the three columns used here, not the whole frame.
+    per_case = (
+        df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]]
+        .sort_values(TIMESTAMP_COL)
+        .groupby(CASE_COL, sort=False)
+    )
+    return per_case[ACTIVITY_COL].first().value_counts(), per_case[ACTIVITY_COL].last().value_counts()
+
+
+
+def _ties_and_inversions(df: pd.DataFrame, ts: pd.Series) -> tuple[int, int]:
+    """Events at the same time as the previous event of their case once
+    the case is in time order, and events earlier than the previous event
+    of their case in the frame's own row order."""
+    coded = _by_case_and_time(df)
+    if coded is not None:
+        nat = np.iinfo(np.int64).min
+        case, _, t, _, _ = coded
+        ties = int(((case[1:] == case[:-1]) & (t[1:] == t[:-1]) & (t[1:] != nat)).sum())
+        # Row order within each case: a stable sort by case, skipped when
+        # the frame already has its cases together.
+        case = _enc.column_codes(df, CASE_COL).codes
+        t = df[TIMESTAMP_COL].to_numpy(dtype="datetime64[ns]").view("int64")
+        if not bool((case[1:] >= case[:-1]).all()):
+            order = np.argsort(case, kind="stable")
+            case, t = case[order], t[order]
+        inversions = int(((case[1:] == case[:-1]) & (t[1:] < t[:-1]) & (t[1:] != nat) & (t[:-1] != nat)).sum())
+        return ties, inversions
+    # Build a minimal frame with only the two columns we need (avoids
+    # copying the full wide DataFrame twice via df.assign).
+    _slim = df[[CASE_COL, TIMESTAMP_COL]].copy()
+    _slim['_ts'] = ts
+    # Sort once, then use vectorised groupby().diff() — no per-group lambda.
+    _sorted = _slim.sort_values([CASE_COL, '_ts'])
+    ties = int((_sorted.groupby(CASE_COL)['_ts'].diff() == pd.Timedelta(0)).sum())
+    inversions = int((_slim.groupby(CASE_COL)['_ts'].diff() < pd.Timedelta(0)).sum())
+    return ties, inversions
+
+
 # ── Automation dollar-ROI defaults ───────────────────────────────────────────
 # Default fully-loaded FTE hourly rate used to convert hours_saved → dollar_roi
 # in the automation insight.  Callers can override this by passing
@@ -122,9 +236,9 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     insights: list[dict] = []
 
     # ── 1. Basic stats (used by many blocks below) ───────────────────────
-    total_cases = int(df[CASE_COL].nunique())
+    total_cases = _enc.nunique(df, CASE_COL)
     total_events = len(df)
-    total_activities = int(df[ACTIVITY_COL].nunique())
+    total_activities = _enc.nunique(df, ACTIVITY_COL)
 
     # An empty log has nothing to say. Running the blocks anyway produced a
     # critical "Low process conformance (0%)" alarm (A-207).
@@ -137,8 +251,8 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
 
     # Case durations — computed early so downstream blocks can reference it
     try:
-        _cd_grp = df.groupby(CASE_COL)[TIMESTAMP_COL]
-        case_durations = (_cd_grp.max() - _cd_grp.min()).dt.total_seconds()
+        _span = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)
+        case_durations = (_span["max"] - _span["min"]).rename(TIMESTAMP_COL).dt.total_seconds()
         avg_case_duration = float(case_durations.mean()) if len(case_durations) > 0 else 0.0
     except Exception:
         case_durations = pd.Series(dtype=float)
@@ -445,8 +559,10 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # ── 8. Resource concentration ────────────────────────────────────────
     try:
         if RESOURCE_COL in df.columns:
-            resource_activity = df.groupby([ACTIVITY_COL, RESOURCE_COL]).size().reset_index(name='count')
-            activity_totals = df.groupby(ACTIVITY_COL).size().reset_index(name='total')
+            _grp, _plain = _enc.groupby(df, [ACTIVITY_COL, RESOURCE_COL])
+            resource_activity = _plain(_grp.size()).reset_index(name='count')
+            _grp, _plain = _enc.groupby(df, ACTIVITY_COL)
+            activity_totals = _plain(_grp.size()).reset_index(name='total')
             merged = resource_activity.merge(activity_totals, on=ACTIVITY_COL)
             merged['pct'] = merged['count'] / merged['total'] * 100
             concentrated = merged[merged['pct'] > 60].sort_values('pct', ascending=False)
@@ -620,33 +736,16 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
                 cases_with_rework_set = _rework_case_ids(df, rework_result)
 
             if cases_with_rework_set:
-                # Primary resource per case = most frequent resource (mode) in that case.
-                # Vectorized: count (case, resource) pairs, sort by count desc then resource
-                # asc (alphabetic tie-break mirrors pandas mode().iloc[0] behaviour).
-                _res_counts = (
-                    df.groupby([CASE_COL, RESOURCE_COL], sort=False)
-                    .size()
-                    .rename('_cnt')
-                    .reset_index()
-                    .sort_values([CASE_COL, '_cnt', RESOURCE_COL], ascending=[True, False, True])
-                )
-                case_resource = (
-                    _res_counts
-                    .drop_duplicates(subset=CASE_COL, keep='first')
-                    .set_index(CASE_COL)[RESOURCE_COL]
-                )
-                resource_cases = case_resource.groupby(case_resource).apply(lambda g: g.index.tolist())
                 worst_resource = None
                 worst_ratio = 0
-                for resource, case_ids in resource_cases.items():
-                    if len(case_ids) < 10:
+                for resource, n_cases_of, rework_count in _rework_by_primary_resource(df, cases_with_rework_set):
+                    if n_cases_of < 10:
                         continue
-                    rework_count = sum(1 for cid in case_ids if cid in cases_with_rework_set)
-                    rate = (rework_count / len(case_ids)) * 100
+                    rate = (rework_count / n_cases_of) * 100
                     ratio = rate / overall_rework_rate if overall_rework_rate > 0 else 0
                     if ratio > worst_ratio:
                         worst_ratio = ratio
-                        worst_resource = (resource, len(case_ids), rate, rework_count)
+                        worst_resource = (resource, n_cases_of, rate, rework_count)
 
                 if worst_resource and worst_ratio > 2:
                     res_name, res_cases, res_rate, res_rework = worst_resource
@@ -670,7 +769,8 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
             if total_cost > 0 and rework_result:
                 # Rework cost: derive cases with rework
                 rework_case_ids = _rework_case_ids(df, rework_result)
-                case_costs = df.groupby(CASE_COL)[COST_COL].sum()
+                _grp, _plain = _enc.groupby(df, CASE_COL)
+                case_costs = _plain(_grp[COST_COL].sum())
                 rework_cost = float(case_costs[case_costs.index.isin(rework_case_ids)].sum())
                 rework_pct = (rework_cost / total_cost * 100) if total_cost > 0 else 0
                 if rework_pct > 10:
@@ -764,14 +864,7 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # entry activities. A case that starts mid-process often means
     # missing upstream events or an incomplete extraction.
     try:
-        # Sort only the three columns used here, not the whole frame.
-        per_case = (
-            df[[CASE_COL, ACTIVITY_COL, TIMESTAMP_COL]]
-            .sort_values(TIMESTAMP_COL)
-            .groupby(CASE_COL, sort=False)
-        )
-        starts = per_case[ACTIVITY_COL].first().value_counts()
-        ends = per_case[ACTIVITY_COL].last().value_counts()
+        starts, ends = _start_end_counts(df)
         if total_cases >= 20 and len(starts) > 0:
             top_start = starts.iloc[0]
             top_start_pct = (top_start / total_cases) * 100
@@ -861,7 +954,9 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # If there's no `org:resource` column we skip entirely.
     try:
         if RESOURCE_COL in df.columns:
-            acts_lower = {str(a).lower(): str(a) for a in df[ACTIVITY_COL].dropna().unique()}
+            _ac = _enc.column_codes(df, ACTIVITY_COL)
+            _names = _ac.uniques if _ac is not None else df[ACTIVITY_COL].dropna().unique()
+            acts_lower = {str(a).lower(): str(a) for a in _names}
             req_acts = [orig for low, orig in acts_lower.items() if 'request' in low or 'submit' in low or 'create' in low]
             app_acts = [orig for low, orig in acts_lower.items() if 'approve' in low or 'sign' in low or 'authorize' in low]
             if req_acts and app_acts:
@@ -900,7 +995,7 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # percentile of first-half durations) before the end take part.
     try:
         if len(case_durations) >= 40:
-            case_starts = df.groupby(CASE_COL)[TIMESTAMP_COL].min().sort_values()
+            case_starts = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)["min"].rename(TIMESTAMP_COL).sort_values()
             log_end = df[TIMESTAMP_COL].max()
             first_half = case_starts.index[: len(case_starts) // 2]
             settle = float(case_durations.reindex(first_half).quantile(0.95))
@@ -943,21 +1038,12 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     try:
         ts = pd.to_datetime(df[TIMESTAMP_COL], errors='coerce')
         if ts.notna().sum() > 0:
-            # Build a minimal frame with only the two columns we need (avoids
-            # copying the full wide DataFrame twice via df.assign).
-            _slim = df[[CASE_COL, TIMESTAMP_COL]].copy()
-            _slim['_ts'] = ts
-
             # Ties: two events in the same case at the same timestamp.
-            # Sort once, then use vectorised groupby().diff() — no per-group lambda.
-            _sorted = _slim.sort_values([CASE_COL, '_ts'])
-            ties = int((_sorted.groupby(CASE_COL)['_ts'].diff() == pd.Timedelta(0)).sum())
-
             # Inversions: only visible if the frame kept the file's row order.
             # The loader sorts each case by timestamp, so on a loaded log this
             # is 0 and the file order is checked by the data quality report
             # instead (A-215). Don't claim "0 out of order" from it.
-            inversions = int((_slim.groupby(CASE_COL)['_ts'].diff() < pd.Timedelta(0)).sum())
+            ties, inversions = _ties_and_inversions(df, ts)
             if ties + inversions > 0 and (ties + inversions) / max(len(ts), 1) > 0.01:
                 pct = (ties + inversions) / max(len(ts), 1) * 100
                 insights.append({
@@ -980,7 +1066,7 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # share of the total workload, that's a capacity risk.
     try:
         if RESOURCE_COL in df.columns and df[RESOURCE_COL].notna().sum() > 0:
-            res_counts = df[RESOURCE_COL].value_counts()
+            res_counts = _enc.value_counts(df, RESOURCE_COL)
             if len(res_counts) >= 3:
                 top_share = res_counts.iloc[0] / res_counts.sum() * 100
                 if top_share > 40:

@@ -78,6 +78,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+import flowminer_accel as _rs
+
 from app.services.pm import encoding as _enc
 
 CASE_COL = "case:concept:name"
@@ -231,7 +233,9 @@ def _by_case_and_time(df: pd.DataFrame):
         ts = df[TIMESTAMP_COL].to_numpy(dtype="datetime64[ns]").view("int64")
         # A missing time sorts last, as in sort_values.
         key = np.where(ts == _NAT, np.iinfo(np.int64).max, ts)
-        order = np.lexsort((key, cc.sorted_codes))
+        # The order np.lexsort((key, cases)) gives, found in Rust without
+        # sorting when the frame is already in it.
+        order = _rs.log_order(cc.sorted_codes.astype(np.int32, copy=False), key)
         return cc.sorted_codes[order].astype(np.int64), ac.sorted_codes[order].astype(np.int64), ts[order]
 
     case, act, ts = _enc.memo(df, "evidence.by_case_and_time", build)
