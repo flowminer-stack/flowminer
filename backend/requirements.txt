@@ -20,7 +20,7 @@ uvicorn[standard]
 # bare URLs, so on 2.1 the backend dies at import with "No module named
 # 'psycopg'". Lift the pin only together with switching every sync URL to
 # an explicit +psycopg2 driver.
-sqlalchemy[asyncio]>=2.0,<2.1
+sqlalchemy[asyncio]>=2.1.10,<2.2
 asyncpg
 psycopg2-binary
 alembic
