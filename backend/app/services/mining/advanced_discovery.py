@@ -335,7 +335,8 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
     df, sampling = _sample_cases_if_large(df, "run_discovery_ilp")
 
     try:
-        net, im, fm = discover_petri_net_ilp(df)
+        info: dict = {}
+        net, im, fm = discover_petri_net_ilp(df, info)
     except Exception as e:
         logger.error("ILP miner failed: %s", e)
         raise
@@ -353,6 +354,15 @@ def run_discovery_ilp(df: pd.DataFrame) -> dict:
         "initial_marking": [str(p.name) for p in im],
         "final_marking": [str(p.name) for p in fm],
         "algorithm": "ilp",
+        # True when the search ran out of time: the model is valid but allows
+        # more than a finished one would.
+        "partial": info["pairs_unfinished"] > 0,
+        "pairs_unfinished": info["pairs_unfinished"],
+        "note": (
+            f"The search stopped after 45 seconds with {info['pairs_unfinished']} activity pairs open, "
+            "so this model is incomplete and allows more than the log shows. Filter the log to fewer "
+            "activities, or use the Inductive Miner."
+        ) if info["pairs_unfinished"] else None,
         **sampling,
     }
 

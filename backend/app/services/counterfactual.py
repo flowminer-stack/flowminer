@@ -27,6 +27,7 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from app.services.ingestion import CASE_COL, ACTIVITY_COL, TIMESTAMP_COL
@@ -40,24 +41,33 @@ class _Candidate:
     edits: list[str]  # human-readable diff log
 
     def edit_distance(self, original: list[str]) -> int:
-        # Levenshtein via DP — trace lengths are small enough
-        n, m = len(original), len(self.trace)
-        if n == 0:
-            return m
-        if m == 0:
-            return n
-        dp = list(range(m + 1))
-        for i in range(1, n + 1):
-            prev = dp[0]
-            dp[0] = i
-            for j in range(1, m + 1):
-                tmp = dp[j]
-                if original[i - 1] == self.trace[j - 1]:
-                    dp[j] = prev
-                else:
-                    dp[j] = 1 + min(prev, dp[j], dp[j - 1])
-                prev = tmp
-        return dp[m]
+        return _edit_distance(original, self.trace)
+
+
+def _edit_distance(a: list[str], b: list[str]) -> int:
+    """Levenshtein distance, a whole row per step (Myers 1999, in Hyyrö's
+    form): a 900-event case takes a millisecond instead of a third of a
+    second, and the search asks for hundreds of them."""
+    if not a or not b:
+        return len(a) + len(b)
+    where: dict[str, int] = {}
+    for i, x in enumerate(a):
+        where[x] = where.get(x, 0) | 1 << i
+    full, last = (1 << len(a)) - 1, 1 << (len(a) - 1)
+    up, down, dist = full, 0, len(a)
+    for x in b:
+        eq = where.get(x, 0)
+        diag = (((eq & up) + up) ^ up) | eq | down
+        right_up = down | (full & ~(diag | up))
+        right_down = up & diag
+        if right_up & last:
+            dist += 1
+        elif right_down & last:
+            dist -= 1
+        right_up = right_up << 1 | 1
+        up = full & (right_down << 1 | ~(diag | right_up))
+        down = full & right_up & diag
+    return dist
 
 
 def _extract_temporal_constraints(df: pd.DataFrame, strength: float = 0.95) -> set[tuple[str, str]]:
@@ -240,9 +250,10 @@ def generate_counterfactual(
     constraints = _extract_temporal_constraints(df)
 
     # Build a fitness function bound to the current log + model. We
-    # evaluate candidates by materializing a one-case frame with
-    # synthetic timestamps and running the existing conformance engine.
+    # evaluate candidates by materializing a frame with one case per
+    # candidate and synthetic timestamps, and replaying it on the model.
     from app.services.conformance import ConformanceService
+    from app.services.pm.conformance import replay_variants
 
     svc = ConformanceService()
     base_time = case_df[TIMESTAMP_COL].iloc[0]
@@ -275,30 +286,37 @@ def generate_counterfactual(
     # Many candidates repeat across generations; score each trace once.
     fitness_cache: dict[tuple[str, ...], float] = {}
 
-    def _fitness(trace: list[str]) -> float:
-        key = tuple(trace)
-        if key not in fitness_cache:
-            fitness_cache[key] = _fitness_uncached(trace)
-        return fitness_cache[key]
+    try:
+        net, im, fm = svc._reference_model_to_petri_net(prebuilt_model)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"Could not read the reference model: {e}"}
 
-    def _fitness_uncached(trace: list[str]) -> float:
+    def _score_all(traces: list[list[str]]) -> None:
+        """Replay the traces not seen before, all in one go: a replay per
+        candidate rebuilt the net and a frame hundreds of times."""
+        new = list({tuple(t) for t in traces if t} - fitness_cache.keys())
+        if not new:
+            return
+        ids = [str(i) for i in range(len(new))]
+        frame = pd.DataFrame({
+            CASE_COL: np.repeat(ids, [len(t) for t in new]),
+            ACTIVITY_COL: [a for t in new for a in t],
+        })
+        frame[TIMESTAMP_COL] = base_time + pd.to_timedelta(np.arange(len(frame)) * 60, unit="s")
+        try:
+            done = replay_variants(frame, net, im, fm)
+            for cid, v in zip(done.case_ids, done.variant_of_case.tolist()):
+                fitness_cache[new[int(cid)]] = float(done.variants[v]["trace_fitness"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not replay the candidate traces: %s", e)
+        for t in new:
+            fitness_cache.setdefault(t, 0.0)
+
+    def _fitness(trace: list[str]) -> float:
         if not trace:
             return 0.0
-        rows = []
-        for i, a in enumerate(trace):
-            rows.append({
-                CASE_COL: str(case_id),
-                ACTIVITY_COL: a,
-                TIMESTAMP_COL: base_time + pd.Timedelta(seconds=60 * i),
-            })
-        synth = pd.DataFrame(rows)
-        try:
-            result = svc.check_conformance(
-                synth, reference_model=prebuilt_model, method="token_replay"
-            )
-            return float(result.get("fitness") or 0.0)
-        except Exception:
-            return 0.0
+        _score_all([trace])
+        return fitness_cache[tuple(trace)]
 
     initial_fitness = _fitness(original)
     if initial_fitness >= 0.999:
@@ -323,6 +341,7 @@ def generate_counterfactual(
             seed = _mutate(seed, activities, constraints)
         population.append(seed)
 
+    _score_all([c.trace for c in population])
     best = max(population, key=lambda c: _score(c, original, _fitness)[0])
     best_score, best_fit, best_dist = _score(best, original, _fitness)
 
@@ -343,6 +362,7 @@ def generate_counterfactual(
             offspring.append(child)
         population = elite + offspring
 
+        _score_all([c.trace for c in population])
         # Track best overall
         cand_best = max(population, key=lambda c: _score(c, original, _fitness)[0])
         cand_score, cand_fit, cand_dist = _score(cand_best, original, _fitness)

@@ -18,19 +18,22 @@ from app.services.pm.objects import Marking, PetriNet, net_from_rust
 # ── ILP miner ────────────────────────────────────────────────────────
 
 
-def discover_petri_net_ilp(df: pd.DataFrame) -> tuple[PetriNet, Marking, Marking]:
+def discover_petri_net_ilp(df: pd.DataFrame, info: dict | None = None) -> tuple[PetriNet, Marking, Marking]:
     """Petri net from language-based regions, like
     ``pm4py.discover_petri_net_ilp`` with its default ``alpha=1.0`` (no
     noise filtering). See ``rust_accel/src/misc/ilp.rs`` for the model.
 
     Places are named ``source``, ``sink`` and numbers; the artificial start
     and end transitions that are kept are silent and named ``▶`` and ``■``.
+
+    The search stops after 45 seconds. ``info["pairs_unfinished"]`` then
+    says for how many activity pairs no place was found in time.
     """
     p = _encode(df)
-    return net_from_rust(
-        _rs.discover_petri_net_ilp(p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"]),
-        "ilp",
-    )
+    found = _rs.discover_petri_net_ilp(p["case_codes"], p["act_codes"], p["act_labels"], p["ts_ns"])
+    if info is not None:
+        info["pairs_unfinished"] = int(found.get("pairs_unfinished", 0))
+    return net_from_rust(found, "ilp")
 
 
 # ── correlation miner ────────────────────────────────────────────────

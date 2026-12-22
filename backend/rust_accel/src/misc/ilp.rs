@@ -27,8 +27,15 @@
 //!
 //! The prefix constraints are added lazily: solve with the ones violated
 //! so far, add the violated ones, repeat until none is.
+//!
+//! An integer program has no useful bound on its time (a single trace over
+//! 182 activities kept every core busy for minutes), so the search has a
+//! budget. A pair that runs out keeps the best valid place found for it, or
+//! gives none; every place in the net is valid either way, the net just
+//! allows more. The caller is told how many pairs were left without one.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use microlp::{ComparisonOp, OptimizationDirection, Problem, Variable};
 use numpy::PyReadonlyArray1;
@@ -238,8 +245,16 @@ fn balance(f: &[u32], x: &[bool], y: &[bool]) -> i64 {
     f.iter().enumerate().map(|(i, &c)| c as i64 * (x[i] as i64 - y[i] as i64)).sum()
 }
 
-/// The place for causal pair (a, b), or None if there is none.
-fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
+/// The longest one causal pair may take, so that a few hard ones don't use
+/// up the whole budget.
+const PAIR_BUDGET: Duration = Duration::from_secs(10);
+
+type Place = (Vec<bool>, Vec<bool>);
+
+/// The place for causal pair (a, b), or None if there is none. Err when the
+/// time ran out first.
+fn find_place(m: &Model, a: usize, b: usize, deadline: Instant) -> Result<Option<Place>, ()> {
+    let deadline = deadline.min(Instant::now() + PAIR_BUDGET);
     // Violated constraints added per round. Small batches give many hard
     // integer solves (microlp's branch and bound struggles on a few dozen
     // arbitrary rows). On a 20,000-case BPIC2018 sample: 64 took 76 s,
@@ -251,6 +266,10 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
     let mut added_rows = vec![0u64; m.rows.len() / 64 + 1];
     let mut added_finals = vec![false; m.finals.len()];
     loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(());
+        }
         let mut pb = Problem::new(OptimizationDirection::Minimize);
         let xs: Vec<Variable> = (0..n)
             .map(|i| pb.add_integer_var(m.obj[i], (if i == a { 1.0 } else { 0.0 }, 1.0)))
@@ -282,7 +301,9 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
             }
             pb.add_constraint(t, ComparisonOp::Eq, 0.0);
         }
-        let sol = pb.solve().ok()?.into_solution().ok()?;
+        pb.set_time_limit(left);
+        let Ok(outcome) = pb.solve() else { return Ok(None) };
+        let Ok(sol) = outcome.into_solution() else { return Err(()) };
         let x: Vec<bool> = xs.iter().map(|&v| sol.var_value(v) > 0.5).collect();
         let y: Vec<bool> = ys.iter().map(|&v| sol.var_value(v) > 0.5).collect();
         let d: Vec<i32> = x.iter().zip(&y).map(|(&xi, &yi)| xi as i32 - yi as i32).collect();
@@ -294,7 +315,7 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
             }
         }
         if viol.is_empty() && fviol.is_empty() {
-            return Some((x, y));
+            return Ok(Some((x, y)));
         }
         for &(_, i) in &viol {
             added_rows[i / 64] |= 1 << (i % 64);
@@ -307,7 +328,9 @@ fn find_place(m: &Model, a: usize, b: usize) -> Option<(Vec<bool>, Vec<bool>)> {
     }
 }
 
-pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String]) -> Net {
+/// The net, and how many causal pairs ran out of time without a place.
+pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String], budget: Duration) -> (Net, usize) {
+    let deadline = Instant::now() + budget;
     let k = labels.len();
     let m = build(traces_, k);
 
@@ -316,9 +339,10 @@ pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String]) -> Net {
     let mut seen: HashSet<(Vec<bool>, Vec<bool>)> = HashSet::new();
     // One independent integer program per causal pair: solved on all
     // cores, kept in the order of the pairs.
-    let found: Vec<Option<(Vec<bool>, Vec<bool>)>> =
-        m.causal.par_iter().map(|&(a, b)| find_place(&m, a, b)).collect();
-    for p in found.into_iter().flatten() {
+    let found: Vec<Result<Option<Place>, ()>> =
+        m.causal.par_iter().map(|&(a, b)| find_place(&m, a, b, deadline)).collect();
+    let unfinished = found.iter().filter(|p| p.is_err()).count();
+    for p in found.into_iter().flatten().flatten() {
         if seen.insert(p.clone()) {
             places.push(p);
         }
@@ -388,29 +412,35 @@ pub fn ilp_miner(traces_: &[Vec<u32>], labels: &[String]) -> Net {
             transitions[tmap[t]].inputs.push((p, 1));
         }
     }
-    Net {
+    let net = Net {
         places: names,
         transitions,
         initial_marking: im.into_iter().map(|p| (p, 1)).collect(),
         final_marking: fm.into_iter().map(|p| (p, 1)).collect(),
-    }
+    };
+    (net, unfinished)
 }
 
 /// ILP miner on an event log given as per-event codes.
 #[pyfunction]
+#[pyo3(signature = (case_codes, act_codes, act_labels, ts_ns, budget_seconds = 45.0))]
 pub fn discover_petri_net_ilp<'py>(
     py: Python<'py>,
     case_codes: PyReadonlyArray1<'py, i32>,
     act_codes: PyReadonlyArray1<'py, i32>,
     act_labels: Vec<String>,
     ts_ns: PyReadonlyArray1<'py, i64>,
+    budget_seconds: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cases = case_codes.as_slice()?;
     let acts = act_codes.as_slice()?;
     let ts = ts_ns.as_slice()?;
-    let net = py.allow_threads(|| {
+    let budget = Duration::try_from_secs_f64(budget_seconds).unwrap_or(Duration::ZERO);
+    let (net, unfinished) = py.allow_threads(|| {
         let log = traces(cases, acts, ts, act_labels.clone());
-        ilp_miner(&log.traces, &log.labels)
+        ilp_miner(&log.traces, &log.labels, budget)
     });
-    net.to_py(py)
+    let out = net.to_py(py)?;
+    out.set_item("pairs_unfinished", unfinished)?;
+    Ok(out)
 }
