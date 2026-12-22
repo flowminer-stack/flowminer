@@ -241,9 +241,12 @@ def _from_raw(raw: dict) -> OCEL:
     # object, and the last one of every pair.
     rel_ev = np.asarray(raw["rel_ev"], dtype=np.int64)
     rel_ob = np.asarray(raw["rel_ob"], dtype=np.int64)
-    rows = np.flatnonzero(ev_keep[rel_ev] & (rel_ob >= 0)) if len(rel_ev) else np.zeros(0, dtype=np.int64)
-    pair = rel_ev[rows] * max(n_ob, 1) + rel_ob[rows]
-    rows = rows[~pd.Series(pair).duplicated(keep="last").to_numpy()]
+    if raw.get("rel_rows") is not None:
+        rows = np.asarray(raw["rel_rows"], dtype=np.int64)  # the parser picked them
+    else:
+        rows = np.flatnonzero(ev_keep[rel_ev] & (rel_ob >= 0)) if len(rel_ev) else np.zeros(0, dtype=np.int64)
+        pair = rel_ev[rows] * max(n_ob, 1) + rel_ob[rows]
+        rows = rows[~pd.Series(pair).duplicated(keep="last").to_numpy()]
     rel_ev, rel_ob = rel_ev[rows], rel_ob[rows]
 
     # Events and objects without any relation are dropped, as pm4py does.
@@ -253,7 +256,12 @@ def _from_raw(raw: dict) -> OCEL:
     ob_used[rel_ob] = True
 
     events = events[ev_keep].copy()
-    events[TS] = _to_utc(events[TS])
+    if raw.get("ev_time_ns") is not None:
+        # Plain ISO 8601 throughout: the parser read the times already.
+        ns = np.asarray(raw["ev_time_ns"], dtype=np.int64)[ev_keep]
+        events[TS] = pd.Series(ns.view("datetime64[ns]"), index=events.index).dt.tz_localize("UTC")
+    else:
+        events[TS] = _to_utc(events[TS])
     ev_rows = np.flatnonzero(ev_keep)
     with_rel = ev_used[ev_rows]
     events, ev_rows = events[with_rel].reset_index(drop=True), ev_rows[with_rel]

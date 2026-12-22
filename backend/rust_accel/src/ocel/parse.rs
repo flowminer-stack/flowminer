@@ -198,6 +198,67 @@ pub struct Raw {
     pub strs: Vec<Box<str>>,
 }
 
+/// `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 9 digits, optionally `Z`
+/// or `+HH:MM` / `-HH:MM`, as ns since the epoch in UTC (no offset reads
+/// as UTC). None for anything else, including dates outside 1678 to 2261,
+/// which is where a 64-bit ns timestamp ends: pandas has its own answers
+/// for the odd forms, and they are left to it. The flag says whether the
+/// text carries an offset.
+fn plain_iso_ns(s: &str) -> Option<(i64, bool)> {
+    let b = s.as_bytes();
+    let num = |at: usize, len: usize| -> Option<i64> {
+        let d = b.get(at..at + len)?;
+        d.iter().try_fold(0i64, |v, &c| c.is_ascii_digit().then(|| v * 10 + (c - b'0') as i64))
+    };
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, mo, d, h, mi, sec) = (num(0, 4)?, num(5, 2)?, num(8, 2)?, num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days_in = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1678..=2261).contains(&y) || !(1..=12).contains(&mo) || d < 1 || d > days_in[mo as usize - 1] || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let mut i = 19;
+    let mut frac = 0i64;
+    if b.get(i) == Some(&b'.') {
+        let start = i + 1;
+        let mut end = start;
+        while end < b.len() && b[end].is_ascii_digit() {
+            end += 1;
+        }
+        let digits = end - start;
+        if digits == 0 || digits > 9 {
+            return None;
+        }
+        frac = num(start, digits)? * 10i64.pow(9 - digits as u32);
+        i = end;
+    }
+    let mut offset = 0i64;
+    let aware = i < b.len();
+    match b.get(i) {
+        None => {}
+        Some(b'Z') if i + 1 == b.len() => {}
+        Some(sign @ (b'+' | b'-')) if i + 6 == b.len() && b[i + 3] == b':' => {
+            let (oh, om) = (num(i + 1, 2)?, num(i + 4, 2)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            offset = (oh * 3600 + om * 60) * if *sign == b'-' { -1 } else { 1 };
+        }
+        _ => return None,
+    }
+    // Days since the epoch (Howard Hinnant's days_from_civil).
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(((days * 86400 + h * 3600 + mi * 60 + sec - offset) * 1_000_000_000 + frac, aware))
+}
+
 fn object_array<'py>(py: Python<'py>, items: Vec<PyObject>) -> Bound<'py, PyAny> {
     numpy::PyArray1::from_owned_object_array(py, numpy::ndarray::Array1::from_vec(items)).into_any()
 }
@@ -276,6 +337,68 @@ impl Raw {
             .map(|&id| if ob_last[id as usize] == u32::MAX { -1 } else { ob_last[id as usize] as i64 })
             .collect();
         drop((ev_last, ob_last));
+        // The relations that count: of a kept event, to a known object, the
+        // last one of each (event, object) pair. Relations are stored event
+        // by event, so a repeated pair is found within one event's run.
+        let rel_rows: Option<Vec<i64>> = if self.rel_ev.windows(2).all(|w| w[0] <= w[1]) {
+            let mut keep = vec![false; rel_ob.len()];
+            let mut seen_at = vec![i64::MIN; self.ob_id.len()];
+            let mut end = rel_ob.len();
+            while end > 0 {
+                let ev = self.rel_ev[end - 1];
+                let mut start = end;
+                while start > 0 && self.rel_ev[start - 1] == ev {
+                    start -= 1;
+                }
+                if ev_keep[ev as usize] {
+                    // Backwards, so the last relation to an object wins.
+                    for k in (start..end).rev() {
+                        let ob = rel_ob[k];
+                        if ob >= 0 && seen_at[ob as usize] != ev {
+                            seen_at[ob as usize] = ev;
+                            keep[k] = true;
+                        }
+                    }
+                }
+                end = start;
+            }
+            Some(keep.iter().enumerate().filter(|(_, &k)| k).map(|(i, _)| i as i64).collect())
+        } else {
+            None
+        };
+        // Event times as ns since the epoch when every one is plain ISO
+        // 8601 (`2021-03-04T05:06:07[.123][Z|+01:00]`); the Python side
+        // then skips its own parse of millions of strings.
+        let ev_time_ns: Option<Vec<i64>> = {
+            let mut of_sym: Vec<Option<i64>> = vec![None; n];
+            let mut out = Vec::with_capacity(self.ev_time.0.len());
+            // pandas reads a time without an offset as UTC, except in a
+            // column that also holds times with one, where it gives it
+            // theirs. Such a column is left to pandas.
+            let (mut with_offset, mut without) = (false, false);
+            let mut ok = true;
+            for &id in &self.ev_time.0 {
+                let ns = match of_sym[id as usize] {
+                    Some(ns) => ns,
+                    None => match plain_iso_ns(&self.strs[id as usize]) {
+                        Some((ns, aware)) => {
+                            with_offset |= aware;
+                            without |= !aware;
+                            of_sym[id as usize] = Some(ns);
+                            ns
+                        }
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    },
+                };
+                out.push(ns);
+            }
+            (ok && !(with_offset && without)).then_some(out)
+        };
+        d.set_item("rel_rows", rel_rows.map(|v| v.into_pyarray(py)))?;
+        d.set_item("ev_time_ns", ev_time_ns.map(|v| v.into_pyarray(py)))?;
         d.set_item("ev_keep", ev_keep.into_pyarray(py))?;
         d.set_item("ob_keep", ob_keep.into_pyarray(py))?;
         d.set_item("rel_ob", rel_ob.into_pyarray(py))?;

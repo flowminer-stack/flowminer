@@ -154,3 +154,45 @@ def test_ocel_1_0_json_goes_the_plain_way(tmp_path):
     path.write_text(json.dumps(doc))
     raw = rs.ocel_parse_json(str(path), 3)
     assert raw["version"] == "1.0" and raw["ev_id"].tolist() == ["e1"] and raw["rel_oid"].tolist() == ["o1"]
+
+
+def _time(r: random.Random, kind: str) -> str:
+    s = (f"{r.choice([1700, 1970, 1999, 2020, 2100]):04d}-{r.randint(1, 12):02d}-{r.randint(1, 28):02d}"
+         f"T{r.randint(0, 23):02d}:{r.randint(0, 59):02d}:{r.randint(0, 59):02d}")
+    if r.random() < 0.5:
+        s += "." + "".join(r.choice("0123456789") for _ in range(r.randint(1, 9)))
+    return s + {"naive": "", "z": "Z", "offset": r.choice(["+01:00", "-05:30", "+14:00"])}[kind]
+
+
+@pytest.mark.parametrize("kinds", [["naive"], ["z"], ["offset"], ["z", "offset"], ["naive", "offset"]],
+                         ids=lambda k: "+".join(k))
+def test_ocel_event_times_read_in_rust_are_the_times_pandas_reads(kinds, tmp_path):
+    import pandas as pd
+
+    r = random.Random(len(kinds) * 7 + len(kinds[0]))
+    times = [_time(r, r.choice(kinds)) for _ in range(60)]
+    doc = {"events": [{"id": f"e{i}", "type": "t", "time": t, "relationships": [{"objectId": "o", "qualifier": ""}]}
+                      for i, t in enumerate(times)],
+           "objects": [{"id": "o", "type": "k"}]}
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps(doc))
+    ns = rs.ocel_parse_json(str(path))["ev_time_ns"]
+    if kinds == ["naive", "offset"]:
+        # pandas gives a time without an offset the offset of its
+        # neighbours in such a column; the parser leaves it to pandas.
+        assert ns is None
+    else:
+        ref = pd.to_datetime(pd.Series(times, dtype=object), utc=True, format="ISO8601")
+        assert ns.tolist() == ref.astype("datetime64[ns, UTC]").astype("int64").tolist()
+    ocel = pmo.read_ocel_json(str(path))
+    ref = pmo._to_utc(pd.Series(times, dtype=object))
+    assert sorted(ocel.events["ocel:timestamp"].astype("int64").tolist()) == sorted(ref.astype("int64").tolist())
+
+
+@pytest.mark.parametrize("time", ["2021-01-01", "2021-01-01 10:00:00", "2021-01-01T10:00", "2021-02-30T10:00:00",
+                                  "2021-01-01T24:00:00", "1500-01-01T00:00:00", "2021-01-01T10:00:00+0100", ""])
+def test_ocel_event_times_in_other_forms_are_left_to_pandas(time, tmp_path):
+    doc = {"events": [{"id": "e", "type": "t", "time": time, "relationships": []}], "objects": []}
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps(doc))
+    assert rs.ocel_parse_json(str(path))["ev_time_ns"] is None

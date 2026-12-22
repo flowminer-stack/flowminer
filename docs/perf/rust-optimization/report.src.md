@@ -248,6 +248,13 @@ does not touch.
   candidate place has an arc): no better than rows, because early candidates have arcs
   nearly everywhere. The byte-wide row table is what helped.
 
+- Parsing the events and objects of an OCEL JSON file in batches on all cores (a scan for
+  the end of each element on one core, serde on the others, symbols merged in file order):
+  CPU time went from 7 s to 11 s on the Age of Empires log and wall time did not move. The
+  scan, the copy into batches and the merge cost what the cores saved. Not kept. A small
+  table of recently seen strings in front of the symbol table changed nothing either:
+  the time is in serde's parsing, about 400 MB/s, not in the lookups.
+
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
