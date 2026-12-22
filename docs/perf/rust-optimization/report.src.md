@@ -4,6 +4,51 @@ Branch `feat/rust-core-opt`. This file is regenerated after every round by
 `python backend/scripts/bench_opt.py --render` from `report.src.md` (the prose) and
 `runs.jsonl` (every measurement, one JSON object per run).
 
+## Where it ended
+
+Nine rounds, 50 numbered changes, finished on 2026-12-22. "Before" is commit `bfc8a6a`,
+"now" the tip of the branch. Every result the app returns is the same as before, apart
+from the five bugs listed further down, whose results changed on purpose.
+
+On the 9.6M-event log (BPIC 2019 six times over), the requests a user waits for:
+
+{{table before now logs=bpic2019x6 only=discovery.dfg,discovery.inductive,conformance.token_replay,conformance.footprints,advanced.ilp,mining.insights,mining.drift,mining.decision_rules,mining.ltl,mining.log_skeleton,mining.root_cause,mining.bottlenecks,mining.timed_declare,mining.des_parameters}}
+
+Files, and the two request families that round 9 timed for the first time:
+
+{{table before now only=xes.,ocel.read,predict.,mining.timed_declare logs=bpic2017,bpic2018,aoe2,boston-food-inspections,bpic2019}}
+
+In short:
+
+- Discovery, token replay and footprints on 9.6M events went from 6 to 12 s each to about
+  one second. Findings went from 84 s to under 9 s, drift detection from 168 s to 1.3 s,
+  decision rules from 35 s to 2.6 s.
+- A loaded log takes less than half the memory it did (1.9 GB to 0.8 GB at 9.6M events),
+  and the peaks of most requests halved with it. Reading the BPIC 2018 XES file peaked at
+  5.2 GB and peaks at 1.3 GB; writing it peaked at 9.3 GB and peaks at 2.2 GB.
+- XES and OCEL files read and write 3 to 12 times faster.
+- Timed Declare with four constraints on BPIC 2019 went from 36 s to 0.2 s. The
+  predictive service trains its forests on several cores: 29 to 33 s down to 8 s on BPIC
+  2019. On BPIC 2018, with its long traces, the same two calls ran past the 180 s limit
+  before and take 136 s now, which is still the slowest thing measured here.
+- Full alignment of the big logs runs into its time budget before and now. That is by
+  design: the budget is what bounds it, and what improved is how many variants get
+  aligned inside it.
+
+Bugs fixed on the way (details under "Bugs fixed"): native functions panicked on a
+missing case id or activity; DBSCAN clustering raised on a missing activity; the dotted
+chart and the timeline raised on missing timestamps and on pandas string or categorical
+columns; stochastic conformance gave a different fitness on every call; drift detection
+listed different edges depending on the hash seed of the worker.
+
+Not done (details under "Left undone"): the predictive service on logs with long traces,
+the counterfactual route (17 s on BPIC 2019), the simulation-parameter miners (7.5 s and
+5.3 s on 9.6M events), dotted chart, timeline and case list, and the parts that are
+another library's time (scikit-learn's KMeans and trees, the LP solver of the aligner
+and the ILP miner, gunzip). Round 9 was planned to cover more of these. It spent its time
+on what a sweep of the untimed routes turned up instead, which was five to fifty times
+slower than anything on the plan, and the work was stopped after that round.
+
 ## How the numbers are measured
 
 Each number is one task on one log in a fresh Python process, one process at a time
@@ -916,10 +961,10 @@ machines.
 ## Correctness checks
 
 - `tests/pm_parity` (compares with pm4py 2.7.22.4): 963 passed, 4 skipped, unchanged.
-- Full backend suite at the tip (after the bug fixes of round 9): 3807 passed, 14 skipped (3298 before this work, plus the tests added here).
+- Full backend suite at the tip (final, after round 9): 3962 passed, 14 skipped (3298 before this work, plus the tests added here).
 - Differential goldens, old build against new: about 60 steps per log (service results,
   `app.services.pm` functions, `rust_accel` wrappers, XES round trip) on 21 logs, from
-  generated logs of a few hundred events to BPIC 2019 x6. 1,311 steps compared, all equal, checked again after each round.
+  generated logs of a few hundred events to BPIC 2019 x6. 1,315 steps compared, all equal, checked again after each round and at the end.
   The logs include shuffled rows, rows ordered by time, missing values, integer and
   categorical case ids and non-ASCII names. The one step that needs care is the ILP
   service result, which lists places from a Python set, so its order changes from run to
@@ -931,13 +976,17 @@ machines.
   byte-identical; 4,000 generated documents parse the same.
 - Alignments: same costs, same alignments, same visited and queued state counts.
 - Parquet reader: same frame as `pd.read_parquet`, column by column.
-- Mining request paths: 31 calls (findings, rework, Declare, DCR, log skeleton, LTL,
+- Mining request paths: 34 calls (findings, rework, Declare, DCR, log skeleton, LTL,
   batches, temporal profile, case explorer, organisational checks, statistics, variants,
   bottlenecks, simulation summary, and from round 8 drift detection, decision rules,
   DBSCAN, the two simulation-parameter miners and queue analysis, from round 9 the two
-  stochastic conformance methods) on 19 logs, 627 results, all equal. 575 of them are from
+  stochastic conformance methods and timed Declare) on 19 logs, 646 results, all equal. 594 of them are from
   the unchanged build and 52 from that build with the four bug fixes of round 9 (see "Bugs
   fixed"). The runs still pin `PYTHONHASHSEED`, though no recorded step needs it any more.
+
+The final pass on 2026-12-22, at the tip of the branch: suite and `pm_parity` green, flat
+differential 1,315 of 1,315 equal, OCEL 209 of 209, mining 646 of 646, the generated OCEL
+documents and written files byte-identical to the baseline.
 
 ## Bugs fixed
 
@@ -980,18 +1029,42 @@ feature tables wrote such an event into the last case's row; they skip it now.
   and a `NaN` duration, and a missing activity shows up in the variant as the text `None`.
   Ingestion does not write such rows, so this only matters for frames built elsewhere.
 
-## Next
+## Left undone
 
-What is left, biggest first, as of round 8. For the next round, in this order:
+Round 9 was the last round. This is what it left, biggest first, and why.
 
-- Decision rules and DES parameters are the slowest requests left on the 9.6M-event log,
-  12.5 s and 7.5 s, with twin parameters at 5.1 s. All three still take a sorted copy of
-  the whole frame and hand pandas a frame or a Series per activity. On 6.4M events decision
-  rules spend 2.2 s of 8 s fitting trees, 1.4 s on the sorted copy, 1.5 s on the two
-  loops over `groupby(activity)` and 0.5 s scoring; DES parameters spend 0.5 s on first and
-  last activity per case, 0.3 s on the pool concurrency sort and the rest in a dozen
-  0.2 s steps.
-- Findings on the 9.6M-event log: 40 s after round 7, 8.3 s now (84 s before this work),
+- The predictive service on BPIC 2018: outcome and next activity take 136 s each (past
+  the 180 s limit before). The log has 43,809 cases of 57 events on average, so the
+  20,000 sampled cases make over a million prefix rows, and each call fits four forests
+  of 200 trees on them. Fewer prefix rows per case, or histogram-based trees, would cut
+  it, and both change the predictions, so that is a product decision and not a
+  like-for-like optimization.
+- Counterfactual for one case: 17 s on BPIC 2019. Found by the sweep of section 48 and not
+  looked into. It was next in line when the work stopped.
+- Predictive service after section 50: open cases 15 s, next activity 7 s, outcome 7 s,
+  suffix 6.5 s, remaining time 5 s on BPIC 2019. What is left is scikit-learn training on
+  up to 20,000 sampled cases (the forests on 8 threads, the boosted trees on all cores
+  already), `_current_state_features` and `_score_rows` with their Python loops over
+  250,000 cases, and in the open-case route a top-3 sort per case in Python that
+  `np.argsort(kind="stable")` over the whole table would replace.
+- DES parameters 7.5 s and twin parameters 5.1 s on the 9.6M-event log. Planned for round
+  9 and dropped when the sweep turned up requests five to ten times slower. DES is a
+  dozen 0.1 to 0.3 s steps: the sorted frame is encoded again although the unsorted one
+  already was (three string columns, 0.6 s on 6.4M events; the codes can be carried over
+  with the permutation), first and last activity per case by group-by (0.5 s; they are
+  the rows at the case boundaries), the pool grouping through a pandas Series (0.4 s),
+  two shifts and a `notna` (0.3 s), the concurrency sort (0.3 s).
+- Dotted chart (0.9 s on BPIC 2019, 1.3 s on 2018), timeline (0.5 and 1.0 s) and the case
+  list (0.4 s). Round 9 fixed their crashes (see "Bugs fixed") and did not get to their
+  speed. All three sort a copy of every column to return a few thousand rows and can work
+  on the case-and-time order and the codes.
+- Log comparison 2.8 s, causal graph 2.4 s, compliance matrix, agent mining and inter-app
+  graph 1.0 to 1.2 s on BPIC 2019: measured in the sweep, not profiled.
+- LTL 0.4 and 0.6 s (two pandas factorizes) and the temporal profile on the 9.6M-event log
+  (2.7 s, two passes over the eventually-follows pairs on one core): on the list for
+  round 9, not reached.
+- Decision rules after section 47: what is left is scikit-learn on the distinct rows.
+- Findings on the 9.6M-event log: 40 s after round 7, 8.3 s after round 8 (84 s before this work),
   and 2.7 GB at the peak against 4.2 GB. No single culprit is left. In order
   of size on 6.4M events: root cause 1.5 s (0.4 s of it boolean picks on a pandas Series
   per resource), bottlenecks 1.2 s (group-by median, quantile and mean over 4.8M gaps),
@@ -1000,20 +1073,9 @@ What is left, biggest first, as of round 8. For the next round, in this order:
   that has to be reproduced), rework 0.5 s, temporal profile 0.4 s. The peak is the
   results of the sub-analyses plus the `int64` copies numpy makes of the codes; freeing
   each sub-result once its finding is written would take it down.
-- Dotted chart (0.9 s on BPIC 2019, 1.3 s on 2018) sorts a copy of every column by time to
-  return at most 10,000 events; timeline (0.5 and 1.0 s) and the case list (0.4 s) are
-  similar. All three can work on the case-and-time order and the codes.
 - Queue analysis 0.8 and 1.4 s, simulation summary 0.7 and 1.1 s, variants 0.5 and 0.8 s
   (the native call is 0.15 s, the rest is Python around it), LTL 0.4 and 0.6 s (two pandas
   factorizes), Declare and DCR 0.7 s each on BPIC 2018.
-- Decision rules, 2.1 s on BPIC 2019: half is scikit-learn fitting 67 trees, the other
-  half a sorted copy of the whole frame and a frame per activity, twice.
-- Routes outside `MiningEngine` have not been swept yet: `app/api/process_analytics.py`,
-  `analytics.py`, `overview.py`, `dashboard_data.py`, `compliance.py`,
-  `log_comparison.py`, the predictive service and the OCEL improvement routes. The sweep
-  script is three lines around `inspect.getmembers`; do the same for those modules.
-- Temporal profile on the 9.6M-event log: 2.7 s, mostly the two passes over the
-  eventually-follows pairs of every case, on one core.
 - Alignment: a full alignment of sepsis takes 4.9 s on 8 threads, 60% of the CPU time in
   the LP. Making the LP faster without changing which optimal solution it returns (and so
   which alignment the user sees) is not obvious. The thread count is a setting now
@@ -1041,21 +1103,21 @@ What is left, biggest first, as of round 8. For the next round, in this order:
 - `ConformanceService.find_deviations` filters the whole frame once per deviating case. No
   route calls it today; if one ever does, it needs a grouped pass first.
 
-To resume: branch `feat/rust-core-opt`, build with `maturin develop --release` in
+To pick this up again: branch `feat/rust-core-opt`, build with `maturin develop --release` in
 `backend/rust_accel`. The check scripts are in the repo now, in
 `backend/scripts/opt_checks/`, with a README on how to run them and how to record the
 baselines again from commit `bfc8a6a`. In short:
 
 - `run_gold.sh <out>` then `gcmp.py <gold0> <out>`: about 60 steps per flat log on 21 logs.
 - `run_gold_ocel.sh <out>` then `gcmp.py <gold0> <out>`: 11 OCEL files.
-- `run_mine.sh <out> [prefixes]` then `gcmp.py <mine0> <out>`: the 31 mining paths on 19
+- `run_mine.sh <out> [prefixes]` then `gcmp.py <mine0> <out>`: the 34 mining paths on 19
   logs. `mine_prof.py <log> <step>` profiles one by function, `mine_lines.py <log> <step>`
   by line of app code (time in pandas or numpy counts for the app line that called it).
 - `ocel_edge3.py`, `ocel_write_fuzz.py`, `xes_fuzz.py`, `xes_bench.py` for the readers and
   writers.
 
 The baselines themselves (`gold0/`, `mine0/`, the old tree and its extension) are not in
-the repo. During rounds 1 to 8 they lived in a RAM-disk scratch folder, which a reboot
+the repo. During rounds 1 to 9 they lived in a RAM-disk scratch folder, which a reboot
 clears; the README has the commands that rebuild them in about half an hour. `bench_opt.py
 --tree ... --ext ...` rebuilds "before" numbers from the same old tree.
 
