@@ -232,6 +232,12 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     from sklearn.cluster import DBSCAN
     from sklearn.decomposition import PCA
 
+    # An event without a case id or an activity belongs to no profile. Left
+    # in, a missing activity made the sort of the names below raise.
+    missing = df[CASE_COL].isna() | df[ACTIVITY_COL].isna()
+    if missing.any():
+        df = df[~missing]
+
     cc = _encoding.column_codes(df, CASE_COL) if len(df) else None
     ac = _encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
     if ac is not None:
