@@ -169,7 +169,10 @@ def groupby(df: pd.DataFrame, by, sort: bool = True):
             result.index = labels.rename(cols[0])
             return result
 
-        return df.groupby(keys[0][0], sort=sort, observed=True), restore
+        # The categories are every value, in the order asked for, so pandas
+        # can take them as they are (sort=True, observed=False): it neither
+        # looks for unused categories nor puts them in order itself.
+        return df.groupby(keys[0][0], sort=True, observed=False), restore
 
     def restore_many(result):
         result.index = pd.MultiIndex(

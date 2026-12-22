@@ -618,7 +618,9 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
 
     # ── 10. Batch processing insight ─────────────────────────────────────
     try:
-        batch_result = engine.get_batches(df)
+        # The batches come sorted, most cases first, so the first one is
+        # the one max() by cases would pick.
+        batch_result = engine.get_batches(df, top=1)
         batches = batch_result.get('batches', [])
         if batches:
             biggest = max(batches, key=lambda b: b.get('num_cases', 0))
@@ -833,12 +835,20 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # night. Either way, it's worth knowing how much of the process
     # actually runs off-hours.
     try:
-        ts = pd.to_datetime(df[TIMESTAMP_COL], errors='coerce').dropna()
+        if str(df[TIMESTAMP_COL].dtype) in ('datetime64[ns]', 'datetime64[ns, UTC]'):
+            # Hour and weekday in UTC straight from the nanoseconds.
+            ns = df[TIMESTAMP_COL].to_numpy(dtype='datetime64[ns]').view('int64')
+            ts = ns[ns != np.iinfo(np.int64).min]
+            hour = (ts // 3_600_000_000_000) % 24
+            dow = (ts // 86_400_000_000_000 + 3) % 7  # 0 = Mon; day 0 was a Thursday
+        else:
+            ts = pd.to_datetime(df[TIMESTAMP_COL], errors='coerce').dropna()
+            if len(ts) > 50:
+                if getattr(ts.dt, 'tz', None) is not None:
+                    ts = ts.dt.tz_convert('UTC').dt.tz_localize(None)
+                hour = ts.dt.hour
+                dow = ts.dt.dayofweek  # 0 = Mon
         if len(ts) > 50:
-            if getattr(ts.dt, 'tz', None) is not None:
-                ts = ts.dt.tz_convert('UTC').dt.tz_localize(None)
-            hour = ts.dt.hour
-            dow = ts.dt.dayofweek  # 0 = Mon
             off_hours = ((hour < 7) | (hour >= 19)).sum()
             weekend = (dow >= 5).sum()
             total = len(ts)
@@ -995,20 +1005,25 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # percentile of first-half durations) before the end take part.
     try:
         if len(case_durations) >= 40:
-            case_starts = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)["min"].rename(TIMESTAMP_COL).sort_values()
+            # Cases by start time, in the order sort_values() puts them.
+            # ``by_start[k]`` is the row of the k-th case in case_durations,
+            # which has the cases in the same order as the span table; that
+            # saves looking a million case ids up three times.
+            _first_seen = _enc.case_span(df, CASE_COL, TIMESTAMP_COL)["min"]
+            by_start = _first_seen.array.argsort()
+            case_starts = pd.Series(_first_seen.array.take(by_start))
             log_end = df[TIMESTAMP_COL].max()
-            first_half = case_starts.index[: len(case_starts) // 2]
-            settle = float(case_durations.reindex(first_half).quantile(0.95))
+            settle = float(case_durations.iloc[by_start[: len(case_starts) // 2]].quantile(0.95))
             settled = case_starts[case_starts <= log_end - pd.Timedelta(seconds=settle)]
             if len(settled) >= 40:
                 midpoint = settled.iloc[len(settled) // 2]
-                earlier = settled[settled <= midpoint].index
-                later = settled[settled > midpoint].index
+                earlier = by_start[settled.index[(settled <= midpoint).to_numpy()].to_numpy()]
+                later = by_start[settled.index[(settled > midpoint).to_numpy()].to_numpy()]
             else:
-                earlier = later = settled.index[:0]
+                earlier = later = by_start[:0]
             if len(earlier) > 10 and len(later) > 10:
-                dur_early = float(case_durations.reindex(earlier).mean())
-                dur_late = float(case_durations.reindex(later).mean())
+                dur_early = float(case_durations.iloc[earlier].mean())
+                dur_late = float(case_durations.iloc[later].mean())
                 if dur_early > 0 and dur_late > 0:
                     drift = (dur_late - dur_early) / dur_early
                     if abs(drift) > 0.3:  # 30% shift
@@ -1065,7 +1080,9 @@ def _generate_insights(engine, df: pd.DataFrame, fte_hourly_rate: float | None =
     # If a single resource group handles a wildly disproportionate
     # share of the total workload, that's a capacity risk.
     try:
-        if RESOURCE_COL in df.columns and df[RESOURCE_COL].notna().sum() > 0:
+        if RESOURCE_COL in df.columns and (
+            _enc.column_codes(df, RESOURCE_COL) is not None or df[RESOURCE_COL].notna().sum() > 0
+        ):
             res_counts = _enc.value_counts(df, RESOURCE_COL)
             if len(res_counts) >= 3:
                 top_share = res_counts.iloc[0] / res_counts.sum() * 100

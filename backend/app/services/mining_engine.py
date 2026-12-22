@@ -499,12 +499,12 @@ class MiningEngine:
         """
         return _performance.get_temporal_profile(df)
 
-    def get_batches(self, df: pd.DataFrame) -> dict:
+    def get_batches(self, df: pd.DataFrame, top: int | None = None) -> dict:
         """Detect batch execution patterns (activities performed in batches by a
 
         Implementation in app.services.mining.performance.
         """
-        return _performance.get_batches(df)
+        return _performance.get_batches(df, top=top)
 
     def get_case_overlap(self, df: pd.DataFrame) -> dict:
         """Compute the number of concurrently active cases at each point in time.

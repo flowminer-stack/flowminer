@@ -383,11 +383,14 @@ class RootCauseService:
         sizes = sizes[sizes.between(MIN_SAMPLE_SIZE, n_cases - 1)]
         top = sizes.sort_values(ascending=False).index[:MAX_RESOURCES]
         ranks = _Ranks(case_durations.to_numpy())
+        # The same durations without the case ids: a boolean pick then
+        # copies no index of a million strings, twice per resource.
+        durations = pd.Series(case_durations.to_numpy())
         factors = []
         for resource in top:
-            mask = cases_of(resource)
-            affected = case_durations[mask]
-            normal = case_durations[~mask]
+            mask = np.asarray(cases_of(resource))
+            affected = durations[mask]
+            normal = durations[~mask]
             if affected.empty or normal.empty:
                 continue
             avg_affected, avg_normal = float(affected.mean()), float(normal.mean())

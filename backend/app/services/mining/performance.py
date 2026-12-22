@@ -271,14 +271,16 @@ def _batches_by_gap(df: pd.DataFrame, merge_seconds: int = _BATCH_MERGE_SECONDS,
     ]
 
 
-def get_batches(df: pd.DataFrame) -> dict:
+def get_batches(df: pd.DataFrame, top: int | None = None) -> dict:
     """
     Detect batch execution patterns: an activity a resource performs for
     several cases within 15 minutes of each other. Returns an empty list if
     no resource column is present.
 
     Both code paths apply the rule in ``_batches_by_gap`` and order the
-    batches the same way.
+    batches the same way. ``top`` returns only the first ``top`` batches of
+    that order, without formatting and sorting the rest (Findings want the
+    biggest batch of what can be hundreds of thousands).
 
     Returns:
         dict with key: batches (list of {activity, resource, batch_type,
@@ -289,6 +291,11 @@ def get_batches(df: pd.DataFrame) -> dict:
 
     rs = _rs_batches(df, with_cases=False)
     if rs is not None:
+        if top is not None and len(rs) > top > 0:
+            # Only batches with at least as many cases as the top-th
+            # largest can make the first ``top`` of the order.
+            floor = np.partition(np.fromiter((b["num_cases"] for b in rs), dtype=np.int64, count=len(rs)), -top)[-top]
+            rs = [b for b in rs if b["num_cases"] >= floor]
         # All the times in two numpy calls: a pd.Timestamp per batch, twice,
         # was a third of this function on a log with 100,000 batches.
         starts = iso_utc([b["start_ns"] for b in rs])
@@ -304,9 +311,9 @@ def get_batches(df: pd.DataFrame) -> dict:
             }
             for b, start_time, end_time in zip(rs, starts, ends)
         ]
-        return {"batches": _sort_batches(batches)}
+        return {"batches": _sort_batches(batches)[:top]}
 
-    return {"batches": _sort_batches(_batches_by_gap(df))}
+    return {"batches": _sort_batches(_batches_by_gap(df))[:top]}
 
 
 _CONCURRENCY_POINTS = 300

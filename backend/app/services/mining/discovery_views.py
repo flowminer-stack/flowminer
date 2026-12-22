@@ -6,6 +6,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from app.services.pm import encoding as _enc
 from app.services.ingestion import (
     CASE_COL,
     ACTIVITY_COL,
@@ -297,6 +298,29 @@ def get_rework(df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
         routine_repeat_note, include_routine_repeats,
         overall_rework_rate_with_routine
     """
+    # One encoding of the case and activity columns for the steps below.
+    with _enc.shared(df):
+        return _get_rework(df, include_routine_repeats)
+
+
+def _repeat_cases(df: pd.DataFrame, routine: set) -> int:
+    """Cases that repeat an activity not in ``routine``."""
+    cc = _enc.column_codes(df, CASE_COL)
+    ac = _enc.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        # Plain str columns: (case, activity) pairs as numbers.
+        pairs, n = np.unique(cc.codes.astype(np.int64) * len(ac) + ac.codes, return_counts=True)
+        repeated = n > 1
+        if routine:
+            repeated &= ~np.isin(ac.uniques[pairs % len(ac)], list(routine))
+        return len(np.unique(pairs[repeated] // len(ac)))
+    counts = df.groupby([CASE_COL, ACTIVITY_COL], sort=False).size()
+    repeated = counts[counts > 1].reset_index()
+    repeated = repeated[~repeated[ACTIVITY_COL].astype(str).isin(routine)]
+    return int(repeated[CASE_COL].nunique())
+
+
+def _get_rework(df: pd.DataFrame, include_routine_repeats: bool) -> dict:
     from app.services.evidence_rules import (
         ROUTINE_REPEAT_LABEL,
         ROUTINE_REPEAT_NOTE,
@@ -327,10 +351,7 @@ def get_rework(df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
         return result
 
     total_cases = int(result["total_cases"])
-    counts = df.groupby([CASE_COL, ACTIVITY_COL], sort=False).size()
-    repeated = counts[counts > 1].reset_index()
-    repeated = repeated[~repeated[ACTIVITY_COL].astype(str).isin(routine.activities)]
-    cases = int(repeated[CASE_COL].nunique())
+    cases = _repeat_cases(df, routine.activities)
     result["cases_with_rework"] = cases
     result["overall_rework_rate"] = round(100.0 * cases / total_cases, 2) if total_cases else 0.0
     result["activities"] = [a for a in result["activities"] if not a["routine_repeat"]]
@@ -341,7 +362,7 @@ def get_rework(df: pd.DataFrame, include_routine_repeats: bool = False) -> dict:
 def _get_rework_all(df: pd.DataFrame) -> dict:
     """Every repeat counts as rework here. ``get_rework`` applies the
     routine-repeat rule on top."""
-    total_cases = df[CASE_COL].nunique()
+    total_cases = _enc.nunique(df, CASE_COL)
     if total_cases == 0:
         return {
             "activities": [],
