@@ -280,6 +280,22 @@ def generalization_tbr(df, net: PetriNet, im: Marking, fm: Marking) -> float:
 
 # ── alignments ───────────────────────────────────────────────────────
 
+ALIGN_THREADS_ENV = "FLOWMINER_ALIGN_THREADS"
+
+
+def align_threads() -> int:
+    """Threads the aligner uses when the caller names none: the positive
+    whole number in ``FLOWMINER_ALIGN_THREADS``, else 0, which lets the
+    Rust side take one per core up to 8."""
+    raw = os.environ.get(ALIGN_THREADS_ENV, "").strip()
+    if not raw:
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        return 0
+    return n if n > 0 else 0
+
 
 def conformance_diagnostics_alignments(
     df,
@@ -302,8 +318,11 @@ def conformance_diagnostics_alignments(
     The cost is optimal with pm4py's standard costs. When several
     alignments are optimal the one returned may differ from pm4py's.
 
-    Each distinct variant is aligned once, on ``threads`` threads (0: up to
-    8). ``max_align_time_trace`` bounds one variant and ``max_align_time``
+    Each distinct variant is aligned once, on ``threads`` threads. 0 means
+    the number in ``FLOWMINER_ALIGN_THREADS`` if that is set, else one per
+    core up to 8. Every thread runs one search, and a search can hold a few
+    hundred MB before it reaches ``max_states``, so more threads trade
+    memory for time. ``max_align_time_trace`` bounds one variant and ``max_align_time``
     the whole call, in seconds; a case whose variant ran out of time, went
     over ``max_states`` search states or cannot reach the final marking is
     ``None``, as in pm4py.
@@ -313,7 +332,7 @@ def conformance_diagnostics_alignments(
         return []
     res = _rs.conf_align(
         d, log.offsets, log.codes, log.labels,
-        float(max_align_time_trace), float(max_align_time), int(threads), int(max_states),
+        float(max_align_time_trace), float(max_align_time), int(threads) or align_threads(), int(max_states),
     )
     trans = d["_trans_objs"]
     model_cost = res["model_cost"]
