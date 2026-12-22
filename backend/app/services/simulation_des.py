@@ -284,8 +284,18 @@ class DESSimulator:
             # One pool per distinct resource. Capacity is filled in below,
             # once the per-activity "primary resource" (act_resource_map)
             # that the simulator uses is known.
-            res_case_counts = df.groupby(res_col)[case_col].nunique()
-            for res, ncases in res_case_counts.items():
+            res_codes = _enc.column_codes(df, res_col)
+            case_codes = _enc.column_codes(df, case_col) if res_codes is not None else None
+            if case_codes is not None:
+                # Distinct (resource, case) pairs from one sort of numbers,
+                # resources in sorted order as groupby lists them.
+                n_cases = len(case_codes)
+                pairs = np.unique(res_codes.sorted_codes.astype(np.int64) * n_cases + case_codes.codes)
+                handled = np.bincount(pairs // n_cases, minlength=len(res_codes))
+                res_case_counts = zip(res_codes.sorted_uniques.tolist(), handled.tolist())
+            else:
+                res_case_counts = df.groupby(res_col)[case_col].nunique().items()
+            for res, ncases in res_case_counts:
                 resource_pools[str(res)] = {
                     "capacity": 1,
                     "cases_handled": int(ncases),
@@ -304,7 +314,22 @@ class DESSimulator:
 
         # ── Activity→resource mapping (used by simulator) ─────────────
         act_resource_map: dict[str, str | None] = {}
-        if res_col and res_col in df.columns:
+        res_codes = _enc.column_codes(df, res_col) if res_col and res_col in df.columns else None
+        if res_codes is not None and act_codes is not None:
+            # The most common resource of each activity, the alphabetically
+            # first on a tie (what mode() puts first), activities in sorted
+            # order: from the counts of (activity, resource) numbers.
+            n_res = len(res_codes)
+            pairs, events = np.unique(
+                act_codes.sorted_codes.astype(np.int64) * n_res + res_codes.sorted_codes, return_counts=True
+            )
+            act_of = pairs // n_res
+            best = np.lexsort((-events, act_of))  # stable: ties stay in resource order
+            lead = np.ones(len(best), dtype=bool)
+            lead[1:] = act_of[best][1:] != act_of[best][:-1]
+            for k in best[lead].tolist():
+                act_resource_map[act_codes.sorted_uniques[act_of[k]]] = str(res_codes.sorted_uniques[pairs[k] % n_res])
+        elif res_col and res_col in df.columns:
             for act, res in (
                 df.groupby(act_col)[res_col]
                 .agg(lambda x: x.mode().iloc[0] if len(x) > 0 else None)

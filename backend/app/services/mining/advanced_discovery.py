@@ -388,7 +388,8 @@ def discover_decision_rules(df: pd.DataFrame) -> dict:
       tree predicts which predecessor the case came from.
     Rules are serialised as readable text blocks.
     """
-    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable").copy()
+    # sort_values returns a new frame; it needs no second copy.
+    sorted_df = df.sort_values([CASE_COL, TIMESTAMP_COL], kind="stable")
     by_case = _encoding.groupby(sorted_df, CASE_COL, sort=False)[0][ACTIVITY_COL]
     sorted_df["prev_activity"] = by_case.shift(1)
     sorted_df["next_activity"] = by_case.shift(-1)
@@ -509,7 +510,8 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
     activity_stats.sort(key=lambda a: -a["sample_size"])
 
     # Inter-arrival of case starts
-    starts = sorted_df.groupby(CASE_COL)[TIMESTAMP_COL].min().sort_values()
+    by_case, plain = _encoding.groupby(df, CASE_COL)
+    starts = plain(by_case[TIMESTAMP_COL].min()).sort_values()
     if len(starts) > 1:
         diffs = starts.diff().dt.total_seconds().dropna().tolist()
         inter_arrival = {
@@ -523,9 +525,9 @@ def digital_twin_parameters(df: pd.DataFrame) -> dict:
     # Resource calendar: rate per (resource, hour-of-day)
     resource_calendar = []
     if RESOURCE_COL in df.columns:
-        df2 = df.copy()
-        df2["hour"] = df2[TIMESTAMP_COL].dt.hour
-        calendar_counts = df2.groupby([RESOURCE_COL, "hour"]).size().reset_index(name="count")
+        # Grouping by the hour as a Series saves a copy of the whole log.
+        hour = df[TIMESTAMP_COL].dt.hour.rename("hour")
+        calendar_counts = df.groupby([df[RESOURCE_COL], hour]).size().reset_index(name="count")
         for resource, grp in calendar_counts.groupby(RESOURCE_COL):
             by_hour = {int(h): int(n) for h, n in zip(grp["hour"].tolist(), grp["count"].tolist())}
             resource_calendar.append({
