@@ -181,6 +181,38 @@ def cluster_log(df: pd.DataFrame, n_clusters: int = 3) -> dict:
     return {"clusters": clusters, **sampling}
 
 
+def _unique_rows(X: np.ndarray):
+    """``np.unique(X, axis=0, return_inverse=True, return_counts=True)``
+    for a matrix with many repeated rows.
+
+    numpy sorts every row to find the distinct ones: two seconds for the
+    250,000 cases of BPIC 2019, which have a few thousand distinct
+    profiles. Here the rows are first told apart by a 64-bit hash of their
+    bytes (checked value by value afterwards), and only the distinct rows
+    go through numpy's sort. Same three arrays.
+    """
+    X = np.ascontiguousarray(X)
+    if X.ndim != 2 or X.dtype != np.float64 or len(X) < 1000 or X.shape[1] == 0:
+        return np.unique(X, axis=0, return_inverse=True, return_counts=True)
+    mult = np.random.default_rng(0x5EED).integers(1, 2**63, X.shape[1], dtype=np.uint64) | np.uint64(1)
+    with np.errstate(over="ignore"):
+        # Simple fractions have most of their bits in the top of the word,
+        # and a product only carries bits upwards: fold the top half down
+        # before and after multiplying.
+        bits = X.view(np.uint64)
+        bits = (bits ^ (bits >> np.uint64(32))) * mult
+        h = (bits ^ (bits >> np.uint64(29))).sum(axis=1, dtype=np.uint64)
+    _, first, group = np.unique(h, return_index=True, return_inverse=True)
+    distinct = X[first]
+    if len(distinct) * 2 > len(X) or not bool((distinct[group] == X).all()):
+        # Hardly any repeats, or two different rows with one hash (or a
+        # row with NaN or -0.0, which the bytes tell apart differently).
+        return np.unique(X, axis=0, return_inverse=True, return_counts=True)
+    unique_x, order = np.unique(distinct, axis=0, return_inverse=True)
+    inverse = np.asarray(order).reshape(-1)[group]
+    return unique_x, inverse, np.bincount(inverse, minlength=len(unique_x))
+
+
 def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5) -> dict:
     """Density-based trace clustering (DBSCAN on PCA-reduced features).
 
@@ -200,19 +232,31 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     from sklearn.cluster import DBSCAN
     from sklearn.decomposition import PCA
 
-    cases_all = pd.unique(df[CASE_COL])
-    activities = sorted(df[ACTIVITY_COL].unique().tolist())
+    cc = _encoding.column_codes(df, CASE_COL) if len(df) else None
+    ac = _encoding.column_codes(df, ACTIVITY_COL) if cc is not None else None
+    if ac is not None:
+        cases_all = cc.uniques
+        activities = ac.sorted_uniques.tolist()
+    else:
+        cases_all = pd.unique(df[CASE_COL])
+        activities = sorted(df[ACTIVITY_COL].unique().tolist())
     if len(cases_all) == 0 or len(activities) < 2:
         return {"clusters": [], "noise_cases": 0, "method": "dbscan"}
 
     # (case x activity) occurrence counts, one row per case, rows normalised
     # so long cases don't dominate.
-    counts = (
-        df.groupby([CASE_COL, ACTIVITY_COL]).size()
-        .unstack(fill_value=0)
-        .reindex(index=cases_all, columns=activities, fill_value=0)
-    )
-    X = counts.to_numpy(dtype=float)
+    if ac is not None:
+        # Plain str columns: the same table (cases in order of first
+        # appearance, activities sorted) counted from the codes.
+        cell = cc.codes.astype(np.int64) * len(activities) + ac.sorted_codes
+        X = np.bincount(cell, minlength=len(cases_all) * len(activities)).reshape(len(cases_all), len(activities)).astype(float)
+    else:
+        counts = (
+            df.groupby([CASE_COL, ACTIVITY_COL]).size()
+            .unstack(fill_value=0)
+            .reindex(index=cases_all, columns=activities, fill_value=0)
+        )
+        X = counts.to_numpy(dtype=float)
     row_sums = X.sum(axis=1, keepdims=True)
     row_sums[row_sums == 0] = 1
     X = X / row_sums
@@ -220,13 +264,13 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     # Deduplicate the profiles before PCA: PCA adds float noise in the
     # near-zero components, so identical cases would no longer match after.
     cases = cases_all
-    unique_x, inverse, weights = np.unique(X, axis=0, return_inverse=True, return_counts=True)
+    unique_x, inverse, weights = _unique_rows(X)
     sampled = False
     if len(unique_x) > _MAX_CASES_FOR_ML:
         rng = np.random.default_rng(42)
         pick = np.sort(rng.choice(len(cases_all), size=_MAX_CASES_FOR_ML, replace=False))
         cases = cases_all[pick]
-        unique_x, inverse, weights = np.unique(X[pick], axis=0, return_inverse=True, return_counts=True)
+        unique_x, inverse, weights = _unique_rows(X[pick])
         sampled = True
     inverse = np.asarray(inverse).reshape(-1)
 
@@ -241,20 +285,23 @@ def cluster_log_dbscan(df: pd.DataFrame, eps: float = 0.5, min_samples: int = 5)
     point_labels = DBSCAN(eps=eps, min_samples=min_samples).fit_predict(unique_pts, sample_weight=weights)
     labels = point_labels[inverse]
 
-    clusters_by_label: dict[int, list[str]] = {}
-    for case_id, label in zip(cases, labels):
-        clusters_by_label.setdefault(int(label), []).append(str(case_id))
-
+    # Labels in the order their first case comes, each with its size and
+    # its first 20 cases.
+    present, first, sizes = np.unique(labels, return_index=True, return_counts=True)
+    by_label = np.argsort(labels, kind="stable")
+    ends = np.cumsum(sizes)
     clusters = []
     noise_count = 0
-    for label, case_ids in clusters_by_label.items():
+    for k in np.argsort(first, kind="stable").tolist():
+        label, size = int(present[k]), int(sizes[k])
         if label == -1:
-            noise_count = len(case_ids)
+            noise_count = size
             continue
+        members = by_label[ends[k] - size:ends[k]][:20]
         clusters.append({
             "cluster_id": label,
-            "case_count": len(case_ids),
-            "sample_cases": case_ids[:20],
+            "case_count": size,
+            "sample_cases": [str(c) for c in cases[members].tolist()],
         })
 
     return {
