@@ -411,6 +411,19 @@ fn apply(uvcl: &Uvcl) -> Tree {
 
 // ── Python interface ─────────────────────────────────────────────────
 
+/// One more case with the trace in `cur`, which is emptied and kept for
+/// the next case: a log has far more cases than variants, and only a new
+/// variant needs a Vec of its own.
+fn count(uvcl: &mut Uvcl, cur: &mut Variant) {
+    match uvcl.get_mut(cur.as_slice()) {
+        Some(n) => *n += 1,
+        None => {
+            uvcl.insert(cur.clone(), 1);
+        }
+    }
+    cur.clear();
+}
+
 pub(crate) fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
     let n = cases.len();
     let order = crate::discovery::log::order(cases, ts);
@@ -420,13 +433,13 @@ pub(crate) fn build_uvcl(cases: &[i32], acts: &[i32], ts: &[i64]) -> Uvcl {
     for &idx in &order {
         let idx = idx as usize;
         if cases[idx] != prev_case {
-            *uvcl.entry(std::mem::take(&mut cur)).or_insert(0) += 1;
+            count(&mut uvcl, &mut cur);
             prev_case = cases[idx];
         }
         cur.push(acts[idx] as u32);
     }
     if n > 0 {
-        *uvcl.entry(cur).or_insert(0) += 1;
+        count(&mut uvcl, &mut cur);
     }
     uvcl
 }
