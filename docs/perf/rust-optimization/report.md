@@ -92,11 +92,11 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | discovery.inductive_imf | bpic2019x4 | 5.64 s | 0.98 s | 5.7x | 5.64 s | 0.98 s | 1705 MB | 1626 MB | 1245 MB |
 | discovery.inductive_imf | bpic2019x6 | 11.58 s | 1.77 s | 6.6x | 11.58 s | 1.77 s | 2590 MB | 2378 MB | 1892 MB |
 | discovery.inductive_imf | sepsis | 0.02 s | 0.01 s | 1.8x | 0.02 s | 0.01 s | 186 MB | 185 MB | 183 MB |
-| ocel.read | aoe2 | 17.13 s | 12.80 s | 1.3x | 16.74 s | 12.80 s | 4260 MB | 3268 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 2.64 s | 1.5x | 3.84 s | 2.64 s | 1142 MB | 678 MB | 104 MB |
-| ocel.read | container-logistics | 0.17 s | 0.13 s | 1.3x | 0.17 s | 0.13 s | 151 MB | 142 MB | 104 MB |
-| ocel.read | order-management | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 106 MB | 106 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.40 s | 1.3x | 0.52 s | 0.40 s | 275 MB | 258 MB | 104 MB |
+| ocel.read | aoe2 | 17.13 s | 7.81 s | 2.2x | 16.74 s | 7.81 s | 4260 MB | 3315 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 2.13 s | 1.8x | 3.84 s | 2.13 s | 1142 MB | 677 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.11 s | 1.5x | 0.17 s | 0.11 s | 151 MB | 138 MB | 103 MB |
+| ocel.read | order-management | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 106 MB | 105 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.28 s | 1.9x | 0.52 s | 0.28 s | 275 MB | 257 MB | 103 MB |
 | org.handover | bpic2019 | 0.39 s | 0.15 s | 2.5x | 0.39 s | 0.15 s | 616 MB | 584 MB | 499 MB |
 | org.handover | bpic2019x4 | 1.43 s | 0.65 s | 2.2x | 1.43 s | 0.65 s | 1843 MB | 1621 MB | 1307 MB |
 | org.handover | bpic2019x6 | 3.15 s | 1.16 s | 2.7x | 3.14 s | 1.16 s | 2701 MB | 2355 MB | 1945 MB |
@@ -119,10 +119,10 @@ so its wall time is the budget, and what changes is how many variants get aligne
 | process_tree.pnml | bpic2019x4 | 2.03 s | 0.77 s | 2.6x | 2.03 s | 0.77 s | 1844 MB | 1506 MB | 1247 MB |
 | process_tree.pnml | bpic2019x6 | 3.07 s | 1.07 s | 2.9x | 3.07 s | 1.07 s | 2778 MB | 2238 MB | 1864 MB |
 | process_tree.pnml | sepsis | 0.03 s | 0.01 s | 1.9x | 0.03 s | 0.01 s | 186 MB | 183 MB | 180 MB |
-| xes.read | bpic2017 | 5.75 s | 2.69 s | 2.1x | 5.75 s | 2.69 s | 1426 MB | 832 MB | 103 MB |
-| xes.read | bpic2018 | 21.83 s | 10.49 s | 2.1x | 21.83 s | 10.49 s | 5156 MB | 3233 MB | 103 MB |
-| xes.write | bpic2017 | 5.40 s | 2.38 s | 2.3x | 4.99 s | 2.38 s | 2398 MB | 993 MB | 435 MB |
-| xes.write | bpic2018 | 13.96 s | 7.51 s | 1.9x | 13.95 s | 7.51 s | 9254 MB | 3871 MB | 2452 MB |
+| xes.read | bpic2017 | 5.75 s | 1.11 s | 5.2x | 5.75 s | 3.32 s | 1426 MB | 498 MB | 104 MB |
+| xes.read | bpic2018 | 21.83 s | 4.86 s | 4.5x | 21.83 s | 11.96 s | 5156 MB | 1795 MB | 105 MB |
+| xes.write | bpic2017 | 5.40 s | 2.06 s | 2.6x | 4.99 s | 2.06 s | 2398 MB | 636 MB | 636 MB |
+| xes.write | bpic2018 | 13.96 s | 7.50 s | 1.9x | 13.95 s | 7.49 s | 9254 MB | 2213 MB | 2149 MB |
 
 ## The optimizations
 
@@ -263,8 +263,8 @@ into str, and `working_together` from walking every resource of the log for ever
 | org.working_together | bpic2019x4 | 1.92 s | 0.73 s | 2.6x | 1.92 s | 0.73 s | 1803 MB | 1586 MB | 1257 MB |
 | org.working_together | bpic2019x6 | 3.70 s | 1.23 s | 3.0x | 3.70 s | 1.23 s | 2696 MB | 2375 MB | 1959 MB |
 | org.working_together | sepsis | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 203 MB | 199 MB | 199 MB |
-| xes.write | bpic2017 | 5.40 s | 2.38 s | 2.3x | 4.99 s | 2.38 s | 2398 MB | 993 MB | 435 MB |
-| xes.write | bpic2018 | 13.96 s | 7.51 s | 1.9x | 13.95 s | 7.51 s | 9254 MB | 3871 MB | 2452 MB |
+| xes.write | bpic2017 | 5.40 s | 2.06 s | 2.6x | 4.99 s | 2.06 s | 2398 MB | 636 MB | 636 MB |
+| xes.write | bpic2018 | 13.96 s | 7.50 s | 1.9x | 13.95 s | 7.49 s | 9254 MB | 2213 MB | 2149 MB |
 
 ### 5. XES reading (`3d16f90`)
 
@@ -279,8 +279,8 @@ before and after.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| xes.read | bpic2017 | 5.75 s | 2.69 s | 2.1x | 5.75 s | 2.69 s | 1426 MB | 832 MB | 103 MB |
-| xes.read | bpic2018 | 21.83 s | 10.49 s | 2.1x | 21.83 s | 10.49 s | 5156 MB | 3233 MB | 103 MB |
+| xes.read | bpic2017 | 5.75 s | 1.11 s | 5.2x | 5.75 s | 3.32 s | 1426 MB | 498 MB | 104 MB |
+| xes.read | bpic2018 | 21.83 s | 4.86 s | 4.5x | 21.83 s | 11.96 s | 5156 MB | 1795 MB | 105 MB |
 
 ### 6. ILP miner on all cores, OCEL attribute tables (`c413f06`)
 
@@ -331,7 +331,7 @@ frozensets and took 0.1 to 0.3 s of a request that now takes 0.2 s otherwise. Th
 search in Rust gives the same relation. Measured in the next full pass; the table of
 section 1 shows `discovery.alpha` and `discovery.heuristic` before this change.
 
-### 9. OCEL strings interned while parsing
+### 9. OCEL strings interned while parsing (`87b2c0e`)
 
 The OCEL parsers made a String for every attribute name, type, qualifier, object id and
 text value of every row, then hashed and freed each one when the Python strs were built.
@@ -344,11 +344,51 @@ same refusal as before.
 
 | task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
 |---|---|---|---|---|---|---|---|---|---|
-| ocel.read | aoe2 | 17.13 s | 12.80 s | 1.3x | 16.74 s | 12.80 s | 4260 MB | 3268 MB | 103 MB |
-| ocel.read | boston-food-inspections | 3.84 s | 2.64 s | 1.5x | 3.84 s | 2.64 s | 1142 MB | 678 MB | 104 MB |
-| ocel.read | container-logistics | 0.17 s | 0.13 s | 1.3x | 0.17 s | 0.13 s | 151 MB | 142 MB | 104 MB |
-| ocel.read | order-management | 0.01 s | 0.01 s | 1.0x | 0.01 s | 0.01 s | 106 MB | 106 MB | 103 MB |
-| ocel.read | windows-events | 0.52 s | 0.40 s | 1.3x | 0.52 s | 0.40 s | 275 MB | 258 MB | 104 MB |
+| ocel.read | aoe2 | 17.13 s | 7.81 s | 2.2x | 16.74 s | 7.81 s | 4260 MB | 3315 MB | 103 MB |
+| ocel.read | boston-food-inspections | 3.84 s | 2.13 s | 1.8x | 3.84 s | 2.13 s | 1142 MB | 677 MB | 103 MB |
+| ocel.read | container-logistics | 0.17 s | 0.11 s | 1.5x | 0.17 s | 0.11 s | 151 MB | 138 MB | 103 MB |
+| ocel.read | order-management | 0.01 s | 0.00 s |  | 0.01 s | 0.00 s | 106 MB | 105 MB | 103 MB |
+| ocel.read | windows-events | 0.52 s | 0.28 s | 1.9x | 0.52 s | 0.28 s | 275 MB | 257 MB | 103 MB |
+
+### 10. OCEL clean-up by row number (`0220cc1`)
+
+After parsing, the reader dropped relations to unknown objects, repeated (event, object)
+pairs, and events and objects without relations, all by comparing id strings: four `isin`,
+a `drop_duplicates` and two index lookups over every relation. On the Age of Empires log
+(2.4M events, 10.4M relations) that was 6 of the 8 s of Python. The parser knows events and
+objects by row, so it now returns the object row of each relation and the last row of each
+id, and the clean-up is a few integer passes. 200 generated files with repeated ids,
+dangling relations and attribute changes read the same before and after. The table of
+section 9 includes this change.
+
+### 11. XES parsed on all cores, frames built without copying columns (`2bd59f7`)
+
+A trace is self-contained: nothing the parser knows carries from one `<trace>` to the next
+except the row count. The reader cuts the document at trace starts into pieces of 4 MB,
+parses the pieces on all cores while the file is still being read and gunzipped, and joins
+their columns in document order as they finish. A cut is never made where a comment or a
+CDATA section may be open. With a cut forced between every two traces, 4,000 generated
+documents (now also with comments and CDATA between traces) give the same columns as one
+pass.
+
+Three more changes took most of the memory out:
+
+- `read_xes` gives the arrays Rust made to the frame as they are. pandas otherwise copies
+  them into one block per dtype, which held every text column of BPIC 2018 twice (1 GB).
+- `format_dataframe` copied the frame, filtered it and sorted it, three full copies. It
+  now works out the final row order first and copies each column once.
+- `write_xes` made a new str for every cell of an object column holding bools or numbers
+  (a boolean attribute that some events lack is such a column). Rust writes `str(cell)`
+  itself.
+
+BPIC 2018 read: same frame, hashed column by column. Written file: same SHA-1.
+
+| task | log | wall before | wall now | speedup | CPU before | CPU now | peak RSS before | peak RSS now | RSS at start |
+|---|---|---|---|---|---|---|---|---|---|
+| xes.read | bpic2017 | 5.75 s | 1.11 s | 5.2x | 5.75 s | 3.32 s | 1426 MB | 498 MB | 104 MB |
+| xes.read | bpic2018 | 21.83 s | 4.86 s | 4.5x | 21.83 s | 11.96 s | 5156 MB | 1795 MB | 105 MB |
+| xes.write | bpic2017 | 5.40 s | 2.06 s | 2.6x | 4.99 s | 2.06 s | 2398 MB | 636 MB | 636 MB |
+| xes.write | bpic2018 | 13.96 s | 7.50 s | 1.9x | 13.95 s | 7.49 s | 9254 MB | 2213 MB | 2149 MB |
 
 ## Tried and dropped
 
@@ -387,7 +427,7 @@ event into the last case's row; they skip it now.
 
 Open costs, biggest first, as of the last round:
 
-- OCEL reading of the 1.5 GB Age of Empires log: 12.8 s and 3.3 GB.
-- XES reading and writing of BPIC 2018: 10.5 s and 7.5 s.
+- OCEL reading of the 1.5 GB Age of Empires log: 7.8 s and 3.3 GB, most of the memory being the file held while it is parsed.
+- XES writing of BPIC 2018: 7.5 s, single core (it reads Python strs, so it holds the GIL).
 - Alignment: the search outside the LP (state storage, solution vectors per node).
 - ILP miner on BPIC 2018: 4.2 s.

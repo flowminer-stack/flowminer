@@ -136,7 +136,7 @@ frozensets and took 0.1 to 0.3 s of a request that now takes 0.2 s otherwise. Th
 search in Rust gives the same relation. Measured in the next full pass; the table of
 section 1 shows `discovery.alpha` and `discovery.heuristic` before this change.
 
-### 9. OCEL strings interned while parsing
+### 9. OCEL strings interned while parsing (`87b2c0e`)
 
 The OCEL parsers made a String for every attribute name, type, qualifier, object id and
 text value of every row, then hashed and freed each one when the Python strs were built.
@@ -148,6 +148,41 @@ qualifiers, nested values, wrong types that must be refused) give the same resul
 same refusal as before.
 
 {{table before now only=ocel.read}}
+
+### 10. OCEL clean-up by row number (`0220cc1`)
+
+After parsing, the reader dropped relations to unknown objects, repeated (event, object)
+pairs, and events and objects without relations, all by comparing id strings: four `isin`,
+a `drop_duplicates` and two index lookups over every relation. On the Age of Empires log
+(2.4M events, 10.4M relations) that was 6 of the 8 s of Python. The parser knows events and
+objects by row, so it now returns the object row of each relation and the last row of each
+id, and the clean-up is a few integer passes. 200 generated files with repeated ids,
+dangling relations and attribute changes read the same before and after. The table of
+section 9 includes this change.
+
+### 11. XES parsed on all cores, frames built without copying columns (`2bd59f7`)
+
+A trace is self-contained: nothing the parser knows carries from one `<trace>` to the next
+except the row count. The reader cuts the document at trace starts into pieces of 4 MB,
+parses the pieces on all cores while the file is still being read and gunzipped, and joins
+their columns in document order as they finish. A cut is never made where a comment or a
+CDATA section may be open. With a cut forced between every two traces, 4,000 generated
+documents (now also with comments and CDATA between traces) give the same columns as one
+pass.
+
+Three more changes took most of the memory out:
+
+- `read_xes` gives the arrays Rust made to the frame as they are. pandas otherwise copies
+  them into one block per dtype, which held every text column of BPIC 2018 twice (1 GB).
+- `format_dataframe` copied the frame, filtered it and sorted it, three full copies. It
+  now works out the final row order first and copies each column once.
+- `write_xes` made a new str for every cell of an object column holding bools or numbers
+  (a boolean attribute that some events lack is such a column). Rust writes `str(cell)`
+  itself.
+
+BPIC 2018 read: same frame, hashed column by column. Written file: same SHA-1.
+
+{{table before now only=xes.}}
 
 ## Tried and dropped
 
@@ -186,7 +221,7 @@ event into the last case's row; they skip it now.
 
 Open costs, biggest first, as of the last round:
 
-- OCEL reading of the 1.5 GB Age of Empires log: 12.8 s and 3.3 GB.
-- XES reading and writing of BPIC 2018: 10.5 s and 7.5 s.
+- OCEL reading of the 1.5 GB Age of Empires log: 7.8 s and 3.3 GB, most of the memory being the file held while it is parsed.
+- XES writing of BPIC 2018: 7.5 s, single core (it reads Python strs, so it holds the GIL).
 - Alignment: the search outside the LP (state storage, solution vectors per node).
 - ILP miner on BPIC 2018: 4.2 s.
