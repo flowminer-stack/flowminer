@@ -223,7 +223,7 @@ x-worker: &worker
 services:
   # ─── PostgreSQL ────────────────────────────────────────────────────
   db:
-    image: postgres:16.16-alpine@sha256:74da1b01945a2d0fa0970e7fdcb172e5b8efc45f87d0ead19be6f95f0c0e663d
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: *restart_policy
     logging: *logging
     <<: *hardening
